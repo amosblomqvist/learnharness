@@ -31,8 +31,12 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
  * frame-chained rAF proved cancellable mid-flight in dev (the owner's
  * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
  * retries until both elements exist has no cancellation window. */
-export function SessionMessageNavigation() {
+export function SessionMessageNavigation({ onEnsureMessageVisible }: {
+	onEnsureMessageVisible?: (messageId: string) => void;
+} = {}) {
 	const context = useStickToBottomContext();
+	const ensureVisibleRef = useRef(onEnsureMessageVisible);
+	ensureVisibleRef.current = onEnsureMessageVisible;
 	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
 	// re-creates stopScroll (and thus this context) while its initial scroll
 	// settles. Reading it through a ref keeps `jump`'s identity STABLE, so the
@@ -59,7 +63,10 @@ export function SessionMessageNavigation() {
 		const messageId = messageIdFromHash(hash);
 		const main = scrollRef.current;
 		const target = messageId ? document.getElementById(messageAnchorId(messageId)) : null;
-		if (!main || !target || !main.contains(target)) return false;
+		if (!main || !target || !main.contains(target)) {
+			if (messageId) ensureVisibleRef.current?.(messageId);
+			return false;
+		}
 		if (lastJump.current?.hash === hash && lastJump.current.target === target) return true;
 		stopScroll();
 		scrollSessionTarget(target, main, { scrollRef, stopScroll });
