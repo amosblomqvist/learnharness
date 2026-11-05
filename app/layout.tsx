@@ -52,6 +52,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			</ServerEventsProvider>
 			{/* Auto-update banner (Wave C): fixed card, Electron-only pushes. */}
 			<UpdateBanner />
+			{/* Global copy handler: rendered math pastes as its TeX source. Renders null. */}
 			<CopyMathAsTex />
 		</body>
 		</html>
