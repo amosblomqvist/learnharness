@@ -56,8 +56,9 @@ const PRODUCT_NAME = "LearnHarness";
 // Must run before the LH_DEV_URL suffix below — dev becomes
 // "LearnHarness-dev".
 app.setName(PRODUCT_NAME);
-const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
-const DATA_DIR = () => path.join(app.getPath("userData"), "data");
+const { resolveAuthFile, resolveDataDir, resolveServerEntry, resolveNodeBin } = require("./runtime-paths.cjs");
+const AUTH_FILE = () => resolveAuthFile({ env: process.env, userData: app.getPath("userData") });
+const DATA_DIR = () => resolveDataDir({ env: process.env, userData: app.getPath("userData") });
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.
@@ -75,9 +76,11 @@ function applyChrome(win) {
  *  In dev LH_DEV_URL short-circuits everything: no spawn, no packaging —
  *  the window points at the running `next dev` server (full HMR). */
 function serverEntry() {
-	// extraResources ships the whole .next payload under server/standalone/
-	// (copied from .next with an explicit filter — see electron-builder.yml).
-	return path.join(process.resourcesPath, "server", "standalone", "server.js");
+	return resolveServerEntry({
+		env: process.env,
+		appDir: path.join(__dirname, ".."),
+		resourcesPath: process.resourcesPath,
+	});
 }
 
 // ─── Single instance: two instances would fight over the data dir ─────────
@@ -238,15 +241,17 @@ function log(line) {
 
 function startServer(port) {
 	return new Promise((resolve, reject) => {
+		const entry = serverEntry();
+		const nodeBin = resolveNodeBin({ env: process.env, execPath: process.execPath });
 		const child = spawn(
-			process.execPath,
+			nodeBin,
 			// Only the macOS backend needs this: Next's native title setter
 			// otherwise checks this Node-mode process in as a foreground app.
 			process.platform === "darwin"
-				? ["--require", path.join(process.resourcesPath, "server-title-guard.cjs"), serverEntry()]
-				: [serverEntry()],
+				? ["--require", path.join(process.resourcesPath, "server-title-guard.cjs"), entry]
+				: [entry],
 			{
-				cwd: path.dirname(serverEntry()),
+				cwd: path.dirname(entry),
 				env: {
 					...process.env,
 					ELECTRON_RUN_AS_NODE: "1",
