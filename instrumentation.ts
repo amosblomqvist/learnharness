@@ -12,6 +12,8 @@ export async function register() {
 			console.error("[sync] Pending restore recovery failed; keeping restore gates closed and skipping plugin/sync startup:", error);
 			throw error;
 		}
+		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
+		initializeModelCatalog();
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
