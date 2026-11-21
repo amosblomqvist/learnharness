@@ -39,6 +39,10 @@ export function antigravityInstallPhaseLabel(install: AntigravityInstallProgress
 				const mbTotal = (install.totalBytes / (1024 * 1024)).toFixed(1);
 				return `Downloading… ${mbDone} MB / ${mbTotal} MB (${pct}%)`;
 			}
+			if (typeof install.downloadedBytes === "number" && install.downloadedBytes > 0) {
+				const mbDone = (install.downloadedBytes / (1024 * 1024)).toFixed(1);
+				return `Downloading… ${mbDone} MB`;
+			}
 			return "Downloading…";
 		}
 		case "verifying":

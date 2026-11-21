@@ -30,7 +30,7 @@ export function configurationForReuse(
 	model: Model<Api>,
 	context: TranscriptContext,
 	reasoning: ThinkingLevel | undefined,
-	runtime?: Pick<ResolvedAntigravityRuntime, "source" | "kind" | "executablePath" | "harnessPath" | "args" | "version">,
+	runtime?: Pick<ResolvedAntigravityRuntime, "source" | "executablePath" | "args" | "version">,
 	profileDir?: string,
 ): unknown {
 	const systemPrompt = getCurrentSystemPrompt(context.messages);
@@ -44,9 +44,7 @@ export function configurationForReuse(
 			runtime: runtime
 				? {
 						source: runtime.source,
-						kind: runtime.kind,
 						executablePath: runtime.executablePath,
-						harnessPath: runtime.harnessPath ?? null,
 						args: runtime.args,
 						version: runtime.version,
 					}

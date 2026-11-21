@@ -1,7 +1,6 @@
 import * as fs from "node:fs";
 import {
 	ANTIGRAVITY_CLI_MANIFEST_BASE_URL,
-	ANTIGRAVITY_MANAGED_VERSION,
 	ANTIGRAVITY_MANIFEST_TIMEOUT_MS,
 	ANTIGRAVITY_MINIMUM_CLI_VERSION,
 } from "./constants.ts";
@@ -234,42 +233,4 @@ export async function fetchAntigravityReleaseManifest(
 	}
 	const payload = (await response.json()) as unknown;
 	return validateAntigravityReleaseManifest(payload, spec);
-}
-
-// --- Legacy 1.4.5 symbols retained temporarily until Task 2 migrates installation.ts ---
-export interface AntigravityReleaseAsset {
-	name: string;
-	bytes: number;
-}
-
-export interface AntigravityReleaseManifestEntry {
-	platformArch: string;
-	version: string;
-	releaseId: string;
-	url: string;
-	sha256: string;
-	archiveBytes: number;
-	executable: AntigravityReleaseAsset;
-	harness: AntigravityReleaseAsset;
-}
-
-/** @deprecated Removed in Task 2 once installation.ts uses fetchAntigravityReleaseManifest. */
-export function getAntigravityRelease(
-	platform: NodeJS.Platform = process.platform,
-	arch: string = process.arch,
-): AntigravityReleaseManifestEntry | null {
-	const key = `${platform}-${arch}`;
-	if (!["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"].includes(key)) {
-		return null;
-	}
-	return {
-		platformArch: key,
-		version: ANTIGRAVITY_MANAGED_VERSION,
-		releaseId: "0".repeat(64),
-		url: "https://dl.google.com/agy-extensions/releases/deprecated.zip",
-		sha256: "0".repeat(64),
-		archiveBytes: 0,
-		executable: { name: "agy_acp_server.par", bytes: 0 },
-		harness: { name: "localharness_external", bytes: 0 },
-	};
 }
