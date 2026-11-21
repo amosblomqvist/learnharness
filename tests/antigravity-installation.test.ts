@@ -18,6 +18,7 @@ import {
 	antigravityLoginArgs,
 	antigravityRuntimeArgs,
 	antigravitySpawnOptions,
+	buildVersionProbeEnv,
 	compareSemver,
 	extractSingleFileTarGzSafely,
 	installManagedAntigravityRuntime,
@@ -30,6 +31,7 @@ import {
 	resolveAntigravityRuntimeSync,
 	t3ExternalRuntimeRoot,
 } from "../src/agent/antigravity/installation.ts";
+import { ANTIGRAVITY_DEFAULT_SSH_CONNECTION } from "../src/agent/antigravity/constants.ts";
 import type { AntigravityReleaseManifest } from "../src/agent/antigravity/release.ts";
 import { antigravityInstallPhaseLabel } from "../components/settings/antigravity-status.tsx";
 
@@ -72,8 +74,18 @@ function buildTarHeader(entry: { name: string; size: number; typeflag?: string; 
 	return header;
 }
 
+function buildPaxRecord(key: string, value: string): Buffer {
+	const body = Buffer.from(` ${key}=${value}\n`, "utf8");
+	let len = body.byteLength + 1;
+	while (Buffer.byteLength(String(len), "ascii") + body.byteLength !== len) {
+		len = Buffer.byteLength(String(len), "ascii") + body.byteLength;
+	}
+	return Buffer.concat([Buffer.from(String(len), "ascii"), body]);
+}
+
 function buildTarGzBuffer(
 	entries: Array<{ name: string; content?: Buffer | string; typeflag?: string; linkname?: string }>,
+	trailingZeroBytes = 1024,
 ): Buffer {
 	const chunks: Buffer[] = [];
 	for (const entry of entries) {
@@ -90,7 +102,7 @@ function buildTarGzBuffer(
 			if (rem !== 0) chunks.push(Buffer.alloc(512 - rem, 0));
 		}
 	}
-	chunks.push(Buffer.alloc(1024, 0));
+	chunks.push(Buffer.alloc(trailingZeroBytes, 0));
 	return gzipSync(Buffer.concat(chunks));
 }
 
@@ -140,27 +152,49 @@ function makeFakeTarGzManifest(tarGzBuf: Buffer, version = "1.5.14"): Antigravit
 	};
 }
 
-test("Review Focus #1: extractSingleFileTarGzSafely extracts valid single file (including PAX header) and rejects symlinks, hardlinks, dirs, traversal, extra files, truncated tar, and gzip bombs", async (t) => {
+test("Review Focus #1: extractSingleFileTarGzSafely extracts valid single file (including multi-byte UTF-8 PAX header), preserves EEXIST files, and rejects symlinks, hardlinks, dirs, traversal, extra/duplicate files, malformed/dangling PAX, truncated/empty tar, and streaming gzip bombs", async (t) => {
 	const root = makeTempDir(t);
 
-	// 1. Valid single file with PAX 'x' extended header
-	const paxRecord = "20 path=antigravity\n";
+	// 1. Valid single file with PAX 'x' extended header including multi-byte UTF-8 record
+	const payload = "#!/bin/sh\necho hi\n";
+	const paxPayload = Buffer.concat([
+		buildPaxRecord("comment", "héllo-日本語-🚀"),
+		buildPaxRecord("path", "antigravity"),
+		buildPaxRecord("size", String(Buffer.byteLength(payload))),
+	]);
 	const okArchive = join(root, "ok.tar.gz");
 	writeFileSync(
 		okArchive,
 		buildTarGzBuffer([
-			{ name: "PaxHeader/antigravity", typeflag: "x", content: paxRecord },
-			{ name: "ignored-by-pax", typeflag: "0", content: "#!/bin/sh\necho hi\n" },
+			{ name: "PaxHeader/antigravity", typeflag: "x", content: paxPayload },
+			{ name: "ignored-by-pax", typeflag: "0", content: payload },
 		]),
 	);
 	const okDest = join(root, "out-ok", "antigravity");
 	const extracted = await extractSingleFileTarGzSafely(okArchive, "antigravity", okDest, 1024);
-	assert.equal(extracted.bytes, Buffer.byteLength("#!/bin/sh\necho hi\n"));
-	assert.equal(readFileSync(okDest, "utf8"), "#!/bin/sh\necho hi\n");
+	assert.equal(extracted.bytes, Buffer.byteLength(payload));
+	assert.equal(readFileSync(okDest, "utf8"), payload);
 
-	// 2. Adversarial archives must all reject and leave dest absent
+	// 2. Pre-existing destination file (EEXIST) must be preserved and never unlinked on error
+	const existingDest = join(root, "out-eexist", "antigravity");
+	mkdirSync(dirname(existingDest), { recursive: true });
+	writeFileSync(existingDest, "pre-existing-content", "utf8");
+	await assert.rejects(
+		extractSingleFileTarGzSafely(okArchive, "antigravity", existingDest, 1024),
+		/EEXIST/i,
+	);
+	assert.equal(existsSync(existingDest), true, "EEXIST failure must not unlink pre-existing destination");
+	assert.equal(readFileSync(existingDest, "utf8"), "pre-existing-content");
+
+	// 3. Adversarial archives must all reject and leave dest absent
 	const truncatedHeaderAndPayload = gzipSync(
 		Buffer.concat([buildTarHeader({ name: "antigravity", size: 200 }), Buffer.from("short-body", "utf8")]),
+	);
+	// Streaming decompression gzip bomb: passes header entrySize <= maxBytes (16 <= 1024),
+	// then decompresses > 1 MiB of trailing zero blocks to trigger totalDecompressed > maxDecompressedTotal.
+	const streamingGzipBomb = buildTarGzBuffer(
+		[{ name: "antigravity", content: "#!/bin/sh\necho ok" }],
+		1024 * 1024 + 64 * 1024,
 	);
 	const evilCases: Array<{ label: string; buf: Buffer; match: RegExp; maxBytes?: number }> = [
 		{
@@ -197,14 +231,85 @@ test("Review Focus #1: extractSingleFileTarGzSafely extracts valid single file (
 			match: /extra|unexpected/i,
 		},
 		{
+			label: "duplicate antigravity entry",
+			buf: buildTarGzBuffer([
+				{ name: "antigravity", content: "first" },
+				{ name: "antigravity", content: "second" },
+			]),
+			match: /extra/i,
+		},
+		{
+			label: "empty regular file",
+			buf: buildTarGzBuffer([{ name: "antigravity", content: "" }]),
+			match: /empty/i,
+		},
+		{
+			label: "dangling PAX header after extracted file",
+			buf: buildTarGzBuffer([
+				{ name: "antigravity", content: "ok" },
+				{ name: "PaxHeader/trailing", typeflag: "x", content: buildPaxRecord("comment", "dangling") },
+			]),
+			match: /trailing PAX/i,
+		},
+		{
+			label: "malformed PAX non-digit length",
+			buf: buildTarGzBuffer([
+				{ name: "PaxHeader/bad", typeflag: "x", content: "12a path=antigravity\n" },
+				{ name: "antigravity", content: "ok" },
+			]),
+			match: /Malformed PAX/i,
+		},
+		{
+			label: "malformed PAX missing newline",
+			buf: buildTarGzBuffer([
+				{ name: "PaxHeader/bad", typeflag: "x", content: "20 path=antigravityX" },
+				{ name: "antigravity", content: "ok" },
+			]),
+			match: /Malformed PAX/i,
+		},
+		{
+			label: "malformed PAX trailing garbage",
+			buf: buildTarGzBuffer([
+				{ name: "PaxHeader/bad", typeflag: "x", content: "20 path=antigravity\ngarbage" },
+				{ name: "antigravity", content: "ok" },
+			]),
+			match: /Malformed PAX/i,
+		},
+		{
+			label: "malformed PAX empty size",
+			buf: buildTarGzBuffer([
+				{
+					name: "PaxHeader/bad",
+					typeflag: "x",
+					content: Buffer.concat([buildPaxRecord("size", ""), buildPaxRecord("path", "antigravity")]),
+				},
+				{ name: "antigravity", content: "ok" },
+			]),
+			match: /Malformed PAX/i,
+		},
+		{
+			label: "malformed PAX length too small",
+			buf: buildTarGzBuffer([
+				{ name: "PaxHeader/bad", typeflag: "x", content: "2 \n" },
+				{ name: "antigravity", content: "ok" },
+			]),
+			match: /Malformed PAX/i,
+		},
+		{
 			label: "truncated tar",
 			buf: truncatedHeaderAndPayload,
 			match: /truncated/i,
 		},
 		{
-			label: "gzip bomb exceeding maxBytes",
+			label: "header entrySize exceeding maxBytes",
 			buf: buildTarGzBuffer([{ name: "antigravity", content: Buffer.alloc(4096, 0x41) }]),
-			match: /exceeds maximum/i,
+			match: /Extracted executable size.*exceeds maximum/i,
+			maxBytes: 1024,
+		},
+		{
+			label: "streaming decompression gzip bomb",
+			buf: streamingGzipBomb,
+			match: /Decompressed archive exceeds maximum allowed size/i,
 			maxBytes: 1024,
 		},
 	];
@@ -356,11 +461,38 @@ test("Windows .cmd/.bat spawn options, runtime args, login args, version parser,
 	assert.equal(antigravityInstallPhaseLabel({ phase: "downloading", downloadedBytes: 3 * 1024 * 1024 }), "Downloading… 3.0 MB");
 	assert.equal(antigravityInstallPhaseLabel({ phase: "downloading", downloadedBytes: 0 }), "Downloading…");
 
-	// Verify AGY_CLI_DISABLE_AUTO_UPDATE="1" is injected on --version probes
+	// Verify buildVersionProbeEnv strips ambient Google/ACP keys case-insensitively and sets AGY_CLI_DISABLE_AUTO_UPDATE + SSH_CONNECTION
+	const scrubbedDefault = buildVersionProbeEnv({
+		PATH: "/usr/bin",
+		GEMINI_API_KEY: "secret-upper",
+		gemini_api_key: "secret-lower",
+		GOOGLE_API_KEY: "secret-google",
+		GOOGLE_CLOUD_PROJECT: "my-project",
+		agy_cli_disable_auto_update: "0",
+	});
+	assert.equal(scrubbedDefault.GEMINI_API_KEY, undefined);
+	assert.equal(scrubbedDefault.gemini_api_key, undefined);
+	assert.equal(scrubbedDefault.GOOGLE_API_KEY, undefined);
+	assert.equal(scrubbedDefault.GOOGLE_CLOUD_PROJECT, undefined);
+	assert.equal(scrubbedDefault.agy_cli_disable_auto_update, undefined);
+	assert.equal(scrubbedDefault.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+	assert.equal(scrubbedDefault.SSH_CONNECTION, ANTIGRAVITY_DEFAULT_SSH_CONNECTION);
+	assert.equal(scrubbedDefault.PATH, "/usr/bin");
+
+	const scrubbedPreserveSsh = buildVersionProbeEnv({
+		GEMINI_API_KEY: "secret",
+		ssh_connection: "10.0.0.1 51234 10.0.0.2 22",
+	});
+	assert.equal(scrubbedPreserveSsh.GEMINI_API_KEY, undefined);
+	assert.equal(scrubbedPreserveSsh.ssh_connection, undefined);
+	assert.equal(scrubbedPreserveSsh.SSH_CONNECTION, "10.0.0.1 51234 10.0.0.2 22");
+	assert.equal(scrubbedPreserveSsh.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+
+	// Verify AGY_CLI_DISABLE_AUTO_UPDATE="1" and SSH_CONNECTION are injected on --version probes
 	const root = makeTempDir(t);
 	const probeBin = makeExecutable(
 		join(root, "agy"),
-		'#!/bin/sh\nif [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "1" ]; then echo "missing flag" >&2; exit 2; fi\necho "antigravity 1.5.13"\n',
+		'#!/bin/sh\nif [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "1" ]; then echo "missing flag" >&2; exit 2; fi\nif [ -z "$SSH_CONNECTION" ]; then echo "missing ssh" >&2; exit 3; fi\necho "antigravity 1.5.13"\n',
 	);
 	const versionOut = await readAntigravityCliVersion(probeBin);
 	assert.equal(parseAntigravityCliVersion(versionOut), "1.5.13");
@@ -452,6 +584,28 @@ test("installManagedAntigravityRuntime installs POSIX .tar.gz with SHA-512, prun
 	);
 	assert.equal(existsSync(join(managedRoot, "active.json")), false);
 
+	// Streaming download-cap rejection using maxDownloadBytes leaves active.json absent
+	const oversizedStream = new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(new Uint8Array(256).fill(0x61));
+			controller.enqueue(new Uint8Array(256).fill(0x62));
+			controller.enqueue(new Uint8Array(256).fill(0x63));
+			controller.close();
+		},
+	});
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: manifest,
+			maxDownloadBytes: 512,
+			fetchFn: async () => new Response(oversizedStream, { status: 200 }),
+		}),
+		/exceeds maximum allowed size/i,
+	);
+	assert.equal(existsSync(join(managedRoot, "active.json")), false);
+
 	// Windows raw executable path skips tar extraction
 	const winExeBuf = Buffer.from("MZ-fake-windows-binary");
 	const winSha = sha512Hex(winExeBuf);
@@ -496,8 +650,57 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 		/version mismatch/i,
 	);
 
-	// Linux arm64 large page-size kernel error formatting
+	// Negative probeAntigravityInitialize cases
 	const root = makeTempDir(t);
+	const customInitBin = makeExecutable(
+		join(root, "agy-custom-init"),
+		`#!/bin/sh\nexec "${process.execPath}" -e 'const readline = require("node:readline"); const rl = readline.createInterface({ input: process.stdin }); rl.on("line", (line) => { const msg = JSON.parse(line); if (msg.method === "initialize") { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: JSON.parse(process.env.FAKE_INIT_RESULT_JSON) }) + "\\n"); } });'\n`,
+	);
+	const validInitResult = {
+		protocolVersion: 1,
+		agentInfo: { name: "Antigravity ACP Server", version: "1.5.13" },
+		agentCapabilities: { auth: { logout: {} } },
+		authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
+	};
+	const negativeInitCases: Array<{ label: string; result: unknown; match: RegExp }> = [
+		{
+			label: "wrong agentInfo.name",
+			result: { ...validInitResult, agentInfo: { name: "antigravity-acp", version: "1.5.13" } },
+			match: /Unexpected ACP agentInfo\.name/i,
+		},
+		{
+			label: "unsupported protocolVersion",
+			result: { ...validInitResult, protocolVersion: 99 },
+			match: /Unsupported ACP protocolVersion/i,
+		},
+		{
+			label: "missing auth.logout",
+			result: { ...validInitResult, agentCapabilities: { auth: {} } },
+			match: /auth\.logout/i,
+		},
+		{
+			label: "missing oauth-personal",
+			result: { ...validInitResult, authMethods: [{ id: "api-key" }] },
+			match: /oauth-personal/i,
+		},
+	];
+	for (const tc of negativeInitCases) {
+		await assert.rejects(
+			probeAntigravityInitialize(
+				{ source: "cli", kind: "cli", executablePath: customInitBin, args: ["acp"], version: "1.5.13" },
+				{
+					baseEnv: {
+						PATH: process.env.PATH,
+						FAKE_INIT_RESULT_JSON: JSON.stringify(tc.result),
+					},
+				},
+			),
+			tc.match,
+			`expected rejection for ${tc.label}`,
+		);
+	}
+
+	// Linux arm64 large page-size kernel error formatting
 	const pageSizeFailBin = makeExecutable(
 		join(root, "agy-pagesize"),
 		'#!/bin/sh\necho "FATAL page-size.cc: Compile-time page size does not match runtime page size" >&2\nexit 134\n',

@@ -17,6 +17,8 @@ import type {
 	AntigravityStatus,
 } from "../../core/contracts/antigravity.ts";
 import {
+	ANTIGRAVITY_DEFAULT_SSH_CONNECTION,
+	ANTIGRAVITY_ENV_STRIP_KEYS_UPPER,
 	ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS,
 	ANTIGRAVITY_MAX_DOWNLOAD_BYTES,
 	ANTIGRAVITY_MAX_EXECUTABLE_BYTES,
@@ -87,14 +89,22 @@ export function antigravitySpawnOptions(
 	return { shell: platform === "win32" && /\.(?:cmd|bat)$/i.test(executablePath) };
 }
 
-function buildVersionProbeEnv(): NodeJS.ProcessEnv {
-	const env = externalCliEnv();
+export function buildVersionProbeEnv(
+	baseEnv: Record<string, string | undefined> = process.env,
+): NodeJS.ProcessEnv {
+	const env = externalCliEnv(baseEnv as NodeJS.ProcessEnv);
+	let existingSsh: string | undefined;
 	for (const key of Object.keys(env)) {
-		if (key.toUpperCase() === "AGY_CLI_DISABLE_AUTO_UPDATE") {
+		const upper = key.toUpperCase();
+		if (upper === "SSH_CONNECTION" && !existingSsh && env[key]?.trim()) {
+			existingSsh = env[key];
+		}
+		if (ANTIGRAVITY_ENV_STRIP_KEYS_UPPER.has(upper)) {
 			delete env[key];
 		}
 	}
 	env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
+	env.SSH_CONNECTION = existingSsh || ANTIGRAVITY_DEFAULT_SSH_CONNECTION;
 	return env;
 }
 
@@ -658,28 +668,49 @@ function verifyTarChecksum(header: Buffer): void {
 }
 
 function parsePaxHeaders(payload: Buffer): { path?: string; size?: number } {
-	const text = payload.toString("utf8");
 	const result: { path?: string; size?: number } = {};
 	let offset = 0;
-	while (offset < text.length) {
-		const spaceIdx = text.indexOf(" ", offset);
-		if (spaceIdx === -1) break;
-		const len = Number.parseInt(text.slice(offset, spaceIdx), 10);
-		if (!Number.isSafeInteger(len) || len <= 0 || offset + len > text.length) {
+	while (offset < payload.byteLength) {
+		const spaceIdx = payload.indexOf(0x20, offset);
+		if (spaceIdx === -1) {
 			throw new Error("Malformed PAX extended header record.");
 		}
-		const record = text.slice(spaceIdx + 1, offset + len).replace(/\n$/, "");
-		const eqIdx = record.indexOf("=");
-		if (eqIdx !== -1) {
-			const key = record.slice(0, eqIdx);
-			const val = record.slice(eqIdx + 1);
-			if (key === "path") result.path = val;
-			else if (key === "size") {
-				const parsedSize = Number(val);
-				if (Number.isSafeInteger(parsedSize) && parsedSize >= 0) result.size = parsedSize;
-			}
+		const lenStr = payload.subarray(offset, spaceIdx).toString("ascii");
+		if (!/^\d+$/.test(lenStr)) {
+			throw new Error("Malformed PAX extended header record.");
 		}
-		offset += len;
+		const len = Number(lenStr);
+		if (
+			!Number.isSafeInteger(len) ||
+			len <= spaceIdx - offset + 1 ||
+			offset + len > payload.byteLength
+		) {
+			throw new Error("Malformed PAX extended header record.");
+		}
+		const recordEnd = offset + len;
+		if (payload[recordEnd - 1] !== 0x0a) {
+			throw new Error("Malformed PAX extended header record.");
+		}
+		const record = payload.subarray(spaceIdx + 1, recordEnd - 1).toString("utf8");
+		const eqIdx = record.indexOf("=");
+		if (eqIdx === -1) {
+			throw new Error("Malformed PAX extended header record.");
+		}
+		const key = record.slice(0, eqIdx);
+		const val = record.slice(eqIdx + 1);
+		if (key === "path") {
+			result.path = val;
+		} else if (key === "size") {
+			if (!/^\d+$/.test(val)) {
+				throw new Error("Malformed PAX extended header size.");
+			}
+			const parsedSize = Number(val);
+			if (!Number.isSafeInteger(parsedSize)) {
+				throw new Error("Malformed PAX extended header size.");
+			}
+			result.size = parsedSize;
+		}
+		offset = recordEnd;
 	}
 	return result;
 }
@@ -725,6 +756,7 @@ export async function extractSingleFileTarGzSafely(
 	let paxGlobal: { path?: string; size?: number } = {};
 	let paxNext: { path?: string; size?: number } = {};
 	let fileHandle: fs.promises.FileHandle | null = null;
+	let createdDest = false;
 
 	try {
 		for await (const rawChunk of gunzip as AsyncIterable<Buffer>) {
@@ -756,6 +788,9 @@ export async function extractSingleFileTarGzSafely(
 					const pad = (512 - (rawSize % 512)) % 512;
 
 					if (typeflag === "x" || typeflag === "g") {
+						if (extractedCount > 0) {
+							throw new Error("Refusing archive with unexpected trailing PAX extended header.");
+						}
 						if (rawSize > maxPaxBytes) {
 							throw new Error(`PAX extended header exceeds maximum allowed size (${rawSize} bytes).`);
 						}
@@ -782,12 +817,16 @@ export async function extractSingleFileTarGzSafely(
 					if (extractedCount > 0) {
 						throw new Error(`Refusing archive with unexpected extra entry: ${entryName}`);
 					}
-					if (!Number.isSafeInteger(entrySize) || entrySize <= 0 || entrySize > maxBytes) {
+					if (!Number.isSafeInteger(entrySize) || entrySize <= 0) {
+						throw new Error(`Extracted executable ${JSON.stringify(entryName)} is empty (${entrySize} bytes).`);
+					}
+					if (entrySize > maxBytes) {
 						throw new Error(`Extracted executable size (${entrySize} bytes) exceeds maximum allowed size (${maxBytes} bytes).`);
 					}
 
 					extractedCount = 1;
 					fileHandle = await fs.promises.open(destPath, "wx", 0o700);
+					createdDest = true;
 					state = { kind: "file", remaining: entrySize, pad: entryPad };
 					continue;
 				}
@@ -810,7 +849,14 @@ export async function extractSingleFileTarGzSafely(
 					const take = Math.min(state.remaining, pending.length);
 					const slice = pending.subarray(0, take);
 					pending = pending.subarray(take);
-					await fileHandle!.write(slice, 0, slice.byteLength);
+					let written = 0;
+					while (written < slice.byteLength) {
+						const { bytesWritten } = await fileHandle!.write(slice, written, slice.byteLength - written);
+						if (bytesWritten <= 0) {
+							throw new Error("Short write returned 0 bytes while extracting executable.");
+						}
+						written += bytesWritten;
+					}
 					extractedBytes += take;
 					state.remaining -= take;
 					if (state.remaining === 0) {
@@ -841,7 +887,9 @@ export async function extractSingleFileTarGzSafely(
 			await fileHandle.close().catch(() => {});
 			fileHandle = null;
 		}
-		fs.rmSync(destPath, { force: true });
+		if (createdDest) {
+			fs.rmSync(destPath, { force: true });
+		}
 		readStream.destroy();
 		gunzip.destroy();
 		throw err;
@@ -1093,6 +1141,7 @@ export interface InstallManagedOptions {
 	validateRuntime?: ValidateAntigravityRuntime;
 	onProgress?: (progress: AntigravityInstallProgress) => void;
 	env?: Record<string, string | undefined>;
+	maxDownloadBytes?: number;
 }
 
 function writeJsonAtomic(filePath: string, payload: unknown): void {
@@ -1116,6 +1165,7 @@ export async function installManagedAntigravityRuntime(
 	const arch = options.arch ?? process.arch;
 	const env = options.env ?? process.env;
 	const fetchFn = options.fetchFn ?? globalThis.fetch;
+	const maxDownloadBytes = options.maxDownloadBytes ?? ANTIGRAVITY_MAX_DOWNLOAD_BYTES;
 
 	const entry =
 		options.manifestEntry ??
@@ -1139,7 +1189,7 @@ export async function installManagedAntigravityRuntime(
 			throw new Error(`Download failed with HTTP ${response.status}`);
 		}
 
-		const totalBytes = parseOptionalContentLength(response, ANTIGRAVITY_MAX_DOWNLOAD_BYTES);
+		const totalBytes = parseOptionalContentLength(response, maxDownloadBytes);
 		const hash = createHash("sha512");
 		let downloadedBytes = 0;
 
@@ -1148,10 +1198,10 @@ export async function installManagedAntigravityRuntime(
 			const nodeStream = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
 			nodeStream.on("data", (chunk: Buffer) => {
 				downloadedBytes += chunk.byteLength;
-				if (downloadedBytes > ANTIGRAVITY_MAX_DOWNLOAD_BYTES) {
+				if (downloadedBytes > maxDownloadBytes) {
 					nodeStream.destroy(
 						new Error(
-							`Downloaded runtime exceeds maximum allowed size (${downloadedBytes} > ${ANTIGRAVITY_MAX_DOWNLOAD_BYTES} bytes).`,
+							`Downloaded runtime exceeds maximum allowed size (${downloadedBytes} > ${maxDownloadBytes} bytes).`,
 						),
 					);
 					return;
@@ -1167,9 +1217,9 @@ export async function installManagedAntigravityRuntime(
 		} else {
 			const buf = Buffer.from(await response.arrayBuffer());
 			downloadedBytes = buf.byteLength;
-			if (downloadedBytes > ANTIGRAVITY_MAX_DOWNLOAD_BYTES) {
+			if (downloadedBytes > maxDownloadBytes) {
 				throw new Error(
-					`Downloaded runtime exceeds maximum allowed size (${downloadedBytes} > ${ANTIGRAVITY_MAX_DOWNLOAD_BYTES} bytes).`,
+					`Downloaded runtime exceeds maximum allowed size (${downloadedBytes} > ${maxDownloadBytes} bytes).`,
 				);
 			}
 			hash.update(buf);
