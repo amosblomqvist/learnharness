@@ -675,7 +675,7 @@ function parsePaxHeaders(payload: Buffer): { path?: string; size?: number } {
 		if (spaceIdx === -1) {
 			throw new Error("Malformed PAX extended header record.");
 		}
-		const lenStr = payload.subarray(offset, spaceIdx).toString("ascii");
+		const lenStr = payload.subarray(offset, spaceIdx).toString("latin1");
 		if (!/^\d+$/.test(lenStr)) {
 			throw new Error("Malformed PAX extended header record.");
 		}
@@ -1165,7 +1165,10 @@ export async function installManagedAntigravityRuntime(
 	const arch = options.arch ?? process.arch;
 	const env = options.env ?? process.env;
 	const fetchFn = options.fetchFn ?? globalThis.fetch;
-	const maxDownloadBytes = options.maxDownloadBytes ?? ANTIGRAVITY_MAX_DOWNLOAD_BYTES;
+	if (options.maxDownloadBytes !== undefined && (!Number.isFinite(options.maxDownloadBytes) || options.maxDownloadBytes <= 0)) {
+		throw new Error("Invalid maxDownloadBytes override");
+	}
+	const maxDownloadBytes = Math.min(Math.floor(options.maxDownloadBytes ?? ANTIGRAVITY_MAX_DOWNLOAD_BYTES), ANTIGRAVITY_MAX_DOWNLOAD_BYTES);
 
 	const entry =
 		options.manifestEntry ??

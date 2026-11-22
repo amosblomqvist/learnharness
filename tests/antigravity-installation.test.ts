@@ -252,6 +252,11 @@ test("Review Focus #1: extractSingleFileTarGzSafely extracts valid single file (
 			match: /trailing PAX/i,
 		},
 		{
+			label: "malformed PAX high-bit length",
+			buf: buildTarGzBuffer([{ name: "PaxHeader/bad", typeflag: "x", content: Buffer.from([0x31, 0xb1, 0x20, ...Buffer.from("path=x\n")]) }, { name: "antigravity", content: "ok" }]),
+			match: /Malformed PAX/i,
+		},
+		{
 			label: "malformed PAX non-digit length",
 			buf: buildTarGzBuffer([
 				{ name: "PaxHeader/bad", typeflag: "x", content: "12a path=antigravity\n" },
@@ -583,6 +588,11 @@ test("installManagedAntigravityRuntime installs POSIX .tar.gz with SHA-512, prun
 		/SHA-512 mismatch/,
 	);
 	assert.equal(existsSync(join(managedRoot, "active.json")), false);
+
+	for (const maxDownloadBytes of [NaN, Infinity, 0, -1]) {
+		await assert.rejects(installManagedAntigravityRuntime({ maxDownloadBytes }), /maxDownloadBytes/i);
+	}
+	await assert.rejects(installManagedAntigravityRuntime({ dataDir, platform: "linux", arch: "x64", manifestEntry: manifest, maxDownloadBytes: 1024 ** 3, fetchFn: async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(512 * 1024 * 1024 + 1)); controller.close(); } })) }), /exceeds maximum allowed size/i);
 
 	// Streaming download-cap rejection using maxDownloadBytes leaves active.json absent
 	const oversizedStream = new ReadableStream<Uint8Array>({
