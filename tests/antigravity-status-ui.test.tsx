@@ -549,3 +549,52 @@ test("Refresh models button posts to /api/antigravity/models when signed in and 
 	assert.match(text, /suspension or termination/i);
 	assert(document.querySelector('a[href="https://antigravity.google/docs/faq"]'));
 });
+
+test("Multiline or whitespace paste in auth code input is blocked with an inline error and does not submit", async () => {
+	const authPayloads: Array<Record<string, unknown>> = [];
+	fixture({
+		getStatus: async () =>
+			Response.json(
+				makeStatus({
+					state: "ready",
+					source: "managed",
+					version: "1.5.13",
+					managedInstalled: true,
+					auth: {
+						signedIn: false,
+						phase: "waiting",
+						attemptId: "att-paste",
+						authUrl:
+							"https://accounts.google.com/o/oauth2/auth?response_type=code&state=s&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
+						error: null,
+					},
+				}),
+			),
+		postAuth: async (body) => {
+			authPayloads.push(body);
+			return Response.json(makeStatus());
+		},
+	});
+
+	await mount();
+	const input = codeInput();
+	assert(input);
+
+	const pasteEvent = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+	Object.defineProperty(pasteEvent, "clipboardData", {
+		configurable: true,
+		value: {
+			getData: (type: string) => (type === "text" || type === "text/plain" ? "first-line\nsecond-line" : ""),
+		},
+	});
+
+	await act(async () => {
+		input.dispatchEvent(pasteEvent);
+	});
+
+	assert.equal(pasteEvent.defaultPrevented, true, "multiline paste must call preventDefault()");
+	assert.equal(input.value, "", "sanitized multiline text must not be inserted");
+	const alertText = document.querySelector('[role="alert"]')?.textContent ?? "";
+	assert.match(alertText, /cannot contain spaces or line breaks/i);
+	assert.equal(authPayloads.length, 0, "no fetch submit must occur on blocked paste");
+});

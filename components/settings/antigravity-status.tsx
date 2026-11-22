@@ -653,7 +653,22 @@ export function AntigravityInstallationStatus() {
 												<input
 													type="text"
 													value={codeDraft}
-													onChange={(e) => setCodeDraft(e.target.value)}
+													onChange={(e) => {
+														setCodeDraft(e.target.value);
+														if (error) setError(null);
+													}}
+													onPaste={(e) => {
+														const pastedText =
+															e.clipboardData?.getData("text") ||
+															e.clipboardData?.getData("text/plain") ||
+															"";
+														if (/[\s\0]/.test(pastedText)) {
+															e.preventDefault();
+															setError("Authorization code or callback URL cannot contain spaces or line breaks.");
+														} else if (error) {
+															setError(null);
+														}
+													}}
 													placeholder="Paste authorization code or callback URL"
 													aria-label="Authorization code or callback URL"
 													data-testid="antigravity-auth-code-input"

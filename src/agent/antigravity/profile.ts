@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -30,9 +31,88 @@ function defaultDirExists(dirPath: string): boolean {
 function writeFileAtomic(filePath: string, content: string, mode = 0o600): void {
 	const dir = path.dirname(filePath);
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-	fs.writeFileSync(tmp, content, { encoding: "utf8", mode });
+	const tmp = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomBytes(6).toString("hex")}`;
+	fs.writeFileSync(tmp, content, { encoding: "utf8", mode, flag: "wx" });
 	fs.renameSync(tmp, filePath);
+}
+
+function stripTrailingSeparators(targetPath: string, platform: NodeJS.Platform = process.platform): string {
+	const pathMod = platform === "win32" ? path.win32 : path.posix;
+	const root = pathMod.parse(targetPath).root;
+	const trailingSepRe = platform === "win32" ? /[\\/]+$/ : /\/+$/;
+	const stripped = targetPath.replace(trailingSepRe, "");
+	return stripped.length < root.length ? root : stripped || targetPath;
+}
+
+function lstatOptional(targetPath: string): fs.Stats | null {
+	try {
+		return fs.lstatSync(targetPath);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			return null;
+		}
+		throw err;
+	}
+}
+
+function assertOptionalRealDirectory(dirPath: string, label: string, platform: NodeJS.Platform): boolean {
+	const target = stripTrailingSeparators(dirPath, platform);
+	const stat = lstatOptional(target);
+	if (!stat) return false;
+	if (stat.isSymbolicLink() || !stat.isDirectory()) {
+		throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+	}
+	return true;
+}
+
+function assertOptionalRealFile(filePath: string, label: string, platform: NodeJS.Platform): void {
+	const target = stripTrailingSeparators(filePath, platform);
+	const stat = lstatOptional(target);
+	if (!stat) return;
+	if (stat.isSymbolicLink() || !stat.isFile()) {
+		throw new Error(`Antigravity ${label} must be a real, non-symlink file.`);
+	}
+}
+
+/** Validates that `profileDir` and every existing managed directory/file in its
+ *  `antigravity-acp` boundary are real (non-symlink) directories or regular files. */
+export function assertAntigravityProfileBoundary(
+	profileDir: string,
+	platform: NodeJS.Platform = process.platform,
+	options: { requireProfileDir?: boolean } = {},
+): string {
+	if (!profileDir || !profileDir.trim()) {
+		throw new Error("Antigravity profile directory is required.");
+	}
+	const cleanProfileDir = stripTrailingSeparators(profileDir, platform);
+	const profileExists = assertOptionalRealDirectory(cleanProfileDir, "profile directory", platform);
+	if (!profileExists) {
+		if (options.requireProfileDir) {
+			throw new Error("Antigravity profile directory does not exist.");
+		}
+		return cleanProfileDir;
+	}
+
+	const acpDir = path.join(cleanProfileDir, "antigravity-acp");
+	if (!assertOptionalRealDirectory(acpDir, "antigravity-acp directory", platform)) {
+		return cleanProfileDir;
+	}
+
+	assertOptionalRealFile(path.join(acpDir, "settings.json"), "settings.json", platform);
+	assertOptionalRealFile(path.join(acpDir, "antigravity-oauth-token"), "antigravity-oauth-token", platform);
+	assertOptionalRealFile(path.join(acpDir, "acp_token.json"), "acp_token.json", platform);
+
+	const cacheDir = path.join(acpDir, "cache");
+	if (assertOptionalRealDirectory(cacheDir, "cache directory", platform)) {
+		assertOptionalRealFile(
+			path.join(cacheDir, "antigravity-keyring-unavailable"),
+			"antigravity-keyring-unavailable",
+			platform,
+		);
+		assertOptionalRealFile(path.join(cacheDir, "acp-auth-state.json"), "acp-auth-state.json", platform);
+	}
+
+	return cleanProfileDir;
 }
 
 /** Resolves the isolated Antigravity Profile (`GEMINI_HOME`) beside `LH_AUTH_FILE`
@@ -76,7 +156,8 @@ export function touchAntigravityKeyringUnavailable(
 	profileDir: string,
 	platform: NodeJS.Platform = process.platform,
 ): void {
-	const markerPath = antigravityKeyringUnavailablePath(profileDir);
+	const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform);
+	const markerPath = antigravityKeyringUnavailablePath(safeProfileDir);
 	const cacheDir = path.dirname(markerPath);
 	fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
 	if (platform !== "win32") {
@@ -157,7 +238,7 @@ export function ensureAntigravityProfile(options: {
 } = {}): string {
 	const platform = options.platform ?? process.platform;
 	const homeDir = options.homeDir ?? os.homedir();
-	const profileDir = resolveAntigravityProfileDir(options);
+	const profileDir = assertAntigravityProfileBoundary(resolveAntigravityProfileDir(options), platform);
 	const acpDir = path.join(profileDir, "antigravity-acp");
 
 	fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });

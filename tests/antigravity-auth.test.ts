@@ -20,9 +20,13 @@ import {
 import {
 	antigravityAuthStateFilePath,
 	antigravityCliTokenFilePath,
+	antigravityKeyringUnavailablePath,
 	antigravityModelsCachePath,
+	antigravityProfileSettingsPath,
+	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
 	resolveAntigravityProfileDir,
+	touchAntigravityKeyringUnavailable,
 } from "../src/agent/antigravity/profile.ts";
 import { isSensitivePath, resolveSourcePath } from "../src/agent/tools/fs-shared.ts";
 import type { AntigravityStatus } from "../src/core/contracts/antigravity.ts";
@@ -104,6 +108,11 @@ test("Review Focus #4: parseAndValidateAntigravityOAuthUrl and validateAntigravi
 		"https://antigravity.google/oauth-callback?state=secret-state&state=secret-state&code=abc",
 		"https://antigravity.google/oauth-callback?state=secret-state&code=a&code=b",
 		"https://antigravity.google/oauth-callback?state=secret-state&error=access_denied",
+		"https://antigravity.google/oauth-callback?error=&state=secret-state&code=abc",
+		"https://antigravity.google/oauth-callback?error&state=secret-state&code=abc",
+		"https://antigravity.google/extra/../oauth-callback?state=secret-state&code=abc",
+		"https://ANTIGRAVITY.GOOGLE/oauth-callback?state=secret-state&code=abc",
+		"https://antigravity.google/oauth-callback?state=secret-state&code=abc\\def",
 		"https://antigravity.google/oauth-callback?state=secret-state",
 	]) {
 		assert.equal(
@@ -265,6 +274,29 @@ test("acp --login handles cancel, invalid URL, SUBSCRIPTION_REQUIRED, access_den
 			deps,
 		);
 		assert.equal(badRes.status, 400);
+		assert.equal(auth.getState().phase, "waiting");
+
+		const traversalRes = await antigravityAuthResponse(
+			authReq("POST", {
+				action: "submit",
+				code: "https://antigravity.google/extra/../oauth-callback?state=http-s&code=abc",
+				attemptId: startedStatus.auth.attemptId,
+			}),
+			deps,
+		);
+		assert.equal(traversalRes.status, 400);
+		assert.equal(auth.getState().phase, "waiting");
+
+		const emptyErrorRes = await antigravityAuthResponse(
+			authReq("POST", {
+				action: "submit",
+				code: "https://antigravity.google/oauth-callback?error=&state=http-s&code=abc",
+				attemptId: startedStatus.auth.attemptId,
+			}),
+			deps,
+		);
+		assert.equal(emptyErrorRes.status, 400);
+		assert.equal(auth.getState().phase, "waiting");
 
 		const wrongAttempt = await antigravityAuthResponse(
 			authReq("POST", { action: "submit", code: "valid-code", attemptId: "wrong-id" }),
@@ -367,4 +399,217 @@ test("Secret boundaries: .gitignore, next.config.ts, and scripts/build-server.mj
 	);
 	const runtimeProfileToken = path.join(path.dirname(AUTH_FILE), "antigravity-profile", "antigravity-acp", "antigravity-oauth-token");
 	assert.throws(() => resolveSourcePath(runtimeProfileToken), /Access denied/);
+});
+
+test("Profile symlink boundary: startAuth, ensureAntigravityProfile, and touchAntigravityKeyringUnavailable fail closed without spawning or writing to symlink targets", async () => {
+	const root = makeTempRoot("lh-agy-symlink-");
+	try {
+		const secretsDir = path.join(root, "secrets");
+		const externalTarget = path.join(root, "external-target");
+		fs.mkdirSync(secretsDir, { recursive: true });
+		fs.mkdirSync(externalTarget, { recursive: true });
+
+		const authFile = path.join(secretsDir, "auth.json");
+		const profileDir = resolveAntigravityProfileDir({ authFile });
+		fs.symlinkSync(externalTarget, profileDir, process.platform === "win32" ? "junction" : "dir");
+
+		let spawnCalls = 0;
+		const spySpawn = (() => {
+			spawnCalls++;
+			throw new Error("spawnProcess must not be invoked when profileDir is a symlink");
+		}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+		const mgr = createAntigravityAuthManager({
+			authFile,
+			dataDir: path.join(root, "data"),
+			homeDir: root,
+			spawnProcess: spySpawn,
+		});
+
+		const started = await mgr.startAuth(fakeRuntime());
+		await mgr.waitForIdle();
+		assert.equal(started.phase, "failed");
+		assert.match(started.error ?? "", /symlink/i);
+		assert.equal(spawnCalls, 0);
+		assert.deepEqual(fs.readdirSync(externalTarget), [], "nothing must be written to symlink target");
+
+		// Trailing-separator symlink must also fail closed in touchAntigravityKeyringUnavailable
+		assert.throws(() => touchAntigravityKeyringUnavailable(`${profileDir}${path.sep}`), /symlink/i);
+		assert.deepEqual(fs.readdirSync(externalTarget), []);
+
+		// Nested symlinks (antigravity-acp, cache, settings.json, keyring marker, token, auth-state) must fail closed
+		const realAuthFile = path.join(root, "real-secrets", "auth.json");
+		const realProfileDir = ensureAntigravityProfile({ authFile: realAuthFile, homeDir: root });
+		const decoyFile = path.join(root, "decoy.txt");
+		fs.writeFileSync(decoyFile, "untouched", "utf8");
+
+		fs.rmSync(antigravityProfileSettingsPath(realProfileDir), { force: true });
+		fs.symlinkSync(decoyFile, antigravityProfileSettingsPath(realProfileDir));
+		assert.throws(() => ensureAntigravityProfile({ authFile: realAuthFile, homeDir: root }), /symlink/i);
+		assert.equal(fs.readFileSync(decoyFile, "utf8"), "untouched");
+
+		fs.rmSync(antigravityProfileSettingsPath(realProfileDir), { force: true });
+		fs.rmSync(antigravityKeyringUnavailablePath(realProfileDir), { force: true });
+		fs.symlinkSync(decoyFile, antigravityKeyringUnavailablePath(realProfileDir));
+		assert.throws(() => touchAntigravityKeyringUnavailable(realProfileDir), /symlink/i);
+		assert.equal(fs.readFileSync(decoyFile, "utf8"), "untouched");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Bounded child cleanup: cancelAuth settles quickly when wrapper emits exit while stdout/stderr pipes remain open", async () => {
+	const root = makeTempRoot("lh-agy-bounded-cancel-");
+	try {
+		const authFile = path.join(root, "auth.json");
+		const dataDir = path.join(root, "data");
+		const oauthUrl =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=linger-state";
+
+		let fakeChild:
+			| (EventEmitter & {
+					stdin: PassThrough;
+					stdout: PassThrough;
+					stderr: PassThrough;
+					exitCode: number | null;
+					signalCode: NodeJS.Signals | null;
+					pid: number;
+					unrefCalled: boolean;
+					kill: () => boolean;
+					unref: () => void;
+			  })
+			| null = null;
+
+		const fakeSpawn = (() => {
+			const emitter = new EventEmitter() as NonNullable<typeof fakeChild>;
+			emitter.stdin = new PassThrough();
+			emitter.stdout = new PassThrough();
+			emitter.stderr = new PassThrough();
+			emitter.exitCode = null;
+			emitter.signalCode = null;
+			emitter.pid = 999_999;
+			emitter.unrefCalled = false;
+			emitter.unref = () => {
+				emitter.unrefCalled = true;
+			};
+			emitter.kill = () => {
+				if (emitter.exitCode === null) {
+					emitter.exitCode = 1;
+					// Emit "exit" WITHOUT emitting "close" and WITHOUT ending stdout/stderr pipes.
+					emitter.emit("exit", 1, null);
+				}
+				return true;
+			};
+			fakeChild = emitter;
+			queueMicrotask(() => {
+				emitter.stdout.write(`  ${oauthUrl}\n`);
+			});
+			return emitter;
+		}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+		const mgr = createAntigravityAuthManager({
+			authFile,
+			dataDir,
+			homeDir: root,
+			spawnProcess: fakeSpawn,
+		});
+
+		const started = await mgr.startAuth(fakeRuntime());
+		assert.equal(started.phase, "waiting");
+
+		const t0 = Date.now();
+		const cancelled = await mgr.cancelAuth(started.attemptId!);
+		const elapsedMs = Date.now() - t0;
+
+		assert.equal(cancelled.phase, "cancelled");
+		assert.ok(elapsedMs < 3_000, `cancelAuth must settle well under 3s even with lingering pipes (took ${elapsedMs}ms)`);
+		assert.equal(fakeChild!.stdin.destroyed, true);
+		assert.equal(fakeChild!.stdout.destroyed, true);
+		assert.equal(fakeChild!.stderr.destroyed, true);
+		assert.equal(fakeChild!.unrefCalled, true);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Failed stdin write on submitCode transitions attempt to failed, cleans up child, and allows a subsequent startAuth", async () => {
+	const root = makeTempRoot("lh-agy-stdin-fail-");
+	try {
+		const authFile = path.join(root, "auth.json");
+		const dataDir = path.join(root, "data");
+		const oauthUrl =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=broken-stdin-state";
+
+		let spawnCount = 0;
+		const fakeSpawn = (() => {
+			spawnCount++;
+			const attemptNumber = spawnCount;
+			const emitter = new EventEmitter() as EventEmitter & {
+				stdin: PassThrough;
+				stdout: PassThrough;
+				stderr: PassThrough;
+				exitCode: number | null;
+				signalCode: NodeJS.Signals | null;
+				kill: () => boolean;
+				unref: () => void;
+			};
+			const stdin = new PassThrough();
+			if (attemptNumber === 1) {
+				stdin.write = ((_chunk: unknown, cb?: (err?: Error | null) => void) => {
+					const err = new Error("write EPIPE");
+					if (typeof cb === "function") {
+						queueMicrotask(() => cb(err));
+					}
+					return false;
+				}) as typeof stdin.write;
+			}
+			emitter.stdin = stdin;
+			emitter.stdout = new PassThrough();
+			emitter.stderr = new PassThrough();
+			emitter.exitCode = null;
+			emitter.signalCode = null;
+			emitter.unref = () => {};
+			emitter.kill = () => {
+				if (emitter.exitCode === null) {
+					emitter.exitCode = 1;
+					emitter.emit("exit", 1, null);
+					emitter.emit("close", 1, null);
+				}
+				return true;
+			};
+			queueMicrotask(() => {
+				emitter.stdout.write(`  ${oauthUrl}\n`);
+			});
+			return emitter;
+		}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+		const mgr = createAntigravityAuthManager({
+			authFile,
+			dataDir,
+			homeDir: root,
+			spawnProcess: fakeSpawn,
+		});
+
+		const first = await mgr.startAuth(fakeRuntime());
+		assert.equal(first.phase, "waiting");
+
+		await assert.rejects(
+			() => mgr.submitCode("valid-auth-code", first.attemptId!),
+			(err: unknown) => err instanceof AntigravityAuthError && err.statusCode === 502 && /EPIPE/i.test(err.message),
+		);
+
+		const afterFail = mgr.getState();
+		assert.equal(afterFail.phase, "failed");
+		assert.match(afterFail.error ?? "", /EPIPE/i);
+
+		// A fresh startAuth must succeed cleanly (no stuck 409 / stale waiting attempt)
+		const second = await mgr.startAuth(fakeRuntime());
+		assert.equal(second.phase, "waiting");
+		assert.notEqual(second.attemptId, first.attemptId);
+		assert.equal(spawnCount, 2);
+
+		await mgr.cancelAuth(second.attemptId!);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
 });

@@ -13,6 +13,7 @@ import {
 } from "./acp-client.ts";
 import {
 	ANTIGRAVITY_AUTH_URL_WAIT_MS,
+	ANTIGRAVITY_CANCEL_GRACE_MS,
 	ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS,
 	ANTIGRAVITY_LOGOUT_TIMEOUT_MS,
 	ANTIGRAVITY_OAUTH_TIMEOUT_MS,
@@ -24,6 +25,7 @@ import {
 } from "./installation.ts";
 import { shutdownAntigravityProcesses } from "./live-processes.ts";
 import {
+	assertAntigravityProfileBoundary,
 	buildAntigravityEnvironment,
 	deleteAntigravityModelsCache,
 	deleteAntigravityTokenFile,
@@ -103,16 +105,24 @@ export function validateAntigravityLoginResponse(
 	}
 
 	if (trimmed.includes("://")) {
+		if (trimmed.includes("\\") || !trimmed.startsWith(`${ANTIGRAVITY_CALLBACK_BASE}?`)) {
+			return { ok: false, error: `Callback URL must start with ${ANTIGRAVITY_CALLBACK_BASE}.` };
+		}
 		let parsed: URL;
 		try {
 			parsed = new URL(trimmed);
 		} catch {
 			return { ok: false, error: "Callback URL is not a valid URL." };
 		}
-		if (parsed.username || parsed.password || `${parsed.origin}${parsed.pathname}` !== ANTIGRAVITY_CALLBACK_BASE) {
+		if (
+			parsed.username ||
+			parsed.password ||
+			parsed.hash ||
+			`${parsed.origin}${parsed.pathname}` !== ANTIGRAVITY_CALLBACK_BASE
+		) {
 			return { ok: false, error: `Callback URL must start with ${ANTIGRAVITY_CALLBACK_BASE}.` };
 		}
-		if (parsed.searchParams.getAll("error").some((v) => v.trim().length > 0)) {
+		if (parsed.searchParams.has("error")) {
 			return { ok: false, error: "Google sign-in was not approved. Start sign-in again." };
 		}
 		const states = parsed.searchParams.getAll("state");
@@ -156,6 +166,7 @@ export interface AntigravityAuthManagerDeps {
 	oauthTimeoutMs?: number;
 	logoutTimeoutMs?: number;
 	initTimeoutMs?: number;
+	cleanupGraceMs?: number;
 }
 
 interface ActiveAttempt {
@@ -166,10 +177,138 @@ interface ActiveAttempt {
 	error: string | null;
 	cancelled: boolean;
 	child: ChildProcess | null;
+	childClosed: boolean;
+	isWindowsCmdWrapper: boolean;
 	runDir: string | null;
 	completionPromise: Promise<void>;
 	resolveUrlReady: () => void;
 	urlReadyPromise: Promise<void>;
+	settleRun: ((nextPhase: "cancelled" | "failed", errorMessage: string | null) => void) | null;
+}
+
+function bestEffortWindowsTreeKill(pid: number | undefined, platform: NodeJS.Platform): void {
+	if (platform !== "win32" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return;
+	try {
+		const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
+			windowsHide: true,
+			stdio: "ignore",
+		});
+		killer.on("error", () => {
+			// Best-effort tree kill; ignore missing taskkill or already-exited processes.
+		});
+		killer.unref?.();
+	} catch {
+		// Best-effort tree kill.
+	}
+}
+
+function destroyChildStreamsAndUnref(child: ChildProcess): void {
+	for (const stream of [child.stdin, child.stdout, child.stderr]) {
+		if (!stream) continue;
+		try {
+			if (!stream.destroyed) stream.destroy();
+		} catch {
+			// ignore
+		}
+	}
+	try {
+		child.unref?.();
+	} catch {
+		// ignore
+	}
+}
+
+async function terminateLoginChild(
+	child: ChildProcess,
+	options: {
+		forceTerm: boolean;
+		alreadyClosed: boolean;
+		isWindowsCmdWrapper: boolean;
+		platform: NodeJS.Platform;
+		closeGraceMs: number;
+	},
+): Promise<void> {
+	const { forceTerm, alreadyClosed, isWindowsCmdWrapper, platform, closeGraceMs } = options;
+
+	if (isWindowsCmdWrapper && forceTerm) {
+		bestEffortWindowsTreeKill(child.pid, platform);
+	}
+
+	let closedDuringTerm = alreadyClosed;
+	const markClosed = () => {
+		closedDuringTerm = true;
+	};
+	if (!closedDuringTerm) {
+		child.once("close", markClosed);
+	}
+
+	try {
+		if (child.exitCode === null && child.signalCode === null) {
+			try {
+				child.stdin?.end();
+			} catch {
+				// ignore
+			}
+
+			const eofGraceMs = forceTerm ? 50 : 400;
+			await new Promise<void>((resolve) => {
+				let done = false;
+				let reapTimer: ReturnType<typeof setTimeout> | undefined;
+				const finish = () => {
+					if (done) return;
+					done = true;
+					clearTimeout(killTimer);
+					if (reapTimer) clearTimeout(reapTimer);
+					child.removeListener("exit", finish);
+					child.removeListener("close", finish);
+					resolve();
+				};
+				child.once("exit", finish);
+				child.once("close", finish);
+
+				const killTimer = setTimeout(() => {
+					if (child.exitCode === null && child.signalCode === null) {
+						if (isWindowsCmdWrapper) {
+							bestEffortWindowsTreeKill(child.pid, platform);
+						}
+						try {
+							child.kill("SIGKILL");
+						} catch {
+							// ignore
+						}
+						reapTimer = setTimeout(finish, 300);
+						return;
+					}
+					finish();
+				}, eofGraceMs);
+			});
+		}
+
+		const streamsOpen =
+			Boolean(child.stdin && !child.stdin.destroyed) ||
+			Boolean(child.stdout && !child.stdout.destroyed) ||
+			Boolean(child.stderr && !child.stderr.destroyed);
+
+		if (!closedDuringTerm && streamsOpen) {
+			const waitMs = forceTerm ? Math.min(closeGraceMs, 250) : closeGraceMs;
+			await new Promise<void>((resolve) => {
+				let done = false;
+				const finish = () => {
+					if (done) return;
+					done = true;
+					clearTimeout(timer);
+					child.removeListener("close", finish);
+					resolve();
+				};
+				child.once("close", finish);
+				const timer = setTimeout(finish, waitMs);
+			});
+		}
+	} finally {
+		child.removeListener("close", markClosed);
+	}
+
+	destroyChildStreamsAndUnref(child);
 }
 
 export class AntigravityAuthError extends Error {
@@ -203,6 +342,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 	const oauthTimeoutMs = deps.oauthTimeoutMs ?? ANTIGRAVITY_OAUTH_TIMEOUT_MS;
 	const logoutTimeoutMs = deps.logoutTimeoutMs ?? ANTIGRAVITY_LOGOUT_TIMEOUT_MS;
 	const initTimeoutMs = deps.initTimeoutMs ?? ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS;
+	const cleanupGraceMs = deps.cleanupGraceMs ?? ANTIGRAVITY_CANCEL_GRACE_MS;
 
 	let phase: AntigravityAuthPhase = "idle";
 	let lastAttemptId: string | null = null;
@@ -241,7 +381,13 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		if (attempt.child) {
 			const child = attempt.child;
 			attempt.child = null;
-			await terminateAcpProcess(child, { forceTerm });
+			await terminateLoginChild(child, {
+				forceTerm,
+				alreadyClosed: attempt.childClosed,
+				isWindowsCmdWrapper: attempt.isWindowsCmdWrapper,
+				platform,
+				closeGraceMs: cleanupGraceMs,
+			});
 		}
 		if (attempt.runDir) {
 			const runDir = attempt.runDir;
@@ -273,10 +419,13 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			error: null,
 			cancelled: false,
 			child: null,
+			childClosed: false,
+			isWindowsCmdWrapper: false,
 			runDir: null,
 			completionPromise: Promise.resolve(),
 			resolveUrlReady,
 			urlReadyPromise,
+			settleRun: null,
 		};
 		active = attempt;
 		syncSnapshotFromAttempt(attempt);
@@ -285,13 +434,21 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			let stdoutRl: readline.Interface | null = null;
 			let stderrRl: readline.Interface | null = null;
 			let oauthTimer: ReturnType<typeof setTimeout> | null = null;
+			let exitCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
 			const finishAttempt = async (
 				nextPhase: AntigravityAuthPhase,
 				errorMessage: string | null,
 				forceTerm = false,
 			) => {
-				if (oauthTimer) clearTimeout(oauthTimer);
+				if (oauthTimer) {
+					clearTimeout(oauthTimer);
+					oauthTimer = null;
+				}
+				if (exitCloseTimer) {
+					clearTimeout(exitCloseTimer);
+					exitCloseTimer = null;
+				}
 				stdoutRl?.close();
 				stderrRl?.close();
 				if (attempt.cancelled) {
@@ -311,18 +468,26 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 
 			try {
 				const profileDir = ensureProfile();
-				touchAntigravityKeyringUnavailable(profileDir, platform);
+				const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, {
+					requireProfileDir: true,
+				});
+				touchAntigravityKeyringUnavailable(safeProfileDir, platform);
+
+				if (attempt.cancelled) {
+					await finishAttempt("cancelled", null, false);
+					return;
+				}
 
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-auth-"));
+				attempt.runDir = runDir;
 				const cwd = path.join(runDir, "cwd");
 				const tempDir = path.join(runDir, "tmp");
 				fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
 				fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
-				attempt.runDir = runDir;
 
 				const env = buildAntigravityEnvironment({
 					baseEnv: deps.env ?? process.env,
-					geminiHome: profileDir,
+					geminiHome: safeProfileDir,
 					tempDir,
 					mode: "login",
 					platform,
@@ -330,10 +495,14 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 
 				const target = buildAntigravitySpawnTarget(
 					runtime.executablePath,
-					antigravityLoginArgs(runtime, profileDir),
+					antigravityLoginArgs(runtime, safeProfileDir),
 					platform,
 					env,
 				);
+				attempt.isWindowsCmdWrapper =
+					platform === "win32" &&
+					(/\.(?:cmd|bat)$/i.test(runtime.executablePath) || /\bcmd(?:\.exe)?$/i.test(target.command));
+
 				const child = spawnProcess(target.command, target.args, {
 					cwd,
 					env,
@@ -357,10 +526,26 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						void finishAttempt("failed", msg, forceTerm).then(resolveRun);
 					};
 
+					attempt.settleRun = (nextPhase, errorMessage) => {
+						if (settled) return;
+						settled = true;
+						if (nextPhase === "cancelled") {
+							attempt.cancelled = true;
+						}
+						void finishAttempt(nextPhase, errorMessage, true).then(resolveRun);
+					};
+
 					const succeedRun = () => {
 						if (settled) return;
 						settled = true;
-						if (oauthTimer) clearTimeout(oauthTimer);
+						if (oauthTimer) {
+							clearTimeout(oauthTimer);
+							oauthTimer = null;
+						}
+						if (exitCloseTimer) {
+							clearTimeout(exitCloseTimer);
+							exitCloseTimer = null;
+						}
 						void (async () => {
 							if (!attempt.cancelled) {
 								attempt.phase = "verifying";
@@ -387,20 +572,61 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						})();
 					};
 
+					const handleExitedOrClosed = (code: number | null) => {
+						if (settled) return;
+						if (exitCloseTimer) {
+							clearTimeout(exitCloseTimer);
+							exitCloseTimer = null;
+						}
+						if (attempt.cancelled) {
+							settled = true;
+							void finishAttempt("cancelled", null, false).then(resolveRun);
+							return;
+						}
+						if (code === 0) {
+							succeedRun();
+							return;
+						}
+						const rawDetail = (stderrTail.trim() || stdoutTail.trim()).slice(0, 300);
+						const rawMsg = rawDetail
+							? `Google sign-in failed (code ${code ?? "null"}): ${rawDetail}`
+							: `Antigravity exited before sign-in finished (code ${code ?? "null"}).`;
+						failRun(
+							classifyAntigravityRpcError(new Error(rawMsg), {
+								phase: "auth",
+								stderrTail: `${stderrTail}\n${stdoutTail}`,
+								platform,
+							}),
+							false,
+						);
+					};
+
 					oauthTimer = setTimeout(() => {
 						failRun("Google sign-in timed out before completing.", true);
 					}, oauthTimeoutMs);
 					oauthTimer.unref();
 
 					if (child.stderr) {
+						child.stderr.on("error", () => {
+							// Ignore stream errors during teardown.
+						});
 						stderrRl = readline.createInterface({ input: child.stderr });
+						stderrRl.on("error", () => {
+							// Ignore readline errors during teardown.
+						});
 						stderrRl.on("line", (line) => {
 							if (stderrTail.length < 4096) stderrTail += `${line}\n`;
 						});
 					}
 
 					if (child.stdout) {
+						child.stdout.on("error", () => {
+							// Ignore stream errors during teardown.
+						});
 						stdoutRl = readline.createInterface({ input: child.stdout });
+						stdoutRl.on("error", () => {
+							// Ignore readline errors during teardown.
+						});
 						stdoutRl.on("line", (line) => {
 							if (stdoutTail.length < 4096) stdoutTail += `${line}\n`;
 							if (attempt.cancelled || settled || attempt.authUrl) return;
@@ -431,29 +657,18 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						);
 					});
 
+					child.on("exit", (code) => {
+						if (settled || exitCloseTimer) return;
+						exitCloseTimer = setTimeout(() => {
+							exitCloseTimer = null;
+							handleExitedOrClosed(code);
+						}, cleanupGraceMs);
+						exitCloseTimer.unref();
+					});
+
 					child.on("close", (code) => {
-						if (settled) return;
-						if (attempt.cancelled) {
-							settled = true;
-							void finishAttempt("cancelled", null, false).then(resolveRun);
-							return;
-						}
-						if (code === 0) {
-							succeedRun();
-							return;
-						}
-						const rawDetail = (stderrTail.trim() || stdoutTail.trim()).slice(0, 300);
-						const rawMsg = rawDetail
-							? `Google sign-in failed (code ${code ?? "null"}): ${rawDetail}`
-							: `Antigravity exited before sign-in finished (code ${code ?? "null"}).`;
-						failRun(
-							classifyAntigravityRpcError(new Error(rawMsg), {
-								phase: "auth",
-								stderrTail: `${stderrTail}\n${stdoutTail}`,
-								platform,
-							}),
-							false,
-						);
+						attempt.childClosed = true;
+						handleExitedOrClosed(code);
 					});
 				});
 			} catch (err) {
@@ -470,6 +685,23 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		return getState();
 	}
 
+	async function failSubmission(current: ActiveAttempt, message: string): Promise<never> {
+		if (!current.cancelled) {
+			current.phase = "failed";
+			current.authUrl = null;
+			current.error = message;
+			syncSnapshotFromAttempt(current);
+		}
+		if (current.settleRun) {
+			current.settleRun("failed", message);
+			await current.completionPromise;
+		} else {
+			await cleanupAttemptResources(current, true);
+			if (active === current) active = null;
+		}
+		throw new AntigravityAuthError(message, 502);
+	}
+
 	async function submitCode(rawInput: string, attemptId?: string): Promise<AntigravityAuthState> {
 		const current = active;
 		if (!current || current.phase !== "waiting") {
@@ -478,8 +710,15 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		if (attemptId && attemptId !== current.attemptId) {
 			throw new AntigravityAuthError("Authorization code does not match the active sign-in attempt.", 409);
 		}
-		if (!current.expectedState || !current.child?.stdin || current.child.stdin.destroyed) {
+		if (!current.expectedState) {
 			throw new AntigravityAuthError("Sign-in attempt is not ready to accept an authorization code.", 409);
+		}
+		const stdin = current.child?.stdin;
+		if (!stdin || stdin.destroyed || stdin.writableEnded) {
+			await failSubmission(
+				current,
+				"Failed delivering authorization code: sign-in process input stream is closed.",
+			);
 		}
 
 		const validated = validateAntigravityLoginResponse(rawInput, { state: current.expectedState });
@@ -490,18 +729,35 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		current.phase = "verifying";
 		syncSnapshotFromAttempt(current);
 
-		await new Promise<void>((resolve, reject) => {
-			current.child!.stdin!.write(`${validated.value}\n`, (err) => {
-				if (err) reject(new AntigravityAuthError(`Failed delivering authorization code: ${err.message}`, 502));
-				else resolve();
+		try {
+			await new Promise<void>((resolve, reject) => {
+				let settledWrite = false;
+				const onError = (err: Error) => {
+					if (settledWrite) return;
+					settledWrite = true;
+					stdin!.removeListener("error", onError);
+					reject(err);
+				};
+				stdin!.once("error", onError);
+				try {
+					stdin!.write(`${validated.value}\n`, (err) => {
+						if (settledWrite) return;
+						settledWrite = true;
+						stdin!.removeListener("error", onError);
+						if (err) reject(err);
+						else resolve();
+					});
+				} catch (syncErr) {
+					if (settledWrite) return;
+					settledWrite = true;
+					stdin!.removeListener("error", onError);
+					reject(syncErr);
+				}
 			});
-		}).catch((err) => {
-			if (active === current && !current.cancelled) {
-				current.phase = "waiting";
-				syncSnapshotFromAttempt(current);
-			}
-			throw err;
-		});
+		} catch (err) {
+			const detail = err instanceof Error ? err.message : String(err);
+			await failSubmission(current, `Failed delivering authorization code: ${detail}`);
+		}
 
 		const settleTimeout = new Promise<void>((resolve) => {
 			const t = setTimeout(resolve, 15_000);
@@ -530,8 +786,10 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		current.error = null;
 		syncSnapshotFromAttempt(current);
 		current.resolveUrlReady();
-		if (current.child) {
-			await terminateAcpProcess(current.child, { forceTerm: true });
+		if (current.settleRun) {
+			current.settleRun("cancelled", null);
+		} else if (current.child) {
+			await cleanupAttemptResources(current, true);
 		}
 		await current.completionPromise;
 		return getState();
@@ -544,7 +802,10 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		try {
 			if (runtime) {
 				const profileDir = ensureProfile();
-				touchAntigravityKeyringUnavailable(profileDir, platform);
+				const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, {
+					requireProfileDir: true,
+				});
+				touchAntigravityKeyringUnavailable(safeProfileDir, platform);
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-logout-"));
 				try {
 					const cwd = path.join(runDir, "cwd");
@@ -554,7 +815,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 
 					const env = buildAntigravityEnvironment({
 						baseEnv: deps.env ?? process.env,
-						geminiHome: profileDir,
+						geminiHome: safeProfileDir,
 						tempDir,
 						mode: "acp",
 						platform,
@@ -563,7 +824,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						cwd,
 						env,
 						runtime,
-						profileDir,
+						profileDir: safeProfileDir,
 						platform,
 						spawnProcess,
 					});
