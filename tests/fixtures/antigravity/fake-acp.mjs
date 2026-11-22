@@ -277,7 +277,7 @@ rl.on("line", (line) => {
 				});
 				return;
 			}
-			if (!process.env.GEMINI_HOME || process.env.AGY_ACP_FORCE_FILE_STORAGE !== "1") {
+			if (!process.env.GEMINI_HOME || process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "1" || process.env.AGY_ACP_FORCE_FILE_STORAGE !== undefined) {
 				writeOut({
 					jsonrpc: "2.0",
 					id: msg.id,

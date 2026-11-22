@@ -6,7 +6,9 @@ import { AUTH_FILE, PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import {
 	ANTIGRAVITY_AUTH_URL_MARKER,
-	ANTIGRAVITY_ENV_STRIP_KEYS,
+	ANTIGRAVITY_DEFAULT_SSH_CONNECTION,
+	ANTIGRAVITY_ENV_STRIP_KEYS_UPPER,
+	ANTIGRAVITY_LOGIN_STRIP_KEYS_UPPER,
 	ANTIGRAVITY_PROFILE_DIRNAME,
 	LINUX_CA_BUNDLE_PATHS,
 } from "./constants.ts";
@@ -60,6 +62,10 @@ export function antigravityTokenFilePath(profileDir: string): string {
 
 export function antigravityCliTokenFilePath(profileDir: string): string {
 	return path.join(profileDir, "antigravity-acp", "antigravity-oauth-token");
+}
+
+export function antigravityAuthStateFilePath(profileDir: string): string {
+	return path.join(profileDir, "antigravity-acp", "cache", "acp-auth-state.json");
 }
 
 export function antigravityKeyringUnavailablePath(profileDir: string): string {
@@ -234,6 +240,7 @@ export function deleteAntigravityTokenFile(options: {
 } = {}): boolean {
 	const profileDir = options.profileDir ?? resolveAntigravityProfileDir(options);
 	const candidates = [
+		antigravityAuthStateFilePath(profileDir),
 		antigravityTokenFilePath(profileDir),
 		antigravityCliTokenFilePath(profileDir),
 		path.join(profileDir, "antigravity-cli", "antigravity-oauth-token"),
@@ -254,48 +261,170 @@ export interface BuildAntigravityEnvOptions {
 	baseEnv?: Record<string, string | undefined>;
 	geminiHome: string;
 	tempDir: string;
+	mode?: "acp" | "login";
+	/** @deprecated Removed in Task 6 once legacy callers drop harnessPath. */
 	harnessPath?: string;
+	/** @deprecated Removed in Task 5 once auth.ts migrates to acp --login. */
 	browserScript?: string;
 	platform?: NodeJS.Platform;
 	fileExists?: (filePath: string) => boolean;
 }
 
-/** Builds a scrubbed child environment for `Antigravity Runtime` processes,
- *  stripping LearnHarness-reflected keys and ambient Google/Vertex/GCloud vars. */
+function findEnvValueCaseInsensitive(env: Record<string, string | undefined>, targetUpper: string): string | undefined {
+	for (const [key, value] of Object.entries(env)) {
+		if (key.toUpperCase() === targetUpper && typeof value === "string" && value.length > 0) {
+			return value;
+		}
+	}
+	return undefined;
+}
+
 export function buildAntigravityEnvironment({
 	baseEnv = process.env,
 	geminiHome,
 	tempDir,
-	harnessPath,
+	mode = "acp",
 	browserScript,
 	platform = process.platform,
 	fileExists = defaultFileExists,
 }: BuildAntigravityEnvOptions): NodeJS.ProcessEnv {
-	const env = externalCliEnv(baseEnv as NodeJS.ProcessEnv);
-	for (const key of ANTIGRAVITY_ENV_STRIP_KEYS) {
-		delete env[key];
+	const existingSshConnection =
+		mode === "acp" ? findEnvValueCaseInsensitive(baseEnv, "SSH_CONNECTION") : undefined;
+
+	const rawEnv = externalCliEnv(baseEnv as NodeJS.ProcessEnv);
+	const env = {} as NodeJS.ProcessEnv;
+	for (const [key, value] of Object.entries(rawEnv)) {
+		if (value === undefined) continue;
+		const upper = key.toUpperCase();
+		if (ANTIGRAVITY_ENV_STRIP_KEYS_UPPER.has(upper)) continue;
+		if (mode === "login" && ANTIGRAVITY_LOGIN_STRIP_KEYS_UPPER.has(upper)) continue;
+		if (platform === "win32" && (upper === "TEMP" || upper === "TMP")) continue;
+		env[key] = value;
 	}
+
 	env.GEMINI_HOME = geminiHome;
-	env.TMPDIR = tempDir;
-	env.AGY_ACP_FORCE_FILE_STORAGE = "1";
-	env.PYTHONUNBUFFERED = "1";
-	env.ELECTRON_RUN_AS_NODE = "1";
-	if (harnessPath) env.ANTIGRAVITY_HARNESS_PATH = harnessPath;
+	env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
+
+	if (platform === "win32") {
+		env.TEMP = tempDir;
+		env.TMP = tempDir;
+	} else {
+		env.TMPDIR = tempDir;
+	}
+
+	if (mode === "acp") {
+		env.SSH_CONNECTION = existingSshConnection || ANTIGRAVITY_DEFAULT_SSH_CONNECTION;
+	}
+
+	// Temporary bridge for auth.ts until Task 5 removes browserScript.
 	if (browserScript) {
 		env.BROWSER = browserScript;
 		if (platform !== "win32") {
 			const browserDir = path.dirname(browserScript);
-			const pathModule = path.posix;
 			if (browserDir && browserDir !== ".") {
-				env.PATH = env.PATH ? `${browserDir}${pathModule.delimiter}${env.PATH}` : browserDir;
+				env.PATH = env.PATH ? `${browserDir}${path.posix.delimiter}${env.PATH}` : browserDir;
 			}
 		}
 	}
-	if (platform === "linux" && !env.SSL_CERT_FILE) {
+
+	if (platform === "linux" && !env.SSL_CERT_FILE && !env.SSL_CERT_DIR) {
 		const fallback = env.NIX_SSL_CERT_FILE ?? LINUX_CA_BUNDLE_PATHS.find((p) => fileExists(p));
 		if (fallback) env.SSL_CERT_FILE = fallback;
 	}
 	return env;
+}
+
+const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function isRealDirectory(dirPath: string): boolean {
+	try {
+		const stat = fs.lstatSync(dirPath);
+		return stat.isDirectory() && !stat.isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+function safeRemoveNoFollow(targetPath: string, allowDirectory: boolean): void {
+	let stat: fs.Stats;
+	try {
+		stat = fs.lstatSync(targetPath);
+	} catch {
+		return;
+	}
+	if (stat.isSymbolicLink()) return;
+	if (stat.isDirectory()) {
+		if (!allowDirectory) return;
+		fs.rmSync(targetPath, { recursive: true, force: true });
+		return;
+	}
+	if (stat.isFile()) {
+		fs.rmSync(targetPath, { force: true });
+	}
+}
+
+/** Removes disposable Antigravity 1.5.13+ session artifacts under `profileDir`
+ *  without following symlinks and without `node:sqlite`. */
+export function removeAntigravitySessionFiles(
+	profileDir: string,
+	sessionId: string,
+	options: { expectedCwd?: string } = {},
+): void {
+	if (!SAFE_SESSION_ID_RE.test(sessionId)) return;
+
+	let realProfileDir: string;
+	try {
+		realProfileDir = fs.realpathSync(profileDir);
+	} catch {
+		return;
+	}
+
+	const acpDir = path.join(realProfileDir, "antigravity-acp");
+	if (!isRealDirectory(acpDir)) return;
+
+	const conversationsDir = path.join(acpDir, "conversations");
+	if (isRealDirectory(conversationsDir)) {
+		const metaPath = path.join(conversationsDir, `${sessionId}.meta`);
+		if (options.expectedCwd) {
+			try {
+				const metaStat = fs.lstatSync(metaPath);
+				if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+					const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { cwd?: unknown };
+					if (typeof parsed.cwd === "string" && path.resolve(parsed.cwd) !== path.resolve(options.expectedCwd)) {
+						return;
+					}
+				}
+			} catch {
+				// Absent or unreadable .meta (normal on 1.5.13 SQLite-backed sessions)
+			}
+		}
+
+		for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
+			try {
+				safeRemoveNoFollow(path.join(conversationsDir, `${sessionId}${suffix}`), false);
+			} catch {
+				// best-effort cleanup
+			}
+		}
+	}
+
+	const brainDir = path.join(acpDir, "brain");
+	if (isRealDirectory(brainDir)) {
+		try {
+			safeRemoveNoFollow(path.join(brainDir, sessionId), true);
+		} catch {
+			// best-effort cleanup
+		}
+	}
+
+	const annotationsDir = path.join(acpDir, "annotations");
+	if (isRealDirectory(annotationsDir)) {
+		try {
+			safeRemoveNoFollow(path.join(annotationsDir, `${sessionId}.pbtxt`), false);
+		} catch {
+			// best-effort cleanup
+		}
+	}
 }
 
 function shellQuotePosix(value: string): string {
