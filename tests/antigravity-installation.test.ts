@@ -253,7 +253,7 @@ test("Review Focus #1: extractSingleFileTarGzSafely extracts valid single file (
 		},
 		{
 			label: "malformed PAX high-bit length",
-			buf: buildTarGzBuffer([{ name: "PaxHeader/bad", typeflag: "x", content: Buffer.from([0x31, 0xb9, ...Buffer.from(" path=antigravity\n")]) }, { name: "antigravity", content: "ok" }]),
+			buf: buildTarGzBuffer([{ name: "PaxHeader/bad", typeflag: "x", content: Buffer.from([0x32, 0xb0, ...Buffer.from(" path=antigravity\n")]) }, { name: "antigravity", content: "ok" }]),
 			match: /Malformed PAX/i,
 		},
 		{
