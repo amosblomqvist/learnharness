@@ -16,9 +16,8 @@ import type { AntigravityRuntimeSource } from "../../core/contracts/antigravity.
 import { ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS } from "./constants.ts";
 import type { ResolvedAntigravityRuntime } from "./installation.ts";
 import {
-	getAntigravityProfileSessionEpoch,
-	getAntigravityProfileSessionSnapshot,
 	registerActiveAntigravitySessionId,
+	sweepOrDeferUnassignedAntigravitySessionFiles,
 	trackUnassignedAntigravitySessionNew,
 	unregisterActiveAntigravitySessionId,
 } from "./live-processes.ts";
@@ -28,7 +27,6 @@ import {
 	ensureAntigravityProfile,
 	listAntigravitySessionIds,
 	removeAntigravitySessionFiles,
-	sweepUnassignedAntigravitySessionFiles,
 } from "./profile.ts";
 
 export const ALL_THINKING_LEVELS: readonly ThinkingLevel[] = [
@@ -520,7 +518,6 @@ export async function discoverAntigravityModels(
 	let activeSessionId: string | null = null;
 	let registeredActiveSessionId: string | null = null;
 	let preSessionNewIds: Set<string> | null = null;
-	let sessionStartEpoch: number | null = null;
 	let sessionNewStarted = false;
 	let releaseUnassignedSessionNew: (() => void) | null = null;
 	const clearUnassignedSessionNew = () => {
@@ -569,7 +566,6 @@ export async function discoverAntigravityModels(
 			await client.initialize();
 			currentMethod = "session/new";
 			preSessionNewIds = listAntigravitySessionIds(profileDir);
-			sessionStartEpoch = getAntigravityProfileSessionEpoch(profileDir);
 			sessionNewStarted = true;
 			releaseUnassignedSessionNew = trackUnassignedAntigravitySessionNew(profileDir);
 			sessionResult = await client.sessionNew({
@@ -677,17 +673,11 @@ export async function discoverAntigravityModels(
 			if (activeSessionId) {
 				removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
 			} else if (sessionNewStarted) {
-				const { ownedSessionIds, hasOtherUnassignedSessionNew, sessionStartEpoch: currentEpoch } =
-					getAntigravityProfileSessionSnapshot(profileDir, {
-						excludeUnassignedRelease: releaseUnassignedSessionNew ?? undefined,
-					});
-				const noOverlappingSessionStart =
-					sessionStartEpoch !== null && currentEpoch <= sessionStartEpoch + 1;
-				sweepUnassignedAntigravitySessionFiles(profileDir, {
+				sweepOrDeferUnassignedAntigravitySessionFiles(profileDir, {
 					expectedCwd: cwd,
 					preExistingSessionIds: preSessionNewIds ?? undefined,
-					protectedSessionIds: ownedSessionIds,
-					allowNewSessionSweep: !hasOtherUnassignedSessionNew && noOverlappingSessionStart,
+					allowSnapshotDiff: true,
+					excludeUnassignedRelease: releaseUnassignedSessionNew ?? undefined,
 				});
 			}
 		} finally {

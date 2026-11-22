@@ -1199,7 +1199,11 @@ test("aborting a turn before session/new replies does not delete an overlapping 
 		const discoveryDbPath = path.join(acpDir, "conversations", "discovery-live-sess.db");
 		const discoveryBrainPath = path.join(acpDir, "brain", "discovery-live-sess");
 		const discoveryAnnPath = path.join(acpDir, "annotations", "discovery-live-sess.pbtxt");
+		const streamDbPath = path.join(acpDir, "conversations", "stream-aborted-sess.db");
+		const streamBrainPath = path.join(acpDir, "brain", "stream-aborted-sess");
+		const streamAnnPath = path.join(acpDir, "annotations", "stream-aborted-sess.pbtxt");
 		assert.equal(fs.existsSync(discoveryDbPath), true, "discovery live .db file should exist before stream abort");
+		assert.equal(fs.existsSync(streamDbPath), true, "stream should have written its .db file before abort");
 
 		// 3) Abort the overlapping AcpSessionProcess before its session/new replies and wait for its cleanup to finish.
 		abortCtrl.abort();
@@ -1218,17 +1222,147 @@ test("aborting a turn before session/new replies does not delete an overlapping 
 		}
 		assert.equal(getActiveAntigravityProcessCount(), 0);
 
-		// 4) Discovery's live .db (and sibling artifacts) MUST NOT be deleted by the aborted stream's unassigned sweep.
+		// 4) Discovery's live .db (and sibling artifacts) MUST NOT be deleted by the aborted stream's unassigned sweep,
+		//    while the aborted stream's own unassigned files MUST be cleaned up since no other session/new is in-flight.
 		assert.equal(fs.existsSync(discoveryDbPath), true, "aborted stream sweep must NOT delete live discovery .db file");
 		assert.equal(fs.existsSync(discoveryBrainPath), true, "aborted stream sweep must NOT delete live discovery brain dir");
 		assert.equal(fs.existsSync(discoveryAnnPath), true, "aborted stream sweep must NOT delete live discovery annotation file");
+		assert.equal(fs.existsSync(streamDbPath), false, "aborted stream .db file must be cleaned up immediately");
+		assert.equal(fs.existsSync(streamBrainPath), false, "aborted stream brain dir must be cleaned up immediately");
+		assert.equal(fs.existsSync(streamAnnPath), false, "aborted stream annotation file must be cleaned up immediately");
 
-		// 5) Once discovery completes normally, it cleans up its own session files.
+		// 5) Once discovery completes normally, BOTH discovery's files and the aborted stream's own files are gone (0 leftover files).
 		const cache = await discoveryPromise;
 		assert.ok(cache.models.length > 0);
 		assert.equal(fs.existsSync(discoveryDbPath), false, "discovery should clean up its own .db file in finally");
 		assert.equal(fs.existsSync(discoveryBrainPath), false);
 		assert.equal(fs.existsSync(discoveryAnnPath), false);
+		assert.equal(fs.existsSync(streamDbPath), false, "aborted stream .db file must not be left behind");
+		assert.equal(fs.existsSync(streamBrainPath), false, "aborted stream brain dir must not be left behind");
+		assert.equal(fs.existsSync(streamAnnPath), false, "aborted stream annotation file must not be left behind");
+		assert.deepEqual(fs.readdirSync(path.join(acpDir, "conversations")), []);
+		assert.deepEqual(fs.readdirSync(path.join(acpDir, "brain")), []);
+		assert.deepEqual(fs.readdirSync(path.join(acpDir, "annotations")), []);
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("aborted pre-session/new stream defers snapshot sweep while concurrent discovery is in-flight in session/new, then cleans its own files without touching discovery", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const dataDir = path.join(root, "data");
+	const streamReadyFile = path.join(root, "stream-session-new-ready.json");
+	const discoveryReadyFile = path.join(root, "discovery-session-new-ready.json");
+	const spawnedChildren: ChildProcess[] = [];
+
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+		const acpDir = path.join(profileDir, "antigravity-acp");
+
+		// Seed a pre-existing session that must never be deleted by deferred sweeps.
+		fs.mkdirSync(path.join(acpDir, "conversations"), { recursive: true });
+		fs.mkdirSync(path.join(acpDir, "brain", "keep-preexisting"), { recursive: true });
+		fs.mkdirSync(path.join(acpDir, "annotations"), { recursive: true });
+		fs.writeFileSync(path.join(acpDir, "conversations", "keep-preexisting.db"), "sqlite-keep");
+		fs.writeFileSync(path.join(acpDir, "brain", "keep-preexisting", "note.md"), "keep");
+		fs.writeFileSync(path.join(acpDir, "annotations", "keep-preexisting.pbtxt"), "keep");
+
+		// 1) Start an AcpSessionProcess that stalls inside session/new.
+		const abortCtrl = new AbortController();
+		const stream = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			cancelGraceMs: 40,
+			spawnProcess: ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+				const child = spawn(cmd, args, options);
+				spawnedChildren.push(child);
+				return child;
+			}) as typeof spawn,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_ID: "stream-deferred-aborted",
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_SESSION_NEW_DELAY_MS: "5000",
+				FAKE_ACP_SESSION_NEW_READY_FILE: streamReadyFile,
+			},
+		})(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "Abort while discovery is also in session/new", timestamp: 1 }], tools: [] }),
+			{ sessionId: "chat-deferred-overlap-abort", signal: abortCtrl.signal },
+		);
+
+		const streamReadyDeadline = Date.now() + 5_000;
+		while (!fs.existsSync(streamReadyFile) && Date.now() < streamReadyDeadline) {
+			await sleep(15);
+		}
+		assert.equal(fs.existsSync(streamReadyFile), true, "stream should have entered session/new");
+
+		// 2) Start overlapping discoverAntigravityModels that ALSO stalls inside session/new after writing its files.
+		const discoveryPromise = discoverAntigravityModels(fakeRuntime("1.5.13"), {
+			authFile,
+			dataDir,
+			modelProbeTimeoutMs: 5_000,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_ID: "discovery-inflight-sess",
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_SESSION_NEW_DELAY_MS: "700",
+				FAKE_ACP_SESSION_NEW_READY_FILE: discoveryReadyFile,
+			},
+		});
+
+		const discoveryReadyDeadline = Date.now() + 5_000;
+		while (!fs.existsSync(discoveryReadyFile) && Date.now() < discoveryReadyDeadline) {
+			await sleep(15);
+		}
+		assert.equal(fs.existsSync(discoveryReadyFile), true, "discovery should have written session files while still inside session/new");
+
+		const discoveryDbPath = path.join(acpDir, "conversations", "discovery-inflight-sess.db");
+		const streamDbPath = path.join(acpDir, "conversations", "stream-deferred-aborted.db");
+		const streamBrainPath = path.join(acpDir, "brain", "stream-deferred-aborted");
+		const streamAnnPath = path.join(acpDir, "annotations", "stream-deferred-aborted.pbtxt");
+		assert.equal(fs.existsSync(discoveryDbPath), true);
+		assert.equal(fs.existsSync(streamDbPath), true);
+
+		// 3) Abort the stream while discovery is STILL in-flight inside session/new.
+		abortCtrl.abort();
+		const events = await collectEvents(stream);
+		const end = events.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(end.type, "error");
+		assert.equal(end.reason, "aborted");
+
+		const streamChild = spawnedChildren[0];
+		if (streamChild && streamChild.exitCode === null && streamChild.signalCode === null) {
+			await once(streamChild, "close");
+		}
+		const cleanupDeadline = Date.now() + 2_000;
+		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanupDeadline) {
+			await sleep(15);
+		}
+		assert.equal(getActiveAntigravityProcessCount(), 0);
+
+		// Discovery is still inside session/new: its .db MUST survive because the stream deferred its sweep.
+		assert.equal(fs.existsSync(discoveryDbPath), true, "deferred sweep must not delete in-flight discovery .db");
+
+		// 4) Once discovery completes, the deferred sweep must have removed the aborted stream's files too.
+		const cache = await discoveryPromise;
+		assert.ok(cache.models.length > 0);
+		assert.equal(fs.existsSync(discoveryDbPath), false);
+		assert.equal(fs.existsSync(streamDbPath), false, "deferred sweep must remove aborted stream .db");
+		assert.equal(fs.existsSync(streamBrainPath), false, "deferred sweep must remove aborted stream brain dir");
+		assert.equal(fs.existsSync(streamAnnPath), false, "deferred sweep must remove aborted stream annotation file");
+
+		// Pre-existing session files must remain untouched.
+		assert.equal(fs.existsSync(path.join(acpDir, "conversations", "keep-preexisting.db")), true);
+		assert.equal(fs.existsSync(path.join(acpDir, "brain", "keep-preexisting", "note.md")), true);
+		assert.equal(fs.existsSync(path.join(acpDir, "annotations", "keep-preexisting.pbtxt")), true);
 	} finally {
 		await shutdownAntigravityProcesses();
 		fs.rmSync(root, { recursive: true, force: true });

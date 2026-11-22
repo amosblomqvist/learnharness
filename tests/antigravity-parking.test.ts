@@ -1146,6 +1146,104 @@ test("surviving child past post-SIGKILL timeout stays registered until shutdownA
 	assert.ok(origKill !== null);
 });
 
+test("surviving child that exits after post-SIGKILL timeout completes cleanup and unregisters in onClose", async (t) => {
+	const root = makeTempRoot(t, "lh-agy-delayed-onclose-");
+	const { authFile, profileDir } = makeSignedInProfile(root);
+	const killSignals: Array<NodeJS.Signals | number | undefined> = [];
+	let spawnedChild: ChildProcess | null = null;
+	let spawnedRunDir = "";
+	let origKill: ChildProcess["kill"] | null = null;
+
+	const abortCtrl = new AbortController();
+	const streamFn = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(),
+		ensureProfile: () => profileDir,
+		cancelGraceMs: 40,
+		spawnProcess: ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+			const child = spawn(cmd, args, options);
+			spawnedChild = child;
+			spawnedRunDir = path.dirname(String(options?.cwd ?? ""));
+			const realKill = child.kill.bind(child);
+			origKill = realKill;
+			let ignoredFirstSigkill = false;
+			child.kill = ((signal?: NodeJS.Signals | number) => {
+				killSignals.push(signal);
+				if (signal === "SIGKILL" && !ignoredFirstSigkill) {
+					ignoredFirstSigkill = true;
+					return true;
+				}
+				return realKill(signal);
+			}) as ChildProcess["kill"];
+			t.after(() => {
+				if (child.exitCode === null && child.signalCode === null) {
+					realKill("SIGKILL");
+				}
+			});
+			return child;
+		}) as typeof spawn,
+		env: {
+			...process.env,
+			LH_AUTH_FILE: authFile,
+			FAKE_ACP_STREAM_MODE: "hang-for-cancel",
+			FAKE_ACP_IGNORE_EOF: "1",
+			FAKE_ACP_CREATE_SESSION_FILES: "1",
+		},
+	});
+
+	const stream = streamFn(
+		testModel(),
+		normalizeContext({ messages: [{ role: "user", content: "delayed exit after sigkill timeout", timestamp: 1 }], tools: [] }),
+		{ sessionId: "surviving-child-delayed-onclose", signal: abortCtrl.signal },
+	);
+
+	for await (const ev of stream) {
+		if (ev.type === "thinking_delta") {
+			abortCtrl.abort();
+		}
+	}
+
+	assert.ok(spawnedChild !== null, "expected ACP child to be spawned");
+	assert.ok(origKill !== null, "expected original kill handle");
+	const child = spawnedChild as ChildProcess;
+	const realKill = origKill as ChildProcess["kill"];
+
+	// Wait for cleanupResources() -> client.close() to send the first SIGKILL, time out past
+	// the reap window and stdout drain, and leave the surviving child registered.
+	const deadline = Date.now() + 3_000;
+	while ((killSignals.filter((s) => s === "SIGKILL").length < 1 || !child.stdout?.destroyed) && Date.now() < deadline) {
+		await sleep(25);
+	}
+	await sleep(60);
+
+	assert.equal(killSignals.filter((s) => s === "SIGKILL").length, 1);
+	assert.equal(getActiveAntigravityProcessCount(), 1, "surviving child stays registered before delayed exit");
+	assert.equal(fs.existsSync(spawnedRunDir), true);
+	const acpDir = path.join(profileDir, "antigravity-acp");
+	assert.equal(fs.readdirSync(path.join(acpDir, "conversations")).length, 1);
+
+	// Now terminate the child directly (bypassing shutdownAntigravityProcessesSync) so it emits exit/close late.
+	realKill("SIGKILL");
+	await waitForExit(child, 2_000);
+
+	const onCloseDeadline = Date.now() + 2_000;
+	while (getActiveAntigravityProcessCount() > 0 && Date.now() < onCloseDeadline) {
+		await sleep(15);
+	}
+
+	assert.equal(getActiveAntigravityProcessCount(), 0, "delayed onClose must unregister the process");
+	assert.equal(fs.existsSync(spawnedRunDir), false, "delayed onClose must remove runDir");
+	assert.deepEqual(fs.readdirSync(path.join(acpDir, "conversations")), []);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir, "brain")), []);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir, "annotations")), []);
+
+	// Calling shutdownAntigravityProcessesSync() must now see 0 remaining processes (no extra SIGKILL).
+	shutdownAntigravityProcessesSync();
+	assert.equal(killSignals.filter((s) => s === "SIGKILL").length, 1);
+	assert.equal(getActiveAntigravityProcessCount(), 0);
+});
+
 test("parked ACP process that cancels/times out or moves on past held MCP tool call unparks cleanly and replays learner answer", async (t) => {
 	for (const streamMode of [
 		"mcp-tool-timeout-and-retry",

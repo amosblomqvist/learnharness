@@ -35,13 +35,12 @@ import { ANTIGRAVITY_CANCEL_GRACE_MS } from "./constants.ts";
 import { resolveAntigravityRuntimeSync, type ResolvedAntigravityRuntime } from "./installation.ts";
 import {
 	findParkedAntigravityProcess,
-	getAntigravityProfileSessionEpoch,
-	getAntigravityProfileSessionSnapshot,
 	parkAntigravityProcess,
 	registerActiveAntigravityProcess,
 	registerActiveAntigravitySessionId,
 	shutdownAntigravityProcesses,
 	shutdownAntigravityProcessesSync,
+	sweepOrDeferUnassignedAntigravitySessionFiles,
 	trackUnassignedAntigravitySessionNew,
 	unparkAntigravityProcess,
 	unregisterActiveAntigravityProcess,
@@ -58,7 +57,6 @@ import {
 	isAntigravityProfileSignedIn,
 	listAntigravitySessionIds,
 	removeAntigravitySessionFiles,
-	sweepUnassignedAntigravitySessionFiles,
 } from "./profile.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import {
@@ -479,7 +477,6 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private turnCwd: string | null = null;
 	private declaredToolNames: ReadonlySet<string> = new Set();
 	private preSessionNewIds: Set<string> | null = null;
-	private sessionStartEpoch: number | null = null;
 	private sessionNewStarted = false;
 	private releaseUnassignedSessionNew: (() => void) | null = null;
 	private registeredActiveSessionId: string | null = null;
@@ -487,6 +484,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private admitted: AntigravityPendingToolCall[] = [];
 	private stopping = false;
 	private cleanupStarted = false;
+	private cleanupShouldUnregister = false;
 	private closed = false;
 	private cleanupPromise: Promise<void> | null = null;
 	private resourceCleanupPromise: Promise<void> | null = null;
@@ -509,7 +507,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		return {
 			profileDir: this.profileDir,
 			acpSessionId: this.acpSessionId,
-			awaitingSessionNew: this.sessionNewStarted && !this.acpSessionId && !this.closed,
+			awaitingSessionNew: this.releaseUnassignedSessionNew !== null && !this.acpSessionId && !this.closed,
 		};
 	}
 
@@ -612,7 +610,13 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				this.fail(err.message);
 			},
 			onClose: (code, signal, stderrTail) => {
-				if (this.stopping || this.closed) return;
+				if (this.closed) return;
+				if (this.stopping) {
+					if (!this.resourceCleanupPromise && (!this.client || this.client.isChildExited())) {
+						this.finalizePostExitCleanup(this.cleanupShouldUnregister);
+					}
+					return;
+				}
 				const detail = stderrTail.trim() ? `: ${stderrTail.trim().slice(-300)}` : "";
 				const msg = formatAntigravityError(
 					`Antigravity exited unexpectedly (${signal ? `signal ${signal}` : `code ${code ?? "null"}`})${detail}`,
@@ -635,7 +639,6 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 
 			this.lastMethod = "session/new";
 			this.preSessionNewIds = listAntigravitySessionIds(input.profileDir);
-			this.sessionStartEpoch = getAntigravityProfileSessionEpoch(input.profileDir);
 			this.sessionNewStarted = true;
 			this.releaseUnassignedSessionNew = trackUnassignedAntigravitySessionNew(input.profileDir);
 			const sessionResult = await client.sessionNew({
@@ -895,24 +898,56 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				});
 				return;
 			}
-			const { ownedSessionIds, hasOtherUnassignedSessionNew, sessionStartEpoch: currentEpoch } =
-				getAntigravityProfileSessionSnapshot(this.profileDir, {
-					excludeProcess: this,
-					excludeUnassignedRelease: this.releaseUnassignedSessionNew ?? undefined,
-				});
-			const noOverlappingSessionStart =
-				this.sessionNewStarted &&
-				this.sessionStartEpoch !== null &&
-				currentEpoch <= this.sessionStartEpoch + 1;
-			sweepUnassignedAntigravitySessionFiles(this.profileDir, {
+			sweepOrDeferUnassignedAntigravitySessionFiles(this.profileDir, {
 				expectedCwd: this.turnCwd ?? undefined,
 				preExistingSessionIds: this.preSessionNewIds ?? undefined,
-				protectedSessionIds: ownedSessionIds,
-				allowNewSessionSweep: noOverlappingSessionStart && !hasOtherUnassignedSessionNew,
+				allowSnapshotDiff: this.sessionNewStarted,
+				excludeProcess: this,
+				excludeUnassignedRelease: this.releaseUnassignedSessionNew ?? undefined,
 			});
 		} finally {
 			this.clearUnassignedSessionNew();
 			this.clearRegisteredActiveSessionId();
+		}
+	}
+
+	private finalizePostExitCleanup(unregister: boolean): void {
+		if (this.closed) {
+			if (unregister) {
+				unregisterActiveAntigravityProcess(this);
+			}
+			return;
+		}
+		this.closed = true;
+		this.client = null;
+		this.cleanupPromise = null;
+		this.resourceCleanupPromise = null;
+		this.signal?.removeEventListener("abort", this.onAbort);
+		if (this.bridge) {
+			const bridge = this.bridge;
+			this.bridge = null;
+			try {
+				bridge.closeSync();
+			} catch {
+				// ignore
+			}
+		}
+		try {
+			this.cleanupSessionArtifacts();
+		} catch {
+			// ignore
+		}
+		if (this.runDir) {
+			const dir = this.runDir;
+			this.runDir = null;
+			try {
+				fs.rmSync(dir, { recursive: true, force: true });
+			} catch {
+				// ignore
+			}
+		}
+		if (unregister) {
+			unregisterActiveAntigravityProcess(this);
 		}
 	}
 
@@ -921,6 +956,8 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.closed = true;
 		this.stopping = true;
 		this.cleanupStarted = true;
+		this.cleanupPromise = null;
+		this.resourceCleanupPromise = null;
 		unregisterActiveAntigravityProcess(this);
 		this.signal?.removeEventListener("abort", this.onAbort);
 		if (this.bridge) {
@@ -978,14 +1015,23 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	}
 
 	private cleanup(forceGrace = false): Promise<void> {
+		if (this.closed) {
+			unparkAntigravityProcess(this);
+			unregisterActiveAntigravityProcess(this);
+			return Promise.resolve();
+		}
 		if (this.cleanupPromise) return this.cleanupPromise;
 		this.stopping = true;
+		this.cleanupShouldUnregister = true;
 		unparkAntigravityProcess(this);
 		this.cleanupPromise = this.cleanupResources(forceGrace, true);
 		return this.cleanupPromise;
 	}
 
 	private cleanupResources(forceGrace: boolean, unregister = true): Promise<void> {
+		if (unregister) {
+			this.cleanupShouldUnregister = true;
+		}
 		if (this.closed) {
 			if (unregister) unregisterActiveAntigravityProcess(this);
 			return Promise.resolve();
@@ -1028,30 +1074,12 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				const childAlive = this.client !== null && !this.client.isChildExited();
 				if (childAlive) {
 					// Child survived post-SIGKILL timeout: keep client retained, remain open & registered
-					// so a subsequent cleanup()/kill()/shutdownAntigravityProcessesSync() can SIGKILL it
-					// and sweep artifacts once terminated.
+					// so late onClose or a subsequent cleanup()/kill()/shutdownAntigravityProcessesSync()
+					// can complete teardown and sweep artifacts once terminated.
 					this.resourceCleanupPromise = null;
 					this.cleanupPromise = null;
 				} else {
-					this.client = null;
-					try {
-						this.cleanupSessionArtifacts();
-					} catch {
-						// ignore
-					}
-					if (this.runDir) {
-						const dir = this.runDir;
-						this.runDir = null;
-						try {
-							fs.rmSync(dir, { recursive: true, force: true });
-						} catch {
-							// ignore
-						}
-					}
-					this.closed = true;
-					if (unregister) {
-						unregisterActiveAntigravityProcess(this);
-					}
+					this.finalizePostExitCleanup(this.cleanupShouldUnregister || unregister);
 				}
 			}
 		})();

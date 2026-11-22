@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import { ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS } from "./constants.ts";
+import { sweepUnassignedAntigravitySessionFiles } from "./profile.ts";
 
 export interface LiveAntigravityProcessCleanupInfo {
 	profileDir: string | null;
@@ -29,12 +30,17 @@ const PARKED_KEY = Symbol.for("lh.antigravityParkedProcesses");
 const HOOKS_KEY = Symbol.for("lh.antigravityShutdownHooksState");
 const UNASSIGNED_SESSION_NEW_KEY = Symbol.for("lh.antigravityUnassignedSessionNew");
 const ACTIVE_SESSION_IDS_KEY = Symbol.for("lh.antigravityActiveSessionIds");
-const SESSION_START_EPOCH_KEY = Symbol.for("lh.antigravitySessionStartEpoch");
+const DEFERRED_UNASSIGNED_SWEEPS_KEY = Symbol.for("lh.antigravityDeferredUnassignedSweeps");
 
 type UnassignedSessionNewEntry = {
 	profileDir: string;
 	release: () => void;
 };
+
+export interface DeferredUnassignedSweep {
+	preIds: ReadonlySet<string>;
+	expectedCwd?: string;
+}
 
 function unassignedSessionNewRegistry(): Set<UnassignedSessionNewEntry> {
 	const g = globalThis as Record<symbol, Set<UnassignedSessionNewEntry> | undefined>;
@@ -48,29 +54,119 @@ function activeSessionIdsRegistry(): Map<string, Map<string, number>> {
 	return g[ACTIVE_SESSION_IDS_KEY];
 }
 
-function sessionStartEpochRegistry(): Map<string, number> {
-	const g = globalThis as Record<symbol, Map<string, number> | undefined>;
-	if (!g[SESSION_START_EPOCH_KEY]) g[SESSION_START_EPOCH_KEY] = new Map();
-	return g[SESSION_START_EPOCH_KEY];
+function deferredUnassignedSweepsRegistry(): Map<string, DeferredUnassignedSweep[]> {
+	const g = globalThis as Record<symbol, Map<string, DeferredUnassignedSweep[]> | undefined>;
+	if (!g[DEFERRED_UNASSIGNED_SWEEPS_KEY]) g[DEFERRED_UNASSIGNED_SWEEPS_KEY] = new Map();
+	return g[DEFERRED_UNASSIGNED_SWEEPS_KEY];
 }
 
-/** Returns the monotonic per-profile session-start epoch incremented whenever any
- *  process starts or finishes `session/new` or registers an active session ID. */
-export function getAntigravityProfileSessionEpoch(profileDir: string): number {
-	return sessionStartEpochRegistry().get(path.resolve(profileDir)) ?? 0;
-}
-
-/** Increments and returns the monotonic per-profile session-start epoch. */
-export function bumpAntigravityProfileSessionEpoch(profileDir: string): number {
+/** Returns the number of concurrent `session/new` calls currently in-flight on `profileDir`. */
+export function getAntigravityInFlightSessionNewCount(
+	profileDir: string,
+	options?: { excludeProcess?: LiveAntigravityProcess; excludeUnassignedRelease?: () => void },
+): number {
 	const normalized = path.resolve(profileDir);
-	const registry = sessionStartEpochRegistry();
-	const next = (registry.get(normalized) ?? 0) + 1;
-	registry.set(normalized, next);
-	return next;
+	let count = 0;
+	for (const entry of unassignedSessionNewRegistry()) {
+		if (entry.release === options?.excludeUnassignedRelease) continue;
+		if (entry.profileDir === normalized) {
+			count++;
+		}
+	}
+	if (count > 0) return count;
+	for (const proc of new Set<LiveAntigravityProcess>([...activeRegistry(), ...parkedRegistry().keys()])) {
+		if (proc === options?.excludeProcess) continue;
+		const info = proc.getCleanupSessionInfo?.();
+		if (!info?.profileDir) continue;
+		if (path.resolve(info.profileDir) !== normalized) continue;
+		if (!info.acpSessionId && info.awaitingSessionNew) {
+			count++;
+		}
+	}
+	return count;
 }
 
-/** Registers an active `acpSessionId` on `profileDir` and advances the profile's
- *  session-start epoch so overlapping aborted sweeps never delete its live artifacts. */
+/** Drains queued deferred unassigned-session snapshot sweeps for `profileDir` once no
+ *  `session/new` calls remain in-flight on that profile, protecting every active session ID. */
+export function drainDeferredAntigravityUnassignedSweeps(profileDir: string): void {
+	const normalized = path.resolve(profileDir);
+	const queueMap = deferredUnassignedSweepsRegistry();
+	const pending = queueMap.get(normalized);
+	if (!pending || pending.length === 0) return;
+	if (getAntigravityInFlightSessionNewCount(normalized) > 0) return;
+
+	queueMap.delete(normalized);
+	const { ownedSessionIds } = getAntigravityProfileSessionSnapshot(normalized);
+	for (const entry of pending) {
+		try {
+			sweepUnassignedAntigravitySessionFiles(normalized, {
+				expectedCwd: entry.expectedCwd,
+				preExistingSessionIds: entry.preIds,
+				protectedSessionIds: ownedSessionIds,
+				allowNewSessionSweep: true,
+			});
+		} catch {
+			// best-effort deferred cleanup
+		}
+	}
+}
+
+/** Sweeps unassigned Antigravity session artifacts for an operation that ended before
+ *  `session/new` returned a `sessionId`.
+ *  - Always runs `.meta` `cwd === expectedCwd` sweep immediately.
+ *  - When other `session/new` calls are in-flight on `profileDir`, defers the snapshot-diff
+ *    sweep until `getAntigravityInFlightSessionNewCount(profileDir)` drops to 0.
+ *  - Otherwise runs the snapshot-diff sweep immediately, protecting active session IDs and
+ *    `preExistingSessionIds`. */
+export function sweepOrDeferUnassignedAntigravitySessionFiles(
+	profileDir: string,
+	options: {
+		expectedCwd?: string;
+		preExistingSessionIds?: ReadonlySet<string>;
+		allowSnapshotDiff?: boolean;
+		excludeProcess?: LiveAntigravityProcess;
+		excludeUnassignedRelease?: () => void;
+	} = {},
+): void {
+	const normalized = path.resolve(profileDir);
+	const { ownedSessionIds, inFlightSessionNewCount } = getAntigravityProfileSessionSnapshot(normalized, {
+		excludeProcess: options.excludeProcess,
+		excludeUnassignedRelease: options.excludeUnassignedRelease,
+	});
+	const canSnapshotDiff = options.allowSnapshotDiff !== false && options.preExistingSessionIds !== undefined;
+
+	if (canSnapshotDiff && inFlightSessionNewCount === 0) {
+		sweepUnassignedAntigravitySessionFiles(normalized, {
+			expectedCwd: options.expectedCwd,
+			preExistingSessionIds: options.preExistingSessionIds,
+			protectedSessionIds: ownedSessionIds,
+			allowNewSessionSweep: true,
+		});
+		return;
+	}
+
+	sweepUnassignedAntigravitySessionFiles(normalized, {
+		expectedCwd: options.expectedCwd,
+		protectedSessionIds: ownedSessionIds,
+		allowNewSessionSweep: false,
+	});
+
+	if (canSnapshotDiff && options.preExistingSessionIds) {
+		const queueMap = deferredUnassignedSweepsRegistry();
+		let pending = queueMap.get(normalized);
+		if (!pending) {
+			pending = [];
+			queueMap.set(normalized, pending);
+		}
+		pending.push({
+			preIds: new Set(options.preExistingSessionIds),
+			expectedCwd: options.expectedCwd,
+		});
+	}
+}
+
+/** Registers an active `acpSessionId` on `profileDir` so overlapping unassigned sweeps
+ *  never delete its live artifacts, and drains any deferred sweeps if safe. */
 export function registerActiveAntigravitySessionId(profileDir: string, sessionId: string): void {
 	const normalized = path.resolve(profileDir);
 	const registry = activeSessionIdsRegistry();
@@ -80,29 +176,31 @@ export function registerActiveAntigravitySessionId(profileDir: string, sessionId
 		registry.set(normalized, sessions);
 	}
 	sessions.set(sessionId, (sessions.get(sessionId) ?? 0) + 1);
-	bumpAntigravityProfileSessionEpoch(normalized);
+	drainDeferredAntigravityUnassignedSweeps(normalized);
 }
 
-/** Unregisters an active `acpSessionId` on `profileDir` after its cleanup completes. */
+/** Unregisters an active `acpSessionId` on `profileDir` after its cleanup completes,
+ *  and drains any deferred sweeps if no `session/new` is in-flight. */
 export function unregisterActiveAntigravitySessionId(profileDir: string, sessionId: string): void {
 	const normalized = path.resolve(profileDir);
 	const registry = activeSessionIdsRegistry();
 	const sessions = registry.get(normalized);
-	if (!sessions) return;
-	const nextCount = (sessions.get(sessionId) ?? 0) - 1;
-	if (nextCount <= 0) {
-		sessions.delete(sessionId);
-	} else {
-		sessions.set(sessionId, nextCount);
+	if (sessions) {
+		const nextCount = (sessions.get(sessionId) ?? 0) - 1;
+		if (nextCount <= 0) {
+			sessions.delete(sessionId);
+		} else {
+			sessions.set(sessionId, nextCount);
+		}
+		if (sessions.size === 0) {
+			registry.delete(normalized);
+		}
 	}
-	if (sessions.size === 0) {
-		registry.delete(normalized);
-	}
+	drainDeferredAntigravityUnassignedSweeps(normalized);
 }
 
-/** Tracks an in-flight `session/new` (stream or model discovery) on `profileDir`
- *  and advances the profile's session-start epoch on both start and release so
- *  concurrent aborted turns never sweep its newly created session files. */
+/** Tracks an in-flight `session/new` (stream or model discovery) on `profileDir`.
+ *  On release, drains deferred unassigned sweeps once no `session/new` remains in-flight. */
 export function trackUnassignedAntigravitySessionNew(profileDir: string): () => void {
 	const normalized = path.resolve(profileDir);
 	const registry = unassignedSessionNewRegistry();
@@ -111,26 +209,23 @@ export function trackUnassignedAntigravitySessionNew(profileDir: string): () => 
 		if (released) return;
 		released = true;
 		registry.delete(entry);
-		bumpAntigravityProfileSessionEpoch(normalized);
+		drainDeferredAntigravityUnassignedSweeps(normalized);
 	};
 	const entry: UnassignedSessionNewEntry = { profileDir: normalized, release };
 	registry.add(entry);
-	bumpAntigravityProfileSessionEpoch(normalized);
 	return release;
 }
 
-/** Returns known active `acpSessionId`s on `profileDir`, whether another concurrent
- *  process/discovery call on the same `profileDir` is awaiting `session/new` without an ID,
- *  and the current monotonic `sessionStartEpoch` for `profileDir`. */
+/** Returns known active `acpSessionId`s on `profileDir` and the count of other
+ *  concurrent processes/discovery calls awaiting `session/new` without an ID. */
 export function getAntigravityProfileSessionSnapshot(
 	profileDir: string,
 	options?: LiveAntigravityProcess | { excludeProcess?: LiveAntigravityProcess; excludeUnassignedRelease?: () => void },
-): { ownedSessionIds: Set<string>; hasOtherUnassignedSessionNew: boolean; sessionStartEpoch: number } {
+): { ownedSessionIds: Set<string>; inFlightSessionNewCount: number; hasOtherUnassignedSessionNew: boolean } {
 	const excludeProcess = options && "owner" in options ? options : options?.excludeProcess;
 	const excludeUnassignedRelease = options && !("owner" in options) ? options.excludeUnassignedRelease : undefined;
 	const normalizedProfileDir = path.resolve(profileDir);
 	const ownedSessionIds = new Set<string>();
-	let hasOtherUnassignedSessionNew = false;
 
 	const registeredSessions = activeSessionIdsRegistry().get(normalizedProfileDir);
 	if (registeredSessions) {
@@ -146,25 +241,18 @@ export function getAntigravityProfileSessionSnapshot(
 		if (path.resolve(info.profileDir) !== normalizedProfileDir) continue;
 		if (info.acpSessionId) {
 			ownedSessionIds.add(info.acpSessionId);
-		} else if (info.awaitingSessionNew) {
-			hasOtherUnassignedSessionNew = true;
 		}
 	}
 
-	if (!hasOtherUnassignedSessionNew) {
-		for (const entry of unassignedSessionNewRegistry()) {
-			if (entry.release === excludeUnassignedRelease) continue;
-			if (entry.profileDir === normalizedProfileDir) {
-				hasOtherUnassignedSessionNew = true;
-				break;
-			}
-		}
-	}
+	const inFlightSessionNewCount = getAntigravityInFlightSessionNewCount(normalizedProfileDir, {
+		excludeProcess,
+		excludeUnassignedRelease,
+	});
 
 	return {
 		ownedSessionIds,
-		hasOtherUnassignedSessionNew,
-		sessionStartEpoch: getAntigravityProfileSessionEpoch(normalizedProfileDir),
+		inFlightSessionNewCount,
+		hasOtherUnassignedSessionNew: inFlightSessionNewCount > 0,
 	};
 }
 
