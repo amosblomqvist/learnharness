@@ -38,7 +38,7 @@ test("Review Focus #2: buildAntigravityEnvironment strips mixed-case forbidden v
 		wayland_display: "wayland-0",
 		temp: "C:\\OldTemp",
 		Tmp: "C:\\OldTmp",
-		TMPDIR: "C:\\OldTmpDir",
+		TmpDir: "/tmp/inherited-tmpdir",
 	};
 
 	// 1. Default mode="acp" on Linux: strips mixed-case keys, injects AGY_CLI_DISABLE_AUTO_UPDATE=1 and fallback SSH_CONNECTION
@@ -107,6 +107,7 @@ test("Review Focus #2: buildAntigravityEnvironment strips mixed-case forbidden v
 	assert.equal(winEnv.Tmp, undefined);
 	assert.equal(winEnv.TEMP, "C:\\lh\\tmp");
 	assert.equal(winEnv.TMP, "C:\\lh\\tmp");
+	assert.equal(winEnv.TmpDir, undefined);
 	assert.equal(winEnv.TMPDIR, undefined);
 });
 
@@ -207,11 +208,36 @@ test("cleanup refuses symlinked profile and cache directories", (t) => {
 	fs.writeFileSync(session, "keep");
 	const alias = path.join(root, "alias");
 	fs.symlinkSync(profile, alias, "dir");
-	removeAntigravitySessionFiles(alias, "session");
+	removeAntigravitySessionFiles(alias + path.sep, "session");
 	assert.equal(fs.readFileSync(session, "utf8"), "keep");
 	const token = path.join(external, "acp-auth-state.json");
 	fs.writeFileSync(token, "keep");
 	fs.symlinkSync(external, path.join(profile, "antigravity-acp", "cache"), "dir");
 	deleteAntigravityTokenFile({ profileDir: profile });
 	assert.equal(fs.readFileSync(token, "utf8"), "keep");
+});
+
+test("logout rejects a trailing-slash symlinked profile", (t) => {
+ const root = makeTempDir(t);
+ const profile = path.join(root, "profile");
+ fs.mkdirSync(path.join(profile, "antigravity-acp"), { recursive: true });
+ const token = antigravityCliTokenFilePath(profile);
+ fs.writeFileSync(token, "keep");
+ const alias = path.join(root, "alias");
+ fs.symlinkSync(profile, alias, "dir");
+ deleteAntigravityTokenFile({ profileDir: alias + path.sep });
+ assert.equal(fs.readFileSync(token, "utf8"), "keep");
+});
+
+test("logout unlinks a symlinked token without touching its target", (t) => {
+ const root = makeTempDir(t);
+ const profile = path.join(root, "profile");
+ fs.mkdirSync(path.join(profile, "antigravity-acp"), { recursive: true });
+ const external = path.join(root, "external");
+ fs.writeFileSync(external, "keep");
+ const token = antigravityCliTokenFilePath(profile);
+ fs.symlinkSync(external, token);
+ assert.equal(deleteAntigravityTokenFile({ profileDir: profile }), true);
+ assert.equal(fs.existsSync(token), false);
+ assert.equal(fs.readFileSync(external, "utf8"), "keep");
 });

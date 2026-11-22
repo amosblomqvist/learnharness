@@ -238,7 +238,7 @@ export function deleteAntigravityTokenFile(options: {
 	authFile?: string;
 	env?: Record<string, string | undefined>;
 } = {}): boolean {
-	const profileDir = options.profileDir ?? resolveAntigravityProfileDir(options);
+	const profileDir = path.resolve(options.profileDir ?? resolveAntigravityProfileDir(options));
 	const candidates = [
 		antigravityAuthStateFilePath(profileDir),
 		antigravityTokenFilePath(profileDir),
@@ -258,7 +258,7 @@ export function deleteAntigravityTokenFile(options: {
 			}
 			if (!safe) continue;
 			const stat = fs.lstatSync(tokenPath);
-			if (!stat.isFile() || stat.isSymbolicLink()) continue;
+			if (!stat.isFile() && !stat.isSymbolicLink()) continue;
 			anyExisted = true;
 			fs.rmSync(tokenPath, { force: true });
 		} catch {
@@ -349,7 +349,7 @@ const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function isRealDirectory(dirPath: string): boolean {
 	try {
-		const stat = fs.lstatSync(dirPath);
+		const stat = fs.lstatSync(path.resolve(dirPath));
 		return stat.isDirectory() && !stat.isSymbolicLink();
 	} catch {
 		return false;
