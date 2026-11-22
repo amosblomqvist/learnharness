@@ -3,18 +3,23 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test, type TestContext } from "node:test";
+import { spawnAcpClient } from "../src/agent/antigravity/acp-client.ts";
+import { ANTIGRAVITY_DEFAULT_SSH_CONNECTION } from "../src/agent/antigravity/constants.ts";
 import {
 	antigravityAuthStateFilePath,
 	antigravityCliTokenFilePath,
 	antigravityKeyringUnavailablePath,
+	antigravityProfileSettingsPath,
 	buildAntigravityEnvironment,
 	deleteAntigravityTokenFile,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
 	removeAntigravitySessionFiles,
+	resolveAntigravityProfileDir,
 	touchAntigravityKeyringUnavailable,
 } from "../src/agent/antigravity/profile.ts";
-import { ANTIGRAVITY_DEFAULT_SSH_CONNECTION } from "../src/agent/antigravity/constants.ts";
+
+const FAKE_ACP = path.resolve(import.meta.dirname, "fixtures", "antigravity", "fake-acp.mjs");
 
 function makeTempDir(t: TestContext, prefix = "lh-agy-prof-"): string {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -243,4 +248,138 @@ test("logout unlinks a symlinked token without touching its target", (t) => {
  assert.equal(isAntigravityProfileSignedIn({ profileDir: profile }), false);
  assert.equal(fs.existsSync(token), false);
  assert.equal(fs.readFileSync(external, "utf8"), tokenJson);
+});
+
+test("ensureAntigravityProfile rejects config/skills symlinks using lexical prefix or intermediate symlinks resolving outside ~/.gemini/", (t) => {
+	const root = makeTempDir(t);
+	const linkType = process.platform === "win32" ? "junction" : "dir";
+
+	// Case A: lexical path prefix under ~/.gemini/config/skills-outside
+	{
+		const customHome = path.join(root, "home-prefix");
+		const expectedSkills = path.join(customHome, ".gemini", "config", "skills");
+		const prefixSibling = path.join(customHome, ".gemini", "config", "skills-outside");
+		fs.mkdirSync(expectedSkills, { recursive: true });
+		fs.mkdirSync(prefixSibling, { recursive: true });
+
+		const authFile = path.join(root, "case-prefix", "auth.json");
+		const profileDir = resolveAntigravityProfileDir({ authFile });
+		fs.mkdirSync(path.join(profileDir, "config"), { recursive: true });
+		fs.symlinkSync(prefixSibling, path.join(profileDir, "config", "skills"), linkType);
+
+		assert.throws(() => ensureAntigravityProfile({ authFile, homeDir: customHome }), /symlink/i);
+		assert.equal(fs.existsSync(antigravityProfileSettingsPath(profileDir)), false);
+	}
+
+	// Case B: intermediate symlink inside ~/.gemini/config/ resolving outside ~/.gemini/
+	{
+		const customHome = path.join(root, "home-intermediate");
+		const expectedSkills = path.join(customHome, ".gemini", "config", "skills");
+		const outsideDir = path.join(root, "outside-target");
+		fs.mkdirSync(expectedSkills, { recursive: true });
+		fs.mkdirSync(outsideDir, { recursive: true });
+		const bounceLink = path.join(customHome, ".gemini", "config", "bounce");
+		fs.symlinkSync(outsideDir, bounceLink, linkType);
+
+		const authFile = path.join(root, "case-intermediate", "auth.json");
+		const profileDir = resolveAntigravityProfileDir({ authFile });
+		fs.mkdirSync(path.join(profileDir, "config"), { recursive: true });
+		fs.symlinkSync(bounceLink, path.join(profileDir, "config", "skills"), linkType);
+
+		assert.throws(() => ensureAntigravityProfile({ authFile, homeDir: customHome }), /symlink/i);
+		assert.equal(fs.existsSync(antigravityProfileSettingsPath(profileDir)), false);
+	}
+
+	// Case C: intermediate symlink at ~/.gemini/config pointing outside ~/.gemini/
+	{
+		const customHome = path.join(root, "home-escape-parent");
+		const outsideConfig = path.join(root, "outside-config");
+		fs.mkdirSync(path.join(customHome, ".gemini"), { recursive: true });
+		fs.mkdirSync(path.join(outsideConfig, "skills"), { recursive: true });
+		fs.symlinkSync(outsideConfig, path.join(customHome, ".gemini", "config"), linkType);
+
+		const authFile = path.join(root, "case-escape-parent", "auth.json");
+		const profileDir = resolveAntigravityProfileDir({ authFile });
+		fs.mkdirSync(path.join(profileDir, "config"), { recursive: true });
+		fs.symlinkSync(path.join(customHome, ".gemini", "config", "skills"), path.join(profileDir, "config", "skills"), linkType);
+
+		assert.throws(() => ensureAntigravityProfile({ authFile, homeDir: customHome }), /symlink/i);
+		assert.equal(fs.existsSync(antigravityProfileSettingsPath(profileDir)), false);
+	}
+});
+
+test("Moving/deleting ~/.gemini/skills after ensureAntigravityProfile leaves keyring touch working and cleanly unlinks stale app symlinks", (t) => {
+	const root = makeTempDir(t);
+	const customHome = path.join(root, "custom-home");
+	const rootSkills = path.join(customHome, ".gemini", "skills");
+	const configSkills = path.join(customHome, ".gemini", "config", "skills");
+	fs.mkdirSync(rootSkills, { recursive: true });
+	fs.mkdirSync(configSkills, { recursive: true });
+
+	const authFile = path.join(root, "secrets", "auth.json");
+	const profileDir = ensureAntigravityProfile({ authFile, homeDir: customHome });
+	assert.equal(fs.lstatSync(path.join(profileDir, "skills")).isSymbolicLink(), true);
+	assert.equal(fs.lstatSync(path.join(profileDir, "config", "skills")).isSymbolicLink(), true);
+
+	// Delete user's ~/.gemini skills directories so profile symlinks become dangling.
+	fs.rmSync(rootSkills, { recursive: true, force: true });
+	fs.rmSync(configSkills, { recursive: true, force: true });
+
+	// touchAntigravityKeyringUnavailable must NOT fail when skills links are dangling.
+	assert.doesNotThrow(() => touchAntigravityKeyringUnavailable(profileDir));
+
+	// Re-running ensureAntigravityProfile cleanly unlinks stale app-created symlinks inside ~/.gemini.
+	assert.equal(ensureAntigravityProfile({ authFile, homeDir: customHome }), profileDir);
+	assert.throws(() => fs.lstatSync(path.join(profileDir, "skills")), { code: "ENOENT" });
+	assert.throws(() => fs.lstatSync(path.join(profileDir, "config", "skills")), { code: "ENOENT" });
+
+	// A dangling symlink pointing OUTSIDE ~/.gemini must still be rejected and never silently unlinked.
+	const outsideDangling = path.join(root, "nonexistent-outside");
+	const configSkillsLink = path.join(profileDir, "config", "skills");
+	fs.symlinkSync(outsideDangling, configSkillsLink, process.platform === "win32" ? "junction" : "dir");
+	assert.throws(() => ensureAntigravityProfile({ authFile, homeDir: customHome }), /symlink/i);
+	assert.equal(fs.lstatSync(configSkillsLink).isSymbolicLink(), true);
+});
+
+test("Profile created with custom homeDir works cleanly with touchAntigravityKeyringUnavailable and spawnAcpClient using default os.homedir()", async (t) => {
+	const root = makeTempDir(t);
+	const customHome = path.join(root, "isolated-home");
+	fs.mkdirSync(path.join(customHome, ".gemini", "skills"), { recursive: true });
+	fs.mkdirSync(path.join(customHome, ".gemini", "config", "skills"), { recursive: true });
+
+	const authFile = path.join(root, "secrets", "auth.json");
+	const profileDir = ensureAntigravityProfile({ authFile, homeDir: customHome });
+	assert.equal(fs.lstatSync(path.join(profileDir, "skills")).isSymbolicLink(), true);
+	assert.equal(fs.lstatSync(path.join(profileDir, "config", "skills")).isSymbolicLink(), true);
+
+	// Uses default os.homedir() (distinct from customHome) — must succeed cleanly.
+	assert.doesNotThrow(() => touchAntigravityKeyringUnavailable(profileDir));
+
+	const cwd = path.join(root, "cwd");
+	const tempDir = path.join(root, "tmp");
+	fs.mkdirSync(cwd, { recursive: true });
+	fs.mkdirSync(tempDir, { recursive: true });
+	const env = buildAntigravityEnvironment({
+		baseEnv: process.env,
+		geminiHome: profileDir,
+		tempDir,
+		mode: "acp",
+	});
+	const client = spawnAcpClient({
+		cwd,
+		env,
+		profileDir,
+		runtime: {
+			kind: "cli",
+			executablePath: FAKE_ACP,
+			args: ["acp"],
+			version: "1.5.13",
+		},
+	});
+	try {
+		const init = await client.initialize(5_000);
+		assert.ok(init);
+	} finally {
+		await client.close();
+	}
 });

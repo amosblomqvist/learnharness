@@ -186,6 +186,7 @@ interface ActiveAttempt {
 	error: string | null;
 	cancelled: boolean;
 	child: ChildProcess | null;
+	childExited: boolean;
 	childClosed: boolean;
 	isWindowsCmdWrapper: boolean;
 	runDir: string | null;
@@ -203,22 +204,45 @@ async function runWindowsTaskkill(
 	await new Promise<void>((resolve) => {
 		let done = false;
 		let killer: ChildProcess | null = null;
+		let drainTimer: ReturnType<typeof setTimeout> | null = null;
 		const finish = () => {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
+			if (drainTimer) {
+				clearTimeout(drainTimer);
+				drainTimer = null;
+			}
+			if (killer) {
+				killer.removeListener("error", finish);
+				killer.removeListener("exit", finish);
+				killer.removeListener("close", finish);
+			}
 			resolve();
 		};
 		const timer = setTimeout(() => {
-			try {
-				killer?.kill();
-			} catch {
-				// ignore
-			}
-			try {
-				killer?.unref?.();
-			} catch {
-				// ignore
+			if (killer) {
+				// Detach listeners while killing so stdio teardown and unref always run before resolving.
+				killer.removeListener("error", finish);
+				killer.removeListener("exit", finish);
+				killer.removeListener("close", finish);
+				try {
+					killer.kill("SIGKILL");
+				} catch {
+					try {
+						killer.kill();
+					} catch {
+						// ignore
+					}
+				}
+				destroyChildStreamsAndUnref(killer);
+				if (killer.exitCode === null && killer.signalCode === null) {
+					killer.once("error", finish);
+					killer.once("exit", finish);
+					killer.once("close", finish);
+					drainTimer = setTimeout(finish, 50);
+					return;
+				}
 			}
 			finish();
 		}, options.timeoutMs);
@@ -286,7 +310,9 @@ async function terminateLoginChild(
 	child: ChildProcess,
 	options: {
 		forceTerm: boolean;
+		alreadyExited: boolean;
 		alreadyClosed: boolean;
+		skipCloseGrace?: boolean;
 		isWindowsCmdWrapper: boolean;
 		platform: NodeJS.Platform;
 		closeGraceMs: number;
@@ -296,7 +322,9 @@ async function terminateLoginChild(
 ): Promise<void> {
 	const {
 		forceTerm,
+		alreadyExited,
 		alreadyClosed,
+		skipCloseGrace = false,
 		isWindowsCmdWrapper,
 		platform,
 		closeGraceMs,
@@ -312,6 +340,8 @@ async function terminateLoginChild(
 		child.once("close", markClosed);
 	}
 
+	const isChildAlive = () => !alreadyExited && child.exitCode === null && child.signalCode === null;
+
 	const killParentDirectly = () => {
 		try {
 			if (platform === "win32") {
@@ -325,7 +355,7 @@ async function terminateLoginChild(
 	};
 
 	const waitForExitOrClose = async (timeoutMs: number): Promise<void> => {
-		if (child.exitCode !== null || child.signalCode !== null || closedDuringTerm) return;
+		if (!isChildAlive() || closedDuringTerm) return;
 		await new Promise<void>((resolve) => {
 			let done = false;
 			const finish = () => {
@@ -344,15 +374,20 @@ async function terminateLoginChild(
 
 	try {
 		if (forceTerm && killProcessTree) {
-			// Run and await tree kill FIRST (while the wrapper / process tree is still alive)
-			// before killing the parent wrapper directly or closing stdin.
-			await runBoundedProcessTreeKill(child.pid, {
-				platform,
-				timeoutMs: taskkillTimeoutMs,
-				killProcessTree,
-			});
+			if (isChildAlive() && child.pid !== undefined) {
+				// Run and await tree kill FIRST (while the wrapper / process tree is still alive)
+				// before killing the parent wrapper directly or closing stdin.
+				try {
+					await killProcessTree(child.pid, {
+						platform,
+						timeoutMs: taskkillTimeoutMs,
+					});
+				} catch {
+					// Best-effort tree kill.
+				}
+			}
 
-			if (child.exitCode === null && child.signalCode === null) {
+			if (isChildAlive()) {
 				killParentDirectly();
 				try {
 					child.stdin?.end();
@@ -361,7 +396,7 @@ async function terminateLoginChild(
 				}
 				await waitForExitOrClose(300);
 			}
-		} else if (child.exitCode === null && child.signalCode === null) {
+		} else if (isChildAlive()) {
 			try {
 				child.stdin?.end();
 			} catch {
@@ -371,15 +406,18 @@ async function terminateLoginChild(
 			const eofGraceMs = forceTerm ? 50 : 400;
 			await waitForExitOrClose(eofGraceMs);
 
-			if (child.exitCode === null && child.signalCode === null) {
-				if (killProcessTree && (isWindowsCmdWrapper || platform === "win32")) {
-					await runBoundedProcessTreeKill(child.pid, {
-						platform,
-						timeoutMs: taskkillTimeoutMs,
-						killProcessTree,
-					});
+			if (isChildAlive()) {
+				if (killProcessTree && child.pid !== undefined && (isWindowsCmdWrapper || platform === "win32")) {
+					try {
+						await killProcessTree(child.pid, {
+							platform,
+							timeoutMs: taskkillTimeoutMs,
+						});
+					} catch {
+						// Best-effort tree kill.
+					}
 				}
-				if (child.exitCode === null && child.signalCode === null) {
+				if (isChildAlive()) {
 					killParentDirectly();
 					await waitForExitOrClose(300);
 				}
@@ -391,7 +429,7 @@ async function terminateLoginChild(
 			Boolean(child.stdout && !child.stdout.destroyed) ||
 			Boolean(child.stderr && !child.stderr.destroyed);
 
-		if (!closedDuringTerm && streamsOpen) {
+		if (!closedDuringTerm && !skipCloseGrace && streamsOpen) {
 			const waitMs = forceTerm ? Math.min(closeGraceMs, 250) : closeGraceMs;
 			await new Promise<void>((resolve) => {
 				let done = false;
@@ -446,11 +484,16 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 	const initTimeoutMs = deps.initTimeoutMs ?? ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS;
 	const cleanupGraceMs = deps.cleanupGraceMs ?? ANTIGRAVITY_CANCEL_GRACE_MS;
 	const taskkillTimeoutMs = deps.taskkillTimeoutMs ?? ANTIGRAVITY_TASKKILL_TIMEOUT_MS;
-	const treeKiller: AntigravityProcessTreeKiller | null =
-		deps.killProcessTree ??
-		(platform === "win32"
+	const treeKiller: AntigravityProcessTreeKiller | null = deps.killProcessTree
+		? (pid, opts) =>
+				runBoundedProcessTreeKill(pid, {
+					platform: opts.platform,
+					timeoutMs: opts.timeoutMs,
+					killProcessTree: deps.killProcessTree!,
+				})
+		: platform === "win32"
 			? (pid, opts) => runWindowsTaskkill(pid, { ...opts, spawnProcess })
-			: null);
+			: null;
 
 	let phase: AntigravityAuthPhase = "idle";
 	let lastAttemptId: string | null = null;
@@ -485,13 +528,19 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 		lastError = attempt.error;
 	}
 
-	async function cleanupAttemptResources(attempt: ActiveAttempt, forceTerm = false): Promise<void> {
+	async function cleanupAttemptResources(
+		attempt: ActiveAttempt,
+		forceTerm = false,
+		skipCloseGrace = false,
+	): Promise<void> {
 		if (attempt.child) {
 			const child = attempt.child;
 			attempt.child = null;
 			await terminateLoginChild(child, {
 				forceTerm,
+				alreadyExited: attempt.childExited,
 				alreadyClosed: attempt.childClosed,
+				skipCloseGrace,
 				isWindowsCmdWrapper: attempt.isWindowsCmdWrapper,
 				platform,
 				closeGraceMs: cleanupGraceMs,
@@ -529,6 +578,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 			error: null,
 			cancelled: false,
 			child: null,
+			childExited: false,
 			childClosed: false,
 			isWindowsCmdWrapper: false,
 			runDir: null,
@@ -550,6 +600,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				nextPhase: AntigravityAuthPhase,
 				errorMessage: string | null,
 				forceTerm = false,
+				skipCloseGrace = false,
 			) => {
 				if (oauthTimer) {
 					clearTimeout(oauthTimer);
@@ -572,7 +623,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				}
 				syncSnapshotFromAttempt(attempt);
 				attempt.resolveUrlReady();
-				await cleanupAttemptResources(attempt, forceTerm);
+				await cleanupAttemptResources(attempt, forceTerm, skipCloseGrace);
 				if (active === attempt) active = null;
 			};
 
@@ -580,9 +631,8 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				const profileDir = ensureProfile();
 				const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, {
 					requireProfileDir: true,
-					homeDir: deps.homeDir,
 				});
-				touchAntigravityKeyringUnavailable(safeProfileDir, platform, { homeDir: deps.homeDir });
+				touchAntigravityKeyringUnavailable(safeProfileDir, platform);
 
 				if (attempt.cancelled) {
 					await finishAttempt("cancelled", null, false);
@@ -629,12 +679,13 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				let settled = false;
 				let stderrTail = "";
 				let stdoutTail = "";
+				let exitedResult: { code: number | null; signal: NodeJS.Signals | null } | null = null;
 
 				await new Promise<void>((resolveRun) => {
-					const failRun = (msg: string, forceTerm = true) => {
+					const failRun = (msg: string, forceTerm = true, skipCloseGrace = false) => {
 						if (settled) return;
 						settled = true;
-						void finishAttempt("failed", msg, forceTerm).then(resolveRun);
+						void finishAttempt("failed", msg, forceTerm, skipCloseGrace).then(resolveRun);
 					};
 
 					attempt.settleRun = (nextPhase, errorMessage) => {
@@ -646,7 +697,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						void finishAttempt(nextPhase, errorMessage, true).then(resolveRun);
 					};
 
-					const succeedRun = (forceTerm = false) => {
+					const succeedRun = (forceTerm = false, skipCloseGrace = false) => {
 						if (settled) return;
 						settled = true;
 						if (oauthTimer) {
@@ -665,9 +716,9 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 							}
 							stdoutRl?.close();
 							stderrRl?.close();
-							await cleanupAttemptResources(attempt, forceTerm);
+							await cleanupAttemptResources(attempt, forceTerm, skipCloseGrace);
 							if (!attempt.cancelled && !checkSignedIn()) {
-								await finishAttempt("failed", "Antigravity sign-in exited without saving credentials.", false);
+								await finishAttempt("failed", "Antigravity sign-in exited without saving credentials.", false, true);
 								resolveRun();
 								return;
 							}
@@ -678,12 +729,17 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 									// Sign-in succeeded even if initial model discovery fails.
 								}
 							}
-							await finishAttempt("succeeded", null, false);
+							await finishAttempt("succeeded", null, false, true);
 							resolveRun();
 						})();
 					};
 
-					const handleExitedOrClosed = (code: number | null, forceTerm = false) => {
+					const handleExitedOrClosed = (
+						code: number | null,
+						forceTerm = false,
+						signal: NodeJS.Signals | null = null,
+						skipCloseGrace = false,
+					) => {
 						if (settled) return;
 						if (exitCloseTimer) {
 							clearTimeout(exitCloseTimer);
@@ -691,17 +747,18 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						}
 						if (attempt.cancelled) {
 							settled = true;
-							void finishAttempt("cancelled", null, forceTerm).then(resolveRun);
+							void finishAttempt("cancelled", null, forceTerm, skipCloseGrace).then(resolveRun);
 							return;
 						}
-						if (code === 0) {
-							succeedRun(forceTerm);
+						if (code === 0 && !signal) {
+							succeedRun(forceTerm, skipCloseGrace);
 							return;
 						}
+						const exitDesc = code !== null ? `code ${code}` : signal ? `signal ${signal}` : "code null";
 						const rawDetail = (stderrTail.trim() || stdoutTail.trim()).slice(0, 300);
 						const rawMsg = rawDetail
-							? `Google sign-in failed (code ${code ?? "null"}): ${rawDetail}`
-							: `Antigravity exited before sign-in finished (code ${code ?? "null"}).`;
+							? `Google sign-in failed (${exitDesc}): ${rawDetail}`
+							: `Antigravity exited before sign-in finished (${exitDesc}).`;
 						failRun(
 							classifyAntigravityRpcError(new Error(rawMsg), {
 								phase: "auth",
@@ -709,10 +766,15 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 								platform,
 							}),
 							forceTerm,
+							skipCloseGrace,
 						);
 					};
 
 					oauthTimer = setTimeout(() => {
+						if (exitedResult) {
+							handleExitedOrClosed(exitedResult.code, true, exitedResult.signal, true);
+							return;
+						}
 						failRun("Google sign-in timed out before completing.", true);
 					}, oauthTimeoutMs);
 					oauthTimer.unref();
@@ -768,17 +830,20 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						);
 					});
 
-					child.on("exit", (code) => {
+					child.on("exit", (code, signal) => {
+						attempt.childExited = true;
+						exitedResult = { code, signal };
 						if (settled || exitCloseTimer) return;
 						exitCloseTimer = setTimeout(() => {
 							exitCloseTimer = null;
-							handleExitedOrClosed(code, true);
+							handleExitedOrClosed(code, true, signal, true);
 						}, cleanupGraceMs);
 					});
 
-					child.on("close", (code) => {
+					child.on("close", (code, signal) => {
 						attempt.childClosed = true;
-						handleExitedOrClosed(code, false);
+						attempt.childExited = true;
+						handleExitedOrClosed(code, false, signal, true);
 					});
 				});
 			} catch (err) {
@@ -914,9 +979,8 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				const profileDir = ensureProfile();
 				const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, {
 					requireProfileDir: true,
-					homeDir: deps.homeDir,
 				});
-				touchAntigravityKeyringUnavailable(safeProfileDir, platform, { homeDir: deps.homeDir });
+				touchAntigravityKeyringUnavailable(safeProfileDir, platform);
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-logout-"));
 				try {
 					const cwd = path.join(runDir, "cwd");

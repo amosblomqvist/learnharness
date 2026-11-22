@@ -20,14 +20,6 @@ function defaultFileExists(filePath: string): boolean {
 	}
 }
 
-function defaultDirExists(dirPath: string): boolean {
-	try {
-		return fs.statSync(dirPath).isDirectory();
-	} catch {
-		return false;
-	}
-}
-
 function writeFileAtomic(filePath: string, content: string, mode = 0o600): void {
 	const dir = path.dirname(filePath);
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -74,40 +66,107 @@ function assertOptionalRealFile(filePath: string, label: string, platform: NodeJ
 	}
 }
 
-function assertOptionalManagedSkillsDir(
-	dirPath: string,
-	expectedSrc: string,
-	label: string,
-	platform: NodeJS.Platform,
-): void {
-	const target = stripTrailingSeparators(dirPath, platform);
-	const stat = lstatOptional(target);
-	if (!stat) return;
-	if (stat.isSymbolicLink()) {
-		try {
-			const rawLink = fs.readlinkSync(target);
-			const resolvedLink = stripTrailingSeparators(path.resolve(path.dirname(target), rawLink), platform);
-			const resolvedExpected = stripTrailingSeparators(path.resolve(expectedSrc), platform);
-			if (resolvedLink === resolvedExpected && defaultDirExists(resolvedExpected)) {
-				return;
-			}
-		} catch {
-			// Fall through and reject untrusted symlink.
-		}
-		throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
-	}
-	if (!stat.isDirectory()) {
-		throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+function isPathInsideDir(candidatePath: string, rootDir: string, platform: NodeJS.Platform): boolean {
+	const resolvedCandidate = stripTrailingSeparators(path.resolve(candidatePath), platform);
+	const resolvedRoot = stripTrailingSeparators(path.resolve(rootDir), platform);
+	const rel = path.relative(resolvedRoot, resolvedCandidate);
+	return rel.length > 0 && !/^\.\.(?:[\\/]|$)/.test(rel) && !path.isAbsolute(rel);
+}
+
+function isSafeRealSkillsSource(src: string, geminiRoot: string, platform: NodeJS.Platform): boolean {
+	const stat = lstatOptional(stripTrailingSeparators(src, platform));
+	if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return false;
+	try {
+		const realSrc = fs.realpathSync(src);
+		const realGeminiRoot = fs.realpathSync(geminiRoot);
+		return isPathInsideDir(realSrc, realGeminiRoot, platform);
+	} catch {
+		return false;
 	}
 }
 
-/** Validates that `profileDir` and every existing managed directory/file in its
+function inspectExistingSkillLink(
+	linkPath: string,
+	expectedSource: string,
+	geminiRoot: string,
+	label: string,
+	platform: NodeJS.Platform,
+): "ok" | "unlink" {
+	const target = stripTrailingSeparators(linkPath, platform);
+	const stat = lstatOptional(target);
+	if (!stat) return "ok";
+
+	if (!stat.isSymbolicLink()) {
+		if (!stat.isDirectory()) {
+			throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+		}
+		return "ok";
+	}
+
+	let rawLink: string;
+	try {
+		rawLink = fs.readlinkSync(target);
+	} catch {
+		throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+	}
+	const lexicalTarget = stripTrailingSeparators(path.resolve(path.dirname(target), rawLink), platform);
+	const resolvedExpected = stripTrailingSeparators(path.resolve(expectedSource), platform);
+	const expectedIsRealDir = isSafeRealSkillsSource(expectedSource, geminiRoot, platform);
+
+	let realLink: string | null = null;
+	let isDangling = false;
+	try {
+		realLink = fs.realpathSync(target);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			isDangling = true;
+		} else {
+			throw new Error(`Antigravity ${label} symlink could not be resolved safely.`);
+		}
+	}
+
+	if (!expectedIsRealDir || isDangling) {
+		if (!isPathInsideDir(lexicalTarget, geminiRoot, platform)) {
+			throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+		}
+		if (!isDangling && realLink !== null) {
+			let realGeminiRoot: string | null = null;
+			try {
+				realGeminiRoot = fs.realpathSync(geminiRoot);
+			} catch {
+				realGeminiRoot = null;
+			}
+			if (
+				!realGeminiRoot ||
+				!isPathInsideDir(realLink, realGeminiRoot, platform) ||
+				lexicalTarget !== resolvedExpected
+			) {
+				throw new Error(`Antigravity ${label} symlink resolves outside the expected skills directory.`);
+			}
+		}
+		return "unlink";
+	}
+
+	let realExpected: string;
+	try {
+		realExpected = fs.realpathSync(expectedSource);
+	} catch {
+		throw new Error(`Antigravity ${label} symlink could not be resolved safely.`);
+	}
+	if (realLink !== realExpected) {
+		throw new Error(`Antigravity ${label} symlink resolves outside the expected skills directory.`);
+	}
+	return "ok";
+}
+
+/** Validates that `profileDir` and every existing core directory/file in its
  *  `antigravity-acp`, `config`, and `antigravity-cli` boundaries are real
- *  (non-symlink) directories or regular files. */
+ *  (non-symlink) directories or regular files. Optional skills symlinks are
+ *  validated separately inside `ensureAntigravityProfile`. */
 export function assertAntigravityProfileBoundary(
 	profileDir: string,
 	platform: NodeJS.Platform = process.platform,
-	options: { requireProfileDir?: boolean; homeDir?: string } = {},
+	options: { requireProfileDir?: boolean } = {},
 ): string {
 	if (!profileDir || !profileDir.trim()) {
 		throw new Error("Antigravity profile directory is required.");
@@ -138,17 +197,8 @@ export function assertAntigravityProfileBoundary(
 		}
 	}
 
-	const geminiRoot = path.join(options.homeDir ?? os.homedir(), ".gemini");
-
 	const configDir = path.join(cleanProfileDir, "config");
-	if (assertOptionalRealDirectory(configDir, "config directory", platform)) {
-		assertOptionalManagedSkillsDir(
-			path.join(configDir, "skills"),
-			path.join(geminiRoot, "config", "skills"),
-			"config/skills directory",
-			platform,
-		);
-	}
+	assertOptionalRealDirectory(configDir, "config directory", platform);
 
 	const cliDir = path.join(cleanProfileDir, "antigravity-cli");
 	if (assertOptionalRealDirectory(cliDir, "antigravity-cli directory", platform)) {
@@ -157,20 +207,7 @@ export function assertAntigravityProfileBoundary(
 			"antigravity-cli/antigravity-oauth-token",
 			platform,
 		);
-		assertOptionalManagedSkillsDir(
-			path.join(cliDir, "skills"),
-			path.join(geminiRoot, "antigravity-cli", "skills"),
-			"antigravity-cli/skills directory",
-			platform,
-		);
 	}
-
-	assertOptionalManagedSkillsDir(
-		path.join(cleanProfileDir, "skills"),
-		path.join(geminiRoot, "skills"),
-		"skills directory",
-		platform,
-	);
 
 	return cleanProfileDir;
 }
@@ -215,9 +252,8 @@ export function antigravityKeyringUnavailablePath(profileDir: string): string {
 export function touchAntigravityKeyringUnavailable(
 	profileDir: string,
 	platform: NodeJS.Platform = process.platform,
-	options: { homeDir?: string } = {},
 ): void {
-	const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, { homeDir: options.homeDir });
+	const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform);
 	const markerPath = antigravityKeyringUnavailablePath(safeProfileDir);
 	const cacheDir = path.dirname(markerPath);
 	fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
@@ -299,7 +335,41 @@ export function ensureAntigravityProfile(options: {
 } = {}): string {
 	const platform = options.platform ?? process.platform;
 	const homeDir = options.homeDir ?? os.homedir();
-	const profileDir = assertAntigravityProfileBoundary(resolveAntigravityProfileDir(options), platform, { homeDir });
+	const profileDir = assertAntigravityProfileBoundary(resolveAntigravityProfileDir(options), platform);
+	const geminiRoot = path.join(homeDir, ".gemini");
+	const skillLinks: Array<{ src: string; dest: string; label: string; parentLabel: string }> = [
+		{
+			src: path.join(geminiRoot, "config", "skills"),
+			dest: path.join(profileDir, "config", "skills"),
+			label: "config/skills directory",
+			parentLabel: "config directory",
+		},
+		{
+			src: path.join(geminiRoot, "antigravity-cli", "skills"),
+			dest: path.join(profileDir, "antigravity-cli", "skills"),
+			label: "antigravity-cli/skills directory",
+			parentLabel: "antigravity-cli directory",
+		},
+		{
+			src: path.join(geminiRoot, "skills"),
+			dest: path.join(profileDir, "skills"),
+			label: "skills directory",
+			parentLabel: "profile directory",
+		},
+	];
+
+	// Validate all existing optional skill link paths BEFORE creating/writing anything.
+	const staleSkillLinks: string[] = [];
+	for (const { src, dest, label } of skillLinks) {
+		const action = inspectExistingSkillLink(dest, src, geminiRoot, label, platform);
+		if (action === "unlink") {
+			staleSkillLinks.push(stripTrailingSeparators(dest, platform));
+		}
+	}
+	for (const staleLink of staleSkillLinks) {
+		fs.unlinkSync(staleLink);
+	}
+
 	const acpDir = path.join(profileDir, "antigravity-acp");
 
 	fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
@@ -331,29 +401,19 @@ export function ensureAntigravityProfile(options: {
 		},
 	};
 	writeFileAtomic(settingsPath, `${JSON.stringify(nextSettings, null, "\t")}\n`, 0o600);
-	touchAntigravityKeyringUnavailable(profileDir, platform, { homeDir });
+	touchAntigravityKeyringUnavailable(profileDir, platform);
 
-	// Re-validate boundary before creating optional skills parent dirs/symlinks.
-	assertAntigravityProfileBoundary(profileDir, platform, { requireProfileDir: true, homeDir });
+	// Re-validate core boundary before creating optional skills parent dirs/symlinks.
+	assertAntigravityProfileBoundary(profileDir, platform, { requireProfileDir: true });
 
 	// Optional user skills symlinks from ~/.gemini (read-only convenience; never fatal).
-	const geminiRoot = path.join(homeDir, ".gemini");
-	const skillLinks: Array<[string, string, string]> = [
-		[path.join(geminiRoot, "config", "skills"), path.join(profileDir, "config", "skills"), "config directory"],
-		[
-			path.join(geminiRoot, "antigravity-cli", "skills"),
-			path.join(profileDir, "antigravity-cli", "skills"),
-			"antigravity-cli directory",
-		],
-		[path.join(geminiRoot, "skills"), path.join(profileDir, "skills"), "profile directory"],
-	];
-	for (const [src, dest, parentLabel] of skillLinks) {
-		if (!defaultDirExists(src)) continue;
+	for (const { src, dest, parentLabel } of skillLinks) {
+		if (!isSafeRealSkillsSource(src, geminiRoot, platform)) continue;
 		const destParent = path.dirname(dest);
 		assertOptionalRealDirectory(destParent, parentLabel, platform);
 		try {
 			fs.lstatSync(dest);
-			continue; // already exists (file, dir, or symlink)
+			continue; // already exists (validated real dir or symlink)
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") continue;
 		}

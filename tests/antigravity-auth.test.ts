@@ -554,11 +554,69 @@ test("Profile symlink boundary: startAuth, ensureAntigravityProfile, and touchAn
 		assert.equal(
 			assertAntigravityProfileBoundary(legitProfileDir, process.platform, {
 				requireProfileDir: true,
-				homeDir: homeWithSkills,
 			}),
 			legitProfileDir,
 		);
 		assert.equal(ensureAntigravityProfile({ authFile: legitAuthFile, homeDir: homeWithSkills }), legitProfileDir);
+		assert.doesNotThrow(() => touchAntigravityKeyringUnavailable(legitProfileDir));
+
+		// Intermediate symlink inside ~/.gemini/config resolving outside ~/.gemini/ fails closed in startAuth
+		const interHome = path.join(root, "home-inter");
+		const interOutside = path.join(root, "inter-outside");
+		fs.mkdirSync(path.join(interHome, ".gemini", "config", "skills"), { recursive: true });
+		fs.mkdirSync(interOutside, { recursive: true });
+		const interBounce = path.join(interHome, ".gemini", "config", "bounce");
+		fs.symlinkSync(interOutside, interBounce, process.platform === "win32" ? "junction" : "dir");
+		const interAuthFile = path.join(root, "case-inter-skills", "secrets", "auth.json");
+		const interProfileDir = resolveAntigravityProfileDir({ authFile: interAuthFile });
+		fs.mkdirSync(path.join(interProfileDir, "config"), { recursive: true });
+		fs.symlinkSync(
+			interBounce,
+			path.join(interProfileDir, "config", "skills"),
+			process.platform === "win32" ? "junction" : "dir",
+		);
+		let interSpawns = 0;
+		const interMgr = createAntigravityAuthManager({
+			authFile: interAuthFile,
+			dataDir: path.join(root, "case-inter-skills", "data"),
+			homeDir: interHome,
+			spawnProcess: (() => {
+				interSpawns++;
+				throw new Error("spawnProcess must not be invoked when config/skills resolves outside ~/.gemini/");
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"],
+		});
+		const interRes = await interMgr.startAuth(fakeRuntime());
+		await interMgr.waitForIdle();
+		assert.equal(interRes.phase, "failed");
+		assert.match(interRes.error ?? "", /symlink/i);
+		assert.equal(interSpawns, 0);
+		assert.deepEqual(fs.readdirSync(interOutside), []);
+
+		// Moving/deleting ~/.gemini/skills after ensureAntigravityProfile leaves startAuth & keyring touch working
+		const movedHome = path.join(root, "home-moved-skills");
+		const movedRootSkills = path.join(movedHome, ".gemini", "skills");
+		const movedConfigSkills = path.join(movedHome, ".gemini", "config", "skills");
+		fs.mkdirSync(movedRootSkills, { recursive: true });
+		fs.mkdirSync(movedConfigSkills, { recursive: true });
+		const movedAuthFile = path.join(root, "case-moved-skills", "secrets", "auth.json");
+		const movedProfileDir = ensureAntigravityProfile({ authFile: movedAuthFile, homeDir: movedHome });
+		assert.equal(fs.lstatSync(path.join(movedProfileDir, "skills")).isSymbolicLink(), true);
+		assert.equal(fs.lstatSync(path.join(movedProfileDir, "config", "skills")).isSymbolicLink(), true);
+
+		fs.rmSync(movedRootSkills, { recursive: true, force: true });
+		fs.rmSync(movedConfigSkills, { recursive: true, force: true });
+
+		assert.doesNotThrow(() => touchAntigravityKeyringUnavailable(movedProfileDir));
+		const movedMgr = createAntigravityAuthManager({
+			authFile: movedAuthFile,
+			dataDir: path.join(root, "case-moved-skills", "data"),
+			homeDir: movedHome,
+		});
+		const movedStart = await movedMgr.startAuth(fakeRuntime());
+		assert.equal(movedStart.phase, "waiting");
+		assert.throws(() => fs.lstatSync(path.join(movedProfileDir, "skills")), { code: "ENOENT" });
+		assert.throws(() => fs.lstatSync(path.join(movedProfileDir, "config", "skills")), { code: "ENOENT" });
+		await movedMgr.cancelAuth(movedStart.attemptId!);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -896,13 +954,140 @@ test("Windows .cmd cancel runs and awaits taskkill /pid <pid> /t /f BEFORE child
 	}
 });
 
-test("Exit-grace timeout forces process-tree termination BEFORE destroying streams and settling", async () => {
+test("Windows taskkill hang past taskkillTimeoutMs kills taskkillChild BEFORE child.kill() and stdin.end()", async () => {
+	const root = makeTempRoot("lh-agy-win-taskkill-hang-");
+	try {
+		const oauthUrl =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=win-hang-state";
+
+		for (const killerExitsOnKill of [true, false]) {
+			const events: string[] = [];
+			let killerChild:
+				| (EventEmitter & {
+						stdin: PassThrough;
+						stdout: PassThrough;
+						stderr: PassThrough;
+						exitCode: number | null;
+						signalCode: NodeJS.Signals | null;
+						unrefCalled: boolean;
+						kill: (sig?: NodeJS.Signals | number) => boolean;
+						unref: () => void;
+				  })
+				| null = null;
+			let wrapperChild:
+				| (EventEmitter & {
+						stdin: PassThrough;
+						stdout: PassThrough;
+						stderr: PassThrough;
+						exitCode: number | null;
+						signalCode: NodeJS.Signals | null;
+						pid: number;
+						kill: () => boolean;
+						unref: () => void;
+				  })
+				| null = null;
+
+			const fakeSpawn = ((command: string) => {
+				if (command === "taskkill") {
+					events.push("taskkill:spawn");
+					const killer = new EventEmitter() as NonNullable<typeof killerChild>;
+					killer.stdin = new PassThrough();
+					killer.stdout = new PassThrough();
+					killer.stderr = new PassThrough();
+					killer.exitCode = null;
+					killer.signalCode = null;
+					killer.unrefCalled = false;
+					killer.unref = () => {
+						killer.unrefCalled = true;
+					};
+					killer.kill = () => {
+						events.push("taskkill:kill");
+						if (killerExitsOnKill && killer.exitCode === null) {
+							killer.exitCode = 1;
+							queueMicrotask(() => {
+								killer.emit("exit", 1, null);
+								killer.emit("close", 1, null);
+							});
+						}
+						return true;
+					};
+					killerChild = killer;
+					// Deliberately never exits on its own — hangs past taskkillTimeoutMs.
+					return killer;
+				}
+
+				const emitter = new EventEmitter() as NonNullable<typeof wrapperChild>;
+				emitter.stdin = new PassThrough();
+				const origEnd = emitter.stdin.end.bind(emitter.stdin);
+				emitter.stdin.end = ((...endArgs: Parameters<PassThrough["end"]>) => {
+					events.push("wrapper:stdin.end");
+					return origEnd(...endArgs);
+				}) as PassThrough["end"];
+				emitter.stdout = new PassThrough();
+				emitter.stderr = new PassThrough();
+				emitter.exitCode = null;
+				emitter.signalCode = null;
+				emitter.pid = 53_535;
+				emitter.unref = () => {};
+				emitter.kill = () => {
+					events.push("wrapper:kill");
+					if (emitter.exitCode === null) {
+						emitter.exitCode = 1;
+						emitter.emit("exit", 1, null);
+						emitter.emit("close", 1, null);
+					}
+					return true;
+				};
+				wrapperChild = emitter;
+				queueMicrotask(() => {
+					emitter.stdout.write(`  ${oauthUrl}\n`);
+				});
+				return emitter;
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+			const mgr = createAntigravityAuthManager({
+				authFile: path.join(root, `hang-${killerExitsOnKill}`, "auth.json"),
+				dataDir: path.join(root, `hang-${killerExitsOnKill}`, "data"),
+				homeDir: root,
+				platform: "win32",
+				env: { COMSPEC: "C:\\Windows\\System32\\cmd.exe", PATH: "C:\\Windows\\System32" },
+				taskkillTimeoutMs: 40,
+				spawnProcess: fakeSpawn,
+			});
+
+			const started = await mgr.startAuth(
+				fakeRuntime({ executablePath: "C:\\Program Files\\Antigravity\\agy.cmd", args: ["acp"] }),
+			);
+			assert.equal(started.phase, "waiting");
+
+			const t0 = Date.now();
+			const cancelled = await mgr.cancelAuth(started.attemptId!);
+			const elapsedMs = Date.now() - t0;
+
+			assert.equal(cancelled.phase, "cancelled");
+			assert.ok(elapsedMs < 2_000, `cancelAuth must settle promptly after taskkill timeout (took ${elapsedMs}ms)`);
+			assert.deepEqual(events, ["taskkill:spawn", "taskkill:kill", "wrapper:kill", "wrapper:stdin.end"]);
+			assert.equal(killerChild!.stdin.destroyed, true);
+			assert.equal(killerChild!.stdout.destroyed, true);
+			assert.equal(killerChild!.stderr.destroyed, true);
+			assert.equal(killerChild!.unrefCalled, true);
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Exit-grace timeout skips futile tree kill on already-exited wrapper PID, destroys lingering pipes, and preserves non-zero exit failures", async () => {
 	const root = makeTempRoot("lh-agy-exit-grace-");
 	try {
 		const oauthUrl =
 			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=exit-grace-state";
 
-		for (const exitCode of [1, 0]) {
+		for (const scenario of [
+			{ name: "waiting-nonzero", exitCode: 1, submitBeforeExit: false },
+			{ name: "verifying-nonzero", exitCode: 1, submitBeforeExit: true },
+			{ name: "zero-signed-in", exitCode: 0, submitBeforeExit: false },
+		]) {
 			const events: string[] = [];
 			const treeKillPids: number[] = [];
 			let fakeChild:
@@ -931,12 +1116,15 @@ test("Exit-grace timeout forces process-tree termination BEFORE destroying strea
 				}) as PassThrough["destroy"];
 				emitter.exitCode = null;
 				emitter.signalCode = null;
-				emitter.pid = 61_000 + exitCode;
+				emitter.pid = 61_000 + scenario.exitCode;
 				emitter.unrefCalled = false;
 				emitter.unref = () => {
 					emitter.unrefCalled = true;
 				};
-				emitter.kill = () => true;
+				emitter.kill = () => {
+					events.push("wrapper:kill");
+					return true;
+				};
 				fakeChild = emitter;
 				queueMicrotask(() => {
 					emitter.stdout.write(`  ${oauthUrl}\n`);
@@ -945,29 +1133,17 @@ test("Exit-grace timeout forces process-tree termination BEFORE destroying strea
 			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
 
 			const mgr = createAntigravityAuthManager({
-				authFile: path.join(root, `exit-${exitCode}`, "auth.json"),
-				dataDir: path.join(root, `exit-${exitCode}`, "data"),
+				authFile: path.join(root, scenario.name, "auth.json"),
+				dataDir: path.join(root, scenario.name, "data"),
 				homeDir: root,
 				platform: "win32",
 				env: { COMSPEC: "C:\\Windows\\System32\\cmd.exe", PATH: "C:\\Windows\\System32" },
 				cleanupGraceMs: 40,
-				isSignedIn: () => exitCode === 0,
+				isSignedIn: () => scenario.exitCode === 0,
 				spawnProcess: fakeSpawn,
 				killProcessTree: async (pid) => {
 					treeKillPids.push(pid);
 					events.push("tree-kill:start");
-					assert.equal(
-						fakeChild!.stdout.destroyed,
-						false,
-						"stdout must NOT be destroyed before forced tree kill finishes",
-					);
-					assert.equal(
-						fakeChild!.stderr.destroyed,
-						false,
-						"stderr must NOT be destroyed before forced tree kill finishes",
-					);
-					await new Promise((r) => setTimeout(r, 25));
-					events.push("tree-kill:end");
 				},
 			});
 
@@ -976,20 +1152,33 @@ test("Exit-grace timeout forces process-tree termination BEFORE destroying strea
 			);
 			assert.equal(started.phase, "waiting");
 
-			// Wrapper exits while descendant keeps stdout/stderr open (no "close" event).
-			fakeChild!.exitCode = exitCode;
-			fakeChild!.emit("exit", exitCode, null);
-
-			await mgr.waitForIdle();
+			if (scenario.submitBeforeExit) {
+				// Submit a valid code so the attempt enters "verifying", then wrapper exits non-zero with lingering pipes.
+				const submitPromise = mgr.submitCode("valid-code-123", started.attemptId!);
+				fakeChild!.stderr.write("OAuth token exchange failed\n");
+				fakeChild!.exitCode = scenario.exitCode;
+				fakeChild!.emit("exit", scenario.exitCode, null);
+				const submitState = await submitPromise;
+				assert.equal(submitState.phase, "failed");
+				assert.match(submitState.error ?? "", /code 1|OAuth token exchange failed/i);
+			} else {
+				// Wrapper exits while descendant keeps stdout/stderr open (no "close" event).
+				fakeChild!.exitCode = scenario.exitCode;
+				fakeChild!.emit("exit", scenario.exitCode, null);
+				await mgr.waitForIdle();
+			}
 			events.push("settled");
 
-			assert.deepEqual(treeKillPids, [61_000 + exitCode]);
-			assert.deepEqual(events, ["tree-kill:start", "tree-kill:end", "stdout:destroy", "settled"]);
+			assert.deepEqual(treeKillPids, [], "must NOT run futile killProcessTree on an already-exited wrapper PID");
+			assert.deepEqual(events, ["stdout:destroy", "settled"]);
 			assert.equal(fakeChild!.stdin.destroyed, true);
 			assert.equal(fakeChild!.stdout.destroyed, true);
 			assert.equal(fakeChild!.stderr.destroyed, true);
 			assert.equal(fakeChild!.unrefCalled, true);
-			assert.equal(mgr.getState().phase, exitCode === 0 ? "succeeded" : "failed");
+			assert.equal(mgr.getState().phase, scenario.exitCode === 0 ? "succeeded" : "failed");
+			if (scenario.exitCode !== 0) {
+				assert.match(mgr.getState().error ?? "", /code 1/i);
+			}
 		}
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
