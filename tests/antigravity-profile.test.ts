@@ -234,10 +234,13 @@ test("logout unlinks a symlinked token without touching its target", (t) => {
  const profile = path.join(root, "profile");
  fs.mkdirSync(path.join(profile, "antigravity-acp"), { recursive: true });
  const external = path.join(root, "external");
- fs.writeFileSync(external, "keep");
+ const tokenJson = JSON.stringify({ access_token: "tok" });
+ fs.writeFileSync(external, tokenJson);
  const token = antigravityCliTokenFilePath(profile);
  fs.symlinkSync(external, token);
+ assert.equal(isAntigravityProfileSignedIn({ profileDir: profile }), true);
  assert.equal(deleteAntigravityTokenFile({ profileDir: profile }), true);
+ assert.equal(isAntigravityProfileSignedIn({ profileDir: profile }), false);
  assert.equal(fs.existsSync(token), false);
- assert.equal(fs.readFileSync(external, "utf8"), "keep");
+ assert.equal(fs.readFileSync(external, "utf8"), tokenJson);
 });
