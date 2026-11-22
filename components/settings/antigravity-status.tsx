@@ -125,7 +125,7 @@ export function AntigravityInstallationStatus() {
 	const [mutating, setMutating] = useState(false);
 	const [authMutating, setAuthMutating] = useState(false);
 	const [modelsRefreshing, setModelsRefreshing] = useState(false);
-	const [callbackDraft, setCallbackDraft] = useState("");
+	const [codeDraft, setCodeDraft] = useState("");
 	const [copied, setCopied] = useState(false);
 
 	const request = useRef<AbortController | null>(null);
@@ -257,7 +257,7 @@ export function AntigravityInstallationStatus() {
 			openAuthBrowser(status.auth.attemptId, status.auth.authUrl);
 		}
 		if (!authInFlight) {
-			setCallbackDraft("");
+			setCodeDraft("");
 			setCopied(false);
 		}
 	}, [status?.auth.phase, status?.auth.attemptId, status?.auth.authUrl, authInFlight, openAuthBrowser]);
@@ -631,42 +631,47 @@ export function AntigravityInstallationStatus() {
 										</Button>
 									</div>
 									{status.auth.phase === "waiting" && (
-										<form
-											className="flex flex-wrap items-center gap-2"
-											onSubmit={(e) => {
-												e.preventDefault();
-												if (!callbackDraft.trim() || authMutating) return;
-												void sendAuthAction(
-													{
-														action: "callback",
-														callbackUrl: callbackDraft,
-														attemptId: status.auth.attemptId ?? undefined,
-													},
-													"Invalid redirect URL.",
-												);
-											}}
-										>
-											<input
-												type="text"
-												value={callbackDraft}
-												onChange={(e) => setCallbackDraft(e.target.value)}
-												placeholder="Paste redirect URL (http://127.0.0.1:.../)"
-												aria-label="Paste redirect URL"
-												data-testid="antigravity-auth-callback-input"
-												disabled={authMutating}
-												className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
-											/>
-											<Button
-												type="submit"
-												size="xs"
-												variant="outline"
-												className="cursor-pointer disabled:cursor-not-allowed"
-												disabled={authMutating || !callbackDraft.trim()}
-												data-testid="antigravity-auth-callback-submit"
+										<div className="space-y-1.5">
+											<p className="text-xs text-muted-foreground">
+												Open the Google sign-in link, then paste the authorization code (or full URL) from the Antigravity page.
+											</p>
+											<form
+												className="flex flex-wrap items-center gap-2"
+												onSubmit={(e) => {
+													e.preventDefault();
+													if (!codeDraft.trim() || authMutating) return;
+													void sendAuthAction(
+														{
+															action: "submit",
+															code: codeDraft,
+															attemptId: status.auth.attemptId ?? undefined,
+														},
+														"Invalid authorization code or callback URL.",
+													);
+												}}
 											>
-												Submit redirect
-											</Button>
-										</form>
+												<input
+													type="text"
+													value={codeDraft}
+													onChange={(e) => setCodeDraft(e.target.value)}
+													placeholder="Paste authorization code or callback URL"
+													aria-label="Authorization code or callback URL"
+													data-testid="antigravity-auth-code-input"
+													disabled={authMutating}
+													className="h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+												/>
+												<Button
+													type="submit"
+													size="xs"
+													variant="outline"
+													className="cursor-pointer disabled:cursor-not-allowed"
+													disabled={authMutating || !codeDraft.trim()}
+													data-testid="antigravity-auth-code-submit"
+												>
+													Complete sign-in
+												</Button>
+											</form>
+										</div>
 									)}
 								</div>
 							) : (

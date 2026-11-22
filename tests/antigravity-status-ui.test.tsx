@@ -39,7 +39,7 @@ function makeStatus(overrides: Partial<AntigravityStatus> = {}): AntigravityStat
 		state: "not-installed",
 		source: null,
 		version: null,
-		minimumCliVersion: "1.5.0",
+		minimumCliVersion: "1.5.13",
 		managedInstalled: false,
 		busy: false,
 		install: { phase: "idle" },
@@ -64,8 +64,8 @@ const signOutBtn = () => document.querySelector<HTMLButtonElement>('[data-testid
 const authStatusText = () => document.querySelector('[data-testid="antigravity-auth-status"]')?.textContent;
 const copyLinkBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-copy"]');
 const cancelAuthBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-cancel"]');
-const callbackInput = () => document.querySelector<HTMLInputElement>('[data-testid="antigravity-auth-callback-input"]');
-const callbackSubmitBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-callback-submit"]');
+const codeInput = () => document.querySelector<HTMLInputElement>('[data-testid="antigravity-auth-code-input"]');
+const codeSubmitBtn = () => document.querySelector<HTMLButtonElement>('[data-testid="antigravity-auth-code-submit"]');
 
 function fixture(
 	handlers: {
@@ -204,10 +204,10 @@ test("source badges and status labels format all runtime sources accurately", ()
 	assert.equal(antigravitySourceLabel("t3-external"), "T3 Code (read-only)");
 	assert.equal(antigravitySourceLabel("env"), "Env override");
 
-	assert.equal(antigravityStatusLabel(makeStatus({ state: "ready", version: "1.4.5" })), "Ready · v1.4.5");
+	assert.equal(antigravityStatusLabel(makeStatus({ state: "ready", version: "1.5.13" })), "Ready · v1.5.13");
 	assert.equal(
 		antigravityStatusLabel(makeStatus({ state: "update-required", version: "1.4.0" })),
-		"Version 1.4.0 · update required (v1.5.0+)",
+		"Version 1.4.0 · update required (v1.5.13+)",
 	);
 	assert.equal(antigravityStatusLabel(makeStatus({ state: "error" })), "Runtime unavailable");
 });
@@ -219,14 +219,14 @@ test("T3 external fallback shows read-only badge, offers Install managed copy, a
 				makeStatus({
 					state: "ready",
 					source: "t3-external",
-					version: "1.4.5",
+					version: "1.5.13",
 					managedInstalled: false,
 				}),
 			),
 	});
 	await mount();
 	assert.equal(sourceBadge(), "T3 Code (read-only)");
-	assert.equal(statusLabel(), "Ready · v1.4.5");
+	assert.equal(statusLabel(), "Ready · v1.5.13");
 	assert(installManagedBtn(), "should offer Install managed copy when on T3 fallback");
 	assert(removeBtn());
 	assert.equal(removeBtn()!.disabled, true, "Remove must be disabled for external fallback");
@@ -240,7 +240,7 @@ test("managed runtime enables Remove and sends DELETE to /api/antigravity/instal
 				makeStatus({
 					state: removed ? "not-installed" : "ready",
 					source: removed ? null : "managed",
-					version: removed ? null : "1.4.5",
+					version: removed ? null : "1.5.13",
 					managedInstalled: !removed,
 				}),
 			),
@@ -316,8 +316,8 @@ test("KeysSection renders Antigravity under Settings -> External CLI group", asy
 	assert.equal(agyEl.closest('[data-testid="group-external-cli"]')?.getAttribute("data-testid"), "group-external-cli");
 });
 
-test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste redirect URL fallback, and Sign out", async () => {
-	const authUrl = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=abc&redirect_uri=http%3A%2F%2F127.0.0.1%3A45678%2F";
+test("Sign in with Google auto-opens OAuth URL, supports Copy link and code/URL submission, and Sign out", async () => {
+	const authUrl = "https://accounts.google.com/o/oauth2/auth?response_type=code&state=abc&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback";
 	const opened: string[] = [];
 	const copied: string[] = [];
 	const originalOpen = window.open;
@@ -350,7 +350,7 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 					makeStatus({
 						state: "ready",
 						source: "managed",
-						version: "1.4.5",
+						version: "1.5.13",
 						managedInstalled: true,
 						auth: authState,
 					}),
@@ -369,14 +369,14 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 						makeStatus({
 							state: "ready",
 							source: "managed",
-							version: "1.4.5",
+							version: "1.5.13",
 							managedInstalled: true,
 							auth: authState,
 						}),
 						{ status: 202 },
 					);
 				}
-				if (body.action === "callback") {
+				if (body.action === "submit") {
 					authState = {
 						signedIn: true,
 						phase: "succeeded",
@@ -388,7 +388,7 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 						makeStatus({
 							state: "ready",
 							source: "managed",
-							version: "1.4.5",
+							version: "1.5.13",
 							managedInstalled: true,
 							auth: authState,
 						}),
@@ -406,7 +406,7 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 						makeStatus({
 							state: "ready",
 							source: "managed",
-							version: "1.4.5",
+							version: "1.5.13",
 							managedInstalled: true,
 							auth: authState,
 						}),
@@ -426,14 +426,16 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 		assert.equal(authStatusText(), "Waiting for Google sign-in…");
 		assert(copyLinkBtn());
 		assert(cancelAuthBtn());
-		assert(callbackInput());
+		assert(codeInput());
+		assert(codeSubmitBtn());
+		assert.match(document.body.textContent ?? "", /paste the authorization code \(or full URL\)/i);
 
 		await act(async () => copyLinkBtn()!.click());
 		assert.deepEqual(copied, [authUrl]);
 		assert.equal(copyLinkBtn()!.textContent, "Copied");
 
-		const input = callbackInput()!;
-		const pasted = "http://127.0.0.1:45678/?state=abc&code=4%2Fxyz";
+		const input = codeInput()!;
+		const pasted = "https://antigravity.google/oauth-callback?state=abc&code=4%2Fxyz";
 		await act(async () => {
 			Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, pasted);
 			input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
@@ -442,8 +444,8 @@ test("Sign in with Google auto-opens OAuth URL, supports Copy link and Paste red
 			input.closest("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
 		});
 		assert.deepEqual(authPayloads[1], {
-			action: "callback",
-			callbackUrl: pasted,
+			action: "submit",
+			code: pasted,
 			attemptId: "att-1",
 		});
 		assert.equal(authStatusText(), "Signed in with Google");
@@ -467,12 +469,12 @@ test("Cancel button sends cancel action during active Google sign-in", async () 
 				makeStatus({
 					state: "ready",
 					source: "cli",
-					version: "1.5.0",
+					version: "1.5.14",
 					auth: {
 						signedIn: false,
 						phase: "waiting",
 						attemptId: "att-cancel",
-						authUrl: "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=s&redirect_uri=http%3A%2F%2F127.0.0.1%3A23456%2F",
+						authUrl: "https://accounts.google.com/o/oauth2/auth?response_type=code&state=s&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
 						error: null,
 					},
 				}),
@@ -483,7 +485,7 @@ test("Cancel button sends cancel action during active Google sign-in", async () 
 				makeStatus({
 					state: "ready",
 					source: "cli",
-					version: "1.5.0",
+					version: "1.5.14",
 					auth: {
 						signedIn: false,
 						phase: "cancelled",
@@ -511,7 +513,7 @@ test("Refresh models button posts to /api/antigravity/models when signed in and 
 				makeStatus({
 					state: "ready",
 					source: "managed",
-					version: "1.5.2",
+					version: "1.5.14",
 					managedInstalled: true,
 					auth: { signedIn: true, phase: "succeeded", attemptId: "att-1", authUrl: null, error: null },
 					models: { count: modelCount, updatedAt: "2026-11-15T00:00:00.000Z", discovering: false, error: null },
@@ -523,7 +525,7 @@ test("Refresh models button posts to /api/antigravity/models when signed in and 
 				makeStatus({
 					state: "ready",
 					source: "managed",
-					version: "1.5.2",
+					version: "1.5.14",
 					managedInstalled: true,
 					auth: { signedIn: true, phase: "succeeded", attemptId: "att-1", authUrl: null, error: null },
 					models: { count: modelCount, updatedAt: "2026-11-15T00:05:00.000Z", discovering: false, error: null },

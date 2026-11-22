@@ -275,18 +275,18 @@ export async function antigravityAuthResponse(
 		return respondWithStatus(authState, httpStatus);
 	}
 
-	if (action === "callback") {
-		if (typeof body.callbackUrl !== "string") {
-			return Response.json({ error: "callbackUrl must be a string." }, { status: 400, headers: HEADERS });
+	if (action === "submit") {
+		if (typeof body.code !== "string") {
+			return Response.json({ error: "code must be a string." }, { status: 400, headers: HEADERS });
 		}
 		try {
-			const authState = await auth.submitCallback(body.callbackUrl, attemptId);
+			const authState = await auth.submitCode(body.code, attemptId);
 			return respondWithStatus(authState, 200);
 		} catch (err) {
 			if (err instanceof AntigravityAuthError) {
 				return Response.json({ error: err.message }, { status: err.statusCode, headers: HEADERS });
 			}
-			const msg = err instanceof Error ? err.message : "Failed forwarding OAuth callback.";
+			const msg = err instanceof Error ? err.message : "Failed submitting authorization code.";
 			return Response.json({ error: msg }, { status: 500, headers: HEADERS });
 		}
 	}

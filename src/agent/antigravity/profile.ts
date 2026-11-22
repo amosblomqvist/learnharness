@@ -1,11 +1,9 @@
-import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AUTH_FILE, PATHS } from "../../../config.ts";
 import { externalCliEnv } from "../../core/auth-env.ts";
 import {
-	ANTIGRAVITY_AUTH_URL_MARKER,
 	ANTIGRAVITY_DEFAULT_SSH_CONNECTION,
 	ANTIGRAVITY_ENV_STRIP_KEYS_UPPER,
 	ANTIGRAVITY_LOGIN_STRIP_KEYS_UPPER,
@@ -275,8 +273,6 @@ export interface BuildAntigravityEnvOptions {
 	mode?: "acp" | "login";
 	/** @deprecated Removed in Task 6 once legacy callers drop harnessPath. */
 	harnessPath?: string;
-	/** @deprecated Removed in Task 5 once auth.ts migrates to acp --login. */
-	browserScript?: string;
 	platform?: NodeJS.Platform;
 	fileExists?: (filePath: string) => boolean;
 }
@@ -295,7 +291,6 @@ export function buildAntigravityEnvironment({
 	geminiHome,
 	tempDir,
 	mode = "acp",
-	browserScript,
 	platform = process.platform,
 	fileExists = defaultFileExists,
 }: BuildAntigravityEnvOptions): NodeJS.ProcessEnv {
@@ -325,17 +320,6 @@ export function buildAntigravityEnvironment({
 
 	if (mode === "acp") {
 		env.SSH_CONNECTION = existingSshConnection || ANTIGRAVITY_DEFAULT_SSH_CONNECTION;
-	}
-
-	// Temporary bridge for auth.ts until Task 5 removes browserScript.
-	if (browserScript) {
-		env.BROWSER = browserScript;
-		if (platform !== "win32") {
-			const browserDir = path.dirname(browserScript);
-			if (browserDir && browserDir !== ".") {
-				env.PATH = env.PATH ? `${browserDir}${path.posix.delimiter}${env.PATH}` : browserDir;
-			}
-		}
 	}
 
 	if (platform === "linux" && !env.SSL_CERT_FILE && !env.SSL_CERT_DIR) {
@@ -436,147 +420,4 @@ export function removeAntigravitySessionFiles(
 			// best-effort cleanup
 		}
 	}
-}
-
-function shellQuotePosix(value: string): string {
-	return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-export interface BrowserWrapper {
-	dir: string;
-	scriptPath: string;
-	capturedUrlPath?: string;
-	cleanup: () => void;
-}
-
-/** Creates an executable `BROWSER` wrapper script (no spaces in `BROWSER` path)
- *  and POSIX `xdg-open` shim because `agy_acp_server.par` ignores inline
- *  `node -e` strings while `agy` CLI invokes `xdg-open` directly on Linux
- *  and discards its child stderr. */
-export function createBrowserWrapper(options: {
-	baseTmpDir?: string;
-	nodePath?: string;
-	platform?: NodeJS.Platform;
-} = {}): BrowserWrapper {
-	const platform = options.platform ?? process.platform;
-	const nodePath = options.nodePath ?? process.execPath;
-	const dir = fs.mkdtempSync(path.join(options.baseTmpDir ?? os.tmpdir(), "lh-agy-browser-"));
-	if (platform !== "win32") {
-		fs.chmodSync(dir, 0o700);
-	}
-
-	const capturedUrlPath = path.join(dir, "captured-url.txt");
-	const helperPath = path.join(dir, "capture-url.mjs");
-	fs.writeFileSync(
-		helperPath,
-		[
-			"import * as fs from 'node:fs';",
-			"const url = (process.argv[2] ?? '').trim();",
-			"if (url) {",
-			`  if (!url.startsWith('https://learnharness.invalid/')) fs.writeFileSync(${JSON.stringify(capturedUrlPath)}, url + '\\n', { encoding: 'utf8', mode: 0o600 });`,
-			`  process.stderr.write(${JSON.stringify(ANTIGRAVITY_AUTH_URL_MARKER)} + JSON.stringify(url) + '\\n');`,
-			"}",
-			"",
-		].join("\n"),
-		{ encoding: "utf8", mode: 0o600 },
-	);
-
-	let scriptPath: string;
-	if (platform === "win32") {
-		scriptPath = path.join(dir, "open-url.cmd");
-		fs.writeFileSync(
-			scriptPath,
-			`@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${nodePath}" "${helperPath}" %*\r\n`,
-			{ encoding: "utf8" },
-		);
-	} else {
-		scriptPath = path.join(dir, "open-url.sh");
-		const wrapperScript = `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\nexec ${shellQuotePosix(nodePath)} ${shellQuotePosix(helperPath)} "$@"\n`;
-		fs.writeFileSync(scriptPath, wrapperScript, { encoding: "utf8", mode: 0o700 });
-		fs.chmodSync(scriptPath, 0o700);
-
-		const xdgOpenPath = path.join(dir, "xdg-open");
-		fs.writeFileSync(xdgOpenPath, wrapperScript, { encoding: "utf8", mode: 0o700 });
-		fs.chmodSync(xdgOpenPath, 0o700);
-	}
-
-	return {
-		dir,
-		scriptPath,
-		capturedUrlPath,
-		cleanup: () => {
-			fs.rmSync(dir, { recursive: true, force: true });
-		},
-	};
-}
-
-/** Preflight-verifies that the `BROWSER` wrapper script is executable and emits
- *  the expected URL marker on stderr when invoked with a URL argument. */
-export async function verifyBrowserWrapper(
-	scriptPath: string,
-	options: {
-		platform?: NodeJS.Platform;
-		timeoutMs?: number;
-		env?: NodeJS.ProcessEnv;
-	} = {},
-): Promise<void> {
-	const platform = options.platform ?? process.platform;
-	const timeoutMs = options.timeoutMs ?? 5_000;
-	const stat = fs.statSync(scriptPath);
-	if (!stat.isFile()) {
-		throw new Error("BROWSER wrapper path is not a regular file.");
-	}
-	if (platform !== "win32") {
-		fs.accessSync(scriptPath, fs.constants.X_OK);
-	}
-
-	const probeUrl = "https://learnharness.invalid/browser-preflight";
-	const expectedLine = `${ANTIGRAVITY_AUTH_URL_MARKER}${JSON.stringify(probeUrl)}`;
-
-	await new Promise<void>((resolve, reject) => {
-		const child = spawn(scriptPath, [probeUrl], {
-			cwd: path.dirname(scriptPath),
-			env: { ...(options.env ?? process.env), ELECTRON_RUN_AS_NODE: "1" },
-			stdio: ["ignore", "pipe", "pipe"],
-			windowsHide: true,
-			shell: platform === "win32",
-		});
-		let stderr = "";
-		let settled = false;
-		const timer = setTimeout(() => {
-			if (settled) return;
-			settled = true;
-			try {
-				child.kill("SIGKILL");
-			} catch {
-				// ignore
-			}
-			reject(new Error("BROWSER wrapper preflight timed out."));
-		}, timeoutMs);
-		timer.unref();
-
-		child.stderr?.on("data", (chunk: Buffer | string) => {
-			if (stderr.length < 4096) stderr += chunk.toString();
-		});
-		child.on("error", (err) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			reject(new Error(`BROWSER wrapper preflight failed to spawn: ${err.message}`));
-		});
-		child.on("close", (code) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			if (code !== 0) {
-				reject(new Error(`BROWSER wrapper preflight exited with code ${code ?? "null"}.`));
-				return;
-			}
-			if (!stderr.includes(expectedLine)) {
-				reject(new Error("BROWSER wrapper preflight did not emit expected OAuth URL marker."));
-				return;
-			}
-			resolve();
-		});
-	});
 }

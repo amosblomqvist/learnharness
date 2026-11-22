@@ -32,11 +32,6 @@ export const ANTIGRAVITY_MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
 /** @deprecated Removed in Task 6 once models-discovery and stream migrate to _meta.disableBuiltInTools. */
 export const ANTIGRAVITY_DISABLED_TOOLS = ["run_workflow", "search_web"] as const;
 
-/** @deprecated Removed in Task 5 once auth.ts migrates to acp --login. */
-export const ANTIGRAVITY_AUTH_URL_MARKER = "__LH_ANTIGRAVITY_AUTH_URL__";
-/** @deprecated Removed in Task 5 once auth.ts migrates to acp --login. */
-export const ANTIGRAVITY_STDERR_AUTH_PROMPT = "Open the following link to authenticate the ACP server:";
-
 /** Default synthetic SSH_CONNECTION injected on non-auth ACP spawns so 1.5.13+
  *  never launches an unsolicited host browser window if credentials expire. */
 export const ANTIGRAVITY_DEFAULT_SSH_CONNECTION = "127.0.0.1 0 127.0.0.1 0";

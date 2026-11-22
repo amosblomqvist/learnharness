@@ -31,6 +31,79 @@ for (let i = 0; i < argv.length; i++) {
 	}
 }
 
+if (argv.includes("--login")) {
+	if (!hasAcpSubcommand || !cliGeminiDir || cliAppDataDir !== "antigravity-acp") {
+		process.stderr.write("missing acp --login --gemini-dir/--app-data-dir flags\n");
+		process.exit(2);
+	}
+	const markerPath = path.join(cliGeminiDir, "antigravity-acp", "cache", "antigravity-keyring-unavailable");
+	if (!fs.existsSync(markerPath)) {
+		process.stderr.write("missing keyring unavailable marker\n");
+		process.exit(2);
+	}
+	if (process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "1") {
+		process.stderr.write("missing AGY_CLI_DISABLE_AUTO_UPDATE=1\n");
+		process.exit(2);
+	}
+	if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY || process.env.SSH_CONNECTION) {
+		process.stderr.write("DISPLAY/WAYLAND_DISPLAY/SSH_CONNECTION must be stripped for acp --login\n");
+		process.exit(2);
+	}
+	if (authMode === "auth-error") {
+		process.stderr.write("synthetic auth error\n");
+		process.exit(1);
+	}
+	if (authMode === "invalid-url") {
+		process.stdout.write("  https://evil.example.com/o/oauth2/auth?response_type=code&state=bad\n");
+		setTimeout(() => process.exit(1), 50);
+	} else {
+		const expectedState = process.env.FAKE_ACP_STATE ?? "fake-oauth-state-123";
+		const authUrl =
+			`https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test-client&code_challenge=abc&code_challenge_method=S256&prompt=consent&redirect_uri=${encodeURIComponent("https://antigravity.google/oauth-callback")}&response_type=code&scope=openid&state=${encodeURIComponent(expectedState)}`;
+		process.stdout.write(
+			`Open this link in a browser to log in with Google:\n\n  ${authUrl}\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n`,
+		);
+		let handled = false;
+		const loginRl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+		loginRl.once("line", (inputLine) => {
+			handled = true;
+			loginRl.close();
+			const trimmed = inputLine.trim();
+			if (!trimmed) {
+				process.stderr.write("empty auth code\n", () => process.exit(1));
+				return;
+			}
+			if (authMode === "subscription-required") {
+				process.stderr.write("SUBSCRIPTION_REQUIRED: account not eligible\n", () => process.exit(1));
+				return;
+			}
+			if (authMode === "access-denied") {
+				process.stderr.write("oauth error: access_denied\n", () => process.exit(1));
+				return;
+			}
+			const appDir = path.join(cliGeminiDir, cliAppDataDir);
+			const cacheDir = path.join(appDir, "cache");
+			fs.mkdirSync(cacheDir, { recursive: true });
+			fs.writeFileSync(
+				path.join(appDir, "antigravity-oauth-token"),
+				JSON.stringify({ access_token: "fake-cli-access-token", refresh_token: "fake-cli-refresh-token", code: trimmed }),
+				{ mode: 0o600 },
+			);
+			fs.writeFileSync(
+				path.join(cacheDir, "acp-auth-state.json"),
+				JSON.stringify({ method: "oauth-personal" }),
+				{ mode: 0o600 },
+			);
+			process.stdout.write("Logged in as learner@example.com\n", () => process.exit(0));
+		});
+		loginRl.once("close", () => {
+			if (!handled) process.exit(1);
+		});
+	}
+	// Halt top-level script before ACP JSON-RPC readline loop starts
+	await new Promise(() => {});
+}
+
 if (mode === "immediate-exit") {
 	process.exit(2);
 }
