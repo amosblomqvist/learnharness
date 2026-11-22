@@ -28,6 +28,7 @@ import {
 } from "./constants.ts";
 import { buildAntigravityEnvironment, touchAntigravityKeyringUnavailable } from "./profile.ts";
 import {
+	STRICT_SEMVER_RE,
 	compareSemver,
 	fetchAntigravityReleaseManifest,
 	type AntigravityReleaseManifest,
@@ -421,11 +422,15 @@ function readInstalledMarkerRuntime(
 		return { runtime: null, updateRequiredVersion: null };
 	}
 
-	const version = typeof marker.version === "string" && marker.version.trim() ? marker.version.trim() : null;
+	const version =
+		typeof marker.version === "string" && STRICT_SEMVER_RE.test(marker.version) ? marker.version : null;
 	if (marker.harness != null || marker.executable.name.toLowerCase().startsWith("agy_acp_server")) {
 		return { runtime: null, updateRequiredVersion: version };
 	}
-	if (version && compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
+	if (!version) {
+		return { runtime: null, updateRequiredVersion: null };
+	}
+	if (compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
 		return { runtime: null, updateRequiredVersion: version };
 	}
 
@@ -558,8 +563,20 @@ export async function resolveAntigravityRuntime(
 				error: custom.error,
 			};
 		}
+		const resolvedRuntime = await resolveCustomCliVersion(custom.runtime, readVersion, !options.readVersion);
+		if (
+			resolvedRuntime.version !== null &&
+			compareSemver(resolvedRuntime.version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0
+		) {
+			return {
+				runtime: null,
+				managedInstalled,
+				updateRequiredVersion: resolvedRuntime.version,
+				error: `Configured LH_ANTIGRAVITY_BIN runtime is version ${resolvedRuntime.version}, which is below minimum required version ${ANTIGRAVITY_MINIMUM_CLI_VERSION}. Upgrade the CLI or unset LH_ANTIGRAVITY_BIN.`,
+			};
+		}
 		return {
-			runtime: await resolveCustomCliVersion(custom.runtime, readVersion, !options.readVersion),
+			runtime: resolvedRuntime,
 			managedInstalled,
 			updateRequiredVersion: null,
 			error: null,
@@ -587,8 +604,20 @@ export async function resolveAntigravityRuntime(
 				error: custom.error,
 			};
 		}
+		const resolvedRuntime = await resolveCustomCliVersion(custom.runtime, readVersion, !options.readVersion);
+		if (
+			resolvedRuntime.version !== null &&
+			compareSemver(resolvedRuntime.version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0
+		) {
+			return {
+				runtime: null,
+				managedInstalled,
+				updateRequiredVersion: resolvedRuntime.version,
+				error: `Configured custom Antigravity binary is version ${resolvedRuntime.version}, which is below minimum required version ${ANTIGRAVITY_MINIMUM_CLI_VERSION}. Upgrade the binary or clear the custom path.`,
+			};
+		}
 		return {
-			runtime: await resolveCustomCliVersion(custom.runtime, readVersion, !options.readVersion),
+			runtime: resolvedRuntime,
 			managedInstalled,
 			updateRequiredVersion: null,
 			error: null,
@@ -683,7 +712,11 @@ export function resolveAntigravityRuntimeSync(
 		if (!isExecutable(resolved)) return null;
 		const custom = buildCustomRuntime(resolved, "env", platform);
 		if (!custom.runtime) return null;
-		return { ...custom.runtime, version: readCliVersionSyncCached(resolved) };
+		const version = readCliVersionSyncCached(resolved);
+		if (version !== null && compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
+			return null;
+		}
+		return { ...custom.runtime, version };
 	}
 
 	// 2. Settings binaryPath override
@@ -693,7 +726,11 @@ export function resolveAntigravityRuntimeSync(
 		if (!isExecutable(resolved)) return null;
 		const custom = buildCustomRuntime(resolved, "custom", platform);
 		if (!custom.runtime) return null;
-		return { ...custom.runtime, version: readCliVersionSyncCached(resolved) };
+		const version = readCliVersionSyncCached(resolved);
+		if (version !== null && compareSemver(version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
+			return null;
+		}
+		return { ...custom.runtime, version };
 	}
 
 	// 3. LearnHarness-managed install under LH_DATA_DIR
@@ -1251,6 +1288,7 @@ export interface InstallManagedOptions {
 	onProgress?: (progress: AntigravityInstallProgress) => void;
 	env?: Record<string, string | undefined>;
 	maxDownloadBytes?: number;
+	renameSync?: typeof fs.renameSync;
 }
 
 function writeJsonAtomic(filePath: string, payload: unknown): void {
@@ -1286,17 +1324,27 @@ export async function installManagedAntigravityRuntime(
 	const validateRuntime =
 		options.validateRuntime ??
 		((rt) => probeAntigravityInitialize(rt, { platform, baseEnv: env, expectedVersion: entry.version }));
+	const renameDirSync = options.renameSync ?? fs.renameSync;
 	const root = managedRuntimeRoot(options.dataDir, platform, arch, env);
-	const stagingDir = path.join(root, `staging-${randomUUID()}`);
+	const versionsDir = path.join(root, "versions");
+	const stagingNonce = randomUUID();
+	const stagingDir = path.join(root, `staging-${stagingNonce}`);
 	const downloadPath = path.join(stagingDir, entry.format === "tar.gz" ? "archive.tar.gz" : entry.executableName);
-	const extractDir = path.join(stagingDir, "extracted");
+	const stagedVersionDir = path.join(versionsDir, `.staging-${entry.releaseId}-${stagingNonce}`);
 
-	fs.mkdirSync(extractDir, { recursive: true });
+	fs.mkdirSync(stagingDir, { recursive: true });
+	fs.mkdirSync(stagedVersionDir, { recursive: true });
 
 	try {
 		options.onProgress?.({ phase: "downloading", downloadedBytes: 0 });
 
-		const response = await fetchFn(entry.url, { signal: options.signal });
+		const response = await fetchFn(entry.url, { signal: options.signal, redirect: "error" });
+		if (response.redirected || (response.status >= 300 && response.status < 400)) {
+			throw new Error(`Download failed: redirects are not allowed (HTTP ${response.status}).`);
+		}
+		if (response.url && response.url !== entry.url) {
+			throw new Error(`Download failed: unexpected redirected URL ${response.url}.`);
+		}
 		if (!response.ok) {
 			throw new Error(`Download failed with HTTP ${response.status}`);
 		}
@@ -1358,7 +1406,7 @@ export async function installManagedAntigravityRuntime(
 			throw new Error(`Runtime SHA-512 mismatch: expected ${entry.sha512}, got ${actualSha512}.`);
 		}
 
-		const stagedExecPath = path.join(extractDir, entry.executableName);
+		const stagedExecPath = path.join(stagedVersionDir, entry.executableName);
 		let execBytes: number;
 		if (entry.format === "tar.gz") {
 			options.onProgress?.({ phase: "extracting" });
@@ -1394,28 +1442,71 @@ export async function installManagedAntigravityRuntime(
 		options.onProgress?.({ phase: "validating" });
 		const probeResult = await validateRuntime(stagedRuntime);
 		const resolvedVersion = probeResult.version ?? entry.version;
-
-		const versionsDir = path.join(root, "versions");
-		const finalVersionDir = path.join(versionsDir, entry.releaseId);
-		fs.mkdirSync(versionsDir, { recursive: true });
-		if (fs.existsSync(finalVersionDir)) {
-			fs.rmSync(finalVersionDir, { recursive: true, force: true });
+		if (!STRICT_SEMVER_RE.test(resolvedVersion) || compareSemver(resolvedVersion, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0) {
+			throw new Error(
+				`Validated Antigravity runtime version ${JSON.stringify(resolvedVersion)} does not meet minimum required version ${ANTIGRAVITY_MINIMUM_CLI_VERSION}.`,
+			);
 		}
-		fs.renameSync(extractDir, finalVersionDir);
 
-		const finalExecPath = path.join(finalVersionDir, entry.executableName);
 		const marker: InstallCompleteMarker = {
 			releaseId: entry.releaseId,
 			version: resolvedVersion,
 			executable: { name: entry.executableName, bytes: execBytes },
 		};
-		writeJsonAtomic(path.join(finalVersionDir, ".install-complete.json"), marker);
-		writeJsonAtomic(path.join(root, "active.json"), { releaseId: entry.releaseId } satisfies ActiveMarker);
+		writeJsonAtomic(path.join(stagedVersionDir, ".install-complete.json"), marker);
+
+		const finalVersionDir = path.join(versionsDir, entry.releaseId);
+		const backupDir = path.join(versionsDir, `.backup-${entry.releaseId}-${stagingNonce}`);
+		let movedExistingToBackup = false;
+		try {
+			if (fs.existsSync(finalVersionDir)) {
+				renameDirSync(finalVersionDir, backupDir);
+				movedExistingToBackup = true;
+			}
+			renameDirSync(stagedVersionDir, finalVersionDir);
+		} catch (swapErr) {
+			if (movedExistingToBackup && !fs.existsSync(finalVersionDir) && fs.existsSync(backupDir)) {
+				try {
+					fs.renameSync(backupDir, finalVersionDir);
+				} catch {
+					// Best-effort rollback of existing active release
+				}
+			}
+			throw swapErr;
+		}
+
+		try {
+			writeJsonAtomic(path.join(root, "active.json"), { releaseId: entry.releaseId } satisfies ActiveMarker);
+		} catch (activeErr) {
+			if (movedExistingToBackup && fs.existsSync(backupDir)) {
+				try {
+					fs.rmSync(finalVersionDir, { recursive: true, force: true });
+					fs.renameSync(backupDir, finalVersionDir);
+				} catch {
+					// Best-effort rollback of existing active release
+				}
+			}
+			throw activeErr;
+		}
+
+		if (movedExistingToBackup) {
+			try {
+				fs.rmSync(backupDir, { recursive: true, force: true });
+			} catch {
+				// Best-effort backup cleanup
+			}
+		}
+
+		const finalExecPath = path.join(finalVersionDir, entry.executableName);
 
 		// Best-effort prune older inactive managed releases so upgrades do not leave ~270 MB orphans.
 		try {
 			for (const dirent of fs.readdirSync(versionsDir, { withFileTypes: true })) {
-				if (dirent.name !== entry.releaseId) {
+				if (
+					dirent.name !== entry.releaseId &&
+					!dirent.name.startsWith(".staging-") &&
+					!dirent.name.startsWith(".backup-")
+				) {
 					fs.rmSync(path.join(versionsDir, dirent.name), { recursive: true, force: true });
 				}
 			}
@@ -1433,6 +1524,7 @@ export async function installManagedAntigravityRuntime(
 		return { runtime: finalRuntime, version: resolvedVersion };
 	} finally {
 		fs.rmSync(stagingDir, { recursive: true, force: true });
+		fs.rmSync(stagedVersionDir, { recursive: true, force: true });
 	}
 }
 

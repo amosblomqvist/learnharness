@@ -194,6 +194,12 @@ export function assertAntigravityProfileBoundary(
 				platform,
 			);
 			assertOptionalRealFile(path.join(cacheDir, "acp-auth-state.json"), "acp-auth-state.json", platform);
+			assertOptionalRealDirectory(path.join(cacheDir, "lh-inflight"), "lh-inflight directory", platform);
+			assertOptionalRealDirectory(
+				path.join(cacheDir, "lh-active-sessions"),
+				"lh-active-sessions directory",
+				platform,
+			);
 		}
 	}
 
@@ -539,6 +545,10 @@ export function buildAntigravityEnvironment({
 }
 
 const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const SAFE_NONCE_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const INFLIGHT_MARKER_FILE_RE = /^(\d+)-([a-zA-Z0-9_-]{1,64})\.json$/;
+const ACTIVE_SESSION_MARKER_FILE_RE = /^([a-zA-Z0-9_-]{1,128})\.json$/;
+const TMP_MARKER_PID_RE = /\.tmp\.(\d+)\./;
 const CONVERSATION_SESSION_FILE_RE = /^([a-zA-Z0-9_-]{1,128})(?:\.db(?:-wal|-shm|-journal)?|\.meta)$/;
 const ANNOTATION_SESSION_FILE_RE = /^([a-zA-Z0-9_-]{1,128})\.pbtxt$/;
 
@@ -549,6 +559,326 @@ function isRealDirectory(dirPath: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/** Returns true if `pid` appears to refer to an existing OS process (`process.kill(pid, 0)`
+ *  succeeds or fails with any error other than `ESRCH`, e.g. `EPERM`). */
+export function isLivePid(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code !== "ESRCH";
+	}
+}
+
+export function antigravityInFlightDirPath(profileDir: string): string {
+	return path.join(profileDir, "antigravity-acp", "cache", "lh-inflight");
+}
+
+export function antigravityActiveSessionsDirPath(profileDir: string): string {
+	return path.join(profileDir, "antigravity-acp", "cache", "lh-active-sessions");
+}
+
+function resolveSafeCacheSubdir(
+	profileDir: string,
+	subdirName: "lh-inflight" | "lh-active-sessions",
+	options: { create: boolean; platform?: NodeJS.Platform },
+): { dir: string | null; unsafe: boolean } {
+	const platform = options.platform ?? process.platform;
+	const cleanProfileDir = stripTrailingSeparators(profileDir, platform);
+	const profileStat = lstatOptional(cleanProfileDir);
+	if (!profileStat) {
+		return { dir: null, unsafe: false };
+	}
+	try {
+		assertAntigravityProfileBoundary(cleanProfileDir, platform, { requireProfileDir: true });
+	} catch {
+		return { dir: null, unsafe: true };
+	}
+
+	let realProfileDir: string;
+	try {
+		realProfileDir = fs.realpathSync.native(cleanProfileDir);
+	} catch {
+		return { dir: null, unsafe: true };
+	}
+
+	const components = ["antigravity-acp", "cache", subdirName];
+	let current = realProfileDir;
+	for (const segment of components) {
+		current = path.join(current, segment);
+		let stat = lstatOptional(current);
+		if (!stat) {
+			if (!options.create) return { dir: null, unsafe: false };
+			try {
+				fs.mkdirSync(current, { mode: 0o700 });
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
+					return { dir: null, unsafe: true };
+				}
+			}
+			stat = lstatOptional(current);
+		}
+		if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
+			return { dir: null, unsafe: true };
+		}
+	}
+
+	return { dir: current, unsafe: false };
+}
+
+function readMarkerJsonNoFollow(filePath: string): { ok: true; data: Record<string, unknown> } | { ok: false; missing?: boolean; unsafe?: boolean } {
+	const stat = lstatOptional(filePath);
+	if (!stat) return { ok: false, missing: true };
+	if (stat.isSymbolicLink() || !stat.isFile()) return { ok: false, unsafe: true };
+	try {
+		const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return { ok: false };
+		}
+		return { ok: true, data: parsed as Record<string, unknown> };
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+			return { ok: false, missing: true };
+		}
+		return { ok: false };
+	}
+}
+
+export function writeAntigravityInFlightMarker(
+	profileDir: string,
+	nonce: string,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (!SAFE_NONCE_RE.test(nonce)) return false;
+	const { dir, unsafe } = resolveSafeCacheSubdir(profileDir, "lh-inflight", { create: true, platform });
+	if (!dir || unsafe) return false;
+	const filePath = path.join(dir, `${process.pid}-${nonce}.json`);
+	const existing = lstatOptional(filePath);
+	if (existing && (existing.isSymbolicLink() || !existing.isFile())) return false;
+	try {
+		writeFileAtomic(filePath, JSON.stringify({ pid: process.pid, nonce }), 0o600);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export function removeAntigravityInFlightMarker(
+	profileDir: string,
+	nonce: string,
+	platform: NodeJS.Platform = process.platform,
+): void {
+	if (!SAFE_NONCE_RE.test(nonce)) return;
+	const { dir, unsafe } = resolveSafeCacheSubdir(profileDir, "lh-inflight", { create: false, platform });
+	if (!dir || unsafe) return;
+	const filePath = path.join(dir, `${process.pid}-${nonce}.json`);
+	try {
+		safeRemoveNoFollow(filePath, false);
+	} catch {
+		// best-effort marker removal
+	}
+}
+
+export function writeAntigravityActiveSessionMarker(
+	profileDir: string,
+	sessionId: string,
+	nonce: string,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (!SAFE_SESSION_ID_RE.test(sessionId) || !SAFE_NONCE_RE.test(nonce)) return false;
+	const { dir, unsafe } = resolveSafeCacheSubdir(profileDir, "lh-active-sessions", { create: true, platform });
+	if (!dir || unsafe) return false;
+	const filePath = path.join(dir, `${sessionId}.json`);
+	const existing = lstatOptional(filePath);
+	if (existing && (existing.isSymbolicLink() || !existing.isFile())) return false;
+	try {
+		writeFileAtomic(filePath, JSON.stringify({ pid: process.pid, nonce }), 0o600);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export function removeAntigravityActiveSessionMarker(
+	profileDir: string,
+	sessionId: string,
+	expectedNonce?: string,
+	platform: NodeJS.Platform = process.platform,
+): void {
+	if (!SAFE_SESSION_ID_RE.test(sessionId)) return;
+	const { dir, unsafe } = resolveSafeCacheSubdir(profileDir, "lh-active-sessions", { create: false, platform });
+	if (!dir || unsafe) return;
+	const filePath = path.join(dir, `${sessionId}.json`);
+	if (expectedNonce) {
+		const read = readMarkerJsonNoFollow(filePath);
+		if (!read.ok) {
+			if (read.missing || read.unsafe) return;
+		} else {
+			const pid = read.data.pid;
+			const nonce = read.data.nonce;
+			if (
+				typeof pid === "number" &&
+				Number.isInteger(pid) &&
+				pid > 0 &&
+				isLivePid(pid) &&
+				(pid !== process.pid || nonce !== expectedNonce)
+			) {
+				return;
+			}
+		}
+	}
+	try {
+		safeRemoveNoFollow(filePath, false);
+	} catch {
+		// best-effort marker removal
+	}
+}
+
+export function readCrossProcessAntigravityOwnership(
+	profileDir: string,
+	options: { excludeInFlightNonce?: string; platform?: NodeJS.Platform } = {},
+): { liveInFlightKeys: Set<string>; liveActiveSessionIds: Set<string>; unsafeBoundary: boolean } {
+	const platform = options.platform ?? process.platform;
+	const liveInFlightKeys = new Set<string>();
+	const liveActiveSessionIds = new Set<string>();
+	let unsafeBoundary = false;
+
+	const inflight = resolveSafeCacheSubdir(profileDir, "lh-inflight", { create: false, platform });
+	if (inflight.unsafe) {
+		unsafeBoundary = true;
+	} else if (inflight.dir) {
+		let entries: string[] = [];
+		try {
+			entries = fs.readdirSync(inflight.dir);
+		} catch {
+			entries = [];
+		}
+		for (const entry of entries) {
+			const entryPath = path.join(inflight.dir, entry);
+			const stat = lstatOptional(entryPath);
+			if (!stat) continue;
+			if (stat.isSymbolicLink() || !stat.isFile()) {
+				unsafeBoundary = true;
+				continue;
+			}
+			if (entry.includes(".tmp.")) {
+				const tmpMatch = TMP_MARKER_PID_RE.exec(entry);
+				if (tmpMatch) {
+					const tmpPid = Number(tmpMatch[1]);
+					if (Number.isInteger(tmpPid) && tmpPid > 0) {
+						if (!isLivePid(tmpPid)) {
+							try {
+								safeRemoveNoFollow(entryPath, false);
+							} catch {
+								// ignore stale temp prune failure
+							}
+						} else if (tmpPid !== process.pid) {
+							liveInFlightKeys.add(`${tmpPid}:tmp:${entry}`);
+						}
+					}
+				}
+				continue;
+			}
+			const match = INFLIGHT_MARKER_FILE_RE.exec(entry);
+			if (!match) continue;
+			const filePid = Number(match[1]);
+			const fileNonce = match[2]!;
+			const read = readMarkerJsonNoFollow(entryPath);
+			if (!read.ok && read.missing) continue;
+			if (!read.ok && read.unsafe) {
+				unsafeBoundary = true;
+				continue;
+			}
+			const pid =
+				read.ok && typeof read.data.pid === "number" && Number.isInteger(read.data.pid) && read.data.pid > 0
+					? read.data.pid
+					: filePid;
+			const nonce =
+				read.ok && typeof read.data.nonce === "string" && SAFE_NONCE_RE.test(read.data.nonce)
+					? read.data.nonce
+					: fileNonce;
+			if (!isLivePid(pid)) {
+				try {
+					safeRemoveNoFollow(entryPath, false);
+				} catch {
+					// best-effort dead-PID prune
+				}
+				continue;
+			}
+			if (pid === process.pid && options.excludeInFlightNonce && nonce === options.excludeInFlightNonce) {
+				continue;
+			}
+			liveInFlightKeys.add(`${pid}:${nonce}`);
+		}
+	}
+
+	const active = resolveSafeCacheSubdir(profileDir, "lh-active-sessions", { create: false, platform });
+	if (active.unsafe) {
+		unsafeBoundary = true;
+	} else if (active.dir) {
+		let entries: string[] = [];
+		try {
+			entries = fs.readdirSync(active.dir);
+		} catch {
+			entries = [];
+		}
+		for (const entry of entries) {
+			const entryPath = path.join(active.dir, entry);
+			const stat = lstatOptional(entryPath);
+			if (!stat) continue;
+			if (stat.isSymbolicLink() || !stat.isFile()) {
+				unsafeBoundary = true;
+				continue;
+			}
+			if (entry.includes(".tmp.")) {
+				const tmpMatch = TMP_MARKER_PID_RE.exec(entry);
+				const sidPrefix = entry.split(".json.tmp.")[0] ?? "";
+				if (tmpMatch) {
+					const tmpPid = Number(tmpMatch[1]);
+					if (Number.isInteger(tmpPid) && tmpPid > 0) {
+						if (!isLivePid(tmpPid)) {
+							try {
+								safeRemoveNoFollow(entryPath, false);
+							} catch {
+								// ignore stale temp prune failure
+							}
+						} else if (SAFE_SESSION_ID_RE.test(sidPrefix)) {
+							liveActiveSessionIds.add(sidPrefix);
+						}
+					}
+				}
+				continue;
+			}
+			const match = ACTIVE_SESSION_MARKER_FILE_RE.exec(entry);
+			if (!match) continue;
+			const sid = match[1]!;
+			const read = readMarkerJsonNoFollow(entryPath);
+			if (!read.ok && read.missing) continue;
+			if (!read.ok && read.unsafe) {
+				unsafeBoundary = true;
+				continue;
+			}
+			if (read.ok && typeof read.data.pid === "number" && Number.isInteger(read.data.pid) && read.data.pid > 0) {
+				if (!isLivePid(read.data.pid)) {
+					try {
+						safeRemoveNoFollow(entryPath, false);
+					} catch {
+						// best-effort dead-PID prune
+					}
+					continue;
+				}
+				liveActiveSessionIds.add(sid);
+			} else if (lstatOptional(entryPath)) {
+				// Fail closed on malformed/unreadable marker file that still exists.
+				liveActiveSessionIds.add(sid);
+			}
+		}
+	}
+
+	return { liveInFlightKeys, liveActiveSessionIds, unsafeBoundary };
 }
 
 /** Lists existing Antigravity session IDs under `<profileDir>/antigravity-acp/{conversations,brain,annotations}`
@@ -616,6 +946,7 @@ export function sweepUnassignedAntigravitySessionFiles(
 		preExistingSessionIds?: ReadonlySet<string>;
 		protectedSessionIds?: ReadonlySet<string>;
 		allowNewSessionSweep?: boolean;
+		excludeInFlightNonce?: string;
 	} = {},
 ): void {
 	if (!isRealDirectory(profileDir)) return;
@@ -633,6 +964,17 @@ export function sweepUnassignedAntigravitySessionFiles(
 	const conversationsDir = path.join(acpDir, "conversations");
 	const hasConversationsDir = isRealDirectory(conversationsDir);
 	const resolvedExpectedCwd = options.expectedCwd ? path.resolve(options.expectedCwd) : null;
+	const crossOwnership =
+		options.allowNewSessionSweep === true
+			? readCrossProcessAntigravityOwnership(realProfileDir, {
+					excludeInFlightNonce: options.excludeInFlightNonce,
+				})
+			: null;
+	const canSnapshotDiff =
+		options.allowNewSessionSweep === true &&
+		crossOwnership !== null &&
+		!crossOwnership.unsafeBoundary &&
+		crossOwnership.liveInFlightKeys.size === 0;
 
 	for (const sid of listAntigravitySessionIds(realProfileDir)) {
 		if (options.protectedSessionIds?.has(sid)) continue;
@@ -654,9 +996,10 @@ export function sweepUnassignedAntigravitySessionFiles(
 		}
 
 		const isNewSession =
-			options.allowNewSessionSweep === true &&
+			canSnapshotDiff &&
 			options.preExistingSessionIds !== undefined &&
-			!options.preExistingSessionIds.has(sid);
+			!options.preExistingSessionIds.has(sid) &&
+			!crossOwnership!.liveActiveSessionIds.has(sid);
 
 		if (matchedMetaCwd || isNewSession) {
 			removeAntigravitySessionFiles(realProfileDir, sid, { expectedCwd: options.expectedCwd });

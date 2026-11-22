@@ -113,11 +113,18 @@ test("validateAntigravityReleaseManifest enforces semver >= 1.5.13, strict stora
 		/sha512/i,
 	);
 
-	// Rejects disallowed hosts, query params, mismatched folders/targets, or non-https
+	// Rejects disallowed hosts, query params, bare ?/#/@, non-canonical URLs, mismatched folders/targets, or non-https
 	for (const badUrl of [
 		"https://evil.example.com/antigravity-public/antigravity-cli/1.5.14-123/linux-x64/cli_linux_x64.tar.gz",
 		"http://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-123/linux-x64/cli_linux_x64.tar.gz",
 		`${validUrl}?alt=media`,
+		`${validUrl}?`,
+		`${validUrl}#`,
+		`${validUrl}#frag`,
+		"https://@storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-5302690847260672/linux-x64/cli_linux_x64.tar.gz",
+		"https://user@storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-5302690847260672/linux-x64/cli_linux_x64.tar.gz",
+		"https://storage.googleapis.com:443/antigravity-public/antigravity-cli/1.5.14-5302690847260672/linux-x64/cli_linux_x64.tar.gz",
+		"https://STORAGE.GOOGLEAPIS.COM/antigravity-public/antigravity-cli/1.5.14-5302690847260672/linux-x64/cli_linux_x64.tar.gz",
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-123/darwin-arm/cli_mac_arm.tar.gz",
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.13-123/linux-x64/cli_linux_x64.tar.gz",
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-abc/linux-x64/cli_linux_x64.tar.gz",
@@ -130,22 +137,54 @@ test("validateAntigravityReleaseManifest enforces semver >= 1.5.13, strict stora
 	}
 });
 
-test("fetchAntigravityReleaseManifest fetches target JSON from Cloud Run manifest URL and surfaces HTTP/unsupported errors", async () => {
+test("fetchAntigravityReleaseManifest fetches target JSON from Cloud Run manifest URL, enforces redirect: 'error', and surfaces HTTP/redirect/unsupported errors", async () => {
 	const seenUrls: string[] = [];
+	const seenRedirects: Array<RequestRedirect | undefined> = [];
 	const winUrl =
 		"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-999/windows-x64/cli_windows_x64.exe";
 	const manifest = await fetchAntigravityReleaseManifest({
 		platform: "win32",
 		arch: "x64",
-		fetchFn: (async (url) => {
+		fetchFn: (async (url, init) => {
 			seenUrls.push(String(url));
+			seenRedirects.push(init?.redirect);
 			return Response.json({ version: "1.5.14", url: winUrl, sha512: VALID_SHA512 });
 		}) as typeof fetch,
 	});
 	assert.deepEqual(seenUrls, [`${ANTIGRAVITY_CLI_MANIFEST_BASE_URL}/windows_amd64.json`]);
+	assert.deepEqual(seenRedirects, ["error"]);
 	assert.equal(manifest.executableName, "agy.exe");
 	assert.equal(manifest.format, "executable");
 	assert.equal(manifest.releaseId, VALID_SHA512.slice(0, 64));
+
+	// Rejects 3xx redirect responses explicitly even if a custom fetchFn does not enforce redirect: "error"
+	await assert.rejects(
+		fetchAntigravityReleaseManifest({
+			platform: "linux",
+			arch: "x64",
+			fileExists: () => false,
+			fetchFn: (async (_url, init) => {
+				assert.equal(init?.redirect, "error");
+				return new Response(null, { status: 302, headers: { location: "https://evil.example.com/manifest.json" } });
+			}) as typeof fetch,
+		}),
+		/redirect/i,
+	);
+
+	// Rejects responses whose final response.url differs from requested manifestUrl
+	await assert.rejects(
+		fetchAntigravityReleaseManifest({
+			platform: "linux",
+			arch: "x64",
+			fileExists: () => false,
+			fetchFn: (async () => {
+				const res = Response.json({ version: "1.5.14", url: winUrl, sha512: VALID_SHA512 });
+				Object.defineProperty(res, "url", { value: "https://evil.example.com/linux_amd64.json" });
+				return res;
+			}) as typeof fetch,
+		}),
+		/redirect/i,
+	);
 
 	await assert.rejects(
 		fetchAntigravityReleaseManifest({

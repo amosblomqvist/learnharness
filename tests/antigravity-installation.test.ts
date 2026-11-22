@@ -7,7 +7,9 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -818,4 +820,309 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 	assert.match(winProbeSpawn.args[3]!, /^""C:\\Program Files\\Antigravity\\agy\.cmd" acp --gemini-dir /);
 	assert.equal(winProbeSpawn.options?.shell, false);
 	assert.equal(winProbeSpawn.options?.windowsVerbatimArguments, true);
+});
+
+test("installManagedAntigravityRuntime enforces redirect: 'error' and rejects 3xx or redirected URL responses", async (t) => {
+	const root = makeTempDir(t, "lh-agy-redirect-");
+	const dataDir = join(root, "data");
+	const managedRoot = managedRuntimeRoot(dataDir, "linux", "x64");
+	const execBuf = Buffer.from("#!/bin/sh\necho ok\n");
+	const tarGzBuf = buildTarGzBuffer([{ name: "antigravity", content: execBuf }]);
+	const manifest = makeFakeTarGzManifest(tarGzBuf, "1.5.14");
+
+	let sawRedirectOption: RequestRedirect | undefined;
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: manifest,
+			fetchFn: (async (_url, init) => {
+				sawRedirectOption = init?.redirect;
+				return new Response(null, { status: 302, headers: { location: "https://evil.example.com/archive.tar.gz" } });
+			}) as typeof fetch,
+			validateRuntime: async () => ({ version: "1.5.14" }),
+		}),
+		/redirect/i,
+	);
+	assert.equal(sawRedirectOption, "error");
+	assert.equal(existsSync(join(managedRoot, "active.json")), false);
+
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: manifest,
+			fetchFn: (async (_url, init) => {
+				assert.equal(init?.redirect, "error");
+				const res = new Response(new Uint8Array(tarGzBuf), { status: 200 });
+				Object.defineProperty(res, "url", { value: "https://evil.example.com/cli_linux_x64.tar.gz" });
+				return res;
+			}) as typeof fetch,
+			validateRuntime: async () => ({ version: "1.5.14" }),
+		}),
+		/redirect/i,
+	);
+	assert.equal(existsSync(join(managedRoot, "active.json")), false);
+});
+
+test("installManagedAntigravityRuntime preserves the existing working active release when reinstalling the same releaseId fails during staging, probe/validation, or atomic swap", async (t) => {
+	const root = makeTempDir(t, "lh-agy-atomic-reinstall-");
+	const dataDir = join(root, "data");
+	const homeDir = join(root, "home");
+	const managedRoot = managedRuntimeRoot(dataDir, "linux", "x64");
+	const versionsDir = join(managedRoot, "versions");
+
+	const execBuf = Buffer.from(`#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+	const tarGzBuf = buildTarGzBuffer([{ name: "antigravity", content: execBuf }]);
+	const manifest = makeFakeTarGzManifest(tarGzBuf, "1.5.14");
+
+	const firstInstall = await installManagedAntigravityRuntime({
+		dataDir,
+		platform: "linux",
+		arch: "x64",
+		manifestEntry: manifest,
+		fetchFn: async () => new Response(new Uint8Array(tarGzBuf), { status: 200 }),
+		env: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.14" },
+	});
+	const activeReleaseDir = join(versionsDir, manifest.releaseId);
+	const markerPath = join(activeReleaseDir, ".install-complete.json");
+	const activeJsonPath = join(managedRoot, "active.json");
+	const originalExecBytes = readFileSync(firstInstall.runtime.executablePath);
+	const originalMarker = readFileSync(markerPath, "utf8");
+	const originalActiveJson = readFileSync(activeJsonPath, "utf8");
+
+	const assertActiveReleaseIntact = async (label: string) => {
+		assert.equal(readFileSync(activeJsonPath, "utf8"), originalActiveJson, `${label}: active.json must stay intact`);
+		assert.equal(readFileSync(markerPath, "utf8"), originalMarker, `${label}: .install-complete.json must stay intact`);
+		assert.deepEqual(
+			readFileSync(firstInstall.runtime.executablePath),
+			originalExecBytes,
+			`${label}: active executable must stay intact`,
+		);
+		assert.deepEqual(
+			readdirSync(versionsDir),
+			[manifest.releaseId],
+			`${label}: no staging/backup dirs may remain in versions/`,
+		);
+		const resolved = await resolveAntigravityRuntime({
+			dataDir,
+			homeDir,
+			platform: "linux",
+			arch: "x64",
+			env: { PATH: "" },
+		});
+		assert.equal(resolved.runtime?.source, "managed", `${label}: active release must still resolve`);
+		assert.equal(resolved.runtime?.executablePath, firstInstall.runtime.executablePath);
+		const probed = await probeAntigravityInitialize(resolved.runtime!, {
+			expectedVersion: "1.5.14",
+			baseEnv: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.14" },
+		});
+		assert.equal(probed.version, "1.5.14", `${label}: active release must remain usable`);
+	};
+
+	// 1. Reinstalling same active release fails during SHA-512 verification
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: manifest,
+			fetchFn: async () => new Response(new Uint8Array(Buffer.from("corrupted")), { status: 200 }),
+		}),
+		/SHA-512 mismatch/,
+	);
+	await assertActiveReleaseIntact("sha512-failure");
+
+	// 2. Reinstalling same active release fails during probe/validation
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: manifest,
+			fetchFn: async () => new Response(new Uint8Array(tarGzBuf), { status: 200 }),
+			validateRuntime: async () => {
+				throw new Error("probe failure on reinstall");
+			},
+		}),
+		/probe failure on reinstall/,
+	);
+	await assertActiveReleaseIntact("validation-failure");
+
+	// 3. Reinstalling same active release fails mid-swap (after existing dir moved to .backup-*) -> backup restored!
+	let renameAttempt = 0;
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: manifest,
+			fetchFn: async () => new Response(new Uint8Array(tarGzBuf), { status: 200 }),
+			validateRuntime: async () => ({ version: "1.5.14" }),
+			renameSync: ((oldPath: string, newPath: string) => {
+				renameAttempt++;
+				if (renameAttempt === 2) {
+					throw new Error("synthetic swap rename failure");
+				}
+				return renameSync(oldPath, newPath);
+			}) as typeof renameSync,
+		}),
+		/synthetic swap rename failure/,
+	);
+	assert.equal(renameAttempt, 2);
+	await assertActiveReleaseIntact("swap-rollback");
+});
+
+test("explicit env/custom overrides enforce >= 1.5.13 floor when --version returns semver, allow versionless custom scripts, and markers require strict semver >= 1.5.13", async (t) => {
+	const root = makeTempDir(t, "lh-agy-floor-");
+	const dataDir = join(root, "data");
+	const homeDir = join(root, "home");
+
+	const oldBin = makeExecutable(
+		join(root, "old-agy"),
+		"#!/bin/sh\necho 'antigravity 1.5.12'\n",
+	);
+	const versionlessBin = makeExecutable(
+		join(root, "custom-acp-wrapper"),
+		"#!/bin/sh\necho 'custom-wrapper-no-semver'\n",
+	);
+
+	// 1. Explicit LH_ANTIGRAVITY_BIN < 1.5.13 is rejected with updateRequiredVersion and actionable error
+	const envOldAsync = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		env: { LH_ANTIGRAVITY_BIN: oldBin, PATH: "" },
+		readVersion: async () => "antigravity 1.5.12",
+	});
+	assert.equal(envOldAsync.runtime, null);
+	assert.equal(envOldAsync.updateRequiredVersion, "1.5.12");
+	assert.match(envOldAsync.error ?? "", /1\.5\.12.*1\.5\.13/i);
+
+	const envOldSync = resolveAntigravityRuntimeSync({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		env: { LH_ANTIGRAVITY_BIN: oldBin, PATH: "" },
+	});
+	assert.equal(envOldSync, null);
+
+	// 2. Explicit custom binaryPath < 1.5.13 is rejected with updateRequiredVersion and actionable error
+	const customOldAsync = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		binaryPath: oldBin,
+		env: { PATH: "" },
+		readVersion: async () => "1.5.11",
+	});
+	assert.equal(customOldAsync.runtime, null);
+	assert.equal(customOldAsync.updateRequiredVersion, "1.5.11");
+	assert.match(customOldAsync.error ?? "", /1\.5\.11.*1\.5\.13/i);
+
+	const customOldSync = resolveAntigravityRuntimeSync({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		binaryPath: oldBin,
+		env: { PATH: "" },
+	});
+	assert.equal(customOldSync, null);
+
+	// 3. Versionless custom ACP wrapper (--version parses to null) remains allowed
+	const versionlessAsync = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		binaryPath: versionlessBin,
+		env: { PATH: "" },
+		readVersion: async () => "custom-wrapper-no-semver",
+	});
+	assert.equal(versionlessAsync.runtime?.source, "custom");
+	assert.equal(versionlessAsync.runtime?.version, null);
+	assert.equal(versionlessAsync.error, null);
+
+	const versionlessSync = resolveAntigravityRuntimeSync({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		binaryPath: versionlessBin,
+		env: { PATH: "" },
+	});
+	assert.equal(versionlessSync?.source, "custom");
+	assert.equal(versionlessSync?.version, null);
+
+	// 4. Installed markers reject missing or malformed marker.version, and surface updateRequiredVersion for valid semver < 1.5.13
+	const managedRoot = managedRuntimeRoot(dataDir, "linux", "x64");
+	const releaseId = "b".repeat(64);
+	const versionDir = join(managedRoot, "versions", releaseId);
+	const execPath = makeExecutable(join(versionDir, "antigravity"), "#!/bin/sh\necho ok\n");
+	const execBytes = readFileSync(execPath).byteLength;
+	writeFileSync(join(managedRoot, "active.json"), JSON.stringify({ releaseId }));
+
+	for (const badVersion of [undefined, null, "", "   ", "abc", "1.5", "v1.5.14", "1.5.14-rc1", 1514]) {
+		const marker: Record<string, unknown> = {
+			releaseId,
+			executable: { name: "antigravity", bytes: execBytes },
+		};
+		if (badVersion !== undefined) marker.version = badVersion;
+		writeFileSync(join(versionDir, ".install-complete.json"), JSON.stringify(marker));
+
+		const resAsync = await resolveAntigravityRuntime({
+			platform: "linux",
+			arch: "x64",
+			dataDir,
+			homeDir,
+			cwd: root,
+			env: { PATH: "" },
+		});
+		assert.equal(resAsync.runtime, null, `must reject marker.version=${JSON.stringify(badVersion)}`);
+		assert.equal(resAsync.managedInstalled, false);
+		assert.equal(resAsync.updateRequiredVersion, null);
+
+		const resSync = resolveAntigravityRuntimeSync({
+			platform: "linux",
+			arch: "x64",
+			dataDir,
+			homeDir,
+			cwd: root,
+			env: { PATH: "" },
+		});
+		assert.equal(resSync, null, `sync must reject marker.version=${JSON.stringify(badVersion)}`);
+	}
+
+	// Valid semver below 1.5.13 in marker is rejected and surfaces updateRequiredVersion
+	writeFileSync(
+		join(versionDir, ".install-complete.json"),
+		JSON.stringify({
+			releaseId,
+			version: "1.5.12",
+			executable: { name: "antigravity", bytes: execBytes },
+		}),
+	);
+	const belowFloorMarker = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		env: { PATH: "" },
+	});
+	assert.equal(belowFloorMarker.runtime, null);
+	assert.equal(belowFloorMarker.managedInstalled, false);
+	assert.equal(belowFloorMarker.updateRequiredVersion, "1.5.12");
 });

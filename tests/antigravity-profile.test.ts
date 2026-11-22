@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,16 +7,21 @@ import { test, type TestContext } from "node:test";
 import { spawnAcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { ANTIGRAVITY_DEFAULT_SSH_CONNECTION } from "../src/agent/antigravity/constants.ts";
 import {
+	antigravityActiveSessionsDirPath,
 	antigravityAuthStateFilePath,
 	antigravityCliTokenFilePath,
+	antigravityInFlightDirPath,
 	antigravityKeyringUnavailablePath,
 	antigravityProfileSettingsPath,
 	buildAntigravityEnvironment,
 	deleteAntigravityTokenFile,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
+	isLivePid,
+	readCrossProcessAntigravityOwnership,
 	removeAntigravitySessionFiles,
 	resolveAntigravityProfileDir,
+	sweepUnassignedAntigravitySessionFiles,
 	touchAntigravityKeyringUnavailable,
 } from "../src/agent/antigravity/profile.ts";
 
@@ -400,4 +406,56 @@ test("Profile created with custom homeDir works cleanly with touchAntigravityKey
 	} finally {
 		await client.close();
 	}
+});
+
+test("cross-process ownership markers prune dead-PID markers safely and refuse symlinks inside cache/ without following them", (t) => {
+	const root = makeTempDir(t, "lh-agy-xproc-markers-");
+	const authFile = path.join(root, "secrets", "auth.json");
+	const profileDir = ensureAntigravityProfile({ authFile, homeDir: root });
+	const acpDir = path.join(profileDir, "antigravity-acp");
+	const convDir = path.join(acpDir, "conversations");
+	const inflightDir = antigravityInFlightDirPath(profileDir);
+	const activeDir = antigravityActiveSessionsDirPath(profileDir);
+	fs.mkdirSync(convDir, { recursive: true });
+	fs.mkdirSync(inflightDir, { recursive: true });
+	fs.mkdirSync(activeDir, { recursive: true });
+
+	// Obtain a guaranteed-dead PID by spawning and reaping a short-lived child process.
+	const deadChild = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+	const deadPid = deadChild.pid!;
+	assert.equal(isLivePid(process.pid), true);
+	assert.equal(isLivePid(deadPid), false);
+
+	const staleInFlight = path.join(inflightDir, `${deadPid}-deadnonce.json`);
+	const staleActive = path.join(activeDir, "dead-sess.json");
+	fs.writeFileSync(staleInFlight, JSON.stringify({ pid: deadPid, nonce: "deadnonce" }));
+	fs.writeFileSync(staleActive, JSON.stringify({ pid: deadPid, nonce: "deadnonce" }));
+	fs.writeFileSync(path.join(convDir, "dead-sess.db"), "orphan");
+
+	// Dead-PID markers must be pruned and must not block sweeping the orphaned session.
+	sweepUnassignedAntigravitySessionFiles(profileDir, {
+		preExistingSessionIds: new Set(),
+		allowNewSessionSweep: true,
+	});
+	assert.equal(fs.existsSync(staleInFlight), false, "dead-PID inflight marker must be pruned");
+	assert.equal(fs.existsSync(staleActive), false, "dead-PID active marker must be pruned");
+	assert.equal(fs.existsSync(path.join(convDir, "dead-sess.db")), false, "orphaned session must be swept");
+
+	// Symlink inside lh-active-sessions must never be followed or unlinked, and must disable snapshot-diff safely.
+	const externalTarget = path.join(root, "external-secret.json");
+	fs.writeFileSync(externalTarget, JSON.stringify({ pid: deadPid, nonce: "ext" }));
+	fs.symlinkSync(externalTarget, path.join(activeDir, "sym-sess.json"));
+	fs.writeFileSync(path.join(convDir, "other-sess.db"), "keep-when-unsafe");
+
+	const ownership = readCrossProcessAntigravityOwnership(profileDir);
+	assert.equal(ownership.unsafeBoundary, true);
+	assert.equal(fs.existsSync(externalTarget), true);
+	assert.equal(fs.lstatSync(path.join(activeDir, "sym-sess.json")).isSymbolicLink(), true);
+
+	sweepUnassignedAntigravitySessionFiles(profileDir, {
+		preExistingSessionIds: new Set(),
+		allowNewSessionSweep: true,
+	});
+	assert.equal(fs.existsSync(path.join(convDir, "other-sess.db")), true, "unsafe symlink boundary must skip snapshot-diff");
+	assert.equal(fs.readFileSync(externalTarget, "utf8"), JSON.stringify({ pid: deadPid, nonce: "ext" }));
 });

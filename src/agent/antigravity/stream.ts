@@ -24,12 +24,14 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import {
 	classifyAntigravityRpcError,
 	formatAntigravityError,
+	isAntigravitySignInRequiredError,
 	spawnAcpClient,
 	type AcpClient,
 	type AcpConfigOption,
 	type AcpPermissionRequestParams,
 	type AcpPromptResponse,
 	type AcpSessionUpdate,
+	type AcpSetConfigOptionResult,
 } from "./acp-client.ts";
 import { ANTIGRAVITY_CANCEL_GRACE_MS } from "./constants.ts";
 import { resolveAntigravityRuntimeSync, type ResolvedAntigravityRuntime } from "./installation.ts";
@@ -172,6 +174,28 @@ function mapStopReason(stopReason: string | undefined): Extract<StopReason, "len
 		default:
 			return "stop";
 	}
+}
+
+function normalizeModelId(value: unknown): string | null {
+	return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function readModelConfigCurrentValue(
+	configOptions: readonly AcpConfigOption[],
+): { found: boolean; currentValue: string | null } {
+	for (const option of configOptions) {
+		const id =
+			typeof option.id === "string" && option.id.trim()
+				? option.id.trim()
+				: typeof option.configId === "string" && option.configId.trim()
+					? option.configId.trim()
+					: "";
+		if (option.category === "model" || id === "model") {
+			const currentValue = normalizeModelId(option.currentValue) ?? normalizeModelId(option.value);
+			return { found: true, currentValue };
+		}
+	}
+	return { found: false, currentValue: null };
 }
 
 function resolveThoughtLevelValue(model: Model<Api>, reasoning: ThinkingLevel | undefined): string | null {
@@ -560,6 +584,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		});
 
 		let latestConfigOptions: AcpConfigOption[] | undefined;
+		let configUpdateGeneration = 0;
 		this.declaredToolNames = new Set(tools.map((tool) => tool.name));
 
 		const client = spawnAcpClient({
@@ -577,6 +602,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				if (this.stopping || this.closed) return;
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
 					latestConfigOptions = update.configOptions;
+					configUpdateGeneration++;
 				}
 				if (update.sessionUpdate === "usage_update") {
 					const size = update.size;
@@ -667,21 +693,58 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 
 			this.lastMethod = "session/set_config_option";
 			const modelOpt = findModelConfigOption(configOptions);
+			const currentModelId =
+				modelOpt?.currentValue ?? normalizeModelId(sessionResult.models?.currentModelId);
 			if (modelOpt) {
+				const genBeforeModelSet = configUpdateGeneration;
 				const modelSetRes = await client.setConfigOption(sessionResult.sessionId, modelOpt.configId, input.model.id);
-				if (Array.isArray(modelSetRes.configOptions)) {
-					configOptions = modelSetRes.configOptions;
-				} else if (latestConfigOptions) {
-					configOptions = latestConfigOptions;
-				}
-			} else {
-				try {
-					const modelSetRes = await client.setConfigOption(sessionResult.sessionId, "model", input.model.id);
-					if (Array.isArray(modelSetRes.configOptions)) {
-						configOptions = modelSetRes.configOptions;
+				const updatedOptions = Array.isArray(modelSetRes.configOptions)
+					? modelSetRes.configOptions
+					: configUpdateGeneration > genBeforeModelSet && latestConfigOptions
+						? latestConfigOptions
+						: null;
+				if (updatedOptions) {
+					configOptions = updatedOptions;
+					const reported = readModelConfigCurrentValue(updatedOptions);
+					if (reported.found && reported.currentValue !== input.model.id) {
+						throw new Error(
+							`Antigravity could not switch to requested model "${input.model.id}" (active model is "${reported.currentValue ?? "unknown"}").`,
+						);
 					}
-				} catch {
-					// If server omits configOptions and does not implement set_config_option, allow prompt to continue.
+				}
+			} else if (currentModelId !== input.model.id) {
+				const genBeforeModelSet = configUpdateGeneration;
+				let modelSetRes: AcpSetConfigOptionResult;
+				try {
+					modelSetRes = await client.setConfigOption(sessionResult.sessionId, "model", input.model.id);
+				} catch (err) {
+					if (
+						isAntigravitySignInRequiredError(err) ||
+						/SUBSCRIPTION_REQUIRED/i.test(err instanceof Error ? err.message : String(err))
+					) {
+						throw err;
+					}
+					const detail = err instanceof Error ? err.message : String(err);
+					throw new Error(
+						`Antigravity could not select requested model "${input.model.id}"${currentModelId ? ` (session default is "${currentModelId}")` : ""}: ${detail}`,
+					);
+				}
+				const updatedOptions = Array.isArray(modelSetRes.configOptions)
+					? modelSetRes.configOptions
+					: configUpdateGeneration > genBeforeModelSet && latestConfigOptions
+						? latestConfigOptions
+						: null;
+				if (updatedOptions) {
+					configOptions = updatedOptions;
+				}
+				const reportedFromConfig = updatedOptions ? readModelConfigCurrentValue(updatedOptions) : null;
+				const reportedModelId = reportedFromConfig?.found
+					? reportedFromConfig.currentValue
+					: normalizeModelId((modelSetRes as { models?: { currentModelId?: unknown } }).models?.currentModelId);
+				if (reportedModelId !== input.model.id) {
+					throw new Error(
+						`Antigravity did not confirm requested model "${input.model.id}"${currentModelId ? ` (session default is "${currentModelId}")` : ""}.`,
+					);
 				}
 			}
 			if (this.stopping) return;

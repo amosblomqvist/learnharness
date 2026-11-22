@@ -39,7 +39,7 @@ export interface AntigravityReleaseManifest {
 	executableName: "antigravity" | "agy.exe";
 }
 
-const STRICT_SEMVER_RE = /^\d+\.\d+\.\d+$/;
+export const STRICT_SEMVER_RE = /^\d+\.\d+\.\d+$/;
 const SHA512_HEX_RE = /^[a-fA-F0-9]{128}$/;
 
 function defaultFileExists(filePath: string): boolean {
@@ -139,12 +139,14 @@ export function isAllowedAntigravityAssetUrl(
 	spec: AntigravityReleaseTargetSpec,
 ): boolean {
 	if (!STRICT_SEMVER_RE.test(version)) return false;
+	if (/[?#]/.test(rawUrl) || rawUrl.includes("@")) return false;
 	let parsed: URL;
 	try {
 		parsed = new URL(rawUrl);
 	} catch {
 		return false;
 	}
+	if (rawUrl !== parsed.href) return false;
 	if (parsed.origin !== "https://storage.googleapis.com") return false;
 	if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
 
@@ -226,8 +228,19 @@ export async function fetchAntigravityReleaseManifest(
 	const manifestUrl = `${ANTIGRAVITY_CLI_MANIFEST_BASE_URL}/${spec.target}.json`;
 	const response = await fetchFn(manifestUrl, {
 		signal,
+		redirect: "error",
 		headers: { Accept: "application/json" },
 	});
+	if (response.redirected || (response.status >= 300 && response.status < 400)) {
+		throw new Error(
+			`Failed fetching Antigravity release manifest (${spec.target}): redirects are not allowed (HTTP ${response.status}).`,
+		);
+	}
+	if (response.url && response.url !== manifestUrl) {
+		throw new Error(
+			`Failed fetching Antigravity release manifest (${spec.target}): unexpected redirected URL ${response.url}.`,
+		);
+	}
 	if (!response.ok) {
 		throw new Error(`Failed fetching Antigravity release manifest (${spec.target}): HTTP ${response.status}.`);
 	}

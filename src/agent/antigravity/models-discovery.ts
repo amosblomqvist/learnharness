@@ -16,10 +16,13 @@ import type { AntigravityRuntimeSource } from "../../core/contracts/antigravity.
 import { ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS } from "./constants.ts";
 import type { ResolvedAntigravityRuntime } from "./installation.ts";
 import {
+	registerActiveAntigravityProcess,
 	registerActiveAntigravitySessionId,
 	sweepOrDeferUnassignedAntigravitySessionFiles,
 	trackUnassignedAntigravitySessionNew,
+	unregisterActiveAntigravityProcess,
 	unregisterActiveAntigravitySessionId,
+	type LiveAntigravityProcess,
 } from "./live-processes.ts";
 import {
 	antigravityModelsCachePath,
@@ -484,6 +487,7 @@ export interface DiscoverAntigravityModelsOptions {
 	platform?: NodeJS.Platform;
 	spawnProcess?: typeof spawn;
 	modelProbeTimeoutMs?: number;
+	eofGraceMs?: number;
 	stdoutDrainMs?: number;
 }
 
@@ -502,7 +506,7 @@ export async function discoverAntigravityModels(
 		platform,
 	});
 
-	const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-models-"));
+	let runDir: string | null = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-models-"));
 	const cwd = path.join(runDir, "cwd");
 	const tempDir = path.join(runDir, "tmp");
 	fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -520,10 +524,20 @@ export async function discoverAntigravityModels(
 	let preSessionNewIds: Set<string> | null = null;
 	let sessionNewStarted = false;
 	let releaseUnassignedSessionNew: (() => void) | null = null;
+	let stopping = false;
+	let closingInFlight = false;
+	let closed = false;
 	const clearUnassignedSessionNew = () => {
 		const release = releaseUnassignedSessionNew;
 		releaseUnassignedSessionNew = null;
 		release?.();
+	};
+	const clearRegisteredActiveSessionId = () => {
+		if (registeredActiveSessionId) {
+			const sid = registeredActiveSessionId;
+			registeredActiveSessionId = null;
+			unregisterActiveAntigravitySessionId(profileDir, sid);
+		}
 	};
 	let latestConfigOptions: AcpConfigOption[] | undefined;
 	let configUpdateGeneration = 0;
@@ -531,33 +545,162 @@ export async function discoverAntigravityModels(
 	const discovered: DiscoveredAntigravityModel[] = [];
 	const preSessionConfigOptions = new Map<string, AcpConfigOption[]>();
 
-	const client = spawnAcpClient({
-		cwd,
-		env,
-		runtime,
-		profileDir,
-		platform,
-		spawnProcess: options.spawnProcess,
-		onSessionUpdate: (sessionId, update) => {
-			if (activeSessionId !== null) {
-				if (sessionId !== undefined && sessionId !== activeSessionId) {
+	const cleanupSessionArtifacts = () => {
+		try {
+			if (activeSessionId) {
+				removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
+			} else if (sessionNewStarted) {
+				sweepOrDeferUnassignedAntigravitySessionFiles(profileDir, {
+					expectedCwd: cwd,
+					preExistingSessionIds: preSessionNewIds ?? undefined,
+					allowSnapshotDiff: true,
+					excludeProcess: discoveryProc,
+					excludeUnassignedRelease: releaseUnassignedSessionNew ?? undefined,
+				});
+			}
+		} finally {
+			clearUnassignedSessionNew();
+			clearRegisteredActiveSessionId();
+		}
+	};
+
+	const finalizePostExitCleanup = () => {
+		if (closed) {
+			unregisterActiveAntigravityProcess(discoveryProc);
+			return;
+		}
+		closed = true;
+		try {
+			cleanupSessionArtifacts();
+		} catch {
+			// ignore post-exit cleanup errors
+		}
+		if (runDir) {
+			const dir = runDir;
+			runDir = null;
+			try {
+				fs.rmSync(dir, { recursive: true, force: true });
+			} catch {
+				// ignore temp dir cleanup errors
+			}
+		}
+		unregisterActiveAntigravityProcess(discoveryProc);
+	};
+
+	let client: ReturnType<typeof spawnAcpClient>;
+	try {
+		client = spawnAcpClient({
+			cwd,
+			env,
+			runtime,
+			profileDir,
+			platform,
+			spawnProcess: options.spawnProcess,
+			onSessionUpdate: (sessionId, update) => {
+				if (activeSessionId !== null) {
+					if (sessionId !== undefined && sessionId !== activeSessionId) {
+						return;
+					}
+					if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
+						latestConfigOptions = update.configOptions;
+						configUpdateGeneration++;
+					}
 					return;
 				}
+
+				// Before session/new returns sessionId, buffer per-session updates so only
+				// notifications matching the created sessionId (or sessionless ones) apply.
+				const key = sessionId ?? "";
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
-					latestConfigOptions = update.configOptions;
-					configUpdateGeneration++;
+					preSessionConfigOptions.set(key, update.configOptions);
 				}
+			},
+			onClose: () => {
+				if (closed) return;
+				if (stopping && !closingInFlight && client.isChildExited()) {
+					finalizePostExitCleanup();
+				}
+			},
+		});
+	} catch (err) {
+		if (runDir) {
+			const dir = runDir;
+			runDir = null;
+			try {
+				fs.rmSync(dir, { recursive: true, force: true });
+			} catch {
+				// ignore
+			}
+		}
+		throw err;
+	}
+
+	const discoveryProc: LiveAntigravityProcess = {
+		owner: Symbol("antigravity discovery owner"),
+		sessionId: undefined,
+		toolCallIds: [],
+		getCleanupSessionInfo: () => ({
+			profileDir,
+			acpSessionId: activeSessionId,
+			awaitingSessionNew: releaseUnassignedSessionNew !== null && !activeSessionId && !closed,
+		}),
+		kill: async () => {
+			if (closed) {
+				unregisterActiveAntigravityProcess(discoveryProc);
 				return;
 			}
-
-			// Before session/new returns sessionId, buffer per-session updates so only
-			// notifications matching the created sessionId (or sessionless ones) apply.
-			const key = sessionId ?? "";
-			if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
-				preSessionConfigOptions.set(key, update.configOptions);
+			stopping = true;
+			if (!closingInFlight) {
+				closingInFlight = true;
+				try {
+					await client
+						.close({ eofGraceMs: options.eofGraceMs, stdoutDrainMs: options.stdoutDrainMs })
+						.catch(() => {});
+				} finally {
+					closingInFlight = false;
+					if (client.isChildExited()) {
+						finalizePostExitCleanup();
+					}
+				}
 			}
 		},
-	});
+		forceCleanupSync: () => {
+			if (closed) {
+				unregisterActiveAntigravityProcess(discoveryProc);
+				return;
+			}
+			closed = true;
+			stopping = true;
+			unregisterActiveAntigravityProcess(discoveryProc);
+			try {
+				client.child.stdin?.end();
+			} catch {
+				// ignore
+			}
+			if (!client.isChildExited()) {
+				try {
+					client.child.kill("SIGKILL");
+				} catch {
+					// ignore
+				}
+			}
+			try {
+				cleanupSessionArtifacts();
+			} catch {
+				// ignore
+			}
+			if (runDir) {
+				const dir = runDir;
+				runDir = null;
+				try {
+					fs.rmSync(dir, { recursive: true, force: true });
+				} catch {
+					// ignore
+				}
+			}
+		},
+	};
+	registerActiveAntigravityProcess(discoveryProc);
 
 	try {
 		let currentMethod: "initialize" | "session/new" = "initialize";
@@ -573,6 +716,11 @@ export async function discoverAntigravityModels(
 				mcpServers: [],
 			});
 			activeSessionId = sessionResult.sessionId;
+			if (closed) {
+				removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
+				clearUnassignedSessionNew();
+				throw new Error("Antigravity model discovery was aborted.");
+			}
 			registerActiveAntigravitySessionId(profileDir, activeSessionId);
 			registeredActiveSessionId = activeSessionId;
 			clearUnassignedSessionNew();
@@ -665,28 +813,28 @@ export async function discoverAntigravityModels(
 			},
 		});
 	} finally {
-		if (activeSessionId && !client.isClosed()) {
-			await client.sessionClose(activeSessionId).catch(() => {});
-		}
-		await client.close({ stdoutDrainMs: options.stdoutDrainMs }).catch(() => {});
+		stopping = true;
+		closingInFlight = true;
 		try {
-			if (activeSessionId) {
-				removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
-			} else if (sessionNewStarted) {
-				sweepOrDeferUnassignedAntigravitySessionFiles(profileDir, {
-					expectedCwd: cwd,
-					preExistingSessionIds: preSessionNewIds ?? undefined,
-					allowSnapshotDiff: true,
-					excludeUnassignedRelease: releaseUnassignedSessionNew ?? undefined,
+			if (activeSessionId && !client.isClosed()) {
+				await client.sessionClose(activeSessionId).catch(() => {});
+			}
+			await client
+				.close({ eofGraceMs: options.eofGraceMs, stdoutDrainMs: options.stdoutDrainMs })
+				.catch(() => {});
+		} finally {
+			closingInFlight = false;
+			if (client.isChildExited()) {
+				finalizePostExitCleanup();
+			} else if (!closed) {
+				// Child survived past SIGKILL/close timeout: retain active process registration,
+				// session ownership markers, session files, and runDir until exit or sync shutdown.
+				client.child.once("exit", () => {
+					if (!closed && stopping && !closingInFlight && client.isChildExited()) {
+						finalizePostExitCleanup();
+					}
 				});
 			}
-		} finally {
-			clearUnassignedSessionNew();
-			if (registeredActiveSessionId) {
-				unregisterActiveAntigravitySessionId(profileDir, registeredActiveSessionId);
-				registeredActiveSessionId = null;
-			}
-			fs.rmSync(runDir, { recursive: true, force: true });
 		}
 	}
 }

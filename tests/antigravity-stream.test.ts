@@ -13,7 +13,9 @@ import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/instal
 import { getActiveAntigravityProcessCount } from "../src/agent/antigravity/live-processes.ts";
 import { discoverAntigravityModels } from "../src/agent/antigravity/models-discovery.ts";
 import {
+	antigravityActiveSessionsDirPath,
 	antigravityCliTokenFilePath,
+	antigravityInFlightDirPath,
 	antigravityTokenFilePath,
 	ensureAntigravityProfile,
 } from "../src/agent/antigravity/profile.ts";
@@ -1217,10 +1219,10 @@ test("aborting a turn before session/new replies does not delete an overlapping 
 			await once(streamChild, "close");
 		}
 		const cleanupDeadline = Date.now() + 2_000;
-		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanupDeadline) {
+		while (getActiveAntigravityProcessCount() > 1 && Date.now() < cleanupDeadline) {
 			await sleep(15);
 		}
-		assert.equal(getActiveAntigravityProcessCount(), 0);
+		assert.equal(getActiveAntigravityProcessCount(), 1, "only the live discovery process should remain registered");
 
 		// 4) Discovery's live .db (and sibling artifacts) MUST NOT be deleted by the aborted stream's unassigned sweep,
 		//    while the aborted stream's own unassigned files MUST be cleaned up since no other session/new is in-flight.
@@ -1234,6 +1236,7 @@ test("aborting a turn before session/new replies does not delete an overlapping 
 		// 5) Once discovery completes normally, BOTH discovery's files and the aborted stream's own files are gone (0 leftover files).
 		const cache = await discoveryPromise;
 		assert.ok(cache.models.length > 0);
+		assert.equal(getActiveAntigravityProcessCount(), 0);
 		assert.equal(fs.existsSync(discoveryDbPath), false, "discovery should clean up its own .db file in finally");
 		assert.equal(fs.existsSync(discoveryBrainPath), false);
 		assert.equal(fs.existsSync(discoveryAnnPath), false);
@@ -1343,10 +1346,10 @@ test("aborted pre-session/new stream defers snapshot sweep while concurrent disc
 			await once(streamChild, "close");
 		}
 		const cleanupDeadline = Date.now() + 2_000;
-		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanupDeadline) {
+		while (getActiveAntigravityProcessCount() > 1 && Date.now() < cleanupDeadline) {
 			await sleep(15);
 		}
-		assert.equal(getActiveAntigravityProcessCount(), 0);
+		assert.equal(getActiveAntigravityProcessCount(), 1, "only the in-flight discovery process should remain registered");
 
 		// Discovery is still inside session/new: its .db MUST survive because the stream deferred its sweep.
 		assert.equal(fs.existsSync(discoveryDbPath), true, "deferred sweep must not delete in-flight discovery .db");
@@ -1357,6 +1360,7 @@ test("aborted pre-session/new stream defers snapshot sweep while concurrent disc
 		// 4) Once discovery completes, the deferred sweep must have removed the aborted stream's files too.
 		const cache = await discoveryPromise;
 		assert.ok(cache.models.length > 0);
+		assert.equal(getActiveAntigravityProcessCount(), 0);
 		assert.equal(fs.existsSync(discoveryDbPath), false);
 		assert.equal(fs.existsSync(externalDbPath), true, "later external session must survive");
 		assert.equal(fs.existsSync(streamDbPath), false, "deferred sweep must remove aborted stream .db");
@@ -1592,6 +1596,401 @@ test("createAntigravityStream classifies -32000 and SUBSCRIPTION_REQUIRED RPC er
 		assert.equal(subEnd.type, "error");
 		assert.match(subEnd.error.errorMessage ?? "", /eligible Antigravity subscription/i);
 	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("createAntigravityStream fails loudly when requested model cannot be selected instead of prompting the default model", async () => {
+	const root = makeTempRoot("lh-agy-model-select-");
+	const authFile = path.join(root, "auth.json");
+	const multiModelsJson = JSON.stringify([
+		{ value: "default-model", name: "Default Model", thoughtValues: ["low"] },
+		{ value: "requested-model", name: "Requested Model", thoughtValues: ["low", "high"] },
+	]);
+	const makeModel = (id: string) =>
+		toPiAntigravityModel({
+			id,
+			name: id,
+			reasoning: true,
+			supportedThinkingLevels: ["low", "high"],
+			thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: null },
+			input: ["text", "image"],
+			contextWindow: null,
+			maxTokens: null,
+		});
+
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+		const promptHistoryPath = path.join(profileDir, "antigravity-acp", "prompt-history.jsonl");
+
+		// 1) modelOption present + set_config_option returns RPC error -> turn fails loudly and never prompts
+		fs.rmSync(promptHistoryPath, { force: true });
+		const rpcErrEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_ERROR_CONFIG_VALUE: "requested-model",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const rpcErrEnd = rpcErrEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(rpcErrEnd.type, "error");
+		assert.match(rpcErrEnd.error.errorMessage ?? "", /Synthetic config error for requested-model/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "must not send session/prompt after model selection error");
+
+		// 2) modelOption present + set_config_option resolves OK but reports a different active currentValue -> turn fails loudly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const ignoredSwitchEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_IGNORE_MODEL_SWITCH: "1",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const ignoredSwitchEnd = ignoredSwitchEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(ignoredSwitchEnd.type, "error");
+		assert.match(ignoredSwitchEnd.error.errorMessage ?? "", /requested-model.*default-model/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "must not prompt default model when switch was ignored");
+
+		// 3) modelOption absent (models.availableModels fallback) + requested model matches currentModelId -> proceeds cleanly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const fallbackMatchEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_MODELS_FALLBACK_ONLY: "1",
+					FAKE_ACP_ERROR_CONFIG_VALUE: "default-model",
+				},
+			})(
+				makeModel("default-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const fallbackMatchDone = fallbackMatchEvents.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(fallbackMatchDone.type, "done");
+		assert.equal(fallbackMatchDone.reason, "stop");
+
+		// 4) modelOption absent + requested model differs from currentModelId + set_config_option rejects -> fails loudly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const fallbackErrEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_MODELS_FALLBACK_ONLY: "1",
+					FAKE_ACP_ERROR_CONFIG_VALUE: "requested-model",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const fallbackErrEnd = fallbackErrEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(fallbackErrEnd.type, "error");
+		assert.match(fallbackErrEnd.error.errorMessage ?? "", /requested-model.*default-model/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "must not silently prompt default model on set_config_option error");
+
+		// 5) modelOption absent + requested model differs from currentModelId + set_config_option resolves without confirming model -> fails loudly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const fallbackUnconfirmedEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_MODELS_FALLBACK_ONLY: "1",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const fallbackUnconfirmedEnd = fallbackUnconfirmedEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(fallbackUnconfirmedEnd.type, "error");
+		assert.match(fallbackUnconfirmedEnd.error.errorMessage ?? "", /did not confirm requested model "requested-model"/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "must not silently prompt default model when switch is unconfirmed");
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("cross-process ownership protects a live sibling LearnHarness process's session files during an aborted session/new sweep", async () => {
+	const root = makeTempRoot("lh-agy-xproc-");
+	const authFile = path.join(root, "auth.json");
+	const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+	fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+	const acpDir = path.join(profileDir, "antigravity-acp");
+
+	const childDrivers: ChildProcess[] = [];
+	const spawnDriver = (script: string): ChildProcess => {
+		const driver = spawn(process.execPath, ["--input-type=module", "--import", "tsx", "-e", script], {
+			cwd: process.cwd(),
+			env: process.env,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		childDrivers.push(driver);
+		return driver;
+	};
+
+	const waitForFile = async (filePath: string, timeoutMs = 8_000): Promise<boolean> => {
+		const deadline = Date.now() + timeoutMs;
+		while (!fs.existsSync(filePath) && Date.now() < deadline) {
+			await sleep(20);
+		}
+		return fs.existsSync(filePath);
+	};
+
+	try {
+		// Case 1: Process B holds an active parked session on shared profileDir; Process A aborts inside session/new.
+		// Process A must clean its own aborted session files while NEVER deleting Process B's live session files.
+		const procBReadyFile = path.join(root, "proc-b-parked.json");
+		const procBScript = `import * as fs from "node:fs";
+import { Type } from "@earendil-works/pi-ai";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { toPiAntigravityModel } from ${JSON.stringify(path.resolve("src/agent/antigravity/provider.ts"))};
+import { createAntigravityStream } from ${JSON.stringify(path.resolve("src/agent/antigravity/stream.ts"))};
+
+const streamFn = createAntigravityStream({
+	isEnabled: () => true,
+	isSignedIn: () => true,
+	resolveRuntime: () => ({ source: "managed", executablePath: ${JSON.stringify(FAKE_ACP)}, args: ["acp"], version: "1.5.13" }),
+	ensureProfile: () => ${JSON.stringify(profileDir)},
+	env: {
+		...process.env,
+		LH_AUTH_FILE: ${JSON.stringify(authFile)},
+		FAKE_ACP_SESSION_ID: "proc-b-live-sess",
+		FAKE_ACP_STREAM_MODE: "mcp-tool",
+		FAKE_ACP_TOOL_NAME: "ask_user_question",
+		FAKE_ACP_CREATE_SESSION_FILES: "1",
+	},
+});
+const model = toPiAntigravityModel({
+	id: "gemini-3.1-pro",
+	name: "Gemini 3.1 Pro",
+	reasoning: true,
+	supportedThinkingLevels: ["low", "high"],
+	thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: null },
+	input: ["text", "image"],
+	contextWindow: null,
+	maxTokens: null,
+});
+const tool = { name: "ask_user_question", description: "Ask", parameters: Type.Object({ question: Type.String() }) };
+for await (const _ev of streamFn(model, normalizeContext({ messages: [{ role: "user", content: "park", timestamp: 1 }], tools: [tool] }), { sessionId: "proc-b-park" })) {}
+fs.writeFileSync(${JSON.stringify(procBReadyFile)}, JSON.stringify({ pid: process.pid }));
+setInterval(() => {}, 1000);
+`;
+
+		// Start Process A FIRST so Process B's session is NOT in Process A's preSessionNewIds snapshot!
+		const procAReadyFile = path.join(root, "proc-a-session-new-ready.json");
+		const procAChildren: ChildProcess[] = [];
+		const abortA = new AbortController();
+		const streamA = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			cancelGraceMs: 40,
+			spawnProcess: ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+				const child = spawn(cmd, args, options);
+				procAChildren.push(child);
+				return child;
+			}) as typeof spawn,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_ID: "proc-a-aborted-sess",
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_SESSION_NEW_DELAY_MS: "10000",
+				FAKE_ACP_SESSION_NEW_READY_FILE: procAReadyFile,
+			},
+		})(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "Process A stalls", timestamp: 1 }], tools: [] }),
+			{ sessionId: "proc-a-abort", signal: abortA.signal },
+		);
+
+		assert.equal(await waitForFile(procAReadyFile), true, "Process A must have entered session/new");
+
+		// Now launch independent Process B sharing the same profileDir.
+		const driverB = spawnDriver(procBScript);
+		let driverBStderr = "";
+		driverB.stderr?.on("data", (chunk: Buffer) => {
+			driverBStderr += chunk.toString("utf8");
+		});
+		assert.equal(await waitForFile(procBReadyFile), true, `Process B must park live session. stderr: ${driverBStderr}`);
+
+		const procBDb = path.join(acpDir, "conversations", "proc-b-live-sess.db");
+		const procBBrain = path.join(acpDir, "brain", "proc-b-live-sess");
+		const procBAnn = path.join(acpDir, "annotations", "proc-b-live-sess.pbtxt");
+		const procBMarker = path.join(antigravityActiveSessionsDirPath(profileDir), "proc-b-live-sess.json");
+		const procADb = path.join(acpDir, "conversations", "proc-a-aborted-sess.db");
+		assert.equal(fs.existsSync(procBDb), true);
+		assert.equal(fs.existsSync(procBMarker), true, "Process B must write cross-process active session marker");
+		assert.equal(fs.existsSync(procADb), true);
+
+		// Abort Process A before session/new returns and wait for Process A cleanup to finish.
+		abortA.abort();
+		const eventsA = await collectEvents(streamA);
+		assert.equal(eventsA.at(-1)?.type, "error");
+		if (procAChildren[0] && procAChildren[0].exitCode === null && procAChildren[0].signalCode === null) {
+			await once(procAChildren[0], "close");
+		}
+		const cleanADeadline = Date.now() + 2_000;
+		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanADeadline) {
+			await sleep(15);
+		}
+		assert.equal(getActiveAntigravityProcessCount(), 0);
+
+		// Process A MUST have removed its own aborted session files while preserving Process B's live session files!
+		assert.equal(fs.existsSync(procADb), false, "Process A must clean up its own aborted session");
+		assert.equal(fs.existsSync(procBDb), true, "Process A must NEVER delete Process B's live .db file");
+		assert.equal(fs.existsSync(procBBrain), true, "Process A must NEVER delete Process B's live brain dir");
+		assert.equal(fs.existsSync(procBAnn), true, "Process A must NEVER delete Process B's live annotation file");
+		assert.equal(fs.existsSync(procBMarker), true, "Process B's cross-process active marker must remain intact");
+
+		// Shut down Process B cleanly -> Process B cleans up its own session files and active marker.
+		driverB.kill("SIGTERM");
+		await once(driverB, "close");
+		assert.equal(fs.existsSync(procBDb), false, "Process B must clean up its own .db on shutdown");
+		assert.equal(fs.existsSync(procBMarker), false, "Process B must remove its active session marker on shutdown");
+
+		// Case 2: Process C is STILL in-flight inside session/new (no sessionId assigned yet); Process A2 aborts inside session/new.
+		// Process A2 sees Process C's live lh-inflight marker and skips/defers snapshot-diff, preserving Process C's in-flight files!
+		const procCReadyFile = path.join(root, "proc-c-inflight-ready.json");
+		const procCScript = `import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { toPiAntigravityModel } from ${JSON.stringify(path.resolve("src/agent/antigravity/provider.ts"))};
+import { createAntigravityStream } from ${JSON.stringify(path.resolve("src/agent/antigravity/stream.ts"))};
+
+const streamFn = createAntigravityStream({
+	isEnabled: () => true,
+	isSignedIn: () => true,
+	resolveRuntime: () => ({ source: "managed", executablePath: ${JSON.stringify(FAKE_ACP)}, args: ["acp"], version: "1.5.13" }),
+	ensureProfile: () => ${JSON.stringify(profileDir)},
+	env: {
+		...process.env,
+		LH_AUTH_FILE: ${JSON.stringify(authFile)},
+		FAKE_ACP_SESSION_ID: "proc-c-inflight-sess",
+		FAKE_ACP_CREATE_SESSION_FILES: "1",
+		FAKE_ACP_SESSION_NEW_DELAY_MS: "10000",
+		FAKE_ACP_SESSION_NEW_READY_FILE: ${JSON.stringify(procCReadyFile)},
+	},
+});
+const model = toPiAntigravityModel({
+	id: "gemini-3.1-pro",
+	name: "Gemini 3.1 Pro",
+	reasoning: true,
+	supportedThinkingLevels: ["low", "high"],
+	thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: null },
+	input: ["text", "image"],
+	contextWindow: null,
+	maxTokens: null,
+});
+for await (const _ev of streamFn(model, normalizeContext({ messages: [{ role: "user", content: "inflight", timestamp: 1 }], tools: [] }), { sessionId: "proc-c-inflight" })) {}
+`;
+		const procA2ReadyFile = path.join(root, "proc-a2-ready.json");
+		const procA2Children: ChildProcess[] = [];
+		const abortA2 = new AbortController();
+		const streamA2 = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			cancelGraceMs: 40,
+			spawnProcess: ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+				const child = spawn(cmd, args, options);
+				procA2Children.push(child);
+				return child;
+			}) as typeof spawn,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_ID: "proc-a2-aborted-sess",
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_SESSION_NEW_DELAY_MS: "10000",
+				FAKE_ACP_SESSION_NEW_READY_FILE: procA2ReadyFile,
+			},
+		})(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "Process A2 stalls", timestamp: 1 }], tools: [] }),
+			{ sessionId: "proc-a2-abort", signal: abortA2.signal },
+		);
+		assert.equal(await waitForFile(procA2ReadyFile), true);
+
+		const driverC = spawnDriver(procCScript);
+		assert.equal(await waitForFile(procCReadyFile), true, "Process C must be stalled inside session/new");
+
+		const procCDb = path.join(acpDir, "conversations", "proc-c-inflight-sess.db");
+		assert.equal(fs.existsSync(procCDb), true);
+		const inflightFiles = fs.readdirSync(antigravityInFlightDirPath(profileDir));
+		assert.ok(
+			inflightFiles.some((f) => f.startsWith(`${driverC.pid}-`)),
+			`expected live lh-inflight marker for Process C (${driverC.pid}), saw ${JSON.stringify(inflightFiles)}`,
+		);
+
+		abortA2.abort();
+		await collectEvents(streamA2);
+		if (procA2Children[0] && procA2Children[0].exitCode === null && procA2Children[0].signalCode === null) {
+			await once(procA2Children[0], "close");
+		}
+		const cleanA2Deadline = Date.now() + 2_000;
+		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanA2Deadline) {
+			await sleep(15);
+		}
+		assert.equal(getActiveAntigravityProcessCount(), 0);
+
+		// Process C is still in-flight inside session/new: Process A2 MUST NOT delete Process C's files!
+		assert.equal(fs.existsSync(procCDb), true, "Process A2 must defer/skip snapshot-diff while Process C is in-flight");
+
+		driverC.kill("SIGTERM");
+		await once(driverC, "close");
+	} finally {
+		for (const driver of childDrivers) {
+			if (driver.exitCode === null && driver.signalCode === null) {
+				driver.kill("SIGKILL");
+			}
+		}
+		await shutdownAntigravityProcesses();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

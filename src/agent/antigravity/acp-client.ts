@@ -333,11 +333,11 @@ export function classifyAntigravityRpcError(
 	) {
 		return formatAntigravityError(rawMessage, stderrTail, platform);
 	}
-	if (isAntigravitySignInRequiredError(error)) {
-		return "Antigravity sign-in is required or expired. Sign in with Google in Settings → Providers.";
-	}
 	if (/SUBSCRIPTION_REQUIRED/i.test(combined)) {
 		return "Google requires an eligible Antigravity subscription for this account.";
+	}
+	if (isAntigravitySignInRequiredError(error)) {
+		return "Antigravity sign-in is required or expired. Sign in with Google in Settings → Providers.";
 	}
 	if (context.phase === "auth" && /access_denied|denied access|cancelled/i.test(combined)) {
 		return "Google sign-in was not approved. Start sign-in again.";

@@ -1,10 +1,13 @@
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { getSupportedThinkingLevels, clampThinkingLevel } from "@earendil-works/pi-ai";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 
@@ -28,11 +31,17 @@ const {
 	readAntigravityModelsCache,
 } = await import("../src/agent/antigravity/models-discovery.ts");
 const {
+	antigravityActiveSessionsDirPath,
 	antigravityCliTokenFilePath,
 	antigravityModelsCachePath,
 	antigravityTokenFilePath,
 	ensureAntigravityProfile,
 } = await import("../src/agent/antigravity/profile.ts");
+const {
+	getActiveAntigravityProcessCount,
+	getAntigravityProfileSessionSnapshot,
+	shutdownAntigravityProcessesSync,
+} = await import("../src/agent/antigravity/live-processes.ts");
 const { piModels } = await import("../src/agent/models.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const {
@@ -490,4 +499,139 @@ test("discoverAntigravityModels prevents duplicate display names even when an ex
 	const names2 = order2.models.map((m) => m.name);
 	assert.equal(new Set(names2).size, names2.length, `expected unique display names, got: ${JSON.stringify(names2)}`);
 	assert.deepEqual(names2, ["Model (b)", "Model", "Model (b #2)"]);
+});
+
+test("discoverAntigravityModels retains child registration, session ownership, session files, and runDir when child survives close timeout, then cleans up on late exit or shutdownAntigravityProcessesSync", async () => {
+	const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-models-delayed-"));
+	const localAuthFile = path.join(localRoot, "auth.json");
+	const localDataDir = path.join(localRoot, "data");
+	const profileDir = ensureAntigravityProfile({ authFile: localAuthFile });
+	fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+	const acpDir = path.join(profileDir, "antigravity-acp");
+
+	const makeSurvivingSpawner = () => {
+		const state: {
+			child: ChildProcess | null;
+			runDir: string;
+			realKill: ChildProcess["kill"] | null;
+			killSignals: Array<NodeJS.Signals | number | undefined>;
+		} = { child: null, runDir: "", realKill: null, killSignals: [] };
+		const spawnProcess = ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+			const child = spawn(cmd, args, options);
+			state.child = child;
+			state.runDir = path.dirname(String(options?.cwd ?? ""));
+			const realKill = child.kill.bind(child);
+			state.realKill = realKill;
+			let ignoredFirstSigkill = false;
+			child.kill = ((signal?: NodeJS.Signals | number) => {
+				state.killSignals.push(signal);
+				if (signal === "SIGKILL" && !ignoredFirstSigkill) {
+					ignoredFirstSigkill = true;
+					return true;
+				}
+				return realKill(signal);
+			}) as ChildProcess["kill"];
+			return child;
+		}) as typeof spawn;
+		return { state, spawnProcess };
+	};
+
+	try {
+		// Scenario 1: surviving child exits late on its own -> post-exit callback cleans up files, ownership, and registration.
+		{
+			const { state, spawnProcess } = makeSurvivingSpawner();
+			const sessionId = "disc-surviving-late-exit";
+			const cache = await discoverAntigravityModels(fakeRuntime(), {
+				authFile: localAuthFile,
+				dataDir: localDataDir,
+				eofGraceMs: 30,
+				stdoutDrainMs: 30,
+				spawnProcess,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: localAuthFile,
+					FAKE_ACP_IGNORE_EOF: "1",
+					FAKE_ACP_CREATE_SESSION_FILES: "1",
+					FAKE_ACP_SESSION_ID: sessionId,
+				},
+			});
+			assert.ok(cache.models.length > 0);
+			assert.ok(state.child);
+			assert.ok(state.realKill);
+			assert.equal(state.killSignals.filter((s) => s === "SIGKILL").length, 1);
+			assert.equal(state.child.exitCode, null, "child should still be alive after ignored first SIGKILL");
+			assert.equal(getActiveAntigravityProcessCount(), 1, "surviving discovery child must stay registered");
+			assert.equal(
+				getAntigravityProfileSessionSnapshot(profileDir).ownedSessionIds.has(sessionId),
+				true,
+				"session ownership must remain registered while discovery child is alive",
+			);
+			assert.equal(
+				fs.existsSync(path.join(antigravityActiveSessionsDirPath(profileDir), `${sessionId}.json`)),
+				true,
+				"cross-process active session marker must remain while discovery child is alive",
+			);
+			assert.equal(fs.existsSync(path.join(acpDir, "conversations", `${sessionId}.db`)), true);
+			assert.equal(fs.existsSync(path.join(acpDir, "brain", sessionId)), true);
+			assert.equal(fs.existsSync(path.join(acpDir, "annotations", `${sessionId}.pbtxt`)), true);
+			assert.equal(fs.existsSync(state.runDir), true);
+
+			// Now actually terminate the child -> delayed exit/close must clean everything up.
+			state.realKill("SIGKILL");
+			await once(state.child, "close");
+			const deadline = Date.now() + 2_000;
+			while (getActiveAntigravityProcessCount() > 0 && Date.now() < deadline) {
+				await sleep(15);
+			}
+			assert.equal(getActiveAntigravityProcessCount(), 0);
+			assert.equal(getAntigravityProfileSessionSnapshot(profileDir).ownedSessionIds.has(sessionId), false);
+			assert.equal(fs.existsSync(path.join(antigravityActiveSessionsDirPath(profileDir), `${sessionId}.json`)), false);
+			assert.equal(fs.existsSync(path.join(acpDir, "conversations", `${sessionId}.db`)), false);
+			assert.equal(fs.existsSync(path.join(acpDir, "brain", sessionId)), false);
+			assert.equal(fs.existsSync(path.join(acpDir, "annotations", `${sessionId}.pbtxt`)), false);
+			assert.equal(fs.existsSync(state.runDir), false);
+		}
+
+		// Scenario 2: surviving discovery child is killed via shutdownAntigravityProcessesSync().
+		{
+			const { state, spawnProcess } = makeSurvivingSpawner();
+			const sessionId = "disc-surviving-sync-kill";
+			const cache = await discoverAntigravityModels(fakeRuntime(), {
+				authFile: localAuthFile,
+				dataDir: localDataDir,
+				eofGraceMs: 30,
+				stdoutDrainMs: 30,
+				spawnProcess,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: localAuthFile,
+					FAKE_ACP_IGNORE_EOF: "1",
+					FAKE_ACP_CREATE_SESSION_FILES: "1",
+					FAKE_ACP_SESSION_ID: sessionId,
+				},
+			});
+			assert.ok(cache.models.length > 0);
+			assert.ok(state.child);
+			assert.equal(getActiveAntigravityProcessCount(), 1);
+			assert.equal(fs.existsSync(path.join(acpDir, "conversations", `${sessionId}.db`)), true);
+			assert.equal(fs.existsSync(state.runDir), true);
+
+			shutdownAntigravityProcessesSync();
+			assert.equal(state.killSignals.filter((s) => s === "SIGKILL").length, 2);
+			assert.equal(getActiveAntigravityProcessCount(), 0);
+			assert.equal(getAntigravityProfileSessionSnapshot(profileDir).ownedSessionIds.has(sessionId), false);
+			assert.equal(fs.existsSync(path.join(antigravityActiveSessionsDirPath(profileDir), `${sessionId}.json`)), false);
+			assert.equal(fs.existsSync(path.join(acpDir, "conversations", `${sessionId}.db`)), false);
+			assert.equal(fs.existsSync(path.join(acpDir, "brain", sessionId)), false);
+			assert.equal(fs.existsSync(path.join(acpDir, "annotations", `${sessionId}.pbtxt`)), false);
+			assert.equal(fs.existsSync(state.runDir), false);
+			if (state.child.exitCode === null && state.child.signalCode === null) {
+				await once(state.child, "close");
+			}
+			assert.equal(state.child.signalCode, "SIGKILL");
+		}
+	} finally {
+		shutdownAntigravityProcessesSync();
+		fs.rmSync(localRoot, { recursive: true, force: true });
+	}
 });

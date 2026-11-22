@@ -81,6 +81,7 @@ test("classifyAntigravityRpcError and isAntigravitySignInRequiredError classify 
 	const unauth = new AcpRpcError("Authentication required", -32000);
 	const noBrowser = new AcpRpcError("No browser is available here (this is a remote (SSH) session)", -32603);
 	const subReq = new AcpRpcError("SUBSCRIPTION_REQUIRED: upgrade plan", -32603);
+	const subReqWith32000 = new AcpRpcError("SUBSCRIPTION_REQUIRED: account not eligible", -32000);
 	const sessionFail = new AcpRpcError("internal model load failure", -32603);
 
 	assert.equal(isAntigravitySignInRequiredError(unauth), true);
@@ -91,6 +92,13 @@ test("classifyAntigravityRpcError and isAntigravitySignInRequiredError classify 
 	assert.match(classifyAntigravityRpcError(unauth), /sign-in is required or expired/i);
 	assert.match(classifyAntigravityRpcError(noBrowser), /sign-in is required or expired/i);
 	assert.match(classifyAntigravityRpcError(subReq), /eligible Antigravity subscription/i);
+	assert.match(classifyAntigravityRpcError(subReqWith32000), /eligible Antigravity subscription/i);
+	assert.match(
+		classifyAntigravityRpcError(new AcpRpcError("Authentication error", -32000), {
+			stderrTail: "rpc failed: SUBSCRIPTION_REQUIRED",
+		}),
+		/eligible Antigravity subscription/i,
+	);
 	assert.match(
 		classifyAntigravityRpcError(new Error("oauth error: access_denied"), { phase: "auth" }),
 		/Google sign-in was not approved/i,

@@ -732,7 +732,9 @@ rl.on("line", (line) => {
 		if (configId === "model") {
 			const prevModel = session.currentModel;
 			const modelChanged = value !== prevModel;
-			session.currentModel = value;
+			if (process.env.FAKE_ACP_IGNORE_MODEL_SWITCH !== "1") {
+				session.currentModel = value;
+			}
 			const selected = session.models.find((m) => m.value === value);
 			if (typeof selected?.preReplyDelayMs === "number" && selected.preReplyDelayMs > 0) {
 				preReplyDelayMs = selected.preReplyDelayMs;
