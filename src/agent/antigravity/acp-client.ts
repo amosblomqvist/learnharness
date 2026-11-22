@@ -1,3 +1,5 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import * as readline from "node:readline";
 import packageMetadata from "../../../package.json" with { type: "json" };
@@ -428,9 +430,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 	const spawnProcess = options.spawnProcess ?? spawn;
 	const platform = options.platform ?? process.platform;
-	const profileDir = options.profileDir?.trim() || options.env.GEMINI_HOME?.trim();
-	if (!profileDir) {
+	const profileDir = options.profileDir ?? options.env.GEMINI_HOME;
+	if (!profileDir || profileDir.trim().length === 0) {
 		throw new Error("Antigravity ACP requires an isolated profileDir before spawning.");
+	}
+	let profileStat: fs.Stats;
+	try {
+		profileStat = fs.lstatSync(path.resolve(profileDir));
+	} catch {
+		throw new Error("Antigravity ACP requires an existing directory for profileDir.");
+	}
+	if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
+		throw new Error("Antigravity ACP requires a non-symlink directory for profileDir.");
 	}
 	touchAntigravityKeyringUnavailable(profileDir, platform);
 	const args = antigravityRuntimeArgs(options.runtime, profileDir);

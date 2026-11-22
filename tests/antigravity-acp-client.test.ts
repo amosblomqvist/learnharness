@@ -728,6 +728,17 @@ test("spawnAcpClient fails closed before spawning when profileDir is missing or 
 		);
 		assert.equal(spawnCalls, 0);
 
+		const missingProfile = path.join(root, "missing-profile");
+		assert.throws(() => spawnAcpClient({ cwd, env: process.env, profileDir: missingProfile,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" }, spawnProcess: spySpawn }), /profileDir/i);
+		assert.equal(fs.existsSync(missingProfile), false);
+		assert.equal(spawnCalls, 0);
+		const linkProfile = path.join(root, "profile-link");
+		fs.symlinkSync(cwd, linkProfile);
+		assert.throws(() => spawnAcpClient({ cwd, env: process.env, profileDir: `${linkProfile}/`,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" }, spawnProcess: spySpawn }), /profileDir/i);
+		assert.equal(spawnCalls, 0);
+
 		// 2. profileDir is a regular file
 		const fileProfile = path.join(root, "not-a-dir");
 		fs.writeFileSync(fileProfile, "corrupt", "utf8");
@@ -763,7 +774,7 @@ test("spawnAcpClient fails closed before spawning when profileDir is missing or 
 
 test("spawnAcpClient wraps Windows .cmd/.bat launches via ComSpec with quoted path boundaries for paths containing spaces", async () => {
 	const root = makeTempRoot("lh-agy-acp-win32-");
-	const profileDir = path.join(root, "profile with spaces");
+	const profileDir = path.join(root, "profile with spaces ");
 	const cwd = path.join(root, "cwd");
 	fs.mkdirSync(profileDir, { recursive: true });
 	fs.mkdirSync(cwd, { recursive: true });
