@@ -11,6 +11,7 @@ import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import packageMetadata from "../package.json" with { type: "json" };
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import { getActiveAntigravityProcessCount } from "../src/agent/antigravity/live-processes.ts";
+import { discoverAntigravityModels } from "../src/agent/antigravity/models-discovery.ts";
 import {
 	antigravityCliTokenFilePath,
 	antigravityTokenFilePath,
@@ -612,6 +613,59 @@ test("createAntigravityStream preserves output and reasoning when PromptResponse
 	}
 });
 
+test("createAntigravityStream bounds cumulative output and reasoning within lastUsageUpdateUsed so measuredContextTokens never inflates", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const env = {
+		...process.env,
+		LH_AUTH_FILE: authFile,
+		FAKE_ACP_CLI_WINDOW: "512000",
+		FAKE_ACP_USAGE_JSON: JSON.stringify({
+			inputTokens: 100,
+			outputTokens: 200,
+			thoughtTokens: 80,
+			totalTokens: 300,
+		}),
+	};
+
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		const streamFn = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			env,
+		});
+
+		const stream = streamFn(
+			testModel(),
+			normalizeContext({
+				messages: [{ role: "user", content: "Summarize proofs.", timestamp: 1 }],
+				tools: [],
+			}),
+			{ reasoning: "high", sessionId: "chat-cumulative-output-clamp" },
+		);
+
+		const events = await collectEvents(stream);
+		const done = events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(done.reason, "stop");
+		const finalMsg = done.message as unknown as LhMessage & { usage: NonNullable<typeof done.message.usage> };
+		assert.equal(finalMsg.usage.output, 150);
+		assert.equal(finalMsg.usage.reasoning, 80);
+		assert.ok((finalMsg.usage.reasoning ?? 0) <= finalMsg.usage.output);
+		assert.equal(finalMsg.usage.input, 0);
+		assert.equal(finalMsg.usage.cacheRead, 0);
+		assert.equal(finalMsg.usage.cacheWrite, 0);
+		assert.equal(finalMsg.usage.totalTokens, 150);
+		assert.equal(measuredContextTokens([{ ...finalMsg, id: "m-cum-clamp" }]), 150);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("createAntigravityStream works with agy 1.5.13, antigravity-oauth-token, and --gemini-dir flags", async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");
@@ -1065,6 +1119,116 @@ test("aborting a turn before session/new replies removes newly created disposabl
 		assert.equal(fs.existsSync(path.join(acpDir, "conversations", "keep-existing.db")), true);
 		assert.equal(fs.existsSync(path.join(acpDir, "brain", "keep-existing", "note.md")), true);
 		assert.equal(fs.existsSync(path.join(acpDir, "annotations", "keep-existing.pbtxt")), true);
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("aborting a turn before session/new replies does not delete an overlapping live discoverAntigravityModels session", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const dataDir = path.join(root, "data");
+	const streamReadyFile = path.join(root, "stream-session-new-ready.json");
+	const discoveryReadyFile = path.join(root, "discovery-session-new-ready.json");
+	const spawnedChildren: ChildProcess[] = [];
+
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+		const acpDir = path.join(profileDir, "antigravity-acp");
+
+		// 1) Start an AcpSessionProcess that snapshots preSessionNewIds and stalls inside session/new.
+		const abortCtrl = new AbortController();
+		const stream = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			cancelGraceMs: 40,
+			spawnProcess: ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+				const child = spawn(cmd, args, options);
+				spawnedChildren.push(child);
+				return child;
+			}) as typeof spawn,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_ID: "stream-aborted-sess",
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_SESSION_NEW_DELAY_MS: "5000",
+				FAKE_ACP_SESSION_NEW_READY_FILE: streamReadyFile,
+			},
+		})(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "Abort while discovery overlaps", timestamp: 1 }], tools: [] }),
+			{ sessionId: "chat-overlap-abort", signal: abortCtrl.signal },
+		);
+
+		const streamReadyDeadline = Date.now() + 5_000;
+		while (!fs.existsSync(streamReadyFile) && Date.now() < streamReadyDeadline) {
+			await sleep(15);
+		}
+		assert.equal(fs.existsSync(streamReadyFile), true, "stream should have entered session/new");
+
+		// 2) Start overlapping discoverAntigravityModels on the same profileDir; let it complete session/new
+		//    (creating its live .db file) and hold the session open during model probing.
+		const configProbeArtifact = path.join(acpDir, "last-config-options.json");
+		const discoveryPromise = discoverAntigravityModels(fakeRuntime("1.5.13"), {
+			authFile,
+			dataDir,
+			modelProbeTimeoutMs: 5_000,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_ID: "discovery-live-sess",
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_RECORD_EVENTS: "1",
+				FAKE_ACP_SESSION_NEW_READY_FILE: discoveryReadyFile,
+				FAKE_ACP_PRE_REPLY_DELAY_MS: "900",
+			},
+		});
+
+		const discoveryProbeDeadline = Date.now() + 5_000;
+		while ((!fs.existsSync(discoveryReadyFile) || !fs.existsSync(configProbeArtifact)) && Date.now() < discoveryProbeDeadline) {
+			await sleep(15);
+		}
+		assert.equal(fs.existsSync(discoveryReadyFile), true, "discovery should have completed session/new");
+		assert.equal(fs.existsSync(configProbeArtifact), true, "discovery should be actively probing models");
+
+		const discoveryDbPath = path.join(acpDir, "conversations", "discovery-live-sess.db");
+		const discoveryBrainPath = path.join(acpDir, "brain", "discovery-live-sess");
+		const discoveryAnnPath = path.join(acpDir, "annotations", "discovery-live-sess.pbtxt");
+		assert.equal(fs.existsSync(discoveryDbPath), true, "discovery live .db file should exist before stream abort");
+
+		// 3) Abort the overlapping AcpSessionProcess before its session/new replies and wait for its cleanup to finish.
+		abortCtrl.abort();
+		const events = await collectEvents(stream);
+		const end = events.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(end.type, "error");
+		assert.equal(end.reason, "aborted");
+
+		const streamChild = spawnedChildren[0];
+		if (streamChild && streamChild.exitCode === null && streamChild.signalCode === null) {
+			await once(streamChild, "close");
+		}
+		const cleanupDeadline = Date.now() + 2_000;
+		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanupDeadline) {
+			await sleep(15);
+		}
+		assert.equal(getActiveAntigravityProcessCount(), 0);
+
+		// 4) Discovery's live .db (and sibling artifacts) MUST NOT be deleted by the aborted stream's unassigned sweep.
+		assert.equal(fs.existsSync(discoveryDbPath), true, "aborted stream sweep must NOT delete live discovery .db file");
+		assert.equal(fs.existsSync(discoveryBrainPath), true, "aborted stream sweep must NOT delete live discovery brain dir");
+		assert.equal(fs.existsSync(discoveryAnnPath), true, "aborted stream sweep must NOT delete live discovery annotation file");
+
+		// 5) Once discovery completes normally, it cleans up its own session files.
+		const cache = await discoveryPromise;
+		assert.ok(cache.models.length > 0);
+		assert.equal(fs.existsSync(discoveryDbPath), false, "discovery should clean up its own .db file in finally");
+		assert.equal(fs.existsSync(discoveryBrainPath), false);
+		assert.equal(fs.existsSync(discoveryAnnPath), false);
 	} finally {
 		await shutdownAntigravityProcesses();
 		fs.rmSync(root, { recursive: true, force: true });

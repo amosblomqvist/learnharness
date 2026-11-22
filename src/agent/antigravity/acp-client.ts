@@ -375,6 +375,7 @@ export interface AcpClient {
 	readonly child: ChildProcess;
 	readonly stderrTail: () => string;
 	readonly isClosed: () => boolean;
+	readonly isChildExited: () => boolean;
 	readonly isStdoutDrained: () => boolean;
 	initialize(timeoutMs?: number): Promise<AcpInitializeResult>;
 	getInitializeResult(): AcpInitializeResult | null;
@@ -456,9 +457,16 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 
 	let nextId = 1;
 	let closed = false;
+	let childExited = child.exitCode !== null || child.signalCode !== null;
 	let stderr = "";
 	let lastInitResult: AcpInitializeResult | null = null;
 	const pending = new Map<number, PendingRpc>();
+
+	const markChildExited = () => {
+		childExited = true;
+	};
+	child.once("exit", markChildExited);
+	child.once("close", markChildExited);
 
 	const rejectAllPending = (errFactory: () => Error) => {
 		for (const [id, entry] of pending) {
@@ -732,6 +740,9 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 	});
 
 	child.on("error", (err) => {
+		if (child.pid === undefined) {
+			childExited = true;
+		}
 		const wrapped = new Error(formatAntigravityError(`Antigravity ACP process error: ${err.message}`, stderr, platform));
 		rejectAllPending(() => wrapped);
 		options.onError?.(wrapped);
@@ -756,6 +767,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 		child,
 		stderrTail: () => stderr,
 		isClosed: () => closed,
+		isChildExited: () => childExited || child.exitCode !== null || child.signalCode !== null,
 		isStdoutDrained: () => stdoutEnded && !stdoutDrainTimedOut && !stdoutDrainIncomplete,
 		initialize: async (timeoutMs = ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS) => {
 			const result = await request<AcpInitializeResult>(

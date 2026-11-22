@@ -35,13 +35,17 @@ import { ANTIGRAVITY_CANCEL_GRACE_MS } from "./constants.ts";
 import { resolveAntigravityRuntimeSync, type ResolvedAntigravityRuntime } from "./installation.ts";
 import {
 	findParkedAntigravityProcess,
+	getAntigravityProfileSessionEpoch,
 	getAntigravityProfileSessionSnapshot,
 	parkAntigravityProcess,
 	registerActiveAntigravityProcess,
+	registerActiveAntigravitySessionId,
 	shutdownAntigravityProcesses,
 	shutdownAntigravityProcessesSync,
+	trackUnassignedAntigravitySessionNew,
 	unparkAntigravityProcess,
 	unregisterActiveAntigravityProcess,
+	unregisterActiveAntigravitySessionId,
 	type LiveAntigravityProcess,
 } from "./live-processes.ts";
 import {
@@ -411,19 +415,21 @@ class AcpTurn {
 			};
 		} else {
 			// PromptResponse.usage exceeded single-call usage_update.used (e.g. cumulative multi-call usage
-			// or usage_update counting only prompt tokens). Preserve single-call context measurement while
-			// never zeroing output or omitting reasoning/cache buckets.
-			const remaining = Math.max(0, this.lastUsageUpdateUsed - output);
+			// or usage_update counting only prompt tokens). Bound output/reasoning and remaining buckets
+			// within single-call usage_update.used so measuredContextTokens never inflates.
+			const effectiveOutput = Math.min(output, this.lastUsageUpdateUsed);
+			const effectiveReasoning = reasoning !== undefined ? Math.min(reasoning, effectiveOutput) : undefined;
+			const remaining = Math.max(0, this.lastUsageUpdateUsed - effectiveOutput);
 			const effectiveCacheRead = Math.min(cacheRead, remaining);
 			const effectiveCacheWrite = Math.min(cacheWrite, remaining - effectiveCacheRead);
 			const effectiveInput = remaining - effectiveCacheRead - effectiveCacheWrite;
-			const totalTokens = effectiveInput + output + effectiveCacheRead + effectiveCacheWrite;
+			const totalTokens = effectiveInput + effectiveOutput + effectiveCacheRead + effectiveCacheWrite;
 			this.output.usage = {
 				input: effectiveInput,
-				output,
+				output: effectiveOutput,
 				cacheRead: effectiveCacheRead,
 				cacheWrite: effectiveCacheWrite,
-				...(reasoning !== undefined ? { reasoning } : {}),
+				...(effectiveReasoning !== undefined ? { reasoning: effectiveReasoning } : {}),
 				totalTokens,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			};
@@ -473,7 +479,10 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private turnCwd: string | null = null;
 	private declaredToolNames: ReadonlySet<string> = new Set();
 	private preSessionNewIds: Set<string> | null = null;
+	private sessionStartEpoch: number | null = null;
 	private sessionNewStarted = false;
+	private releaseUnassignedSessionNew: (() => void) | null = null;
+	private registeredActiveSessionId: string | null = null;
 	private lastMethod: string | undefined;
 	private admitted: AntigravityPendingToolCall[] = [];
 	private stopping = false;
@@ -613,12 +622,11 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				this.fail(msg);
 			},
 		});
+		this.client = client;
 		if (this.stopping || this.closed) {
-			await client.close({ eofGraceMs: this.cancelGraceMs }).catch(() => {});
 			await this.cleanup(true);
 			return;
 		}
-		this.client = client;
 
 		try {
 			this.lastMethod = "initialize";
@@ -627,13 +635,27 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 
 			this.lastMethod = "session/new";
 			this.preSessionNewIds = listAntigravitySessionIds(input.profileDir);
+			this.sessionStartEpoch = getAntigravityProfileSessionEpoch(input.profileDir);
 			this.sessionNewStarted = true;
+			this.releaseUnassignedSessionNew = trackUnassignedAntigravitySessionNew(input.profileDir);
 			const sessionResult = await client.sessionNew({
 				cwd,
 				mcpServers: [bridge.toAcpMcpServer()],
 				systemPromptAppend: systemPrompt,
 			});
 			this.acpSessionId = sessionResult.sessionId;
+			if (this.closed) {
+				if (this.profileDir) {
+					removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
+						expectedCwd: this.turnCwd ?? undefined,
+					});
+				}
+				this.clearUnassignedSessionNew();
+				return;
+			}
+			registerActiveAntigravitySessionId(input.profileDir, this.acpSessionId);
+			this.registeredActiveSessionId = this.acpSessionId;
+			this.clearUnassignedSessionNew();
 			if (this.stopping) return;
 
 			let configOptions = Array.isArray(sessionResult.configOptions)
@@ -846,24 +868,52 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		return this.cleanup(true);
 	}
 
+	private clearUnassignedSessionNew(): void {
+		const release = this.releaseUnassignedSessionNew;
+		this.releaseUnassignedSessionNew = null;
+		release?.();
+	}
+
+	private clearRegisteredActiveSessionId(): void {
+		if (this.profileDir && this.registeredActiveSessionId) {
+			const sessionId = this.registeredActiveSessionId;
+			this.registeredActiveSessionId = null;
+			unregisterActiveAntigravitySessionId(this.profileDir, sessionId);
+		}
+	}
+
 	private cleanupSessionArtifacts(): void {
-		if (!this.profileDir) return;
-		if (this.acpSessionId) {
-			removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
-				expectedCwd: this.turnCwd ?? undefined,
-			});
+		if (!this.profileDir) {
+			this.clearUnassignedSessionNew();
+			this.clearRegisteredActiveSessionId();
 			return;
 		}
-		const { ownedSessionIds, hasOtherUnassignedSessionNew } = getAntigravityProfileSessionSnapshot(
-			this.profileDir,
-			this,
-		);
-		sweepUnassignedAntigravitySessionFiles(this.profileDir, {
-			expectedCwd: this.turnCwd ?? undefined,
-			preExistingSessionIds: this.preSessionNewIds ?? undefined,
-			protectedSessionIds: ownedSessionIds,
-			allowNewSessionSweep: this.sessionNewStarted && !hasOtherUnassignedSessionNew,
-		});
+		try {
+			if (this.acpSessionId) {
+				removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
+					expectedCwd: this.turnCwd ?? undefined,
+				});
+				return;
+			}
+			const { ownedSessionIds, hasOtherUnassignedSessionNew, sessionStartEpoch: currentEpoch } =
+				getAntigravityProfileSessionSnapshot(this.profileDir, {
+					excludeProcess: this,
+					excludeUnassignedRelease: this.releaseUnassignedSessionNew ?? undefined,
+				});
+			const noOverlappingSessionStart =
+				this.sessionNewStarted &&
+				this.sessionStartEpoch !== null &&
+				currentEpoch <= this.sessionStartEpoch + 1;
+			sweepUnassignedAntigravitySessionFiles(this.profileDir, {
+				expectedCwd: this.turnCwd ?? undefined,
+				preExistingSessionIds: this.preSessionNewIds ?? undefined,
+				protectedSessionIds: ownedSessionIds,
+				allowNewSessionSweep: noOverlappingSessionStart && !hasOtherUnassignedSessionNew,
+			});
+		} finally {
+			this.clearUnassignedSessionNew();
+			this.clearRegisteredActiveSessionId();
+		}
 	}
 
 	forceCleanupSync(): void {
@@ -891,7 +941,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			} catch {
 				// ignore
 			}
-			if (child.exitCode === null && child.signalCode === null) {
+			if (!client.isChildExited()) {
 				try {
 					child.kill("SIGKILL");
 				} catch {
@@ -942,7 +992,11 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		}
 		if (this.resourceCleanupPromise) {
 			return unregister
-				? this.resourceCleanupPromise.finally(() => unregisterActiveAntigravityProcess(this))
+				? this.resourceCleanupPromise.finally(() => {
+						if (this.closed) {
+							unregisterActiveAntigravityProcess(this);
+						}
+					})
 				: this.resourceCleanupPromise;
 		}
 		this.cleanupStarted = true;
@@ -971,24 +1025,33 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				await Promise.allSettled(tasks);
 			} finally {
 				this.bridge = null;
-				this.client = null;
-				try {
-					this.cleanupSessionArtifacts();
-				} catch {
-					// ignore
-				}
-				if (this.runDir) {
-					const dir = this.runDir;
-					this.runDir = null;
+				const childAlive = this.client !== null && !this.client.isChildExited();
+				if (childAlive) {
+					// Child survived post-SIGKILL timeout: keep client retained, remain open & registered
+					// so a subsequent cleanup()/kill()/shutdownAntigravityProcessesSync() can SIGKILL it
+					// and sweep artifacts once terminated.
+					this.resourceCleanupPromise = null;
+					this.cleanupPromise = null;
+				} else {
+					this.client = null;
 					try {
-						fs.rmSync(dir, { recursive: true, force: true });
+						this.cleanupSessionArtifacts();
 					} catch {
 						// ignore
 					}
-				}
-				this.closed = true;
-				if (unregister) {
-					unregisterActiveAntigravityProcess(this);
+					if (this.runDir) {
+						const dir = this.runDir;
+						this.runDir = null;
+						try {
+							fs.rmSync(dir, { recursive: true, force: true });
+						} catch {
+							// ignore
+						}
+					}
+					this.closed = true;
+					if (unregister) {
+						unregisterActiveAntigravityProcess(this);
+					}
 				}
 			}
 		})();

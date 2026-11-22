@@ -554,7 +554,9 @@ rl.on("line", (line) => {
 			});
 			return;
 		}
-		const sessionId = isNew ? `sess-${sessions.size + 1}` : (msg.params?.sessionId ?? `sess-${sessions.size + 1}`);
+		const sessionId = isNew
+			? (process.env.FAKE_ACP_SESSION_ID || `sess-${sessions.size + 1}`)
+			: (msg.params?.sessionId ?? `sess-${sessions.size + 1}`);
 		const models = getFixtureModels();
 		const cwd = msg.params?.cwd ?? process.cwd();
 		const session = {

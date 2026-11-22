@@ -16,8 +16,11 @@ import type { AntigravityRuntimeSource } from "../../core/contracts/antigravity.
 import { ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS } from "./constants.ts";
 import type { ResolvedAntigravityRuntime } from "./installation.ts";
 import {
+	getAntigravityProfileSessionEpoch,
 	getAntigravityProfileSessionSnapshot,
+	registerActiveAntigravitySessionId,
 	trackUnassignedAntigravitySessionNew,
+	unregisterActiveAntigravitySessionId,
 } from "./live-processes.ts";
 import {
 	antigravityModelsCachePath,
@@ -515,7 +518,9 @@ export async function discoverAntigravityModels(
 	});
 
 	let activeSessionId: string | null = null;
+	let registeredActiveSessionId: string | null = null;
 	let preSessionNewIds: Set<string> | null = null;
+	let sessionStartEpoch: number | null = null;
 	let sessionNewStarted = false;
 	let releaseUnassignedSessionNew: (() => void) | null = null;
 	const clearUnassignedSessionNew = () => {
@@ -564,6 +569,7 @@ export async function discoverAntigravityModels(
 			await client.initialize();
 			currentMethod = "session/new";
 			preSessionNewIds = listAntigravitySessionIds(profileDir);
+			sessionStartEpoch = getAntigravityProfileSessionEpoch(profileDir);
 			sessionNewStarted = true;
 			releaseUnassignedSessionNew = trackUnassignedAntigravitySessionNew(profileDir);
 			sessionResult = await client.sessionNew({
@@ -571,6 +577,8 @@ export async function discoverAntigravityModels(
 				mcpServers: [],
 			});
 			activeSessionId = sessionResult.sessionId;
+			registerActiveAntigravitySessionId(profileDir, activeSessionId);
+			registeredActiveSessionId = activeSessionId;
 			clearUnassignedSessionNew();
 		} catch (err) {
 			throw new Error(
@@ -661,22 +669,34 @@ export async function discoverAntigravityModels(
 			},
 		});
 	} finally {
-		clearUnassignedSessionNew();
 		if (activeSessionId && !client.isClosed()) {
 			await client.sessionClose(activeSessionId).catch(() => {});
 		}
 		await client.close({ stdoutDrainMs: options.stdoutDrainMs }).catch(() => {});
-		if (activeSessionId) {
-			removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
-		} else if (sessionNewStarted) {
-			const { ownedSessionIds, hasOtherUnassignedSessionNew } = getAntigravityProfileSessionSnapshot(profileDir);
-			sweepUnassignedAntigravitySessionFiles(profileDir, {
-				expectedCwd: cwd,
-				preExistingSessionIds: preSessionNewIds ?? undefined,
-				protectedSessionIds: ownedSessionIds,
-				allowNewSessionSweep: !hasOtherUnassignedSessionNew,
-			});
+		try {
+			if (activeSessionId) {
+				removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
+			} else if (sessionNewStarted) {
+				const { ownedSessionIds, hasOtherUnassignedSessionNew, sessionStartEpoch: currentEpoch } =
+					getAntigravityProfileSessionSnapshot(profileDir, {
+						excludeUnassignedRelease: releaseUnassignedSessionNew ?? undefined,
+					});
+				const noOverlappingSessionStart =
+					sessionStartEpoch !== null && currentEpoch <= sessionStartEpoch + 1;
+				sweepUnassignedAntigravitySessionFiles(profileDir, {
+					expectedCwd: cwd,
+					preExistingSessionIds: preSessionNewIds ?? undefined,
+					protectedSessionIds: ownedSessionIds,
+					allowNewSessionSweep: !hasOtherUnassignedSessionNew && noOverlappingSessionStart,
+				});
+			}
+		} finally {
+			clearUnassignedSessionNew();
+			if (registeredActiveSessionId) {
+				unregisterActiveAntigravitySessionId(profileDir, registeredActiveSessionId);
+				registeredActiveSessionId = null;
+			}
+			fs.rmSync(runDir, { recursive: true, force: true });
 		}
-		fs.rmSync(runDir, { recursive: true, force: true });
 	}
 }
