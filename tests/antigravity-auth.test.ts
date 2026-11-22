@@ -23,6 +23,7 @@ import {
 	antigravityKeyringUnavailablePath,
 	antigravityModelsCachePath,
 	antigravityProfileSettingsPath,
+	assertAntigravityProfileBoundary,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
 	resolveAntigravityProfileDir,
@@ -453,6 +454,111 @@ test("Profile symlink boundary: startAuth, ensureAntigravityProfile, and touchAn
 		fs.symlinkSync(decoyFile, antigravityKeyringUnavailablePath(realProfileDir));
 		assert.throws(() => touchAntigravityKeyringUnavailable(realProfileDir), /symlink/i);
 		assert.equal(fs.readFileSync(decoyFile, "utf8"), "untouched");
+
+		// Symlinked config, config/skills, antigravity-cli, and antigravity-cli/antigravity-oauth-token fail closed
+		const homeWithSkills = path.join(root, "home-with-skills");
+		fs.mkdirSync(path.join(homeWithSkills, ".gemini", "config", "skills"), { recursive: true });
+		fs.mkdirSync(path.join(homeWithSkills, ".gemini", "antigravity-cli", "skills"), { recursive: true });
+
+		for (const subdir of ["config", "antigravity-cli"] as const) {
+			const caseRoot = path.join(root, `case-${subdir}`);
+			const caseAuthFile = path.join(caseRoot, "secrets", "auth.json");
+			const caseProfileDir = resolveAntigravityProfileDir({ authFile: caseAuthFile });
+			const caseTarget = path.join(caseRoot, "target");
+			fs.mkdirSync(caseProfileDir, { recursive: true });
+			fs.mkdirSync(caseTarget, { recursive: true });
+			fs.symlinkSync(
+				caseTarget,
+				path.join(caseProfileDir, subdir),
+				process.platform === "win32" ? "junction" : "dir",
+			);
+
+			let caseSpawns = 0;
+			const caseMgr = createAntigravityAuthManager({
+				authFile: caseAuthFile,
+				dataDir: path.join(caseRoot, "data"),
+				homeDir: homeWithSkills,
+				spawnProcess: (() => {
+					caseSpawns++;
+					throw new Error(`spawnProcess must not be invoked when ${subdir} is a symlink`);
+				}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"],
+			});
+
+			const res = await caseMgr.startAuth(fakeRuntime());
+			await caseMgr.waitForIdle();
+			assert.equal(res.phase, "failed");
+			assert.match(res.error ?? "", /symlink/i);
+			assert.equal(caseSpawns, 0);
+			assert.deepEqual(
+				fs.readdirSync(caseTarget),
+				[],
+				`nothing must be written into symlinked ${subdir} target`,
+			);
+		}
+
+		// Untrusted symlink at config/skills fails closed
+		const skillsCaseRoot = path.join(root, "case-config-skills");
+		const skillsAuthFile = path.join(skillsCaseRoot, "secrets", "auth.json");
+		const skillsProfileDir = resolveAntigravityProfileDir({ authFile: skillsAuthFile });
+		const skillsTarget = path.join(skillsCaseRoot, "target");
+		fs.mkdirSync(path.join(skillsProfileDir, "config"), { recursive: true });
+		fs.mkdirSync(skillsTarget, { recursive: true });
+		fs.symlinkSync(
+			skillsTarget,
+			path.join(skillsProfileDir, "config", "skills"),
+			process.platform === "win32" ? "junction" : "dir",
+		);
+		let skillsSpawns = 0;
+		const skillsMgr = createAntigravityAuthManager({
+			authFile: skillsAuthFile,
+			dataDir: path.join(skillsCaseRoot, "data"),
+			homeDir: homeWithSkills,
+			spawnProcess: (() => {
+				skillsSpawns++;
+				throw new Error("spawnProcess must not be invoked when config/skills is an untrusted symlink");
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"],
+		});
+		const skillsRes = await skillsMgr.startAuth(fakeRuntime());
+		await skillsMgr.waitForIdle();
+		assert.equal(skillsRes.phase, "failed");
+		assert.match(skillsRes.error ?? "", /symlink/i);
+		assert.equal(skillsSpawns, 0);
+		assert.deepEqual(fs.readdirSync(skillsTarget), []);
+
+		// Symlinked antigravity-cli/antigravity-oauth-token fails closed
+		const cliTokenCaseRoot = path.join(root, "case-cli-token");
+		const cliTokenAuthFile = path.join(cliTokenCaseRoot, "secrets", "auth.json");
+		const cliTokenProfileDir = resolveAntigravityProfileDir({ authFile: cliTokenAuthFile });
+		fs.mkdirSync(path.join(cliTokenProfileDir, "antigravity-cli"), { recursive: true });
+		fs.symlinkSync(decoyFile, path.join(cliTokenProfileDir, "antigravity-cli", "antigravity-oauth-token"));
+		let cliTokenSpawns = 0;
+		const cliTokenMgr = createAntigravityAuthManager({
+			authFile: cliTokenAuthFile,
+			dataDir: path.join(cliTokenCaseRoot, "data"),
+			homeDir: homeWithSkills,
+			spawnProcess: (() => {
+				cliTokenSpawns++;
+				throw new Error("spawnProcess must not be invoked when antigravity-cli/antigravity-oauth-token is a symlink");
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"],
+		});
+		const cliTokenRes = await cliTokenMgr.startAuth(fakeRuntime());
+		await cliTokenMgr.waitForIdle();
+		assert.equal(cliTokenRes.phase, "failed");
+		assert.match(cliTokenRes.error ?? "", /symlink/i);
+		assert.equal(cliTokenSpawns, 0);
+		assert.equal(fs.readFileSync(decoyFile, "utf8"), "untouched");
+
+		// Legitimate managed skills symlink created by ensureAntigravityProfile still passes boundary checks
+		const legitAuthFile = path.join(root, "legit-skills", "auth.json");
+		const legitProfileDir = ensureAntigravityProfile({ authFile: legitAuthFile, homeDir: homeWithSkills });
+		assert.equal(
+			assertAntigravityProfileBoundary(legitProfileDir, process.platform, {
+				requireProfileDir: true,
+				homeDir: homeWithSkills,
+			}),
+			legitProfileDir,
+		);
+		assert.equal(ensureAntigravityProfile({ authFile: legitAuthFile, homeDir: homeWithSkills }), legitProfileDir);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -610,6 +716,382 @@ test("Failed stdin write on submitCode transitions attempt to failed, cleans up 
 
 		await mgr.cancelAuth(second.attemptId!);
 	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Windows .cmd cancel runs and awaits taskkill /pid <pid> /t /f BEFORE child.kill() or closing stdin", async () => {
+	const root = makeTempRoot("lh-agy-win-treekill-");
+	try {
+		const oauthUrl =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=win-tree-state";
+
+		// Case A: taskkill terminates the wrapper cleanly — child.kill() is never called
+		{
+			const events: string[] = [];
+			const taskkillCalls: Array<{ command: string; args: readonly string[] }> = [];
+			let wrapperChild:
+				| (EventEmitter & {
+						stdin: PassThrough;
+						stdout: PassThrough;
+						stderr: PassThrough;
+						exitCode: number | null;
+						signalCode: NodeJS.Signals | null;
+						pid: number;
+						kill: () => boolean;
+						unref: () => void;
+				  })
+				| null = null;
+
+			const fakeSpawn = ((command: string, args: readonly string[]) => {
+				if (command === "taskkill") {
+					taskkillCalls.push({ command, args });
+					events.push("taskkill:spawn");
+					assert.equal(wrapperChild!.stdin.writableEnded, false, "stdin must stay open while taskkill runs");
+					assert.equal(wrapperChild!.stdout.destroyed, false, "stdout must stay open while taskkill runs");
+					const killer = new EventEmitter() as EventEmitter & { kill: () => boolean; unref: () => void };
+					killer.kill = () => true;
+					killer.unref = () => {};
+					setTimeout(() => {
+						events.push("taskkill:terminate-wrapper");
+						wrapperChild!.exitCode = 1;
+						wrapperChild!.emit("exit", 1, null);
+						wrapperChild!.emit("close", 1, null);
+						events.push("taskkill:exit");
+						killer.emit("exit", 0, null);
+						killer.emit("close", 0, null);
+					}, 25);
+					return killer;
+				}
+
+				const emitter = new EventEmitter() as NonNullable<typeof wrapperChild>;
+				emitter.stdin = new PassThrough();
+				const origEnd = emitter.stdin.end.bind(emitter.stdin);
+				emitter.stdin.end = ((...endArgs: Parameters<PassThrough["end"]>) => {
+					events.push("wrapper:stdin.end");
+					return origEnd(...endArgs);
+				}) as PassThrough["end"];
+				emitter.stdout = new PassThrough();
+				emitter.stderr = new PassThrough();
+				emitter.exitCode = null;
+				emitter.signalCode = null;
+				emitter.pid = 42_424;
+				emitter.unref = () => {};
+				emitter.kill = () => {
+					events.push("wrapper:kill");
+					return true;
+				};
+				wrapperChild = emitter;
+				queueMicrotask(() => {
+					emitter.stdout.write(`  ${oauthUrl}\n`);
+				});
+				return emitter;
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+			const mgr = createAntigravityAuthManager({
+				authFile: path.join(root, "case-a", "auth.json"),
+				dataDir: path.join(root, "case-a", "data"),
+				homeDir: root,
+				platform: "win32",
+				env: { COMSPEC: "C:\\Windows\\System32\\cmd.exe", PATH: "C:\\Windows\\System32" },
+				spawnProcess: fakeSpawn,
+			});
+
+			const started = await mgr.startAuth(
+				fakeRuntime({ executablePath: "C:\\Program Files\\Antigravity\\agy.cmd", args: ["acp"] }),
+			);
+			assert.equal(started.phase, "waiting");
+
+			const cancelled = await mgr.cancelAuth(started.attemptId!);
+			assert.equal(cancelled.phase, "cancelled");
+			assert.deepEqual(taskkillCalls, [{ command: "taskkill", args: ["/pid", "42424", "/t", "/f"] }]);
+			assert.deepEqual(events, ["taskkill:spawn", "taskkill:terminate-wrapper", "taskkill:exit"]);
+		}
+
+		// Case B: taskkill exits without terminating wrapper — falls back to child.kill() AFTER taskkill completes
+		{
+			const events: string[] = [];
+			let wrapperChild:
+				| (EventEmitter & {
+						stdin: PassThrough;
+						stdout: PassThrough;
+						stderr: PassThrough;
+						exitCode: number | null;
+						signalCode: NodeJS.Signals | null;
+						pid: number;
+						kill: () => boolean;
+						unref: () => void;
+				  })
+				| null = null;
+
+			const fakeSpawn = ((command: string, args: readonly string[]) => {
+				if (command === "taskkill") {
+					events.push(`taskkill:spawn:${args.join(" ")}`);
+					assert.equal(wrapperChild!.stdin.writableEnded, false);
+					const killer = new EventEmitter() as EventEmitter & { kill: () => boolean; unref: () => void };
+					killer.kill = () => true;
+					killer.unref = () => {};
+					setTimeout(() => {
+						events.push("taskkill:exit");
+						killer.emit("exit", 128, null);
+						killer.emit("close", 128, null);
+					}, 25);
+					return killer;
+				}
+
+				const emitter = new EventEmitter() as NonNullable<typeof wrapperChild>;
+				emitter.stdin = new PassThrough();
+				const origEnd = emitter.stdin.end.bind(emitter.stdin);
+				emitter.stdin.end = ((...endArgs: Parameters<PassThrough["end"]>) => {
+					events.push("wrapper:stdin.end");
+					return origEnd(...endArgs);
+				}) as PassThrough["end"];
+				emitter.stdout = new PassThrough();
+				emitter.stderr = new PassThrough();
+				emitter.exitCode = null;
+				emitter.signalCode = null;
+				emitter.pid = 51_515;
+				emitter.unref = () => {};
+				emitter.kill = () => {
+					events.push("wrapper:kill");
+					if (emitter.exitCode === null) {
+						emitter.exitCode = 1;
+						emitter.emit("exit", 1, null);
+						emitter.emit("close", 1, null);
+					}
+					return true;
+				};
+				wrapperChild = emitter;
+				queueMicrotask(() => {
+					emitter.stdout.write(`  ${oauthUrl}\n`);
+				});
+				return emitter;
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+			const mgr = createAntigravityAuthManager({
+				authFile: path.join(root, "case-b", "auth.json"),
+				dataDir: path.join(root, "case-b", "data"),
+				homeDir: root,
+				platform: "win32",
+				env: { COMSPEC: "C:\\Windows\\System32\\cmd.exe", PATH: "C:\\Windows\\System32" },
+				spawnProcess: fakeSpawn,
+			});
+
+			const started = await mgr.startAuth(
+				fakeRuntime({ executablePath: "C:\\Program Files\\Antigravity\\agy.cmd", args: ["acp"] }),
+			);
+			assert.equal(started.phase, "waiting");
+
+			const cancelled = await mgr.cancelAuth(started.attemptId!);
+			assert.equal(cancelled.phase, "cancelled");
+			assert.deepEqual(events, [
+				"taskkill:spawn:/pid 51515 /t /f",
+				"taskkill:exit",
+				"wrapper:kill",
+				"wrapper:stdin.end",
+			]);
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Exit-grace timeout forces process-tree termination BEFORE destroying streams and settling", async () => {
+	const root = makeTempRoot("lh-agy-exit-grace-");
+	try {
+		const oauthUrl =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=exit-grace-state";
+
+		for (const exitCode of [1, 0]) {
+			const events: string[] = [];
+			const treeKillPids: number[] = [];
+			let fakeChild:
+				| (EventEmitter & {
+						stdin: PassThrough;
+						stdout: PassThrough;
+						stderr: PassThrough;
+						exitCode: number | null;
+						signalCode: NodeJS.Signals | null;
+						pid: number;
+						unrefCalled: boolean;
+						kill: () => boolean;
+						unref: () => void;
+				  })
+				| null = null;
+
+			const fakeSpawn = (() => {
+				const emitter = new EventEmitter() as NonNullable<typeof fakeChild>;
+				emitter.stdin = new PassThrough();
+				emitter.stdout = new PassThrough();
+				emitter.stderr = new PassThrough();
+				const origStdoutDestroy = emitter.stdout.destroy.bind(emitter.stdout);
+				emitter.stdout.destroy = ((...args: Parameters<PassThrough["destroy"]>) => {
+					events.push("stdout:destroy");
+					return origStdoutDestroy(...args);
+				}) as PassThrough["destroy"];
+				emitter.exitCode = null;
+				emitter.signalCode = null;
+				emitter.pid = 61_000 + exitCode;
+				emitter.unrefCalled = false;
+				emitter.unref = () => {
+					emitter.unrefCalled = true;
+				};
+				emitter.kill = () => true;
+				fakeChild = emitter;
+				queueMicrotask(() => {
+					emitter.stdout.write(`  ${oauthUrl}\n`);
+				});
+				return emitter;
+			}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+			const mgr = createAntigravityAuthManager({
+				authFile: path.join(root, `exit-${exitCode}`, "auth.json"),
+				dataDir: path.join(root, `exit-${exitCode}`, "data"),
+				homeDir: root,
+				platform: "win32",
+				env: { COMSPEC: "C:\\Windows\\System32\\cmd.exe", PATH: "C:\\Windows\\System32" },
+				cleanupGraceMs: 40,
+				isSignedIn: () => exitCode === 0,
+				spawnProcess: fakeSpawn,
+				killProcessTree: async (pid) => {
+					treeKillPids.push(pid);
+					events.push("tree-kill:start");
+					assert.equal(
+						fakeChild!.stdout.destroyed,
+						false,
+						"stdout must NOT be destroyed before forced tree kill finishes",
+					);
+					assert.equal(
+						fakeChild!.stderr.destroyed,
+						false,
+						"stderr must NOT be destroyed before forced tree kill finishes",
+					);
+					await new Promise((r) => setTimeout(r, 25));
+					events.push("tree-kill:end");
+				},
+			});
+
+			const started = await mgr.startAuth(
+				fakeRuntime({ executablePath: "C:\\Program Files\\Antigravity\\agy.cmd", args: ["acp"] }),
+			);
+			assert.equal(started.phase, "waiting");
+
+			// Wrapper exits while descendant keeps stdout/stderr open (no "close" event).
+			fakeChild!.exitCode = exitCode;
+			fakeChild!.emit("exit", exitCode, null);
+
+			await mgr.waitForIdle();
+			events.push("settled");
+
+			assert.deepEqual(treeKillPids, [61_000 + exitCode]);
+			assert.deepEqual(events, ["tree-kill:start", "tree-kill:end", "stdout:destroy", "settled"]);
+			assert.equal(fakeChild!.stdin.destroyed, true);
+			assert.equal(fakeChild!.stdout.destroyed, true);
+			assert.equal(fakeChild!.stderr.destroyed, true);
+			assert.equal(fakeChild!.unrefCalled, true);
+			assert.equal(mgr.getState().phase, exitCode === 0 ? "succeeded" : "failed");
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Overall OAuth timeout cleans up the process tree before destroying streams and settling", async () => {
+	const root = makeTempRoot("lh-agy-oauth-timeout-");
+	const keepAlive = setInterval(() => {}, 50);
+	try {
+		const oauthUrl =
+			"https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=test&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=timeout-state";
+		const events: string[] = [];
+		const killedPids: number[] = [];
+		let capturedRunCwd: string | null = null;
+		let fakeChild:
+			| (EventEmitter & {
+					stdin: PassThrough;
+					stdout: PassThrough;
+					stderr: PassThrough;
+					exitCode: number | null;
+					signalCode: NodeJS.Signals | null;
+					pid: number;
+					unrefCalled: boolean;
+					kill: () => boolean;
+					unref: () => void;
+			  })
+			| null = null;
+
+		const fakeSpawn = ((_cmd: string, _args: readonly string[], opts: { cwd?: string }) => {
+			capturedRunCwd = opts.cwd ?? null;
+			const emitter = new EventEmitter() as NonNullable<typeof fakeChild>;
+			emitter.stdin = new PassThrough();
+			emitter.stdout = new PassThrough();
+			emitter.stderr = new PassThrough();
+			const origStdoutDestroy = emitter.stdout.destroy.bind(emitter.stdout);
+			emitter.stdout.destroy = ((...args: Parameters<PassThrough["destroy"]>) => {
+				events.push("stdout:destroy");
+				return origStdoutDestroy(...args);
+			}) as PassThrough["destroy"];
+			emitter.exitCode = null;
+			emitter.signalCode = null;
+			emitter.pid = 72_727;
+			emitter.unrefCalled = false;
+			emitter.unref = () => {
+				emitter.unrefCalled = true;
+			};
+			emitter.kill = () => {
+				events.push("wrapper:kill");
+				if (emitter.exitCode === null) {
+					emitter.exitCode = 1;
+					emitter.emit("exit", 1, null);
+					emitter.emit("close", 1, null);
+				}
+				return true;
+			};
+			fakeChild = emitter;
+			queueMicrotask(() => {
+				emitter.stdout.write(`  ${oauthUrl}\n`);
+			});
+			return emitter;
+		}) as unknown as NonNullable<Parameters<typeof createAntigravityAuthManager>[0]>["spawnProcess"];
+
+		const mgr = createAntigravityAuthManager({
+			authFile: path.join(root, "auth.json"),
+			dataDir: path.join(root, "data"),
+			homeDir: root,
+			platform: "win32",
+			env: { COMSPEC: "C:\\Windows\\System32\\cmd.exe", PATH: "C:\\Windows\\System32" },
+			oauthTimeoutMs: 60,
+			cleanupGraceMs: 40,
+			spawnProcess: fakeSpawn,
+			killProcessTree: async (pid) => {
+				killedPids.push(pid);
+				events.push("tree-kill:start");
+				assert.equal(fakeChild!.stdout.destroyed, false);
+				await new Promise((r) => setTimeout(r, 20));
+				events.push("tree-kill:end");
+			},
+		});
+
+		const started = await mgr.startAuth(
+			fakeRuntime({ executablePath: "C:\\Program Files\\Antigravity\\agy.cmd", args: ["acp"] }),
+		);
+		assert.equal(started.phase, "waiting");
+
+		await mgr.waitForIdle();
+		events.push("settled");
+
+		const finalState = mgr.getState();
+		assert.equal(finalState.phase, "failed");
+		assert.match(finalState.error ?? "", /timed out/i);
+		assert.deepEqual(killedPids, [72_727]);
+		assert.deepEqual(events, ["tree-kill:start", "tree-kill:end", "wrapper:kill", "stdout:destroy", "settled"]);
+		assert.equal(fakeChild!.stdin.destroyed, true);
+		assert.equal(fakeChild!.stdout.destroyed, true);
+		assert.equal(fakeChild!.stderr.destroyed, true);
+		assert.equal(fakeChild!.unrefCalled, true);
+		assert.ok(capturedRunCwd, "spawn should receive runDir/cwd");
+		assert.equal(fs.existsSync(path.dirname(capturedRunCwd)), false, "runDir must be removed after timeout cleanup");
+	} finally {
+		clearInterval(keepAlive);
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

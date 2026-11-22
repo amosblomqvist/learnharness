@@ -74,12 +74,40 @@ function assertOptionalRealFile(filePath: string, label: string, platform: NodeJ
 	}
 }
 
+function assertOptionalManagedSkillsDir(
+	dirPath: string,
+	expectedSrc: string,
+	label: string,
+	platform: NodeJS.Platform,
+): void {
+	const target = stripTrailingSeparators(dirPath, platform);
+	const stat = lstatOptional(target);
+	if (!stat) return;
+	if (stat.isSymbolicLink()) {
+		try {
+			const rawLink = fs.readlinkSync(target);
+			const resolvedLink = stripTrailingSeparators(path.resolve(path.dirname(target), rawLink), platform);
+			const resolvedExpected = stripTrailingSeparators(path.resolve(expectedSrc), platform);
+			if (resolvedLink === resolvedExpected && defaultDirExists(resolvedExpected)) {
+				return;
+			}
+		} catch {
+			// Fall through and reject untrusted symlink.
+		}
+		throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+	}
+	if (!stat.isDirectory()) {
+		throw new Error(`Antigravity ${label} must be a real, non-symlink directory.`);
+	}
+}
+
 /** Validates that `profileDir` and every existing managed directory/file in its
- *  `antigravity-acp` boundary are real (non-symlink) directories or regular files. */
+ *  `antigravity-acp`, `config`, and `antigravity-cli` boundaries are real
+ *  (non-symlink) directories or regular files. */
 export function assertAntigravityProfileBoundary(
 	profileDir: string,
 	platform: NodeJS.Platform = process.platform,
-	options: { requireProfileDir?: boolean } = {},
+	options: { requireProfileDir?: boolean; homeDir?: string } = {},
 ): string {
 	if (!profileDir || !profileDir.trim()) {
 		throw new Error("Antigravity profile directory is required.");
@@ -94,23 +122,55 @@ export function assertAntigravityProfileBoundary(
 	}
 
 	const acpDir = path.join(cleanProfileDir, "antigravity-acp");
-	if (!assertOptionalRealDirectory(acpDir, "antigravity-acp directory", platform)) {
-		return cleanProfileDir;
+	if (assertOptionalRealDirectory(acpDir, "antigravity-acp directory", platform)) {
+		assertOptionalRealFile(path.join(acpDir, "settings.json"), "settings.json", platform);
+		assertOptionalRealFile(path.join(acpDir, "antigravity-oauth-token"), "antigravity-oauth-token", platform);
+		assertOptionalRealFile(path.join(acpDir, "acp_token.json"), "acp_token.json", platform);
+
+		const cacheDir = path.join(acpDir, "cache");
+		if (assertOptionalRealDirectory(cacheDir, "cache directory", platform)) {
+			assertOptionalRealFile(
+				path.join(cacheDir, "antigravity-keyring-unavailable"),
+				"antigravity-keyring-unavailable",
+				platform,
+			);
+			assertOptionalRealFile(path.join(cacheDir, "acp-auth-state.json"), "acp-auth-state.json", platform);
+		}
 	}
 
-	assertOptionalRealFile(path.join(acpDir, "settings.json"), "settings.json", platform);
-	assertOptionalRealFile(path.join(acpDir, "antigravity-oauth-token"), "antigravity-oauth-token", platform);
-	assertOptionalRealFile(path.join(acpDir, "acp_token.json"), "acp_token.json", platform);
+	const geminiRoot = path.join(options.homeDir ?? os.homedir(), ".gemini");
 
-	const cacheDir = path.join(acpDir, "cache");
-	if (assertOptionalRealDirectory(cacheDir, "cache directory", platform)) {
-		assertOptionalRealFile(
-			path.join(cacheDir, "antigravity-keyring-unavailable"),
-			"antigravity-keyring-unavailable",
+	const configDir = path.join(cleanProfileDir, "config");
+	if (assertOptionalRealDirectory(configDir, "config directory", platform)) {
+		assertOptionalManagedSkillsDir(
+			path.join(configDir, "skills"),
+			path.join(geminiRoot, "config", "skills"),
+			"config/skills directory",
 			platform,
 		);
-		assertOptionalRealFile(path.join(cacheDir, "acp-auth-state.json"), "acp-auth-state.json", platform);
 	}
+
+	const cliDir = path.join(cleanProfileDir, "antigravity-cli");
+	if (assertOptionalRealDirectory(cliDir, "antigravity-cli directory", platform)) {
+		assertOptionalRealFile(
+			path.join(cliDir, "antigravity-oauth-token"),
+			"antigravity-cli/antigravity-oauth-token",
+			platform,
+		);
+		assertOptionalManagedSkillsDir(
+			path.join(cliDir, "skills"),
+			path.join(geminiRoot, "antigravity-cli", "skills"),
+			"antigravity-cli/skills directory",
+			platform,
+		);
+	}
+
+	assertOptionalManagedSkillsDir(
+		path.join(cleanProfileDir, "skills"),
+		path.join(geminiRoot, "skills"),
+		"skills directory",
+		platform,
+	);
 
 	return cleanProfileDir;
 }
@@ -155,8 +215,9 @@ export function antigravityKeyringUnavailablePath(profileDir: string): string {
 export function touchAntigravityKeyringUnavailable(
 	profileDir: string,
 	platform: NodeJS.Platform = process.platform,
+	options: { homeDir?: string } = {},
 ): void {
-	const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform);
+	const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, { homeDir: options.homeDir });
 	const markerPath = antigravityKeyringUnavailablePath(safeProfileDir);
 	const cacheDir = path.dirname(markerPath);
 	fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
@@ -238,7 +299,7 @@ export function ensureAntigravityProfile(options: {
 } = {}): string {
 	const platform = options.platform ?? process.platform;
 	const homeDir = options.homeDir ?? os.homedir();
-	const profileDir = assertAntigravityProfileBoundary(resolveAntigravityProfileDir(options), platform);
+	const profileDir = assertAntigravityProfileBoundary(resolveAntigravityProfileDir(options), platform, { homeDir });
 	const acpDir = path.join(profileDir, "antigravity-acp");
 
 	fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
@@ -270,17 +331,26 @@ export function ensureAntigravityProfile(options: {
 		},
 	};
 	writeFileAtomic(settingsPath, `${JSON.stringify(nextSettings, null, "\t")}\n`, 0o600);
-	touchAntigravityKeyringUnavailable(profileDir, platform);
+	touchAntigravityKeyringUnavailable(profileDir, platform, { homeDir });
+
+	// Re-validate boundary before creating optional skills parent dirs/symlinks.
+	assertAntigravityProfileBoundary(profileDir, platform, { requireProfileDir: true, homeDir });
 
 	// Optional user skills symlinks from ~/.gemini (read-only convenience; never fatal).
 	const geminiRoot = path.join(homeDir, ".gemini");
-	const skillLinks: Array<[string, string]> = [
-		[path.join(geminiRoot, "config", "skills"), path.join(profileDir, "config", "skills")],
-		[path.join(geminiRoot, "antigravity-cli", "skills"), path.join(profileDir, "antigravity-cli", "skills")],
-		[path.join(geminiRoot, "skills"), path.join(profileDir, "skills")],
+	const skillLinks: Array<[string, string, string]> = [
+		[path.join(geminiRoot, "config", "skills"), path.join(profileDir, "config", "skills"), "config directory"],
+		[
+			path.join(geminiRoot, "antigravity-cli", "skills"),
+			path.join(profileDir, "antigravity-cli", "skills"),
+			"antigravity-cli directory",
+		],
+		[path.join(geminiRoot, "skills"), path.join(profileDir, "skills"), "profile directory"],
 	];
-	for (const [src, dest] of skillLinks) {
+	for (const [src, dest, parentLabel] of skillLinks) {
 		if (!defaultDirExists(src)) continue;
+		const destParent = path.dirname(dest);
+		assertOptionalRealDirectory(destParent, parentLabel, platform);
 		try {
 			fs.lstatSync(dest);
 			continue; // already exists (file, dir, or symlink)
@@ -288,7 +358,7 @@ export function ensureAntigravityProfile(options: {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") continue;
 		}
 		try {
-			fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+			fs.mkdirSync(destParent, { recursive: true, mode: 0o700 });
 			fs.symlinkSync(src, dest, platform === "win32" ? "junction" : "dir");
 		} catch {
 			// Best-effort optional skills symlink

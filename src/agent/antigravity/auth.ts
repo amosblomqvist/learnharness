@@ -150,6 +150,11 @@ export function validateAntigravityLoginResponse(
 	return { ok: true, value: trimmed };
 }
 
+export type AntigravityProcessTreeKiller = (
+	pid: number,
+	options: { platform: NodeJS.Platform; timeoutMs: number },
+) => Promise<void> | void;
+
 export interface AntigravityAuthManagerDeps {
 	authFile?: string;
 	dataDir?: string;
@@ -157,6 +162,7 @@ export interface AntigravityAuthManagerDeps {
 	homeDir?: string;
 	platform?: NodeJS.Platform;
 	spawnProcess?: typeof spawn;
+	killProcessTree?: AntigravityProcessTreeKiller;
 	ensureProfile?: () => string;
 	isSignedIn?: () => boolean;
 	clearModelsCache?: () => boolean;
@@ -167,7 +173,10 @@ export interface AntigravityAuthManagerDeps {
 	logoutTimeoutMs?: number;
 	initTimeoutMs?: number;
 	cleanupGraceMs?: number;
+	taskkillTimeoutMs?: number;
 }
+
+const ANTIGRAVITY_TASKKILL_TIMEOUT_MS = 1_000;
 
 interface ActiveAttempt {
 	attemptId: string;
@@ -186,20 +195,75 @@ interface ActiveAttempt {
 	settleRun: ((nextPhase: "cancelled" | "failed", errorMessage: string | null) => void) | null;
 }
 
-function bestEffortWindowsTreeKill(pid: number | undefined, platform: NodeJS.Platform): void {
-	if (platform !== "win32" || typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return;
-	try {
-		const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
-			windowsHide: true,
-			stdio: "ignore",
-		});
-		killer.on("error", () => {
-			// Best-effort tree kill; ignore missing taskkill or already-exited processes.
-		});
-		killer.unref?.();
-	} catch {
-		// Best-effort tree kill.
-	}
+async function runWindowsTaskkill(
+	pid: number,
+	options: { platform: NodeJS.Platform; timeoutMs: number; spawnProcess: typeof spawn },
+): Promise<void> {
+	if (options.platform !== "win32" || !Number.isInteger(pid) || pid <= 0) return;
+	await new Promise<void>((resolve) => {
+		let done = false;
+		let killer: ChildProcess | null = null;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			try {
+				killer?.kill();
+			} catch {
+				// ignore
+			}
+			try {
+				killer?.unref?.();
+			} catch {
+				// ignore
+			}
+			finish();
+		}, options.timeoutMs);
+
+		try {
+			killer = options.spawnProcess("taskkill", ["/pid", String(pid), "/t", "/f"], {
+				windowsHide: true,
+				stdio: "ignore",
+			});
+			killer.once("error", finish);
+			killer.once("exit", finish);
+			killer.once("close", finish);
+			killer.unref?.();
+		} catch {
+			finish();
+		}
+	});
+}
+
+async function runBoundedProcessTreeKill(
+	pid: number | undefined,
+	options: {
+		platform: NodeJS.Platform;
+		timeoutMs: number;
+		killProcessTree: AntigravityProcessTreeKiller;
+	},
+): Promise<void> {
+	if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return;
+	await new Promise<void>((resolve) => {
+		let done = false;
+		const finish = () => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(finish, options.timeoutMs);
+
+		void Promise.resolve()
+			.then(() => options.killProcessTree(pid, { platform: options.platform, timeoutMs: options.timeoutMs }))
+			.catch(() => {
+				// Best-effort tree kill.
+			})
+			.finally(finish);
+	});
 }
 
 function destroyChildStreamsAndUnref(child: ChildProcess): void {
@@ -226,13 +290,19 @@ async function terminateLoginChild(
 		isWindowsCmdWrapper: boolean;
 		platform: NodeJS.Platform;
 		closeGraceMs: number;
+		taskkillTimeoutMs: number;
+		killProcessTree: AntigravityProcessTreeKiller | null;
 	},
 ): Promise<void> {
-	const { forceTerm, alreadyClosed, isWindowsCmdWrapper, platform, closeGraceMs } = options;
-
-	if (isWindowsCmdWrapper && forceTerm) {
-		bestEffortWindowsTreeKill(child.pid, platform);
-	}
+	const {
+		forceTerm,
+		alreadyClosed,
+		isWindowsCmdWrapper,
+		platform,
+		closeGraceMs,
+		taskkillTimeoutMs,
+		killProcessTree,
+	} = options;
 
 	let closedDuringTerm = alreadyClosed;
 	const markClosed = () => {
@@ -242,8 +312,56 @@ async function terminateLoginChild(
 		child.once("close", markClosed);
 	}
 
+	const killParentDirectly = () => {
+		try {
+			if (platform === "win32") {
+				child.kill();
+			} else {
+				child.kill("SIGKILL");
+			}
+		} catch {
+			// ignore
+		}
+	};
+
+	const waitForExitOrClose = async (timeoutMs: number): Promise<void> => {
+		if (child.exitCode !== null || child.signalCode !== null || closedDuringTerm) return;
+		await new Promise<void>((resolve) => {
+			let done = false;
+			const finish = () => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				child.removeListener("exit", finish);
+				child.removeListener("close", finish);
+				resolve();
+			};
+			child.once("exit", finish);
+			child.once("close", finish);
+			const timer = setTimeout(finish, timeoutMs);
+		});
+	};
+
 	try {
-		if (child.exitCode === null && child.signalCode === null) {
+		if (forceTerm && killProcessTree) {
+			// Run and await tree kill FIRST (while the wrapper / process tree is still alive)
+			// before killing the parent wrapper directly or closing stdin.
+			await runBoundedProcessTreeKill(child.pid, {
+				platform,
+				timeoutMs: taskkillTimeoutMs,
+				killProcessTree,
+			});
+
+			if (child.exitCode === null && child.signalCode === null) {
+				killParentDirectly();
+				try {
+					child.stdin?.end();
+				} catch {
+					// ignore
+				}
+				await waitForExitOrClose(300);
+			}
+		} else if (child.exitCode === null && child.signalCode === null) {
 			try {
 				child.stdin?.end();
 			} catch {
@@ -251,37 +369,21 @@ async function terminateLoginChild(
 			}
 
 			const eofGraceMs = forceTerm ? 50 : 400;
-			await new Promise<void>((resolve) => {
-				let done = false;
-				let reapTimer: ReturnType<typeof setTimeout> | undefined;
-				const finish = () => {
-					if (done) return;
-					done = true;
-					clearTimeout(killTimer);
-					if (reapTimer) clearTimeout(reapTimer);
-					child.removeListener("exit", finish);
-					child.removeListener("close", finish);
-					resolve();
-				};
-				child.once("exit", finish);
-				child.once("close", finish);
+			await waitForExitOrClose(eofGraceMs);
 
-				const killTimer = setTimeout(() => {
-					if (child.exitCode === null && child.signalCode === null) {
-						if (isWindowsCmdWrapper) {
-							bestEffortWindowsTreeKill(child.pid, platform);
-						}
-						try {
-							child.kill("SIGKILL");
-						} catch {
-							// ignore
-						}
-						reapTimer = setTimeout(finish, 300);
-						return;
-					}
-					finish();
-				}, eofGraceMs);
-			});
+			if (child.exitCode === null && child.signalCode === null) {
+				if (killProcessTree && (isWindowsCmdWrapper || platform === "win32")) {
+					await runBoundedProcessTreeKill(child.pid, {
+						platform,
+						timeoutMs: taskkillTimeoutMs,
+						killProcessTree,
+					});
+				}
+				if (child.exitCode === null && child.signalCode === null) {
+					killParentDirectly();
+					await waitForExitOrClose(300);
+				}
+			}
 		}
 
 		const streamsOpen =
@@ -343,6 +445,12 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 	const logoutTimeoutMs = deps.logoutTimeoutMs ?? ANTIGRAVITY_LOGOUT_TIMEOUT_MS;
 	const initTimeoutMs = deps.initTimeoutMs ?? ANTIGRAVITY_INIT_PROBE_TIMEOUT_MS;
 	const cleanupGraceMs = deps.cleanupGraceMs ?? ANTIGRAVITY_CANCEL_GRACE_MS;
+	const taskkillTimeoutMs = deps.taskkillTimeoutMs ?? ANTIGRAVITY_TASKKILL_TIMEOUT_MS;
+	const treeKiller: AntigravityProcessTreeKiller | null =
+		deps.killProcessTree ??
+		(platform === "win32"
+			? (pid, opts) => runWindowsTaskkill(pid, { ...opts, spawnProcess })
+			: null);
 
 	let phase: AntigravityAuthPhase = "idle";
 	let lastAttemptId: string | null = null;
@@ -387,6 +495,8 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				isWindowsCmdWrapper: attempt.isWindowsCmdWrapper,
 				platform,
 				closeGraceMs: cleanupGraceMs,
+				taskkillTimeoutMs,
+				killProcessTree: treeKiller,
 			});
 		}
 		if (attempt.runDir) {
@@ -470,8 +580,9 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				const profileDir = ensureProfile();
 				const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, {
 					requireProfileDir: true,
+					homeDir: deps.homeDir,
 				});
-				touchAntigravityKeyringUnavailable(safeProfileDir, platform);
+				touchAntigravityKeyringUnavailable(safeProfileDir, platform, { homeDir: deps.homeDir });
 
 				if (attempt.cancelled) {
 					await finishAttempt("cancelled", null, false);
@@ -535,7 +646,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						void finishAttempt(nextPhase, errorMessage, true).then(resolveRun);
 					};
 
-					const succeedRun = () => {
+					const succeedRun = (forceTerm = false) => {
 						if (settled) return;
 						settled = true;
 						if (oauthTimer) {
@@ -554,7 +665,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 							}
 							stdoutRl?.close();
 							stderrRl?.close();
-							await cleanupAttemptResources(attempt, false);
+							await cleanupAttemptResources(attempt, forceTerm);
 							if (!attempt.cancelled && !checkSignedIn()) {
 								await finishAttempt("failed", "Antigravity sign-in exited without saving credentials.", false);
 								resolveRun();
@@ -572,7 +683,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						})();
 					};
 
-					const handleExitedOrClosed = (code: number | null) => {
+					const handleExitedOrClosed = (code: number | null, forceTerm = false) => {
 						if (settled) return;
 						if (exitCloseTimer) {
 							clearTimeout(exitCloseTimer);
@@ -580,11 +691,11 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						}
 						if (attempt.cancelled) {
 							settled = true;
-							void finishAttempt("cancelled", null, false).then(resolveRun);
+							void finishAttempt("cancelled", null, forceTerm).then(resolveRun);
 							return;
 						}
 						if (code === 0) {
-							succeedRun();
+							succeedRun(forceTerm);
 							return;
 						}
 						const rawDetail = (stderrTail.trim() || stdoutTail.trim()).slice(0, 300);
@@ -597,7 +708,7 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 								stderrTail: `${stderrTail}\n${stdoutTail}`,
 								platform,
 							}),
-							false,
+							forceTerm,
 						);
 					};
 
@@ -661,14 +772,13 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 						if (settled || exitCloseTimer) return;
 						exitCloseTimer = setTimeout(() => {
 							exitCloseTimer = null;
-							handleExitedOrClosed(code);
+							handleExitedOrClosed(code, true);
 						}, cleanupGraceMs);
-						exitCloseTimer.unref();
 					});
 
 					child.on("close", (code) => {
 						attempt.childClosed = true;
-						handleExitedOrClosed(code);
+						handleExitedOrClosed(code, false);
 					});
 				});
 			} catch (err) {
@@ -804,8 +914,9 @@ export function createAntigravityAuthManager(deps: AntigravityAuthManagerDeps = 
 				const profileDir = ensureProfile();
 				const safeProfileDir = assertAntigravityProfileBoundary(profileDir, platform, {
 					requireProfileDir: true,
+					homeDir: deps.homeDir,
 				});
-				touchAntigravityKeyringUnavailable(safeProfileDir, platform);
+				touchAntigravityKeyringUnavailable(safeProfileDir, platform, { homeDir: deps.homeDir });
 				const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-logout-"));
 				try {
 					const cwd = path.join(runDir, "cwd");
