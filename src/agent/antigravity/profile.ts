@@ -539,6 +539,8 @@ export function buildAntigravityEnvironment({
 }
 
 const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const CONVERSATION_SESSION_FILE_RE = /^([a-zA-Z0-9_-]{1,128})(?:\.db(?:-wal|-shm|-journal)?|\.meta)$/;
+const ANNOTATION_SESSION_FILE_RE = /^([a-zA-Z0-9_-]{1,128})\.pbtxt$/;
 
 function isRealDirectory(dirPath: string): boolean {
 	try {
@@ -546,6 +548,119 @@ function isRealDirectory(dirPath: string): boolean {
 		return stat.isDirectory() && !stat.isSymbolicLink();
 	} catch {
 		return false;
+	}
+}
+
+/** Lists existing Antigravity session IDs under `<profileDir>/antigravity-acp/{conversations,brain,annotations}`
+ *  without following symlinks. */
+export function listAntigravitySessionIds(profileDir: string): Set<string> {
+	const ids = new Set<string>();
+	if (!isRealDirectory(profileDir)) return ids;
+
+	let realProfileDir: string;
+	try {
+		realProfileDir = fs.realpathSync.native(profileDir);
+	} catch {
+		return ids;
+	}
+
+	const acpDir = path.join(realProfileDir, "antigravity-acp");
+	if (!isRealDirectory(acpDir)) return ids;
+
+	const conversationsDir = path.join(acpDir, "conversations");
+	if (isRealDirectory(conversationsDir)) {
+		try {
+			for (const entry of fs.readdirSync(conversationsDir)) {
+				const match = CONVERSATION_SESSION_FILE_RE.exec(entry);
+				if (match?.[1]) ids.add(match[1]);
+			}
+		} catch {
+			// best-effort scan
+		}
+	}
+
+	const brainDir = path.join(acpDir, "brain");
+	if (isRealDirectory(brainDir)) {
+		try {
+			for (const entry of fs.readdirSync(brainDir)) {
+				if (SAFE_SESSION_ID_RE.test(entry)) ids.add(entry);
+			}
+		} catch {
+			// best-effort scan
+		}
+	}
+
+	const annotationsDir = path.join(acpDir, "annotations");
+	if (isRealDirectory(annotationsDir)) {
+		try {
+			for (const entry of fs.readdirSync(annotationsDir)) {
+				const match = ANNOTATION_SESSION_FILE_RE.exec(entry);
+				if (match?.[1]) ids.add(match[1]);
+			}
+		} catch {
+			// best-effort scan
+		}
+	}
+
+	return ids;
+}
+
+/** Sweeps disposable session artifacts created before `session/new` returned a `sessionId`.
+ *  Always removes any session whose `.meta` `cwd` matches `expectedCwd`; when `allowNewSessionSweep`
+ *  is true, also removes newly created sessions absent from `preExistingSessionIds` and not in
+ *  `protectedSessionIds`. */
+export function sweepUnassignedAntigravitySessionFiles(
+	profileDir: string,
+	options: {
+		expectedCwd?: string;
+		preExistingSessionIds?: ReadonlySet<string>;
+		protectedSessionIds?: ReadonlySet<string>;
+		allowNewSessionSweep?: boolean;
+	} = {},
+): void {
+	if (!isRealDirectory(profileDir)) return;
+
+	let realProfileDir: string;
+	try {
+		realProfileDir = fs.realpathSync.native(profileDir);
+	} catch {
+		return;
+	}
+
+	const acpDir = path.join(realProfileDir, "antigravity-acp");
+	if (!isRealDirectory(acpDir)) return;
+
+	const conversationsDir = path.join(acpDir, "conversations");
+	const hasConversationsDir = isRealDirectory(conversationsDir);
+	const resolvedExpectedCwd = options.expectedCwd ? path.resolve(options.expectedCwd) : null;
+
+	for (const sid of listAntigravitySessionIds(realProfileDir)) {
+		if (options.protectedSessionIds?.has(sid)) continue;
+
+		let matchedMetaCwd = false;
+		if (resolvedExpectedCwd && hasConversationsDir) {
+			try {
+				const metaPath = path.join(conversationsDir, `${sid}.meta`);
+				const metaStat = fs.lstatSync(metaPath);
+				if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+					const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { cwd?: unknown };
+					if (typeof parsed.cwd === "string" && path.resolve(parsed.cwd) === resolvedExpectedCwd) {
+						matchedMetaCwd = true;
+					}
+				}
+			} catch {
+				// Absent or unreadable .meta
+			}
+		}
+
+		const isNewSession =
+			options.allowNewSessionSweep === true &&
+			options.preExistingSessionIds !== undefined &&
+			!options.preExistingSessionIds.has(sid);
+
+		if (matchedMetaCwd || isNewSession) {
+			removeAntigravitySessionFiles(realProfileDir, sid, { expectedCwd: options.expectedCwd });
+		}
 	}
 }
 

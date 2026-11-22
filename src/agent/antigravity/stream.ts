@@ -35,9 +35,11 @@ import { ANTIGRAVITY_CANCEL_GRACE_MS } from "./constants.ts";
 import { resolveAntigravityRuntimeSync, type ResolvedAntigravityRuntime } from "./installation.ts";
 import {
 	findParkedAntigravityProcess,
+	getAntigravityProfileSessionSnapshot,
 	parkAntigravityProcess,
 	registerActiveAntigravityProcess,
 	shutdownAntigravityProcesses,
+	shutdownAntigravityProcessesSync,
 	unparkAntigravityProcess,
 	unregisterActiveAntigravityProcess,
 	type LiveAntigravityProcess,
@@ -50,7 +52,9 @@ import {
 	buildAntigravityEnvironment,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
+	listAntigravitySessionIds,
 	removeAntigravitySessionFiles,
+	sweepUnassignedAntigravitySessionFiles,
 } from "./profile.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import {
@@ -66,7 +70,7 @@ import {
 } from "../empty-response-guard.ts";
 import { toAntigravityPromptBlocks } from "./transcript.ts";
 
-export { shutdownAntigravityProcesses, toAntigravityPromptBlocks };
+export { shutdownAntigravityProcesses, shutdownAntigravityProcessesSync, toAntigravityPromptBlocks };
 
 const ABORT_MESSAGE = "Request was aborted";
 
@@ -85,9 +89,15 @@ function stripDefaultApiPrefix(name: string): string {
 export function isDeclaredLearnHarnessMcpPermission(
 	params: AcpPermissionRequestParams,
 	declaredToolNames: ReadonlySet<string>,
-	expectedSessionId?: string | null,
+	expectedSessionId: string,
 ): boolean {
-	if (expectedSessionId && typeof params.sessionId === "string" && params.sessionId !== expectedSessionId) {
+	if (
+		typeof expectedSessionId !== "string" ||
+		expectedSessionId.trim().length === 0 ||
+		typeof params.sessionId !== "string" ||
+		params.sessionId.trim().length === 0 ||
+		params.sessionId !== expectedSessionId
+	) {
 		return false;
 	}
 	const toolCall = params.toolCall;
@@ -399,6 +409,24 @@ class AcpTurn {
 				totalTokens,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			};
+		} else {
+			// PromptResponse.usage exceeded single-call usage_update.used (e.g. cumulative multi-call usage
+			// or usage_update counting only prompt tokens). Preserve single-call context measurement while
+			// never zeroing output or omitting reasoning/cache buckets.
+			const remaining = Math.max(0, this.lastUsageUpdateUsed - output);
+			const effectiveCacheRead = Math.min(cacheRead, remaining);
+			const effectiveCacheWrite = Math.min(cacheWrite, remaining - effectiveCacheRead);
+			const effectiveInput = remaining - effectiveCacheRead - effectiveCacheWrite;
+			const totalTokens = effectiveInput + output + effectiveCacheRead + effectiveCacheWrite;
+			this.output.usage = {
+				input: effectiveInput,
+				output,
+				cacheRead: effectiveCacheRead,
+				cacheWrite: effectiveCacheWrite,
+				...(reasoning !== undefined ? { reasoning } : {}),
+				totalTokens,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			};
 		}
 	}
 
@@ -443,11 +471,16 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private runDir: string | null = null;
 	private profileDir: string | null = null;
 	private turnCwd: string | null = null;
+	private declaredToolNames: ReadonlySet<string> = new Set();
+	private preSessionNewIds: Set<string> | null = null;
+	private sessionNewStarted = false;
 	private lastMethod: string | undefined;
 	private admitted: AntigravityPendingToolCall[] = [];
 	private stopping = false;
+	private cleanupStarted = false;
 	private closed = false;
 	private cleanupPromise: Promise<void> | null = null;
+	private resourceCleanupPromise: Promise<void> | null = null;
 	private signal: AbortSignal | undefined;
 	private pendingError: string | undefined;
 	private completedResponse: AcpPromptResponse | undefined;
@@ -462,6 +495,14 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		private readonly platform: NodeJS.Platform,
 		private readonly cancelGraceMs: number,
 	) {}
+
+	getCleanupSessionInfo() {
+		return {
+			profileDir: this.profileDir,
+			acpSessionId: this.acpSessionId,
+			awaitingSessionNew: this.sessionNewStarted && !this.acpSessionId && !this.closed,
+		};
+	}
 
 	async start(input: {
 		runtime: ResolvedAntigravityRuntime;
@@ -512,7 +553,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		});
 
 		let latestConfigOptions: AcpConfigOption[] | undefined;
-		const declaredToolNames = new Set(tools.map((tool) => tool.name));
+		this.declaredToolNames = new Set(tools.map((tool) => tool.name));
 
 		const client = spawnAcpClient({
 			cwd,
@@ -521,8 +562,10 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			profileDir: input.profileDir,
 			platform: this.platform,
 			spawnProcess: input.spawnProcess,
-			approvePermission: (params) =>
-				isDeclaredLearnHarnessMcpPermission(params, declaredToolNames, this.acpSessionId),
+			approvePermission: (params) => {
+				if (this.stopping || this.cleanupStarted || this.closed || !this.acpSessionId) return false;
+				return isDeclaredLearnHarnessMcpPermission(params, this.declaredToolNames, this.acpSessionId);
+			},
 			onSessionUpdate: (_sid, update) => {
 				if (this.stopping || this.closed) return;
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
@@ -583,6 +626,8 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (this.stopping) return;
 
 			this.lastMethod = "session/new";
+			this.preSessionNewIds = listAntigravitySessionIds(input.profileDir);
+			this.sessionNewStarted = true;
 			const sessionResult = await client.sessionNew({
 				cwd,
 				mcpServers: [bridge.toAcpMcpServer()],
@@ -778,7 +823,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		if (this.stopping) return;
 		if (this.sessionId && this.turn.finished && this.toolCallIds.length > 0) {
 			this.pendingError = message;
-			void this.cleanupResources(false);
+			void this.cleanupResources(false, false);
 			parkAntigravityProcess(this);
 			return;
 		}
@@ -801,10 +846,31 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		return this.cleanup(true);
 	}
 
+	private cleanupSessionArtifacts(): void {
+		if (!this.profileDir) return;
+		if (this.acpSessionId) {
+			removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
+				expectedCwd: this.turnCwd ?? undefined,
+			});
+			return;
+		}
+		const { ownedSessionIds, hasOtherUnassignedSessionNew } = getAntigravityProfileSessionSnapshot(
+			this.profileDir,
+			this,
+		);
+		sweepUnassignedAntigravitySessionFiles(this.profileDir, {
+			expectedCwd: this.turnCwd ?? undefined,
+			preExistingSessionIds: this.preSessionNewIds ?? undefined,
+			protectedSessionIds: ownedSessionIds,
+			allowNewSessionSweep: this.sessionNewStarted && !hasOtherUnassignedSessionNew,
+		});
+	}
+
 	forceCleanupSync(): void {
 		if (this.closed) return;
 		this.closed = true;
 		this.stopping = true;
+		this.cleanupStarted = true;
 		unregisterActiveAntigravityProcess(this);
 		this.signal?.removeEventListener("abort", this.onAbort);
 		if (this.bridge) {
@@ -833,14 +899,10 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				}
 			}
 		}
-		if (this.profileDir && this.acpSessionId) {
-			try {
-				removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
-					expectedCwd: this.turnCwd ?? undefined,
-				});
-			} catch {
-				// ignore
-			}
+		try {
+			this.cleanupSessionArtifacts();
+		} catch {
+			// ignore
 		}
 		if (this.runDir) {
 			const dir = this.runDir;
@@ -869,49 +931,68 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		if (this.cleanupPromise) return this.cleanupPromise;
 		this.stopping = true;
 		unparkAntigravityProcess(this);
-		unregisterActiveAntigravityProcess(this);
-		this.cleanupPromise = this.cleanupResources(forceGrace);
+		this.cleanupPromise = this.cleanupResources(forceGrace, true);
 		return this.cleanupPromise;
 	}
 
-	private async cleanupResources(forceGrace: boolean): Promise<void> {
-		if (this.closed) return;
-		this.closed = true;
+	private cleanupResources(forceGrace: boolean, unregister = true): Promise<void> {
+		if (this.closed) {
+			if (unregister) unregisterActiveAntigravityProcess(this);
+			return Promise.resolve();
+		}
+		if (this.resourceCleanupPromise) {
+			return unregister
+				? this.resourceCleanupPromise.finally(() => unregisterActiveAntigravityProcess(this))
+				: this.resourceCleanupPromise;
+		}
+		this.cleanupStarted = true;
 		this.stopping = true;
 		this.signal?.removeEventListener("abort", this.onAbort);
 
-		if (!forceGrace && this.client && this.acpSessionId && !this.client.isClosed()) {
-			await this.client.sessionClose(this.acpSessionId).catch(() => {});
-		}
+		this.resourceCleanupPromise = (async () => {
+			try {
+				if (!forceGrace && this.client && this.acpSessionId && !this.client.isClosed()) {
+					await this.client.sessionClose(this.acpSessionId).catch(() => {});
+				}
 
-		const tasks: Promise<unknown>[] = [];
-		if (this.bridge) {
-			const bridge = this.bridge;
-			this.bridge = null;
-			tasks.push(bridge.close().catch(() => {}));
-		}
-		if (this.client) {
-			const client = this.client;
-			this.client = null;
-			tasks.push(
-				client
-					.close({
-						eofGraceMs: forceGrace ? this.cancelGraceMs : 400,
-					})
-					.catch(() => {}),
-			);
-		}
-		await Promise.allSettled(tasks);
-		if (this.profileDir && this.acpSessionId) {
-			removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
-				expectedCwd: this.turnCwd ?? undefined,
-			});
-		}
-		if (this.runDir) {
-			const dir = this.runDir;
-			this.runDir = null;
-			fs.rmSync(dir, { recursive: true, force: true });
-		}
+				const tasks: Promise<unknown>[] = [];
+				if (this.bridge) {
+					tasks.push(this.bridge.close().catch(() => {}));
+				}
+				if (this.client) {
+					tasks.push(
+						this.client
+							.close({
+								eofGraceMs: forceGrace ? this.cancelGraceMs : 400,
+							})
+							.catch(() => {}),
+					);
+				}
+				await Promise.allSettled(tasks);
+			} finally {
+				this.bridge = null;
+				this.client = null;
+				try {
+					this.cleanupSessionArtifacts();
+				} catch {
+					// ignore
+				}
+				if (this.runDir) {
+					const dir = this.runDir;
+					this.runDir = null;
+					try {
+						fs.rmSync(dir, { recursive: true, force: true });
+					} catch {
+						// ignore
+					}
+				}
+				this.closed = true;
+				if (unregister) {
+					unregisterActiveAntigravityProcess(this);
+				}
+			}
+		})();
+		return this.resourceCleanupPromise;
 	}
 }
 

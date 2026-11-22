@@ -1,9 +1,17 @@
+import * as path from "node:path";
 import { ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS } from "./constants.ts";
+
+export interface LiveAntigravityProcessCleanupInfo {
+	profileDir: string | null;
+	acpSessionId: string | null;
+	awaitingSessionNew: boolean;
+}
 
 export interface LiveAntigravityProcess {
 	readonly owner: symbol;
 	readonly sessionId: string | undefined;
 	toolCallIds: string[];
+	getCleanupSessionInfo?: () => LiveAntigravityProcessCleanupInfo;
 	kill(): Promise<void>;
 	forceCleanupSync(): void;
 }
@@ -19,6 +27,62 @@ export const antigravityIdleTimeoutMs = { current: LIVE_PROCESS_IDLE_TIMEOUT_MS 
 const ACTIVE_KEY = Symbol.for("lh.antigravityActiveProcesses");
 const PARKED_KEY = Symbol.for("lh.antigravityParkedProcesses");
 const HOOKS_KEY = Symbol.for("lh.antigravityShutdownHooksState");
+const UNASSIGNED_SESSION_NEW_KEY = Symbol.for("lh.antigravityUnassignedSessionNew");
+
+type UnassignedSessionNewEntry = {
+	profileDir: string;
+};
+
+function unassignedSessionNewRegistry(): Set<UnassignedSessionNewEntry> {
+	const g = globalThis as Record<symbol, Set<UnassignedSessionNewEntry> | undefined>;
+	if (!g[UNASSIGNED_SESSION_NEW_KEY]) g[UNASSIGNED_SESSION_NEW_KEY] = new Set();
+	return g[UNASSIGNED_SESSION_NEW_KEY];
+}
+
+/** Tracks an in-flight non-stream `session/new` (e.g. model discovery) on `profileDir`
+ *  so concurrent aborted turns never sweep its newly created session files. */
+export function trackUnassignedAntigravitySessionNew(profileDir: string): () => void {
+	const entry: UnassignedSessionNewEntry = { profileDir: path.resolve(profileDir) };
+	const registry = unassignedSessionNewRegistry();
+	registry.add(entry);
+	return () => {
+		registry.delete(entry);
+	};
+}
+
+/** Returns known active `acpSessionId`s on `profileDir` and whether another concurrent
+ *  process/discovery call on the same `profileDir` is awaiting `session/new` without an ID. */
+export function getAntigravityProfileSessionSnapshot(
+	profileDir: string,
+	exclude?: LiveAntigravityProcess,
+): { ownedSessionIds: Set<string>; hasOtherUnassignedSessionNew: boolean } {
+	const normalizedProfileDir = path.resolve(profileDir);
+	const ownedSessionIds = new Set<string>();
+	let hasOtherUnassignedSessionNew = false;
+
+	for (const proc of new Set<LiveAntigravityProcess>([...activeRegistry(), ...parkedRegistry().keys()])) {
+		if (proc === exclude) continue;
+		const info = proc.getCleanupSessionInfo?.();
+		if (!info?.profileDir) continue;
+		if (path.resolve(info.profileDir) !== normalizedProfileDir) continue;
+		if (info.acpSessionId) {
+			ownedSessionIds.add(info.acpSessionId);
+		} else if (info.awaitingSessionNew) {
+			hasOtherUnassignedSessionNew = true;
+		}
+	}
+
+	if (!hasOtherUnassignedSessionNew) {
+		for (const entry of unassignedSessionNewRegistry()) {
+			if (entry.profileDir === normalizedProfileDir) {
+				hasOtherUnassignedSessionNew = true;
+				break;
+			}
+		}
+	}
+
+	return { ownedSessionIds, hasOtherUnassignedSessionNew };
+}
 
 type HookState = {
 	attached: boolean;

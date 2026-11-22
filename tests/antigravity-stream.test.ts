@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Type, type AssistantMessageEvent, type AssistantMessageEventStream, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import packageMetadata from "../package.json" with { type: "json" };
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
+import { getActiveAntigravityProcessCount } from "../src/agent/antigravity/live-processes.ts";
 import {
 	antigravityCliTokenFilePath,
 	antigravityTokenFilePath,
@@ -547,10 +551,62 @@ test("createAntigravityStream prefers single-call usage_update.used over larger 
 		const done = events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
 		assert.equal(done.reason, "stop");
 		const finalMsg = done.message as unknown as LhMessage & { usage: NonNullable<typeof done.message.usage> };
-		assert.equal(finalMsg.usage.input, 150);
+		assert.equal(finalMsg.usage.output, 25);
+		assert.equal(finalMsg.usage.cacheRead, 125);
+		assert.equal(finalMsg.usage.input, 0);
 		assert.equal(finalMsg.usage.totalTokens, 150);
 		assert.equal(measuredContextTokens([{ ...finalMsg, id: "m-multi" }]), 150);
 		assert.equal(finalMsg.cliContextWindow, 1048576);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("createAntigravityStream preserves output and reasoning when PromptResponse.usage exceeds usage_update.used", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const env = {
+		...process.env,
+		LH_AUTH_FILE: authFile,
+		FAKE_ACP_CLI_WINDOW: "512000",
+		FAKE_ACP_USAGE_JSON: JSON.stringify({
+			inputTokens: 100,
+			outputTokens: 60,
+			thoughtTokens: 40,
+			totalTokens: 160,
+		}),
+	};
+
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		const streamFn = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			env,
+		});
+
+		const stream = streamFn(
+			testModel(),
+			normalizeContext({
+				messages: [{ role: "user", content: "Explain integrals.", timestamp: 1 }],
+				tools: [],
+			}),
+			{ reasoning: "high", sessionId: "chat-cumulative-reasoning" },
+		);
+
+		const events = await collectEvents(stream);
+		const done = events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(done.reason, "stop");
+		const finalMsg = done.message as unknown as LhMessage & { usage: NonNullable<typeof done.message.usage> };
+		assert.equal(finalMsg.usage.output, 60);
+		assert.equal(finalMsg.usage.reasoning, 40);
+		assert.equal(finalMsg.usage.input, 90);
+		assert.equal(finalMsg.usage.totalTokens, 150);
+		assert.equal(measuredContextTokens([{ ...finalMsg, id: "m-cum-reason" }]), 150);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
@@ -839,7 +895,7 @@ test("Review Focus #5a: isDeclaredLearnHarnessMcpPermission authorizes 1.5.13 ea
 		true,
 	);
 
-	// Rejects native tools, other MCP servers, undeclared tools, forged _meta on native tool, and mismatched sessionId
+	// Rejects native tools, other MCP servers, undeclared tools, forged _meta on native tool, missing/empty/malformed/mismatched sessionId
 	for (const denied of [
 		{ sessionId: "s1", toolCall: { name: "run_command", args: { command: "rm -rf /" } } },
 		{
@@ -854,8 +910,164 @@ test("Review Focus #5a: isDeclaredLearnHarnessMcpPermission authorizes 1.5.13 ea
 		{ sessionId: "s1", toolCall: { name: "call_mcp_tool", args: { serverName: "other", toolName: "submit_findings" } } },
 		{ sessionId: "s1", toolCall: { name: "call_mcp_tool", args: { serverName: "learnharness", toolName: "undeclared" } } },
 		{ sessionId: "s2", toolCall: { name: "mcp_learnharness_submit_findings" } },
+		{ toolCall: { name: "mcp_learnharness_submit_findings" } },
+		{ sessionId: "", toolCall: { name: "mcp_learnharness_submit_findings" } },
+		{ sessionId: "   ", toolCall: { name: "mcp_learnharness_submit_findings" } },
+		{ sessionId: 123 as unknown as string, toolCall: { name: "mcp_learnharness_submit_findings" } },
 	]) {
 		assert.equal(isDeclaredLearnHarnessMcpPermission(denied, declared, "s1"), false);
+	}
+
+	// Rejects missing/empty/malformed expectedSessionId even when params.sessionId is present
+	for (const badExpected of ["", "   ", undefined as unknown as string, null as unknown as string]) {
+		assert.equal(
+			isDeclaredLearnHarnessMcpPermission(
+				{ sessionId: "s1", toolCall: { name: "mcp_learnharness_submit_findings" } },
+				declared,
+				badExpected,
+			),
+			false,
+		);
+	}
+});
+
+test("createAntigravityStream denies session/request_permission sent before session/new completes and during teardown", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		const tools = [
+			{
+				name: "submit_findings",
+				description: "Submit extracted findings",
+				parameters: Type.Object({ topic: Type.String() }),
+			},
+		];
+
+		const stream = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_RECORD_EVENTS: "1",
+				FAKE_ACP_TOOL_NAME: "submit_findings",
+				FAKE_ACP_PRE_SESSION_NEW_PERMISSION: "1",
+				FAKE_ACP_TEARDOWN_PERMISSION: "1",
+			},
+		})(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }], tools }),
+			{ sessionId: "chat-perm-lifecycle" },
+		);
+
+		const events = await collectEvents(stream);
+		const done = events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(done.reason, "stop");
+
+		const prePerm = JSON.parse(
+			fs.readFileSync(path.join(profileDir, "antigravity-acp", "pre-session-permission-response.json"), "utf8"),
+		) as { result?: { outcome?: { outcome?: string } } };
+		assert.equal(prePerm.result?.outcome?.outcome, "cancelled", "pre-session/new permission request must be declined");
+
+		const teardownPerm = JSON.parse(
+			fs.readFileSync(path.join(profileDir, "antigravity-acp", "teardown-permission-response.json"), "utf8"),
+		) as { result?: { outcome?: { outcome?: string } } };
+		assert.equal(
+			teardownPerm.result?.outcome?.outcome,
+			"cancelled",
+			"teardown permission request must be declined",
+		);
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("aborting a turn before session/new replies removes newly created disposable session artifacts while preserving pre-existing sessions", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	const readyFile = path.join(root, "session-new-ready.json");
+	const spawnedChildren: ChildProcess[] = [];
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		// Seed an unrelated pre-existing session to ensure snapshot protection preserves it.
+		const acpDir = path.join(profileDir, "antigravity-acp");
+		fs.mkdirSync(path.join(acpDir, "conversations"), { recursive: true });
+		fs.mkdirSync(path.join(acpDir, "brain", "keep-existing"), { recursive: true });
+		fs.mkdirSync(path.join(acpDir, "annotations"), { recursive: true });
+		fs.writeFileSync(path.join(acpDir, "conversations", "keep-existing.db"), "existing");
+		fs.writeFileSync(path.join(acpDir, "brain", "keep-existing", "note.md"), "keep");
+		fs.writeFileSync(path.join(acpDir, "annotations", "keep-existing.pbtxt"), "keep");
+
+		const abortCtrl = new AbortController();
+		const stream = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			cancelGraceMs: 40,
+			spawnProcess: ((cmd: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+				const child = spawn(cmd, args, options);
+				spawnedChildren.push(child);
+				return child;
+			}) as typeof spawn,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_CREATE_SESSION_FILES: "1",
+				FAKE_ACP_SESSION_NEW_DELAY_MS: "5000",
+				FAKE_ACP_SESSION_NEW_READY_FILE: readyFile,
+			},
+		})(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "Cancel early", timestamp: 1 }], tools: [] }),
+			{ sessionId: "chat-abort-before-session-new", signal: abortCtrl.signal },
+		);
+
+		const deadline = Date.now() + 5_000;
+		while (!fs.existsSync(readyFile) && Date.now() < deadline) {
+			await sleep(15);
+		}
+		assert.equal(fs.existsSync(readyFile), true, "fake-acp should write session files before delaying session/new reply");
+		const { sessionId: leakedId } = JSON.parse(fs.readFileSync(readyFile, "utf8")) as { sessionId: string };
+		assert.equal(fs.existsSync(path.join(acpDir, "conversations", `${leakedId}.db`)), true);
+		assert.equal(fs.existsSync(path.join(acpDir, "brain", leakedId)), true);
+		assert.equal(fs.existsSync(path.join(acpDir, "annotations", `${leakedId}.pbtxt`)), true);
+
+		abortCtrl.abort();
+		const events = await collectEvents(stream);
+		const end = events.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(end.type, "error");
+		assert.equal(end.reason, "aborted");
+
+		const spawnedChild = spawnedChildren[0];
+		if (spawnedChild && spawnedChild.exitCode === null && spawnedChild.signalCode === null) {
+			await once(spawnedChild, "close");
+		}
+		const cleanupDeadline = Date.now() + 2_000;
+		while (getActiveAntigravityProcessCount() > 0 && Date.now() < cleanupDeadline) {
+			await sleep(15);
+		}
+		assert.equal(getActiveAntigravityProcessCount(), 0);
+
+		assert.equal(fs.existsSync(path.join(acpDir, "conversations", `${leakedId}.db`)), false);
+		assert.equal(fs.existsSync(path.join(acpDir, "brain", leakedId)), false);
+		assert.equal(fs.existsSync(path.join(acpDir, "annotations", `${leakedId}.pbtxt`)), false);
+
+		// Pre-existing session files must remain untouched
+		assert.equal(fs.existsSync(path.join(acpDir, "conversations", "keep-existing.db")), true);
+		assert.equal(fs.existsSync(path.join(acpDir, "brain", "keep-existing", "note.md")), true);
+		assert.equal(fs.existsSync(path.join(acpDir, "annotations", "keep-existing.pbtxt")), true);
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
 

@@ -16,10 +16,16 @@ import type { AntigravityRuntimeSource } from "../../core/contracts/antigravity.
 import { ANTIGRAVITY_MODEL_PROBE_TIMEOUT_MS } from "./constants.ts";
 import type { ResolvedAntigravityRuntime } from "./installation.ts";
 import {
+	getAntigravityProfileSessionSnapshot,
+	trackUnassignedAntigravitySessionNew,
+} from "./live-processes.ts";
+import {
 	antigravityModelsCachePath,
 	buildAntigravityEnvironment,
 	ensureAntigravityProfile,
+	listAntigravitySessionIds,
 	removeAntigravitySessionFiles,
+	sweepUnassignedAntigravitySessionFiles,
 } from "./profile.ts";
 
 export const ALL_THINKING_LEVELS: readonly ThinkingLevel[] = [
@@ -52,7 +58,7 @@ export interface AntigravityModelsCacheRuntime {
 }
 
 export interface AntigravityModelsCache {
-	version: 1;
+	version: 2;
 	updatedAt: string;
 	runtime?: AntigravityModelsCacheRuntime;
 	models: DiscoveredAntigravityModel[];
@@ -417,12 +423,12 @@ export function readAntigravityModelsCache(
 	const cachePath = antigravityModelsCachePath(options);
 	try {
 		const raw = JSON.parse(fs.readFileSync(cachePath, "utf8")) as unknown;
-		if (!isPlainObject(raw) || raw.version !== 1 || !Array.isArray(raw.models)) return null;
+		if (!isPlainObject(raw) || raw.version !== 2 || !Array.isArray(raw.models)) return null;
 		const models = raw.models.map(sanitizeCachedModel).filter((m): m is DiscoveredAntigravityModel => m !== null);
 		if (models.length === 0) return null;
 		const runtime = sanitizeCachedRuntime(raw.runtime);
 		return {
-			version: 1,
+			version: 2,
 			updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date(0).toISOString(),
 			...(runtime ? { runtime } : {}),
 			models,
@@ -456,7 +462,7 @@ export function writeAntigravityModelsCache(
 			}
 		: undefined;
 	const cache: AntigravityModelsCache = {
-		version: 1,
+		version: 2,
 		updatedAt: options.updatedAt ?? new Date().toISOString(),
 		...(runtime ? { runtime } : {}),
 		models,
@@ -509,6 +515,14 @@ export async function discoverAntigravityModels(
 	});
 
 	let activeSessionId: string | null = null;
+	let preSessionNewIds: Set<string> | null = null;
+	let sessionNewStarted = false;
+	let releaseUnassignedSessionNew: (() => void) | null = null;
+	const clearUnassignedSessionNew = () => {
+		const release = releaseUnassignedSessionNew;
+		releaseUnassignedSessionNew = null;
+		release?.();
+	};
 	let latestConfigOptions: AcpConfigOption[] | undefined;
 	let configUpdateGeneration = 0;
 
@@ -549,10 +563,15 @@ export async function discoverAntigravityModels(
 		try {
 			await client.initialize();
 			currentMethod = "session/new";
+			preSessionNewIds = listAntigravitySessionIds(profileDir);
+			sessionNewStarted = true;
+			releaseUnassignedSessionNew = trackUnassignedAntigravitySessionNew(profileDir);
 			sessionResult = await client.sessionNew({
 				cwd,
 				mcpServers: [],
 			});
+			activeSessionId = sessionResult.sessionId;
+			clearUnassignedSessionNew();
 		} catch (err) {
 			throw new Error(
 				classifyAntigravityRpcError(err, {
@@ -564,7 +583,6 @@ export async function discoverAntigravityModels(
 			);
 		}
 
-		activeSessionId = sessionResult.sessionId;
 		const bufferedConfig = preSessionConfigOptions.get(activeSessionId) ?? preSessionConfigOptions.get("");
 		if (bufferedConfig) {
 			latestConfigOptions = bufferedConfig;
@@ -584,12 +602,20 @@ export async function discoverAntigravityModels(
 		const initialThoughtOption = findThoughtLevelConfigOption(initialConfigOptions);
 		const fallbackThoughtValues = initialThoughtOption?.values ?? [];
 
-		const seenNames = new Set<string>();
+		const usedNames = new Set<string>();
 		const nextDisplayName = (choice: AcpConfigOptionChoice): string => {
 			const base = typeof choice.name === "string" && choice.name.trim() ? choice.name.trim() : choice.value;
-			const disambiguated = seenNames.has(base) ? `${base} (${choice.value})` : base;
-			seenNames.add(base);
-			return disambiguated;
+			let candidate = base;
+			if (usedNames.has(candidate)) {
+				candidate = `${base} (${choice.value})`;
+			}
+			let suffix = 2;
+			while (usedNames.has(candidate)) {
+				candidate = `${base} (${choice.value} #${suffix++})`;
+			}
+			usedNames.add(base);
+			usedNames.add(candidate);
+			return candidate;
 		};
 
 		for (const choice of modelOption.choices) {
@@ -635,12 +661,21 @@ export async function discoverAntigravityModels(
 			},
 		});
 	} finally {
+		clearUnassignedSessionNew();
 		if (activeSessionId && !client.isClosed()) {
 			await client.sessionClose(activeSessionId).catch(() => {});
 		}
 		await client.close({ stdoutDrainMs: options.stdoutDrainMs }).catch(() => {});
 		if (activeSessionId) {
 			removeAntigravitySessionFiles(profileDir, activeSessionId, { expectedCwd: cwd });
+		} else if (sessionNewStarted) {
+			const { ownedSessionIds, hasOtherUnassignedSessionNew } = getAntigravityProfileSessionSnapshot(profileDir);
+			sweepUnassignedAntigravitySessionFiles(profileDir, {
+				expectedCwd: cwd,
+				preExistingSessionIds: preSessionNewIds ?? undefined,
+				protectedSessionIds: ownedSessionIds,
+				allowNewSessionSweep: !hasOtherUnassignedSessionNew,
+			});
 		}
 		fs.rmSync(runDir, { recursive: true, force: true });
 	}

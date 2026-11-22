@@ -104,7 +104,7 @@ test("discoverAntigravityModels probes session/new + per-model setConfigOption a
 		},
 	});
 
-	assert.equal(cache.version, 1);
+	assert.equal(cache.version, 2);
 	assert.equal(cache.models.length, 4);
 	assert.equal(hasCachedAntigravityModels({ dataDir: testData }), true);
 
@@ -410,4 +410,84 @@ test("discoverAntigravityModels disambiguates duplicate names, supports models.a
 		}),
 		/eligible Antigravity subscription/i,
 	);
+});
+
+test("readAntigravityModelsCache rejects legacy v1 caches so stale 1.4.5 contextWindow entries are never published", () => {
+	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
+	fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+	writeSettings({ version: 1, antigravity: { enabled: true } });
+
+	const cachePath = antigravityModelsCachePath({ dataDir: testData });
+	fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+	fs.writeFileSync(
+		cachePath,
+		JSON.stringify({
+			version: 1,
+			updatedAt: "2026-11-18T00:00:00Z",
+			models: [
+				{
+					id: "gemini-3.1-pro",
+					name: "Gemini 3.1 Pro",
+					reasoning: true,
+					supportedThinkingLevels: ["low", "high"],
+					thinkingLevelMap: { off: null, minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: null },
+					input: ["text", "image"],
+					contextWindow: 1_048_576,
+					contextWindowSource: "usage_update",
+					maxTokens: null,
+				},
+			],
+		}),
+	);
+
+	try {
+		assert.equal(readAntigravityModelsCache({ dataDir: testData }), null);
+		assert.equal(hasCachedAntigravityModels({ dataDir: testData }), false);
+		installAntigravityProviderSource({
+			resolveRuntimeSync: () => fakeRuntime(),
+		});
+		assert.equal(antigravityAvailable({ resolveRuntimeSync: () => fakeRuntime() }), false);
+		assert.deepEqual(piModels().getModels(ANTIGRAVITY_PROVIDER), []);
+	} finally {
+		writeSettings({ version: 1 });
+	}
+});
+
+test("discoverAntigravityModels prevents duplicate display names even when an existing name collides with a disambiguated label", async () => {
+	const profileDir = ensureAntigravityProfile({ authFile: testAuthFile });
+	fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+	// Order 1: a ("Model"), b ("Model"), c ("Model (b)") -> must never produce two "Model (b)" labels
+	const order1 = await discoverAntigravityModels(fakeRuntime(), {
+		authFile: testAuthFile,
+		dataDir: testData,
+		env: {
+			...process.env,
+			FAKE_ACP_MODELS_JSON: JSON.stringify([
+				{ value: "a", name: "Model", thoughtValues: [] },
+				{ value: "b", name: "Model", thoughtValues: [] },
+				{ value: "c", name: "Model (b)", thoughtValues: [] },
+			]),
+		},
+	});
+	const names1 = order1.models.map((m) => m.name);
+	assert.equal(new Set(names1).size, names1.length, `expected unique display names, got: ${JSON.stringify(names1)}`);
+	assert.deepEqual(names1, ["Model", "Model (b)", "Model (b) (c)"]);
+
+	// Order 2: c ("Model (b)"), a ("Model"), b ("Model") -> b's fallback "Model (b)" collides with c, must still disambiguate cleanly
+	const order2 = await discoverAntigravityModels(fakeRuntime(), {
+		authFile: testAuthFile,
+		dataDir: testData,
+		env: {
+			...process.env,
+			FAKE_ACP_MODELS_JSON: JSON.stringify([
+				{ value: "c", name: "Model (b)", thoughtValues: [] },
+				{ value: "a", name: "Model", thoughtValues: [] },
+				{ value: "b", name: "Model", thoughtValues: [] },
+			]),
+		},
+	});
+	const names2 = order2.models.map((m) => m.name);
+	assert.equal(new Set(names2).size, names2.length, `expected unique display names, got: ${JSON.stringify(names2)}`);
+	assert.deepEqual(names2, ["Model (b)", "Model", "Model (b #2)"]);
 });

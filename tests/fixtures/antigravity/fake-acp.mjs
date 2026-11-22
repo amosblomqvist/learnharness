@@ -580,6 +580,10 @@ rl.on("line", (line) => {
 				fs.writeFileSync(path.join(appDir, "annotations", `${sessionId}.pbtxt`), "annotation {}\n");
 			}
 		}
+		if (isNew && process.env.FAKE_ACP_SESSION_NEW_READY_FILE) {
+			fs.mkdirSync(path.dirname(process.env.FAKE_ACP_SESSION_NEW_READY_FILE), { recursive: true });
+			fs.writeFileSync(process.env.FAKE_ACP_SESSION_NEW_READY_FILE, JSON.stringify({ sessionId, cwd }));
+		}
 		const artifactName =
 			msg.method === "session/new"
 				? "last-session-new.json"
@@ -604,27 +608,59 @@ rl.on("line", (line) => {
 				})),
 			};
 		}
-		writeOut({
-			jsonrpc: "2.0",
-			id: msg.id,
-			result: sessionResult,
-		});
-		if (isNew && process.env.FAKE_ACP_EMIT_USAGE_ON_SESSION_NEW === "1") {
-			const initialModel = models[0];
-			const initialWindow =
-				initialModel &&
-				initialModel.omitUsageUpdate !== true &&
-				typeof initialModel.usageWindow === "number"
-					? initialModel.usageWindow
-					: null;
-			if (initialWindow !== null) {
-				emitSessionUpdate(sessionId, {
-					sessionUpdate: "usage_update",
-					size: initialWindow,
-					used: 0,
-				});
+		const finishSessionNew = () => {
+			writeOut({
+				jsonrpc: "2.0",
+				id: msg.id,
+				result: sessionResult,
+			});
+			if (isNew && process.env.FAKE_ACP_EMIT_USAGE_ON_SESSION_NEW === "1") {
+				const initialModel = models[0];
+				const initialWindow =
+					initialModel &&
+					initialModel.omitUsageUpdate !== true &&
+					typeof initialModel.usageWindow === "number"
+						? initialModel.usageWindow
+						: null;
+				if (initialWindow !== null) {
+					emitSessionUpdate(sessionId, {
+						sessionUpdate: "usage_update",
+						size: initialWindow,
+						used: 0,
+					});
+				}
 			}
+		};
+		const sessionNewDelayMs = Number(process.env.FAKE_ACP_SESSION_NEW_DELAY_MS ?? "0");
+		if (isNew && process.env.FAKE_ACP_PRE_SESSION_NEW_PERMISSION === "1") {
+			const toolName = process.env.FAKE_ACP_TOOL_NAME ?? "submit_findings";
+			void sendClientRequest("session/request_permission", {
+				sessionId,
+				toolCall: {
+					toolCallId: `pre-session-perm-${toolName}`,
+					name: `mcp_learnharness_${toolName}`,
+					status: "pending",
+					kind: "other",
+				},
+				options: [
+					{ optionId: "allow", name: "Allow", kind: "allow_once" },
+					{ optionId: "deny", name: "Deny", kind: "reject_once" },
+				],
+			}).then((permResponse) => {
+				recordArtifact("pre-session-permission-response.json", permResponse);
+				if (Number.isFinite(sessionNewDelayMs) && sessionNewDelayMs > 0) {
+					setTimeout(finishSessionNew, sessionNewDelayMs);
+				} else {
+					finishSessionNew();
+				}
+			});
+			return;
 		}
+		if (isNew && Number.isFinite(sessionNewDelayMs) && sessionNewDelayMs > 0) {
+			setTimeout(finishSessionNew, sessionNewDelayMs);
+			return;
+		}
+		finishSessionNew();
 		return;
 	}
 
@@ -862,6 +898,29 @@ rl.on("line", (line) => {
 		const sessionId = msg.params?.sessionId;
 		logLifecycle("session-close");
 		recordArtifact("last-session-close.json", { sessionId });
+		if (process.env.FAKE_ACP_TEARDOWN_PERMISSION === "1") {
+			const toolName = process.env.FAKE_ACP_TOOL_NAME ?? "submit_findings";
+			void sendClientRequest("session/request_permission", {
+				sessionId,
+				toolCall: {
+					toolCallId: `teardown-perm-${toolName}`,
+					name: `mcp_learnharness_${toolName}`,
+					status: "pending",
+					kind: "other",
+				},
+				options: [
+					{ optionId: "allow", name: "Allow", kind: "allow_once" },
+					{ optionId: "deny", name: "Deny", kind: "reject_once" },
+				],
+			}).then((permResponse) => {
+				recordArtifact("teardown-permission-response.json", permResponse);
+				if (sessionId) {
+					sessions.delete(sessionId);
+				}
+				writeOut({ jsonrpc: "2.0", id: msg.id, result: {} });
+			});
+			return;
+		}
 		if (sessionId) {
 			sessions.delete(sessionId);
 		}

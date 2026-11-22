@@ -496,14 +496,62 @@ test("Windows .cmd/.bat spawn options, runtime args, login args, version parser,
 	assert.equal(scrubbedPreserveSsh.SSH_CONNECTION, "10.0.0.1 51234 10.0.0.2 22");
 	assert.equal(scrubbedPreserveSsh.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
 
-	// Verify AGY_CLI_DISABLE_AUTO_UPDATE="1" and SSH_CONNECTION are injected on --version probes
+	// Verify AGY_CLI_DISABLE_AUTO_UPDATE="1", SSH_CONNECTION, and isolated GEMINI_HOME keyring guard on --version probes
 	const root = makeTempDir(t);
+	const asyncRecordFile = join(root, "async-probe-home.txt");
 	const probeBin = makeExecutable(
 		join(root, "agy"),
-		'#!/bin/sh\nif [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "1" ]; then echo "missing flag" >&2; exit 2; fi\nif [ -z "$SSH_CONNECTION" ]; then echo "missing ssh" >&2; exit 3; fi\necho "antigravity 1.5.13"\n',
+		`#!/bin/sh
+if [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "1" ]; then echo "missing flag" >&2; exit 2; fi
+if [ -z "$SSH_CONNECTION" ]; then echo "missing ssh" >&2; exit 3; fi
+if [ -z "$GEMINI_HOME" ]; then echo "missing GEMINI_HOME" >&2; exit 4; fi
+if [ "$(pwd)" != "$GEMINI_HOME" ]; then echo "cwd mismatch" >&2; exit 5; fi
+if [ ! -f "$GEMINI_HOME/antigravity-acp/cache/antigravity-keyring-unavailable" ]; then echo "missing keyring guard" >&2; exit 6; fi
+printf '%s' "$GEMINI_HOME" > "${asyncRecordFile}"
+echo "antigravity 1.5.13"
+`,
 	);
 	const versionOut = await readAntigravityCliVersion(probeBin);
 	assert.equal(parseAntigravityCliVersion(versionOut), "1.5.13");
+	const recordedAsyncHome = readFileSync(asyncRecordFile, "utf8");
+	assert.ok(recordedAsyncHome.length > 0);
+	assert.equal(existsSync(recordedAsyncHome), false, "async --version probe must clean up isolated temp GEMINI_HOME");
+
+	// Verify sync --version probe (readCliVersionSyncCached via resolveAntigravityRuntimeSync) also isolates GEMINI_HOME + keyring guard and cleans up
+	const syncRecordFile = join(root, "sync-probe-home.txt");
+	const syncProbeBin = makeExecutable(
+		join(root, "agy-sync"),
+		`#!/bin/sh
+if [ -z "$GEMINI_HOME" ] || [ "$(pwd)" != "$GEMINI_HOME" ]; then echo "missing isolated GEMINI_HOME" >&2; exit 4; fi
+if [ ! -f "$GEMINI_HOME/antigravity-acp/cache/antigravity-keyring-unavailable" ]; then echo "missing keyring guard" >&2; exit 6; fi
+printf '%s' "$GEMINI_HOME" > "${syncRecordFile}"
+echo "antigravity 1.5.14"
+`,
+	);
+	const syncRuntime = resolveAntigravityRuntimeSync({
+		binaryPath: syncProbeBin,
+		dataDir: join(root, "data"),
+		homeDir: join(root, "home"),
+		env: { PATH: "" },
+	});
+	assert.equal(syncRuntime?.version, "1.5.14");
+	const recordedSyncHome = readFileSync(syncRecordFile, "utf8");
+	assert.ok(recordedSyncHome.length > 0);
+	assert.equal(existsSync(recordedSyncHome), false, "sync --version probe must clean up isolated temp GEMINI_HOME");
+
+	// Verify temp GEMINI_HOME is cleaned up even when --version fails
+	const failRecordFile = join(root, "fail-probe-home.txt");
+	const failProbeBin = makeExecutable(
+		join(root, "agy-fail"),
+		`#!/bin/sh
+printf '%s' "$GEMINI_HOME" > "${failRecordFile}"
+exit 1
+`,
+	);
+	await assert.rejects(readAntigravityCliVersion(failProbeBin));
+	const recordedFailHome = readFileSync(failRecordFile, "utf8");
+	assert.ok(recordedFailHome.length > 0);
+	assert.equal(existsSync(recordedFailHome), false, "failed --version probe must clean up isolated temp GEMINI_HOME");
 });
 
 test("installManagedAntigravityRuntime installs POSIX .tar.gz with SHA-512, prunes older releases, supports Windows raw .exe, leaves active.json untouched on validation failure, and protects T3 files on Remove", async (t) => {

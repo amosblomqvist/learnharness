@@ -230,11 +230,14 @@ function readCliVersionSyncCached(binary: string): string | null {
 		return cliVersionCache.get(key) ?? null;
 	}
 	let parsed: string | null = null;
+	let tempProfileDir: string | null = null;
 	try {
-		const env = buildVersionProbeEnv();
+		tempProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-ver-"));
+		touchAntigravityKeyringUnavailable(tempProfileDir, process.platform);
+		const env = { ...buildVersionProbeEnv(), GEMINI_HOME: tempProfileDir };
 		const target = buildAntigravitySpawnTarget(binary, ["--version"], process.platform, env);
 		const stdout = execFileSync(target.command, target.args, {
-			cwd: os.tmpdir(),
+			cwd: tempProfileDir,
 			env,
 			windowsHide: true,
 			timeout: 1_500,
@@ -246,30 +249,61 @@ function readCliVersionSyncCached(binary: string): string | null {
 		parsed = parseAntigravityCliVersion(stdout);
 	} catch {
 		parsed = null;
+	} finally {
+		if (tempProfileDir) {
+			try {
+				fs.rmSync(tempProfileDir, { recursive: true, force: true });
+			} catch {
+				// ignore temp cleanup failure
+			}
+		}
 	}
 	if (key) cliVersionCache.set(key, parsed);
 	return parsed;
 }
 
-export const readAntigravityCliVersion: ReadAntigravityVersion = (binary) =>
-	new Promise((resolve, reject) => {
-		const env = buildVersionProbeEnv();
-		const target = buildAntigravitySpawnTarget(binary, ["--version"], process.platform, env);
-		execFile(
-			target.command,
-			target.args,
-			{
-				cwd: os.tmpdir(),
-				env,
-				windowsHide: true,
-				timeout: ANTIGRAVITY_VERSION_TIMEOUT_MS,
-				killSignal: "SIGKILL",
-				maxBuffer: 4_096,
-				...target.options,
-			},
-			(error, stdout) => (error ? reject(error) : resolve(stdout)),
-		);
+export const readAntigravityCliVersion: ReadAntigravityVersion = (binary) => {
+	let tempProfileDir: string | null = null;
+	const cleanupTempProfile = () => {
+		if (!tempProfileDir) return;
+		const dir = tempProfileDir;
+		tempProfileDir = null;
+		try {
+			fs.rmSync(dir, { recursive: true, force: true });
+		} catch {
+			// ignore temp cleanup failure
+		}
+	};
+	return new Promise((resolve, reject) => {
+		try {
+			tempProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-agy-ver-"));
+			touchAntigravityKeyringUnavailable(tempProfileDir, process.platform);
+			const env = { ...buildVersionProbeEnv(), GEMINI_HOME: tempProfileDir };
+			const target = buildAntigravitySpawnTarget(binary, ["--version"], process.platform, env);
+			execFile(
+				target.command,
+				target.args,
+				{
+					cwd: tempProfileDir,
+					env,
+					windowsHide: true,
+					timeout: ANTIGRAVITY_VERSION_TIMEOUT_MS,
+					killSignal: "SIGKILL",
+					maxBuffer: 4_096,
+					...target.options,
+				},
+				(error, stdout) => {
+					cleanupTempProfile();
+					if (error) reject(error);
+					else resolve(stdout);
+				},
+			);
+		} catch (error) {
+			cleanupTempProfile();
+			reject(error);
+		}
 	});
+};
 
 export function parseAntigravityCliVersion(output: string): string | null {
 	const firstLine = output.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";

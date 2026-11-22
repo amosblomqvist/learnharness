@@ -22,6 +22,7 @@ import {
 	antigravityIdleTimeoutMs,
 	getActiveAntigravityProcessCount,
 	getParkedAntigravityProcessCount,
+	shutdownAntigravityProcessesSync,
 } from "../src/agent/antigravity/live-processes.ts";
 import { discoverAntigravityModels } from "../src/agent/antigravity/models-discovery.ts";
 import { antigravityTokenFilePath, ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
@@ -943,6 +944,109 @@ setInterval(() => {}, 1000);
 	await waitForDirRemoved(runDir);
 	const convDir = path.join(profileDir, "antigravity-acp", "conversations");
 	assert.deepEqual(fs.existsSync(convDir) ? fs.readdirSync(convDir) : [], []);
+});
+
+test("shutdownAntigravityProcessesSync invokes forceCleanupSync synchronously for parked and mid-teardown processes", async (t) => {
+	// 1) Parked process: synchronous SIGKILL + immediate session artifact & runDir cleanup
+	const root1 = makeTempRoot(t, "lh-agy-force-sync-parked-");
+	const { authFile: authFile1, profileDir: profileDir1 } = makeSignedInProfile(root1);
+	const spawns1: SpawnRecord[] = [];
+	const streamFn1 = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(),
+		ensureProfile: () => profileDir1,
+		spawnProcess: spySpawner(spawns1, t),
+		env: {
+			...process.env,
+			LH_AUTH_FILE: authFile1,
+			FAKE_ACP_STREAM_MODE: "mcp-tool",
+			FAKE_ACP_TOOL_NAME: "ask_user_question",
+			FAKE_ACP_CREATE_SESSION_FILES: "1",
+		},
+	});
+
+	await collectEvents(
+		streamFn1(
+			testModel(),
+			normalizeContext({ messages: [{ role: "user", content: "park sync", timestamp: 1 }], tools: [ASK_USER_QUESTION_TOOL] }),
+			{ sessionId: "force-sync-parked" },
+		),
+	);
+	assert.equal(spawns1.length, 1);
+	assert.equal(getParkedAntigravityProcessCount(), 1);
+	assert.equal(getActiveAntigravityProcessCount(), 1);
+	const acpDir1 = path.join(profileDir1, "antigravity-acp");
+	assert.equal(fs.readdirSync(path.join(acpDir1, "conversations")).length, 1);
+	assert.equal(fs.readdirSync(path.join(acpDir1, "brain")).length, 1);
+	assert.equal(fs.readdirSync(path.join(acpDir1, "annotations")).length, 1);
+	assert.equal(fs.existsSync(spawns1[0]!.runDir), true);
+
+	shutdownAntigravityProcessesSync();
+
+	// Immediately after synchronous call returns, artifacts and runDir must already be removed.
+	assert.equal(getParkedAntigravityProcessCount(), 0);
+	assert.equal(getActiveAntigravityProcessCount(), 0);
+	assert.equal(fs.existsSync(spawns1[0]!.runDir), false);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir1, "conversations")), []);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir1, "brain")), []);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir1, "annotations")), []);
+	await waitForExit(spawns1[0]!.child);
+	assert.equal(spawns1[0]!.child.signalCode, "SIGKILL");
+
+	// 2) Mid-teardown process: abort starts cleanupResources() with a long grace window;
+	// process stays registered until child exit & artifact removal so forceCleanupSync() still SIGKILLs & sweeps it!
+	const root2 = makeTempRoot(t, "lh-agy-force-sync-mid-");
+	const { authFile: authFile2, profileDir: profileDir2 } = makeSignedInProfile(root2);
+	const spawns2: SpawnRecord[] = [];
+	const abortCtrl = new AbortController();
+	const streamFn2 = createAntigravityStream({
+		isEnabled: () => true,
+		isSignedIn: () => true,
+		resolveRuntime: () => fakeRuntime(),
+		ensureProfile: () => profileDir2,
+		spawnProcess: spySpawner(spawns2, t),
+		cancelGraceMs: 5_000,
+		env: {
+			...process.env,
+			LH_AUTH_FILE: authFile2,
+			FAKE_ACP_STREAM_MODE: "hang-for-cancel",
+			FAKE_ACP_IGNORE_EOF: "1",
+			FAKE_ACP_CREATE_SESSION_FILES: "1",
+		},
+	});
+
+	const stream2 = streamFn2(
+		testModel(),
+		normalizeContext({ messages: [{ role: "user", content: "hang mid teardown", timestamp: 1 }], tools: [] }),
+		{ sessionId: "force-sync-mid-teardown", signal: abortCtrl.signal },
+	);
+	for await (const ev of stream2) {
+		if (ev.type === "thinking_delta") {
+			abortCtrl.abort();
+		}
+	}
+
+	assert.equal(spawns2.length, 1);
+	// Teardown is actively awaiting the 5s EOF grace period; process must remain tracked and alive.
+	assert.equal(getActiveAntigravityProcessCount(), 1);
+	assert.equal(spawns2[0]!.child.exitCode, null);
+	assert.equal(spawns2[0]!.child.signalCode, null);
+	const acpDir2 = path.join(profileDir2, "antigravity-acp");
+	assert.equal(fs.readdirSync(path.join(acpDir2, "conversations")).length, 1);
+	assert.equal(fs.existsSync(spawns2[0]!.runDir), true);
+
+	const beforeSyncMs = Date.now();
+	shutdownAntigravityProcessesSync();
+
+	assert.equal(getActiveAntigravityProcessCount(), 0);
+	assert.equal(fs.existsSync(spawns2[0]!.runDir), false);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir2, "conversations")), []);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir2, "brain")), []);
+	assert.deepEqual(fs.readdirSync(path.join(acpDir2, "annotations")), []);
+	await waitForExit(spawns2[0]!.child, 2_000);
+	assert.equal(spawns2[0]!.child.signalCode, "SIGKILL");
+	assert.ok(Date.now() - beforeSyncMs < 2_000, "forceCleanupSync must SIGKILL immediately instead of waiting for grace timer");
 });
 
 test("parked ACP process that cancels/times out or moves on past held MCP tool call unparks cleanly and replays learner answer", async (t) => {

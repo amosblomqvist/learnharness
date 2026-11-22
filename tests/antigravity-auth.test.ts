@@ -130,7 +130,7 @@ test("Review Focus #4 (live): acp --login start -> rejected invalid paste stays 
 		const dataDir = path.join(root, "data");
 		const modelsCache = antigravityModelsCachePath({ dataDir });
 		fs.mkdirSync(path.dirname(modelsCache), { recursive: true });
-		fs.writeFileSync(modelsCache, JSON.stringify({ version: 1, updatedAt: "2026-11-21T00:00:00Z", models: [] }));
+		fs.writeFileSync(modelsCache, JSON.stringify({ version: 2, updatedAt: "2026-11-21T00:00:00Z", models: [] }));
 
 		let onSignedInCalled = 0;
 		const manager = createAntigravityAuthManager({
