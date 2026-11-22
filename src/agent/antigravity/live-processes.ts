@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS } from "./constants.ts";
-import { sweepUnassignedAntigravitySessionFiles } from "./profile.ts";
+import { listAntigravitySessionIds, removeAntigravitySessionFiles, sweepUnassignedAntigravitySessionFiles } from "./profile.ts";
 
 export interface LiveAntigravityProcessCleanupInfo {
 	profileDir: string | null;
@@ -38,7 +38,7 @@ type UnassignedSessionNewEntry = {
 };
 
 export interface DeferredUnassignedSweep {
-	preIds: ReadonlySet<string>;
+	candidateIds: ReadonlySet<string>;
 	expectedCwd?: string;
 }
 
@@ -99,12 +99,11 @@ export function drainDeferredAntigravityUnassignedSweeps(profileDir: string): vo
 	const { ownedSessionIds } = getAntigravityProfileSessionSnapshot(normalized);
 	for (const entry of pending) {
 		try {
-			sweepUnassignedAntigravitySessionFiles(normalized, {
-				expectedCwd: entry.expectedCwd,
-				preExistingSessionIds: entry.preIds,
-				protectedSessionIds: ownedSessionIds,
-				allowNewSessionSweep: true,
-			});
+			for (const id of entry.candidateIds) {
+				if (!ownedSessionIds.has(id)) {
+					removeAntigravitySessionFiles(normalized, id, { expectedCwd: entry.expectedCwd });
+				}
+			}
 		} catch {
 			// best-effort deferred cleanup
 		}
@@ -152,6 +151,10 @@ export function sweepOrDeferUnassignedAntigravitySessionFiles(
 	});
 
 	if (canSnapshotDiff && options.preExistingSessionIds) {
+		const candidateIds = Array.from(listAntigravitySessionIds(normalized)).filter(
+			(id) => !options.preExistingSessionIds!.has(id) && !ownedSessionIds.has(id),
+		);
+		if (candidateIds.length === 0) return;
 		const queueMap = deferredUnassignedSweepsRegistry();
 		let pending = queueMap.get(normalized);
 		if (!pending) {
@@ -159,7 +162,7 @@ export function sweepOrDeferUnassignedAntigravitySessionFiles(
 			queueMap.set(normalized, pending);
 		}
 		pending.push({
-			preIds: new Set(options.preExistingSessionIds),
+			candidateIds: new Set(candidateIds),
 			expectedCwd: options.expectedCwd,
 		});
 	}

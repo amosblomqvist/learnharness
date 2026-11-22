@@ -1351,10 +1351,14 @@ test("aborted pre-session/new stream defers snapshot sweep while concurrent disc
 		// Discovery is still inside session/new: its .db MUST survive because the stream deferred its sweep.
 		assert.equal(fs.existsSync(discoveryDbPath), true, "deferred sweep must not delete in-flight discovery .db");
 
+		const externalDbPath = path.join(acpDir, "conversations", "external-sess-2.db");
+		fs.writeFileSync(externalDbPath, "external");
+
 		// 4) Once discovery completes, the deferred sweep must have removed the aborted stream's files too.
 		const cache = await discoveryPromise;
 		assert.ok(cache.models.length > 0);
 		assert.equal(fs.existsSync(discoveryDbPath), false);
+		assert.equal(fs.existsSync(externalDbPath), true, "later external session must survive");
 		assert.equal(fs.existsSync(streamDbPath), false, "deferred sweep must remove aborted stream .db");
 		assert.equal(fs.existsSync(streamBrainPath), false, "deferred sweep must remove aborted stream brain dir");
 		assert.equal(fs.existsSync(streamAnnPath), false, "deferred sweep must remove aborted stream annotation file");
