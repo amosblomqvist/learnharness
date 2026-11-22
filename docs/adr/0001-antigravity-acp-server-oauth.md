@@ -7,5 +7,5 @@ To integrate Google Antigravity subscriptions into LearnHarness without maintain
 ## Consequences
 
 - Authentication runs through `antigravity acp --login` with `DISPLAY`, `WAYLAND_DISPLAY`, and `SSH_CONNECTION` stripped so the CLI uniformly prints a `https://accounts.google.com/o/oauth2/auth` link (`redirect_uri=https://antigravity.google/oauth-callback`) to `stdout` and accepts the pasted authorization code or callback URL on `stdin` for both local desktops and remote/headless servers.
-- Every Antigravity spawn identifies LearnHarness via `clientInfo: { name: "learnharness", title: "LearnHarness", version }` and refreshes `cache/antigravity-keyring-unavailable` so tokens stay file-backed inside `antigravity-profile/` without touching the host OS keyring.
+- ACP initialize exchanges identify LearnHarness via `clientInfo: { name: "learnharness", title: "LearnHarness", version }`; `acp --login` runs directly over stdout/stdin. Every Antigravity spawn refreshes `cache/antigravity-keyring-unavailable` so tokens stay file-backed inside `antigravity-profile/` without touching the host OS keyring.
 - Available models and per-model thinking capabilities are discovered dynamically from `session/new` (`configOptions` or `models.availableModels` fallback) and `setConfigOption`, cached to `models.json` on sign-in and manual Refresh.

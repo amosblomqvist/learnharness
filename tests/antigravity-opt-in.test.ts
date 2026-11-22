@@ -143,6 +143,7 @@ test("disabled opt-in refuses status, install, auth, and models endpoints with 4
 	const originalFetch = globalThis.fetch;
 	let fetchCalls = 0;
 	let runtimeProbes = 0;
+	let installerCalls = 0;
 	globalThis.fetch = (async () => {
 		fetchCalls++;
 		throw new Error("Disabled Antigravity must never make network requests");
@@ -163,21 +164,38 @@ test("disabled opt-in refuses status, install, auth, and models endpoints with 4
 		};
 	};
 
+	const { createAntigravityInstallerManager } = await import("../src/agent/antigravity/installation.ts");
+	const manager = createAntigravityInstallerManager({ resolveRuntime: runtimeProbe });
+	const installer = {
+		...manager,
+		getStatus: async (...args: Parameters<typeof manager.getStatus>) => {
+			installerCalls++;
+			return manager.getStatus(...args);
+		},
+		startInstall: () => { installerCalls++; throw new Error("Unexpected install"); },
+		remove: () => { installerCalls++; throw new Error("Unexpected removal"); },
+	};
+
 	const statusRes = await antigravityStatusResponse(
 		new Request("http://test/api/antigravity", { headers }),
 		async () => assert.fail("disabled Antigravity must not inspect runtime"),
 	);
 	assert.equal(statusRes.status, 403);
+	assert.deepEqual(await statusRes.json(), { error: "Antigravity is disabled." });
 
 	const installPost = await antigravityInstallResponse(
 		new Request("http://test/api/antigravity/install", { method: "POST", headers }),
+		{ installer },
 	);
 	assert.equal(installPost.status, 403);
+	assert.deepEqual(await installPost.json(), { error: "Antigravity is disabled." });
 
 	const installDelete = await antigravityInstallResponse(
 		new Request("http://test/api/antigravity/install", { method: "DELETE", headers }),
+		{ installer },
 	);
 	assert.equal(installDelete.status, 403);
+	assert.deepEqual(await installDelete.json(), { error: "Antigravity is disabled." });
 
 	const authPost = await antigravityAuthResponse(
 		new Request("http://test/api/antigravity/auth", {
@@ -188,20 +206,24 @@ test("disabled opt-in refuses status, install, auth, and models endpoints with 4
 		{ resolveRuntime: runtimeProbe },
 	);
 	assert.equal(authPost.status, 403);
+	assert.deepEqual(await authPost.json(), { error: "Antigravity is disabled." });
 
 	const authDelete = await antigravityAuthResponse(
 		new Request("http://test/api/antigravity/auth", { method: "DELETE", headers }),
 		{ resolveRuntime: runtimeProbe },
 	);
 	assert.equal(authDelete.status, 403);
+	assert.deepEqual(await authDelete.json(), { error: "Antigravity is disabled." });
 
 	const modelsPost = await antigravityModelsResponse(
 		new Request("http://test/api/antigravity/models", { method: "POST", headers }),
 		{ resolveRuntime: runtimeProbe },
 	);
 	assert.equal(modelsPost.status, 403);
+	assert.deepEqual(await modelsPost.json(), { error: "Antigravity is disabled." });
 
 	assert.equal(fetchCalls, 0);
+	assert.equal(installerCalls, 0);
 	assert.equal(runtimeProbes, 0);
 });
 
