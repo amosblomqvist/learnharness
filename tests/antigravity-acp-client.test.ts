@@ -859,3 +859,82 @@ test("spawnAcpClient wraps Windows .cmd/.bat launches via ComSpec with quoted pa
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test(
+	"spawnAcpClient preserves trailing backslashes in POSIX profileDir and rejects missing backslash-suffixed paths even when the prefix exists",
+	{ skip: process.platform === "win32" },
+	async () => {
+		const root = makeTempRoot("lh-agy-acp-posix-bs-");
+		const cwd = path.join(root, "cwd");
+		const backslashProfile = path.join(root, "dir-with-backslash\\");
+		const prefixOnlyDir = path.join(root, "prefix-only");
+		const missingBackslashProfile = `${prefixOnlyDir}\\`;
+		fs.mkdirSync(cwd, { recursive: true });
+		fs.mkdirSync(backslashProfile, { recursive: true });
+		fs.mkdirSync(prefixOnlyDir, { recursive: true });
+
+		const capturedCalls: Array<{ command: string; args: readonly string[] }> = [];
+		const fakeStdout = new PassThrough();
+		const fakeStderr = new PassThrough();
+		const fakeChild = Object.assign(new EventEmitter(), {
+			stdin: new PassThrough(),
+			stdout: fakeStdout,
+			stderr: fakeStderr,
+			exitCode: 0,
+			signalCode: null,
+			kill: () => true,
+		}) as unknown as ChildProcess;
+
+		const mockSpawn = ((command: string, args: readonly string[]) => {
+			capturedCalls.push({ command, args });
+			return fakeChild;
+		}) as unknown as typeof spawn;
+
+		try {
+			// 1. Existing POSIX directory ending with "\" succeeds and preserves the trailing backslash.
+			const client = spawnAcpClient({
+				cwd,
+				env: { ...process.env, GEMINI_HOME: backslashProfile },
+				profileDir: backslashProfile,
+				runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+				spawnProcess: mockSpawn,
+			});
+
+			assert.equal(capturedCalls.length, 1);
+			assert.deepEqual(capturedCalls[0]?.args, ["acp", "--gemini-dir", backslashProfile, "--app-data-dir", "antigravity-acp"]);
+			assert.equal(
+				fs.existsSync(path.join(backslashProfile, "antigravity-acp", "cache", "antigravity-keyring-unavailable")),
+				true,
+			);
+			assert.equal(fs.existsSync(path.join(root, "dir-with-backslash")), false);
+
+			fakeStdout.end();
+			fakeStderr.end();
+			await client.close();
+
+			// 2. Non-existent path ending in "\" is rejected even when the prefix without "\" exists.
+			let unexpectedSpawns = 0;
+			const spySpawn = (() => {
+				unexpectedSpawns++;
+				throw new Error("spawnProcess must not be called for non-existent backslash-suffixed profileDir");
+			}) as unknown as typeof spawn;
+
+			assert.throws(
+				() =>
+					spawnAcpClient({
+						cwd,
+						env: { ...process.env, GEMINI_HOME: missingBackslashProfile },
+						profileDir: missingBackslashProfile,
+						runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+						spawnProcess: spySpawn,
+					}),
+				/profileDir/i,
+			);
+			assert.equal(unexpectedSpawns, 0);
+			assert.equal(fs.existsSync(missingBackslashProfile), false);
+			assert.equal(fs.existsSync(path.join(prefixOnlyDir, "antigravity-acp")), false);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	},
+);

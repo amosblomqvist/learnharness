@@ -436,8 +436,11 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 	}
 	let profileStat: fs.Stats;
 	try {
-		const root = path.parse(profileDir).root;
-		const lstatTarget = profileDir === root ? profileDir : profileDir.replace(/[\\/]+$/, "") || profileDir;
+		const pathMod = platform === "win32" ? path.win32 : path.posix;
+		const root = pathMod.parse(profileDir).root;
+		const trailingSepRe = platform === "win32" ? /[\\/]+$/ : /\/+$/;
+		const stripped = profileDir.replace(trailingSepRe, "");
+		const lstatTarget = stripped.length < root.length ? root : stripped || profileDir;
 		profileStat = fs.lstatSync(lstatTarget);
 	} catch {
 		throw new Error("Antigravity ACP requires an existing directory for profileDir.");
