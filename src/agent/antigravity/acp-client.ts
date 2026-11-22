@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import * as fs from "node:fs";
 import * as readline from "node:readline";
 import packageMetadata from "../../../package.json" with { type: "json" };
 import {
@@ -12,10 +11,11 @@ import {
 	ANTIGRAVITY_SESSION_NEW_TIMEOUT_MS,
 	ANTIGRAVITY_SET_CONFIG_TIMEOUT_MS,
 	formatAntigravityError,
+	hasAntigravityEnvironmentHint,
 } from "./constants.ts";
 import {
 	antigravityRuntimeArgs,
-	antigravitySpawnOptions,
+	buildAntigravitySpawnTarget,
 	type AntigravityRuntimeKind,
 	type ResolvedAntigravityRuntime,
 } from "./installation.ts";
@@ -327,7 +327,11 @@ export function classifyAntigravityRpcError(
 	const platform = context.platform ?? process.platform;
 	const combined = `${rawMessage}\n${stderrTail}`;
 
-	if (ANTIGRAVITY_LARGE_PAGE_KERNEL_RE.test(combined) || ANTIGRAVITY_IPV6_ERROR_RE.test(combined)) {
+	if (
+		hasAntigravityEnvironmentHint(rawMessage) ||
+		ANTIGRAVITY_LARGE_PAGE_KERNEL_RE.test(combined) ||
+		ANTIGRAVITY_IPV6_ERROR_RE.test(combined)
+	) {
 		return formatAntigravityError(rawMessage, stderrTail, platform);
 	}
 	if (isAntigravitySignInRequiredError(error)) {
@@ -424,23 +428,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 	const spawnProcess = options.spawnProcess ?? spawn;
 	const platform = options.platform ?? process.platform;
-	const profileDir = options.profileDir ?? options.env.GEMINI_HOME;
-	if (profileDir) {
-		try {
-			if (fs.existsSync(profileDir)) {
-				touchAntigravityKeyringUnavailable(profileDir, platform);
-			}
-		} catch {
-			// Best-effort refresh; do not block synthetic tests.
-		}
+	const profileDir = options.profileDir?.trim() || options.env.GEMINI_HOME?.trim();
+	if (!profileDir) {
+		throw new Error("Antigravity ACP requires an isolated profileDir before spawning.");
 	}
+	touchAntigravityKeyringUnavailable(profileDir, platform);
 	const args = antigravityRuntimeArgs(options.runtime, profileDir);
-	const child = spawnProcess(options.runtime.executablePath, args, {
+	const target = buildAntigravitySpawnTarget(options.runtime.executablePath, args, platform, options.env);
+	const child = spawnProcess(target.command, target.args, {
 		cwd: options.cwd,
 		env: options.env,
 		stdio: ["pipe", "pipe", "pipe"],
 		windowsHide: true,
-		...antigravitySpawnOptions(options.runtime.executablePath, platform),
+		...target.options,
 	});
 
 	let nextId = 1;
@@ -776,7 +776,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 					_meta: buildAntigravitySessionMeta({
 						...params,
 						supportsSystemPromptAppend:
-							params.supportsSystemPromptAppend ?? supportsAntigravitySystemPromptAppend(lastInitResult),
+							supportsAntigravitySystemPromptAppend(lastInitResult) && (params.supportsSystemPromptAppend ?? true),
 					}),
 				},
 				timeoutMs,
@@ -791,7 +791,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 					_meta: buildAntigravitySessionMeta({
 						...params,
 						supportsSystemPromptAppend:
-							params.supportsSystemPromptAppend ?? supportsAntigravitySystemPromptAppend(lastInitResult),
+							supportsAntigravitySystemPromptAppend(lastInitResult) && (params.supportsSystemPromptAppend ?? true),
 					}),
 				},
 				timeoutMs,
@@ -806,7 +806,7 @@ export function spawnAcpClient(options: CreateAcpClientOptions): AcpClient {
 					_meta: buildAntigravitySessionMeta({
 						...params,
 						supportsSystemPromptAppend:
-							params.supportsSystemPromptAppend ?? supportsAntigravitySystemPromptAppend(lastInitResult),
+							supportsAntigravitySystemPromptAppend(lastInitResult) && (params.supportsSystemPromptAppend ?? true),
 					}),
 				},
 				timeoutMs,

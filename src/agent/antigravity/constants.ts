@@ -91,21 +91,37 @@ export const LINUX_CA_BUNDLE_PATHS = [
 export const ANTIGRAVITY_IPV6_ERROR_RE = /\b(?:AF_INET6|enforce_kernel_ipv6_support)\b/i;
 export const ANTIGRAVITY_LARGE_PAGE_KERNEL_RE = /page-size\.cc|Compile-time page size does not match/i;
 
+const ANTIGRAVITY_LARGE_PAGE_HINT =
+	"Google's linux-arm64 Antigravity runtime requires a kernel with 4 KiB memory pages, and this kernel uses larger pages (such as Asahi Linux or Raspberry Pi 5). Configure a custom compatible executable or use a 4 KiB page-size kernel.";
+const ANTIGRAVITY_IPV6_HINT_LINUX =
+	"Antigravity failed on Linux because kernel IPv6 support is disabled (AF_INET6 / enforce_kernel_ipv6_support). Enable kernel IPv6 support and retry.";
+const ANTIGRAVITY_IPV6_HINT_GENERIC =
+	"Antigravity failed because kernel IPv6 support is disabled (AF_INET6 / enforce_kernel_ipv6_support). Enable kernel IPv6 support and retry.";
+
+export function hasAntigravityEnvironmentHint(message: string): boolean {
+	return (
+		message.includes(ANTIGRAVITY_LARGE_PAGE_HINT) ||
+		message.includes(ANTIGRAVITY_IPV6_HINT_LINUX) ||
+		message.includes(ANTIGRAVITY_IPV6_HINT_GENERIC)
+	);
+}
+
 export function formatAntigravityError(
 	message: string,
 	stderrTail = "",
 	platform: NodeJS.Platform = process.platform,
 ): string {
+	if (hasAntigravityEnvironmentHint(message)) {
+		return message;
+	}
 	const combined = `${message}\n${stderrTail}`;
 	if (ANTIGRAVITY_LARGE_PAGE_KERNEL_RE.test(combined)) {
-		return "Google's linux-arm64 Antigravity runtime requires a kernel with 4 KiB memory pages, and this kernel uses larger pages (such as Asahi Linux or Raspberry Pi 5). Configure a custom compatible executable or use a 4 KiB page-size kernel.";
+		return ANTIGRAVITY_LARGE_PAGE_HINT;
 	}
 	if (ANTIGRAVITY_IPV6_ERROR_RE.test(combined)) {
-		const hint =
-			platform === "linux"
-				? "Antigravity failed on Linux because kernel IPv6 support is disabled (AF_INET6 / enforce_kernel_ipv6_support). Enable kernel IPv6 support and retry."
-				: "Antigravity failed because kernel IPv6 support is disabled (AF_INET6 / enforce_kernel_ipv6_support). Enable kernel IPv6 support and retry.";
-		return message.trim() ? `${hint} (${message.trim()})` : hint;
+		const hint = platform === "linux" ? ANTIGRAVITY_IPV6_HINT_LINUX : ANTIGRAVITY_IPV6_HINT_GENERIC;
+		const trimmed = message.trim();
+		return trimmed ? `${hint} (${trimmed})` : hint;
 	}
 	return message;
 }

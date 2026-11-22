@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { Type, type AssistantMessageEvent, type AssistantMessageEventStream, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import packageMetadata from "../package.json" with { type: "json" };
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
 import { antigravityTokenFilePath, ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
@@ -123,20 +124,30 @@ test("createAntigravityStream translates thinking/text chunks, usage, cliContext
 		const recordedSession = JSON.parse(
 			fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-session-new.json"), "utf8"),
 		) as {
-			initParams: { clientInfo: { name: string; version: string }; clientCapabilities: { fs: { readTextFile: boolean; writeTextFile: boolean }; terminal: boolean } };
-			sessionNewParams: { _meta: { antigravity: { disabledTools: string[]; systemPrompt?: { append: string } } } };
+			initParams: {
+				clientInfo: { name: string; title?: string; version: string };
+				clientCapabilities: { fs: { readTextFile: boolean; writeTextFile: boolean }; terminal: boolean };
+			};
+			sessionNewParams: {
+				_meta: {
+					disableBuiltInTools?: boolean;
+					antigravity?: { disabledTools?: string[]; systemPrompt?: { append: string } };
+				};
+			};
 		};
-		assert.deepEqual(recordedSession.initParams.clientInfo, { name: "zed", version: "0.0.0" });
+		assert.deepEqual(recordedSession.initParams.clientInfo, {
+			name: "learnharness",
+			title: "LearnHarness",
+			version: packageMetadata.version,
+		});
 		assert.deepEqual(recordedSession.initParams.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
 			terminal: false,
 		});
-		assert.deepEqual(recordedSession.sessionNewParams._meta.antigravity.disabledTools, [
-			"run_workflow",
-			"search_web",
-		]);
+		assert.equal(recordedSession.sessionNewParams._meta.disableBuiltInTools, true);
+		assert.equal(recordedSession.sessionNewParams._meta.antigravity?.disabledTools, undefined);
 		assert.equal(
-			recordedSession.sessionNewParams._meta.antigravity.systemPrompt?.append,
+			recordedSession.sessionNewParams._meta.antigravity?.systemPrompt?.append,
 			"Teach calculus patiently.",
 		);
 	} finally {

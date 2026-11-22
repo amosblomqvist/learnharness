@@ -749,9 +749,9 @@ test("stream and model discovery suppress run_workflow so no SKILL.md files are 
 	});
 	const sessRec1 = JSON.parse(
 		fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-session-new.json"), "utf8"),
-	) as { sessionNewParams: { _meta: { antigravity: { disabledTools: string[] } } } };
-	assert.ok(sessRec1.sessionNewParams._meta.antigravity.disabledTools.includes("run_workflow"));
-	assert.ok(sessRec1.sessionNewParams._meta.antigravity.disabledTools.includes("search_web"));
+	) as { sessionNewParams: { _meta: { disableBuiltInTools?: boolean; antigravity?: { disabledTools?: string[] } } } };
+	assert.equal(sessRec1.sessionNewParams._meta.disableBuiltInTools, true);
+	assert.equal(sessRec1.sessionNewParams._meta.antigravity?.disabledTools, undefined);
 	assert.equal(fs.existsSync(path.join(spawns[0]!.cwd, "skills", "system", "run-workflow", "SKILL.md")), false);
 
 	// Check stream temp workspace while active/parked contains no SKILL.md.

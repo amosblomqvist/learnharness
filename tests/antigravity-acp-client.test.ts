@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import type { ChildProcess, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import packageMetadata from "../package.json" with { type: "json" };
 import {
@@ -16,6 +19,7 @@ import {
 	supportsAntigravitySessionClose,
 	supportsAntigravitySystemPromptAppend,
 } from "../src/agent/antigravity/acp-client.ts";
+import { buildAntigravitySpawnTarget, quoteWindowsCmdArg } from "../src/agent/antigravity/installation.ts";
 import { buildAntigravityEnvironment } from "../src/agent/antigravity/profile.ts";
 
 const FAKE_ACP = path.resolve(import.meta.dirname, "fixtures", "antigravity", "fake-acp.mjs");
@@ -109,6 +113,34 @@ test("classifyAntigravityRpcError and isAntigravitySignInRequiredError classify 
 		}),
 		/4 KiB memory pages/i,
 	);
+
+	// Idempotent formatting: re-formatting or classifying an already-formatted AcpRpcError must not duplicate hints.
+	const formattedIpv6 = formatAntigravityError(
+		"Socket initialization failed",
+		"Address family not supported (AF_INET6) enforce_kernel_ipv6_support",
+		"linux",
+	);
+	assert.equal(formatAntigravityError(formattedIpv6, "AF_INET6", "linux"), formattedIpv6);
+	const classifiedIpv6 = classifyAntigravityRpcError(new AcpRpcError(formattedIpv6, -32603), {
+		method: "session/new",
+		stderrTail: "AF_INET6",
+		platform: "linux",
+	});
+	assert.equal(classifiedIpv6, formattedIpv6);
+	assert.equal(classifiedIpv6.match(/kernel IPv6 support is disabled/gi)?.length, 1);
+
+	const formattedPageSize = formatAntigravityError(
+		"Process exited",
+		"page-size.cc: Compile-time page size does not match",
+		"linux",
+	);
+	assert.equal(formatAntigravityError(formattedPageSize, "page-size.cc", "linux"), formattedPageSize);
+	const classifiedPageSize = classifyAntigravityRpcError(new AcpRpcError(formattedPageSize, -32603), {
+		method: "session/new",
+		platform: "linux",
+	});
+	assert.equal(classifiedPageSize, formattedPageSize);
+	assert.equal(classifiedPageSize.match(/4 KiB memory pages/gi)?.length, 1);
 });
 
 test("spawnAcpClient gates _meta.antigravity.systemPrompt.append and session/close on 1.5.13 capabilities and always sends disableBuiltInTools: true", async () => {
@@ -189,6 +221,32 @@ test("spawnAcpClient gates _meta.antigravity.systemPrompt.append and session/clo
 			) as { sessionNewParams: { _meta: Record<string, unknown> } };
 			assert.deepEqual(rec.sessionNewParams._meta, { disableBuiltInTools: true });
 			assert.equal(fs.existsSync(path.join(geminiHome, "antigravity-acp", "last-session-close.json")), false);
+
+			// Explicit supportsSystemPromptAppend: true must NOT bypass initialize capability negotiation.
+			const sessForced = await clientOff.sessionNew(
+				{ cwd, systemPromptAppend: "Must still be omitted", supportsSystemPromptAppend: true },
+				5_000,
+			);
+			await clientOff.sessionLoad(
+				{ sessionId: sessForced.sessionId, cwd, systemPromptAppend: "Must still be omitted", supportsSystemPromptAppend: true },
+				5_000,
+			);
+			await clientOff.sessionResume(
+				{ sessionId: sessForced.sessionId, cwd, systemPromptAppend: "Must still be omitted", supportsSystemPromptAppend: true },
+				5_000,
+			);
+			const recNewForced = JSON.parse(
+				fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-new.json"), "utf8"),
+			) as { sessionNewParams: { _meta: Record<string, unknown> } };
+			const recLoadForced = JSON.parse(
+				fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-load.json"), "utf8"),
+			) as { params: { _meta: Record<string, unknown> } };
+			const recResumeForced = JSON.parse(
+				fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-resume.json"), "utf8"),
+			) as { params: { _meta: Record<string, unknown> } };
+			assert.deepEqual(recNewForced.sessionNewParams._meta, { disableBuiltInTools: true });
+			assert.deepEqual(recLoadForced.params._meta, { disableBuiltInTools: true });
+			assert.deepEqual(recResumeForced.params._meta, { disableBuiltInTools: true });
 		} finally {
 			await clientOff.close();
 		}
@@ -639,6 +697,149 @@ test("spawnAcpClient.close settles promptly as undrained if stdout is destroyed 
 		assert.equal(client.isStdoutDrained(), false);
 	} finally {
 		await client.close({ stdoutDrainMs: 50 }).catch(() => {});
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("spawnAcpClient fails closed before spawning when profileDir is missing or keyring cache path is a regular file", () => {
+	const root = makeTempRoot("lh-agy-acp-failclosed-");
+	const cwd = path.join(root, "cwd");
+	fs.mkdirSync(cwd, { recursive: true });
+
+	let spawnCalls = 0;
+	const spySpawn = (() => {
+		spawnCalls++;
+		throw new Error("spawnProcess must not be called when keyring isolation fails");
+	}) as unknown as typeof spawn;
+
+	try {
+		// 1. Missing profileDir and missing env.GEMINI_HOME
+		const envWithoutProfile: NodeJS.ProcessEnv = { ...process.env };
+		delete envWithoutProfile.GEMINI_HOME;
+		assert.throws(
+			() =>
+				spawnAcpClient({
+					cwd,
+					env: envWithoutProfile,
+					runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+					spawnProcess: spySpawn,
+				}),
+			/profileDir/i,
+		);
+		assert.equal(spawnCalls, 0);
+
+		// 2. profileDir is a regular file
+		const fileProfile = path.join(root, "not-a-dir");
+		fs.writeFileSync(fileProfile, "corrupt", "utf8");
+		assert.throws(() =>
+			spawnAcpClient({
+				cwd,
+				env: { ...process.env, GEMINI_HOME: fileProfile },
+				profileDir: fileProfile,
+				runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+				spawnProcess: spySpawn,
+			}),
+		);
+		assert.equal(spawnCalls, 0);
+
+		// 3. antigravity-acp/cache is a regular file
+		const corruptCacheProfile = path.join(root, "corrupt-cache-profile");
+		fs.mkdirSync(path.join(corruptCacheProfile, "antigravity-acp"), { recursive: true });
+		fs.writeFileSync(path.join(corruptCacheProfile, "antigravity-acp", "cache"), "not-a-directory", "utf8");
+		assert.throws(() =>
+			spawnAcpClient({
+				cwd,
+				env: { ...process.env, GEMINI_HOME: corruptCacheProfile },
+				profileDir: corruptCacheProfile,
+				runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+				spawnProcess: spySpawn,
+			}),
+		);
+		assert.equal(spawnCalls, 0);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("spawnAcpClient wraps Windows .cmd/.bat launches via ComSpec with quoted path boundaries for paths containing spaces", async () => {
+	const root = makeTempRoot("lh-agy-acp-win32-");
+	const profileDir = path.join(root, "profile with spaces");
+	const cwd = path.join(root, "cwd");
+	fs.mkdirSync(profileDir, { recursive: true });
+	fs.mkdirSync(cwd, { recursive: true });
+
+	const capturedCalls: Array<{ command: string; args: readonly string[]; options: Parameters<typeof spawn>[2] }> = [];
+	const fakeStdout = new PassThrough();
+	const fakeStderr = new PassThrough();
+	const fakeChild = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(),
+		stdout: fakeStdout,
+		stderr: fakeStderr,
+		exitCode: 0,
+		signalCode: null,
+		kill: () => true,
+	}) as unknown as ChildProcess;
+
+	const mockSpawn = ((command: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+		capturedCalls.push({ command, args, options });
+		return fakeChild;
+	}) as unknown as typeof spawn;
+
+	try {
+		const executablePath = "C:\\Program Files\\Antigravity\\agy.cmd";
+		const client = spawnAcpClient({
+			cwd,
+			env: { ...process.env, ComSpec: "C:\\Windows\\System32\\cmd.exe", GEMINI_HOME: profileDir },
+			profileDir,
+			platform: "win32",
+			runtime: { executablePath, args: ["acp"], version: "1.5.13" },
+			spawnProcess: mockSpawn,
+		});
+
+		const captured = capturedCalls[0];
+		assert.ok(captured, "expected spawnProcess to be invoked");
+		assert.equal(captured.command, "C:\\Windows\\System32\\cmd.exe");
+		assert.deepEqual(captured.args.slice(0, 3), ["/d", "/s", "/c"]);
+		assert.equal(
+			captured.args[3],
+			`""C:\\Program Files\\Antigravity\\agy.cmd" acp --gemini-dir "${profileDir}" --app-data-dir antigravity-acp"`,
+		);
+		assert.equal(captured.options?.shell, false);
+		assert.equal(captured.options?.windowsVerbatimArguments, true);
+		assert.equal(
+			fs.existsSync(path.join(profileDir, "antigravity-acp", "cache", "antigravity-keyring-unavailable")),
+			true,
+		);
+
+		// Also verify metacharacter escaping and direct spawn for non-.cmd Windows executables.
+		assert.equal(quoteWindowsCmdArg("C:\\Users\\A&B (1)\\profile"), '"C:\\Users\\A&B (1)\\profile"');
+		assert.equal(quoteWindowsCmdArg("C:\\Users\\100%Test\\profile"), '"C:\\Users\\100"%"Test\\profile"');
+		assert.equal(quoteWindowsCmdArg('foo"bar&baz'), '"foo"\\^""bar&baz"');
+		assert.throws(() => quoteWindowsCmdArg("bad\narg"), /newline/i);
+
+		const directWinExe = buildAntigravitySpawnTarget(
+			"C:\\Program Files\\Antigravity\\agy.exe",
+			["acp", "--gemini-dir", profileDir],
+			"win32",
+		);
+		assert.equal(directWinExe.command, "C:\\Program Files\\Antigravity\\agy.exe");
+		assert.deepEqual(directWinExe.args, ["acp", "--gemini-dir", profileDir]);
+		assert.deepEqual(directWinExe.options, { shell: false });
+
+		const defaultComSpec = buildAntigravitySpawnTarget(
+			"C:\\Program Files\\Antigravity\\agy.BAT",
+			["acp"],
+			"win32",
+			{},
+		);
+		assert.equal(defaultComSpec.command, "cmd.exe");
+		assert.deepEqual(defaultComSpec.args, ["/d", "/s", "/c", '""C:\\Program Files\\Antigravity\\agy.BAT" acp"']);
+		assert.deepEqual(defaultComSpec.options, { shell: false, windowsVerbatimArguments: true });
+
+		fakeStdout.end();
+		fakeStderr.end();
+		await client.close();
+	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

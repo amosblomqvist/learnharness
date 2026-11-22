@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import type { ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -11,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -722,4 +725,50 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 		),
 		/4 KiB memory pages/i,
 	);
+
+	// Windows .cmd probe wraps via ComSpec/cmd.exe with verbatim quoted path boundaries
+	const winProbeSpawns: Array<{ command: string; args: readonly string[]; options: Parameters<typeof spawn>[2] }> = [];
+	const winProbeRes = await probeAntigravityInitialize(
+		{
+			source: "cli",
+			kind: "cli",
+			executablePath: "C:\\Program Files\\Antigravity\\agy.cmd",
+			args: ["acp"],
+			version: "1.5.13",
+		},
+		{
+			platform: "win32",
+			baseEnv: { PATH: process.env.PATH, ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+			spawnProcess: ((command: string, args: readonly string[], options: Parameters<typeof spawn>[2]) => {
+				winProbeSpawns.push({ command, args, options });
+				const stdin = new PassThrough();
+				const stdout = new PassThrough();
+				const stderr = new PassThrough();
+				const child = Object.assign(new EventEmitter(), {
+					stdin,
+					stdout,
+					stderr,
+					exitCode: null as number | null,
+					signalCode: null as NodeJS.Signals | null,
+					kill: () => {
+						child.exitCode = 0;
+						child.emit("close", 0, null);
+						return true;
+					},
+				});
+				stdin.on("data", () => {
+					stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: validInitResult })}\n`);
+				});
+				return child as unknown as ChildProcess;
+			}) as unknown as typeof spawn,
+		},
+	);
+	assert.equal(winProbeRes.version, "1.5.13");
+	const winProbeSpawn = winProbeSpawns[0];
+	assert.ok(winProbeSpawn);
+	assert.equal(winProbeSpawn.command, "C:\\Windows\\System32\\cmd.exe");
+	assert.deepEqual(winProbeSpawn.args.slice(0, 3), ["/d", "/s", "/c"]);
+	assert.match(winProbeSpawn.args[3]!, /^""C:\\Program Files\\Antigravity\\agy\.cmd" acp --gemini-dir /);
+	assert.equal(winProbeSpawn.options?.shell, false);
+	assert.equal(winProbeSpawn.options?.windowsVerbatimArguments, true);
 });

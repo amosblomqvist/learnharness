@@ -360,12 +360,12 @@ test("createAntigravityAuthManager completes BROWSER capture + manual callback, 
 		assert.ok(parsed);
 		assert.equal(parsed!.state, "browser-state-1");
 
-		// Verify clientInfo compatibility shim for < 1.5.1 vs >= 1.5.1.
+		// Verify clientInfo identifies LearnHarness.
 		const profileDir = resolveAntigravityProfileDir({ authFile });
 		const recordedInfo = JSON.parse(
 			fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-client-info.json"), "utf8"),
 		) as { name?: string };
-		assert.equal(recordedInfo.name, "zed");
+		assert.equal(recordedInfo.name, "learnharness");
 
 		const completed = await manager.submitCallback(
 			`http://127.0.0.1:${parsed!.port}/?state=browser-state-1&code=auth-code-99`,

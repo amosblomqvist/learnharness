@@ -89,6 +89,80 @@ export function antigravitySpawnOptions(
 	return { shell: platform === "win32" && /\.(?:cmd|bat)$/i.test(executablePath) };
 }
 
+export interface AntigravitySpawnTarget {
+	command: string;
+	args: string[];
+	options: { shell: false; windowsVerbatimArguments?: true };
+}
+
+function resolveWindowsComSpec(env?: Record<string, string | undefined>): string {
+	if (env) {
+		for (const [key, value] of Object.entries(env)) {
+			if (key.toUpperCase() === "COMSPEC" && typeof value === "string" && value.trim().length > 0) {
+				return value.trim();
+			}
+		}
+	}
+	return "cmd.exe";
+}
+
+export function quoteWindowsCmdArg(arg: string): string {
+	if (/[\0\r\n]/.test(arg)) {
+		throw new Error("Windows .cmd/.bat argument cannot contain NUL or newline characters.");
+	}
+	if (arg.length === 0) return '""';
+	if (!/[\s"&|<>()^%!;,=]/.test(arg)) return arg;
+
+	const parts: string[] = [];
+	let buf = "";
+	const flush = () => {
+		if (buf.length > 0) {
+			parts.push(`"${buf.replace(/\\+$/, "$&$&")}"`);
+			buf = "";
+		}
+	};
+	for (let i = 0; i < arg.length; i++) {
+		const ch = arg[i]!;
+		if (ch === '"') {
+			let backslashes = 0;
+			while (buf.endsWith("\\")) {
+				buf = buf.slice(0, -1);
+				backslashes++;
+			}
+			flush();
+			parts.push(`${"\\".repeat(backslashes * 2 + 1)}^"`);
+		} else if (ch === "%") {
+			flush();
+			parts.push("%");
+		} else {
+			buf += ch;
+		}
+	}
+	flush();
+	return parts.join("");
+}
+
+export function buildAntigravitySpawnTarget(
+	executablePath: string,
+	args: string[],
+	platform: NodeJS.Platform = process.platform,
+	env?: Record<string, string | undefined>,
+): AntigravitySpawnTarget {
+	if (platform === "win32" && /\.(?:cmd|bat)$/i.test(executablePath)) {
+		const innerCmdLine = [quoteWindowsCmdArg(executablePath), ...args.map(quoteWindowsCmdArg)].join(" ");
+		return {
+			command: resolveWindowsComSpec(env),
+			args: ["/d", "/s", "/c", `"${innerCmdLine}"`],
+			options: { shell: false, windowsVerbatimArguments: true },
+		};
+	}
+	return {
+		command: executablePath,
+		args: [...args],
+		options: { shell: false },
+	};
+}
+
 export function buildVersionProbeEnv(
 	baseEnv: Record<string, string | undefined> = process.env,
 ): NodeJS.ProcessEnv {
@@ -161,15 +235,17 @@ function readCliVersionSyncCached(binary: string): string | null {
 	}
 	let parsed: string | null = null;
 	try {
-		const stdout = execFileSync(binary, ["--version"], {
+		const env = buildVersionProbeEnv();
+		const target = buildAntigravitySpawnTarget(binary, ["--version"], process.platform, env);
+		const stdout = execFileSync(target.command, target.args, {
 			cwd: os.tmpdir(),
-			env: buildVersionProbeEnv(),
+			env,
 			windowsHide: true,
 			timeout: 1_500,
 			killSignal: "SIGKILL",
 			maxBuffer: 4_096,
 			encoding: "utf8",
-			...antigravitySpawnOptions(binary),
+			...target.options,
 		});
 		parsed = parseAntigravityCliVersion(stdout);
 	} catch {
@@ -181,17 +257,19 @@ function readCliVersionSyncCached(binary: string): string | null {
 
 export const readAntigravityCliVersion: ReadAntigravityVersion = (binary) =>
 	new Promise((resolve, reject) => {
+		const env = buildVersionProbeEnv();
+		const target = buildAntigravitySpawnTarget(binary, ["--version"], process.platform, env);
 		execFile(
-			binary,
-			["--version"],
+			target.command,
+			target.args,
 			{
 				cwd: os.tmpdir(),
-				env: buildVersionProbeEnv(),
+				env,
 				windowsHide: true,
 				timeout: ANTIGRAVITY_VERSION_TIMEOUT_MS,
 				killSignal: "SIGKILL",
 				maxBuffer: 4_096,
-				...antigravitySpawnOptions(binary),
+				...target.options,
 			},
 			(error, stdout) => (error ? reject(error) : resolve(stdout)),
 		);
@@ -969,12 +1047,18 @@ export async function probeAntigravityInitialize(
 
 	try {
 		return await new Promise<{ version: string | null }>((resolve, reject) => {
-			const child = spawnProcess(runtime.executablePath, antigravityRuntimeArgs(runtime, geminiHome), {
+			const target = buildAntigravitySpawnTarget(
+				runtime.executablePath,
+				antigravityRuntimeArgs(runtime, geminiHome),
+				platform,
+				env,
+			);
+			const child = spawnProcess(target.command, target.args, {
 				cwd,
 				env,
 				stdio: ["pipe", "pipe", "pipe"],
 				windowsHide: true,
-				...antigravitySpawnOptions(runtime.executablePath, platform),
+				...target.options,
 			});
 
 			let settled = false;
