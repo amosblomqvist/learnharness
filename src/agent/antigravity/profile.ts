@@ -248,7 +248,18 @@ export function deleteAntigravityTokenFile(options: {
 	let anyExisted = false;
 	for (const tokenPath of candidates) {
 		try {
-			if (fs.existsSync(tokenPath)) anyExisted = true;
+			const relativeParent = path.relative(profileDir, path.dirname(tokenPath));
+			let dir = profileDir;
+			if (!isRealDirectory(dir)) continue;
+			let safe = true;
+			for (const component of relativeParent.split(path.sep).filter(Boolean)) {
+				dir = path.join(dir, component);
+				if (!isRealDirectory(dir)) { safe = false; break; }
+			}
+			if (!safe) continue;
+			const stat = fs.lstatSync(tokenPath);
+			if (!stat.isFile() || stat.isSymbolicLink()) continue;
+			anyExisted = true;
 			fs.rmSync(tokenPath, { force: true });
 		} catch {
 			// continue clearing remaining candidate paths
@@ -289,7 +300,7 @@ export function buildAntigravityEnvironment({
 	fileExists = defaultFileExists,
 }: BuildAntigravityEnvOptions): NodeJS.ProcessEnv {
 	const existingSshConnection =
-		mode === "acp" ? findEnvValueCaseInsensitive(baseEnv, "SSH_CONNECTION") : undefined;
+		mode === "acp" ? (baseEnv.SSH_CONNECTION || findEnvValueCaseInsensitive(baseEnv, "SSH_CONNECTION")) : undefined;
 
 	const rawEnv = externalCliEnv(baseEnv as NodeJS.ProcessEnv);
 	const env = {} as NodeJS.ProcessEnv;
@@ -298,7 +309,7 @@ export function buildAntigravityEnvironment({
 		const upper = key.toUpperCase();
 		if (ANTIGRAVITY_ENV_STRIP_KEYS_UPPER.has(upper)) continue;
 		if (mode === "login" && ANTIGRAVITY_LOGIN_STRIP_KEYS_UPPER.has(upper)) continue;
-		if (platform === "win32" && (upper === "TEMP" || upper === "TMP")) continue;
+		if (platform === "win32" && (upper === "TEMP" || upper === "TMP" || upper === "TMPDIR")) continue;
 		env[key] = value;
 	}
 
@@ -370,7 +381,7 @@ export function removeAntigravitySessionFiles(
 	sessionId: string,
 	options: { expectedCwd?: string } = {},
 ): void {
-	if (!SAFE_SESSION_ID_RE.test(sessionId)) return;
+	if (!SAFE_SESSION_ID_RE.test(sessionId) || !isRealDirectory(profileDir)) return;
 
 	let realProfileDir: string;
 	try {

@@ -38,6 +38,7 @@ test("Review Focus #2: buildAntigravityEnvironment strips mixed-case forbidden v
 		wayland_display: "wayland-0",
 		temp: "C:\\OldTemp",
 		Tmp: "C:\\OldTmp",
+		TMPDIR: "C:\\OldTmpDir",
 	};
 
 	// 1. Default mode="acp" on Linux: strips mixed-case keys, injects AGY_CLI_DISABLE_AUTO_UPDATE=1 and fallback SSH_CONNECTION
@@ -63,7 +64,7 @@ test("Review Focus #2: buildAntigravityEnvironment strips mixed-case forbidden v
 
 	// Preserves existing SSH_CONNECTION (even mixed-case) on mode="acp"
 	const preserveSsh = buildAntigravityEnvironment({
-		baseEnv: { PATH: "/usr/bin", ssh_connection: "10.0.0.2 50000 10.0.0.1 22" },
+		baseEnv: { PATH: "/usr/bin", ssh_connection: "alias", SSH_CONNECTION: "10.0.0.2 50000 10.0.0.1 22" },
 		geminiHome: "/tmp/prof",
 		tempDir: "/tmp/run-tmp",
 		platform: "linux",
@@ -193,4 +194,24 @@ test("Review Focus #3: removeAntigravitySessionFiles removes session db/wal/shm/
 	removeAntigravitySessionFiles(profileDir, "sess-sym");
 	assert.equal(fs.readFileSync(externalFile, "utf8"), "precious");
 	assert.equal(fs.readFileSync(path.join(externalDir, "keep.txt"), "utf8"), "precious");
+});
+
+
+test("cleanup refuses symlinked profile and cache directories", (t) => {
+	const root = makeTempDir(t);
+	const profile = path.join(root, "profile");
+	const external = path.join(root, "external");
+	fs.mkdirSync(path.join(profile, "antigravity-acp", "conversations"), { recursive: true });
+	fs.mkdirSync(external);
+	const session = path.join(profile, "antigravity-acp", "conversations", "session.db");
+	fs.writeFileSync(session, "keep");
+	const alias = path.join(root, "alias");
+	fs.symlinkSync(profile, alias, "dir");
+	removeAntigravitySessionFiles(alias, "session");
+	assert.equal(fs.readFileSync(session, "utf8"), "keep");
+	const token = path.join(external, "acp-auth-state.json");
+	fs.writeFileSync(token, "keep");
+	fs.symlinkSync(external, path.join(profile, "antigravity-acp", "cache"), "dir");
+	deleteAntigravityTokenFile({ profileDir: profile });
+	assert.equal(fs.readFileSync(token, "utf8"), "keep");
 });

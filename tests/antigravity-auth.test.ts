@@ -184,11 +184,13 @@ test("buildAntigravityEnvironment scrubs ambient Google/Vertex/GCloud & LH keys 
 		}
 		assert.equal(built.GEMINI_HOME, geminiHome);
 		assert.equal(built.TMPDIR, tempDir);
-		assert.equal(built.AGY_ACP_FORCE_FILE_STORAGE, "1");
-		assert.equal(built.ANTIGRAVITY_HARNESS_PATH, "/opt/localharness_external");
+		assert.equal(built.AGY_ACP_FORCE_FILE_STORAGE, undefined);
+		assert.equal(built.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
+		assert.ok(built.SSH_CONNECTION);
+		assert.equal(built.ANTIGRAVITY_HARNESS_PATH, undefined);
 		assert.equal(built.BROWSER, "/tmp/open-url.sh");
-		assert.equal(built.PYTHONUNBUFFERED, "1");
-		assert.equal(built.ELECTRON_RUN_AS_NODE, "1");
+		assert.equal(built.PYTHONUNBUFFERED, undefined);
+		assert.equal(built.ELECTRON_RUN_AS_NODE, undefined);
 		assert.equal(built.SSL_CERT_FILE, "/nix/store/cacert.pem");
 
 		// Also verify Linux CA fallback when NIX_SSL_CERT_FILE is absent.
