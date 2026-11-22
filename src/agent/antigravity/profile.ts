@@ -77,8 +77,8 @@ function isSafeRealSkillsSource(src: string, geminiRoot: string, platform: NodeJ
 	const stat = lstatOptional(stripTrailingSeparators(src, platform));
 	if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return false;
 	try {
-		const realSrc = fs.realpathSync(src);
-		const realGeminiRoot = fs.realpathSync(geminiRoot);
+		const realSrc = fs.realpathSync.native(src);
+		const realGeminiRoot = fs.realpathSync.native(geminiRoot);
 		return isPathInsideDir(realSrc, realGeminiRoot, platform);
 	} catch {
 		return false;
@@ -116,7 +116,7 @@ function inspectExistingSkillLink(
 	let realLink: string | null = null;
 	let isDangling = false;
 	try {
-		realLink = fs.realpathSync(target);
+		realLink = fs.realpathSync.native(target);
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
 			isDangling = true;
@@ -132,7 +132,7 @@ function inspectExistingSkillLink(
 		if (!isDangling && realLink !== null) {
 			let realGeminiRoot: string | null = null;
 			try {
-				realGeminiRoot = fs.realpathSync(geminiRoot);
+				realGeminiRoot = fs.realpathSync.native(geminiRoot);
 			} catch {
 				realGeminiRoot = null;
 			}
@@ -149,7 +149,7 @@ function inspectExistingSkillLink(
 
 	let realExpected: string;
 	try {
-		realExpected = fs.realpathSync(expectedSource);
+		realExpected = fs.realpathSync.native(expectedSource);
 	} catch {
 		throw new Error(`Antigravity ${label} symlink could not be resolved safely.`);
 	}
@@ -580,7 +580,7 @@ export function removeAntigravitySessionFiles(
 
 	let realProfileDir: string;
 	try {
-		realProfileDir = fs.realpathSync(profileDir);
+		realProfileDir = fs.realpathSync.native(profileDir);
 	} catch {
 		return;
 	}

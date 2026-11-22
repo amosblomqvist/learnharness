@@ -308,6 +308,25 @@ test("ensureAntigravityProfile rejects config/skills symlinks using lexical pref
 	}
 });
 
+test("rejects skills links with dot-dot after an intermediate symlink", (t) => {
+	if (process.platform === "win32") return t.skip("POSIX symlink traversal semantics");
+	const root = makeTempDir(t);
+	const homeDir = path.join(root, "home");
+	const config = path.join(homeDir, ".gemini", "config");
+	const outside = path.join(root, "outside");
+	fs.mkdirSync(path.join(config, "skills"), { recursive: true });
+	fs.mkdirSync(path.join(outside, "subdir"), { recursive: true });
+	fs.mkdirSync(path.join(outside, "skills"), { recursive: true });
+	const intermediate = path.join(config, "bounce");
+	fs.symlinkSync(path.join(outside, "subdir"), intermediate, "dir");
+	const authFile = path.join(root, "case-dotdot", "auth.json");
+	const profileDir = resolveAntigravityProfileDir({ authFile });
+	fs.mkdirSync(path.join(profileDir, "config"), { recursive: true });
+	fs.symlinkSync(`${intermediate}/../skills`, path.join(profileDir, "config", "skills"), "dir");
+	assert.throws(() => ensureAntigravityProfile({ authFile, homeDir }), /symlink/i);
+	assert.equal(fs.existsSync(antigravityProfileSettingsPath(profileDir)), false);
+});
+
 test("Moving/deleting ~/.gemini/skills after ensureAntigravityProfile leaves keyring touch working and cleanly unlinks stale app symlinks", (t) => {
 	const root = makeTempDir(t);
 	const customHome = path.join(root, "custom-home");
