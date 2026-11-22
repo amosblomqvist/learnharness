@@ -138,29 +138,71 @@ test("providerKeyMissing refusal explains Settings -> Providers setup rather tha
 	assert.equal(isProviderKeyRefusal(refusal.error), true);
 });
 
-test("disabled opt-in refuses status probe and install/remove mutations with 403", async (t) => {
+test("disabled opt-in refuses status, install, auth, and models endpoints with 403 and zero network/manifest calls", async (t) => {
 	setup(t);
-	const statusReq = new Request("http://test/api/antigravity", {
-		headers: { "x-learnharness-antigravity": "1" },
+	const originalFetch = globalThis.fetch;
+	let fetchCalls = 0;
+	let runtimeProbes = 0;
+	globalThis.fetch = (async () => {
+		fetchCalls++;
+		throw new Error("Disabled Antigravity must never make network requests");
+	}) as typeof fetch;
+	t.after(() => {
+		globalThis.fetch = originalFetch;
 	});
-	const statusRes = await antigravityStatusResponse(statusReq, async () =>
-		assert.fail("disabled Antigravity must not inspect runtime"),
+
+	const { antigravityAuthResponse, antigravityModelsResponse } = await import("../src/server/antigravity.ts");
+	const headers = { "x-learnharness-antigravity": "1" };
+	const runtimeProbe = async () => {
+		runtimeProbes++;
+		return {
+			runtime: null,
+			managedInstalled: false,
+			updateRequiredVersion: null,
+			error: "disabled Antigravity must not resolve a runtime",
+		};
+	};
+
+	const statusRes = await antigravityStatusResponse(
+		new Request("http://test/api/antigravity", { headers }),
+		async () => assert.fail("disabled Antigravity must not inspect runtime"),
 	);
 	assert.equal(statusRes.status, 403);
 
-	const installReq = new Request("http://test/api/antigravity/install", {
-		method: "POST",
-		headers: { "x-learnharness-antigravity": "1" },
-	});
-	const installRes = await antigravityInstallResponse(installReq);
-	assert.equal(installRes.status, 403);
+	const installPost = await antigravityInstallResponse(
+		new Request("http://test/api/antigravity/install", { method: "POST", headers }),
+	);
+	assert.equal(installPost.status, 403);
 
-	const removeReq = new Request("http://test/api/antigravity/install", {
-		method: "DELETE",
-		headers: { "x-learnharness-antigravity": "1" },
-	});
-	const removeRes = await antigravityInstallResponse(removeReq);
-	assert.equal(removeRes.status, 403);
+	const installDelete = await antigravityInstallResponse(
+		new Request("http://test/api/antigravity/install", { method: "DELETE", headers }),
+	);
+	assert.equal(installDelete.status, 403);
+
+	const authPost = await antigravityAuthResponse(
+		new Request("http://test/api/antigravity/auth", {
+			method: "POST",
+			headers: { ...headers, "content-type": "application/json" },
+			body: JSON.stringify({ action: "start" }),
+		}),
+		{ resolveRuntime: runtimeProbe },
+	);
+	assert.equal(authPost.status, 403);
+
+	const authDelete = await antigravityAuthResponse(
+		new Request("http://test/api/antigravity/auth", { method: "DELETE", headers }),
+		{ resolveRuntime: runtimeProbe },
+	);
+	assert.equal(authDelete.status, 403);
+
+	const modelsPost = await antigravityModelsResponse(
+		new Request("http://test/api/antigravity/models", { method: "POST", headers }),
+		{ resolveRuntime: runtimeProbe },
+	);
+	assert.equal(modelsPost.status, 403);
+
+	assert.equal(fetchCalls, 0);
+	assert.equal(runtimeProbes, 0);
 });
 
 test("a saved Antigravity background job is refused before model execution while opt-in is off", async (t) => {
