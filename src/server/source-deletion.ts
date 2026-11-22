@@ -106,7 +106,7 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
  * notes and other non-session placements inside move out to the deleted
  * folder's parent (top level for a top-level folder), keeping their graph
  * contribution. `mode` is the session dialog's choice, applied to every
- * session: preserve-graph keeps their graph contributions, delete-nodes
+ * session: preserve keeps their graph contributions, purge
  * removes their traces. The single-session choreography, batched: gates
  * (409, nothing touched) → the sessions' extraction runs cancelled and
  * awaited (503 on timeout) → one synchronous block (one ledger rewrite,
@@ -114,7 +114,7 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
  * unchanged.
  */
 export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
-	if (mode !== "preserve-graph" && mode !== "delete-nodes") throw new SourceDeletionError('mode must be "preserve-graph" or "delete-nodes"', 400, "bad_mode");
+	if (mode !== "preserve" && mode !== "purge") throw new SourceDeletionError('mode must be "preserve" or "purge"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
 	const initial = sourceDirectory.read();
 	const before = requireFolderDeletionScope(initial, folderId, expected);
@@ -138,7 +138,7 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 		if (running.has(id)) throw blockedIn(title, "extraction_winding_down", "");
 	}
 	const chatIds = new Set(targets.chatIds);
-	deleteSourcesTraces(stores.graphStore, chatIds, mode);
+	deleteSourcesTraces(stores, chatIds, mode);
 	for (const id of chatIds) {
 		const outcome = deleteIdleChatRecord(id);
 		if (!outcome.ok) throw new SourceDeletionError(outcome.error, outcome.status, outcome.code);

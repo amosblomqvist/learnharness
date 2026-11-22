@@ -4,7 +4,7 @@ import { emit, type ChatDeleteMode } from "@/src/core";
 export const dynamic = "force-dynamic";
 
 /**
- * DELETE /api/graph/sources/folders/[id]?mode=preserve-graph|delete-nodes —
+ * DELETE /api/graph/sources/folders/[id]?mode=preserve|purge —
  * the sidebar's folder Delete: the folder, its subfolders and every session
  * inside; imported notes inside move to the folder's parent. The mode is
  * required, as is the scope the user reviewed (JSON body). A stale scope

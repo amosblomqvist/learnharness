@@ -53,7 +53,7 @@ function setup() {
 
 it("deletes the folder, its subfolders and every session inside; notes move to the parent; graph kept by default", async () => {
 	const { teach, practice, kept } = setup();
-	const response = await remove("outer", "preserve-graph");
+	const response = await remove("outer", "preserve");
 	assert.equal(response.status, 200);
 	const body = await response.json() as { deletedChatIds: string[]; graphRevision: number };
 	assert.deepEqual(new Set(body.deletedChatIds), new Set([teach.id, practice.id]), "practice sessions go too");
@@ -69,7 +69,7 @@ it("deletes the folder, its subfolders and every session inside; notes move to t
 
 it("with traces checked the sessions' graph traces go; shared topics and notes survive", async () => {
 	const { teach } = setup();
-	assert.equal((await remove("outer", "delete-nodes")).status, 200);
+	assert.equal((await remove("outer", "purge")).status, 200);
 	const nodes = stores.graphStore.readNodes();
 	assert.deepEqual(nodes.map((n) => n.id).sort(), ["book_only", "shared"]);
 	assert.ok(nodes.every((n) => n.provenance.every((p) => p.chatId !== teach.id)));
@@ -77,7 +77,7 @@ it("with traces checked the sessions' graph traces go; shared topics and notes s
 
 it("a top-level folder's notes move to the top level", async () => {
 	setup();
-	assert.equal((await remove("top", "preserve-graph")).status, 200);
+	assert.equal((await remove("top", "preserve")).status, 200);
 	const { organization } = sourceDirectory.read();
 	assert.deepEqual(organization.folders, []);
 	assert.deepEqual(organization.placements, { book: { folderId: null, name: "My book" } });
@@ -88,7 +88,7 @@ it("a running turn inside refuses with nothing deleted; the mode is required; un
 	const before = structuredClone(sourceDirectory.read().organization);
 	beginTurn(teach.id);
 	try {
-		const response = await remove("outer", "delete-nodes");
+		const response = await remove("outer", "purge");
 		assert.equal(response.status, 409);
 		const body = await response.json() as { error: string; code: string };
 		assert.equal(body.code, "turn_in_flight");
@@ -98,7 +98,7 @@ it("a running turn inside refuses with nothing deleted; the mode is required; un
 	assert.deepEqual(sourceDirectory.read().organization, before);
 	assert.equal(stores.graphStore.readNodes().length, 3);
 	assert.equal((await remove("outer", null)).status, 400);
-	assert.equal((await remove("nope", "preserve-graph", scopeOf("outer"))).status, 404);
+	assert.equal((await remove("nope", "preserve", scopeOf("outer"))).status, 404);
 });
 
 it("rejects a stale confirmation even if a moved session was replaced and the count is unchanged", async () => {
@@ -107,13 +107,13 @@ it("rejects a stale confirmation even if a moved session was replaced and the co
 	sourceDirectory.change({ action: "move", kind: "source", id: teach.id, parentId: "side" });
 	sourceDirectory.change({ action: "move", kind: "source", id: kept.id, parentId: "inner" });
 	assert.equal(scopeOf("outer")!.chatIds.length, reviewed.chatIds.length);
-	const response = await remove("outer", "delete-nodes", reviewed);
+	const response = await remove("outer", "purge", reviewed);
 	assert.equal(response.status, 409);
 	assert.equal((await response.json()).code, "folder_scope_changed");
 	assert.ok([teach, practice, kept].every((chat) => stores.chatStore.getChat(chat.id)));
 	assert.deepEqual(sourceDirectory.read().organization.folders.map((f) => f.id), ["top", "outer", "inner", "side"]);
 	assert.equal(stores.graphStore.readNodes().length, 3);
-	assert.equal((await remove("outer", "preserve-graph")).status, 200, "a freshly reviewed scope can be deleted");
+	assert.equal((await remove("outer", "preserve")).status, 200, "a freshly reviewed scope can be deleted");
 	assert.ok(stores.chatStore.getChat(teach.id), "the moved-out chat survives");
 });
 
@@ -124,17 +124,17 @@ it("requires a scope and protects the no-confirmation path for a folder that gai
 	stores.sourceOrganizationStore.write(state);
 	const empty = scopeOf("empty")!;
 	assert.deepEqual(empty.chatIds, []);
-	assert.equal((await remove("empty", "preserve-graph", null)).status, 400);
+	assert.equal((await remove("empty", "preserve", null)).status, 400);
 	sourceDirectory.change({ action: "move", kind: "source", id: kept.id, parentId: "empty" });
-	assert.equal((await remove("empty", "preserve-graph", empty)).status, 409);
+	assert.equal((await remove("empty", "preserve", empty)).status, 409);
 	assert.ok(stores.chatStore.getChat(kept.id));
 	sourceDirectory.change({ action: "move", kind: "source", id: kept.id, parentId: "side" });
-	assert.equal((await remove("empty", "preserve-graph", empty)).status, 200, "unchanged empty scopes still delete immediately");
+	assert.equal((await remove("empty", "preserve", empty)).status, 200, "unchanged empty scopes still delete immediately");
 });
 
 it("rechecks after yielding for extraction wind-down, before starting destructive writes", async () => {
 	const { teach, practice, kept } = setup();
-	const pending = deleteFolderWithSessions("outer", "delete-nodes", scopeOf("outer"));
+	const pending = deleteFolderWithSessions("outer", "purge", scopeOf("outer"));
 	// The initial guard ran synchronously. Mutate before the continuation resumes.
 	sourceDirectory.change({ action: "move", kind: "source", id: kept.id, parentId: "inner" });
 	await assert.rejects(pending, { status: 409, code: "folder_scope_changed" });

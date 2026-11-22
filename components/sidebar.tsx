@@ -753,7 +753,7 @@ function SessionsSidebar() {
 		setCtxFolderId(null);
 		clearFolderFailure();
 		if (scope.chatIds.length === 0) {
-			void fetch(`/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve-graph`, {
+			void fetch(`/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve`, {
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(scope),

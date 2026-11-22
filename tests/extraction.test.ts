@@ -2205,11 +2205,11 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 			}),
 			() => { auditCalls++; return fauxAssistantMessage([fauxToolCall("submit_review", { links: [] }, { id: "review" })], { stopReason: "toolUse" }); },
 		]);
-		const pipeline = createExtractionPipeline({ chatStore, graphStore: ledgers, extractor, auditor });
+		const pipeline = createExtractionPipeline({ chatStore, ...ledgers, extractor, auditor });
 		const stats = await pipeline.importNotes({ filePath: "synthetic-uncapped.txt", text: "Liquid changes into vapor." });
 		assert.equal(extractionCalls, 7); assert.equal(auditCalls, 18);
 		assert.equal(stats.nodes, 1);
-		assert.equal(getGraph(ledgers).nodes[0]!.statement, "Liquid changes into vapor.");
+		assert.equal(getGraph(ledgers.graphStore).nodes[0]!.statement, "Liquid changes into vapor.");
 	});
 
 	it("the real auditor receives the proposed ids, batched candidate tool and practical-equivalence prompt", async () => {

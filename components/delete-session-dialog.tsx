@@ -318,7 +318,7 @@ export function DeleteFolderDialog({
 
 	const run = async () => {
 		if (!folder || busy) return;
-		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
+		const mode: ChatDeleteMode = traces ? "purge" : "preserve";
 		setBusy(true);
 		setFailure(null);
 		try {
