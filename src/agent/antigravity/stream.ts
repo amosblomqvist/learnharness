@@ -22,6 +22,7 @@ import type { ThinkingLevel as AgentThinkingLevel } from "@earendil-works/pi-age
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { LhMessage } from "../../core/native-messages.ts";
 import {
+	classifyAntigravityRpcError,
 	formatAntigravityError,
 	spawnAcpClient,
 	type AcpClient,
@@ -30,7 +31,7 @@ import {
 	type AcpPromptResponse,
 	type AcpSessionUpdate,
 } from "./acp-client.ts";
-import { ANTIGRAVITY_CANCEL_GRACE_MS, ANTIGRAVITY_DISABLED_TOOLS } from "./constants.ts";
+import { ANTIGRAVITY_CANCEL_GRACE_MS } from "./constants.ts";
 import { resolveAntigravityRuntimeSync, type ResolvedAntigravityRuntime } from "./installation.ts";
 import {
 	findParkedAntigravityProcess,
@@ -49,6 +50,7 @@ import {
 	buildAntigravityEnvironment,
 	ensureAntigravityProfile,
 	isAntigravityProfileSignedIn,
+	removeAntigravitySessionFiles,
 } from "./profile.ts";
 import { configurationForReuse, conversationForReuse } from "./reuse-context.ts";
 import {
@@ -72,9 +74,14 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function stripDefaultApiPrefix(name: string): string {
+	return name.startsWith("default_api:") ? name.slice("default_api:".length) : name;
+}
+
 /** Authorizes `session/request_permission` strictly for declared tools on
- *  LearnHarness's own loopback MCP server (`learnharness`), denying native
- *  Antigravity tools, undeclared tool names, and external MCP servers. */
+ *  LearnHarness's own loopback MCP server (`learnharness`), supporting
+ *  Antigravity 1.5.13+ (`mcp_learnharness_<tool>` and `call_mcp_tool`) as well
+ *  as a defensive `_meta.is_mcp_tool_call` fallback when `toolCall.name` is absent. */
 export function isDeclaredLearnHarnessMcpPermission(
 	params: AcpPermissionRequestParams,
 	declaredToolNames: ReadonlySet<string>,
@@ -83,7 +90,35 @@ export function isDeclaredLearnHarnessMcpPermission(
 	if (expectedSessionId && typeof params.sessionId === "string" && params.sessionId !== expectedSessionId) {
 		return false;
 	}
-	const meta = isPlainRecord(params.toolCall?._meta) ? params.toolCall._meta : null;
+	const toolCall = params.toolCall;
+	if (!toolCall) return false;
+
+	if (typeof toolCall.name === "string" && toolCall.name.length > 0) {
+		const normalizedName = stripDefaultApiPrefix(toolCall.name);
+		const eagerPrefix = `mcp_${ANTIGRAVITY_MCP_SERVER_NAME}_`;
+		if (normalizedName.startsWith(eagerPrefix)) {
+			const toolName = normalizedName.slice(eagerPrefix.length);
+			return toolName.length > 0 && declaredToolNames.has(toolName);
+		}
+		if (normalizedName === "call_mcp_tool") {
+			const record = isPlainRecord(toolCall.args)
+				? toolCall.args
+				: isPlainRecord(toolCall.rawInput)
+					? toolCall.rawInput
+					: null;
+			if (!record) return false;
+			const serverName = record.serverName ?? record.server_name;
+			const toolName = record.toolName ?? record.tool_name ?? record.name;
+			return (
+				serverName === ANTIGRAVITY_MCP_SERVER_NAME &&
+				typeof toolName === "string" &&
+				declaredToolNames.has(toolName)
+			);
+		}
+		return false;
+	}
+
+	const meta = isPlainRecord(toolCall._meta) ? toolCall._meta : null;
 	if (!meta || meta.is_mcp_tool_call !== true) return false;
 	const mcp = isPlainRecord(meta.mcp) ? meta.mcp : null;
 	if (!mcp || mcp.server !== ANTIGRAVITY_MCP_SERVER_NAME) return false;
@@ -321,29 +356,47 @@ class AcpTurn {
 	applyPromptUsage(response: AcpPromptResponse): void {
 		if (!response.usage) return;
 		const u = response.usage;
-		// agy_acp_server reports uncached prompt_token_count in inputTokens (already disjoint from cachedReadTokens).
-		const input = typeof u.inputTokens === "number" && Number.isFinite(u.inputTokens) ? u.inputTokens : 0;
-		const output = typeof u.outputTokens === "number" && Number.isFinite(u.outputTokens) ? u.outputTokens : 0;
+		const rawInput =
+			typeof u.inputTokens === "number" && Number.isFinite(u.inputTokens) && u.inputTokens >= 0 ? u.inputTokens : 0;
+		const rawOutput =
+			typeof u.outputTokens === "number" && Number.isFinite(u.outputTokens) && u.outputTokens >= 0 ? u.outputTokens : 0;
 		const cacheRead =
-			typeof u.cachedReadTokens === "number" && Number.isFinite(u.cachedReadTokens) ? u.cachedReadTokens : 0;
+			typeof u.cachedReadTokens === "number" && Number.isFinite(u.cachedReadTokens) && u.cachedReadTokens >= 0
+				? u.cachedReadTokens
+				: 0;
 		const cacheWrite =
-			typeof u.cachedWriteTokens === "number" && Number.isFinite(u.cachedWriteTokens) ? u.cachedWriteTokens : 0;
-		const thought = typeof u.thoughtTokens === "number" && Number.isFinite(u.thoughtTokens) ? u.thoughtTokens : 0;
-		const bucketSum = input + output + cacheRead + cacheWrite;
-		// PromptResponse.usage is cumulative across all model calls since session/prompt started, whereas
-		// usage_update.used reports the single latest call's context usage. If bucketSum exceeds lastUsageUpdateUsed,
-		// PromptResponse spans multiple calls; keep the single-call usage_update measurement for Context (last call).
+			typeof u.cachedWriteTokens === "number" && Number.isFinite(u.cachedWriteTokens) && u.cachedWriteTokens >= 0
+				? u.cachedWriteTokens
+				: 0;
+		const reasoning =
+			typeof u.thoughtTokens === "number" && Number.isFinite(u.thoughtTokens) && u.thoughtTokens >= 0
+				? u.thoughtTokens
+				: undefined;
+		const rawTotal =
+			typeof u.totalTokens === "number" && Number.isFinite(u.totalTokens) && u.totalTokens >= 0
+				? u.totalTokens
+				: undefined;
+
+		// Antigravity 1.5.13+ already includes thoughtTokens inside outputTokens (matching Pi AI's
+		// Usage.reasoning contract). Fold reasoning into output only when rawTotal proves output was disjoint.
+		const output =
+			reasoning !== undefined &&
+			reasoning > 0 &&
+			rawTotal !== undefined &&
+			rawTotal === rawInput + rawOutput + cacheRead + cacheWrite + reasoning
+				? rawOutput + reasoning
+				: rawOutput;
+
+		const bucketSum = rawInput + output + cacheRead + cacheWrite;
 		if (this.lastUsageUpdateUsed === 0 || bucketSum <= this.lastUsageUpdateUsed) {
-			const total =
-				typeof u.totalTokens === "number" && Number.isFinite(u.totalTokens)
-					? u.totalTokens
-					: bucketSum + thought;
+			const totalTokens = rawTotal ?? bucketSum;
 			this.output.usage = {
-				input,
+				input: rawInput,
 				output,
 				cacheRead,
 				cacheWrite,
-				totalTokens: total,
+				...(reasoning !== undefined ? { reasoning } : {}),
+				totalTokens,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			};
 		}
@@ -388,6 +441,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 	private acpSessionId: string | null = null;
 	private bridge: AntigravityToolBridge | null = null;
 	private runDir: string | null = null;
+	private profileDir: string | null = null;
+	private turnCwd: string | null = null;
+	private lastMethod: string | undefined;
 	private admitted: AntigravityPendingToolCall[] = [];
 	private stopping = false;
 	private closed = false;
@@ -433,6 +489,8 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
 		fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 });
 		this.runDir = runDir;
+		this.profileDir = input.profileDir;
+		this.turnCwd = cwd;
 
 		const bridge = await createAntigravityToolBridge(tools, {
 			onCall: () => this.flushAdmissions(),
@@ -450,7 +508,6 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			baseEnv: input.baseEnv,
 			geminiHome: input.profileDir,
 			tempDir,
-			harnessPath: input.runtime.harnessPath,
 			platform: this.platform,
 		});
 
@@ -467,6 +524,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			approvePermission: (params) =>
 				isDeclaredLearnHarnessMcpPermission(params, declaredToolNames, this.acpSessionId),
 			onSessionUpdate: (_sid, update) => {
+				if (this.stopping || this.closed) return;
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
 					latestConfigOptions = update.configOptions;
 				}
@@ -520,14 +578,15 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.client = client;
 
 		try {
+			this.lastMethod = "initialize";
 			await client.initialize();
 			if (this.stopping) return;
 
+			this.lastMethod = "session/new";
 			const sessionResult = await client.sessionNew({
 				cwd,
 				mcpServers: [bridge.toAcpMcpServer()],
 				systemPromptAppend: systemPrompt,
-				disabledTools: [...ANTIGRAVITY_DISABLED_TOOLS],
 			});
 			this.acpSessionId = sessionResult.sessionId;
 			if (this.stopping) return;
@@ -536,6 +595,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				? sessionResult.configOptions
 				: (latestConfigOptions ?? []);
 
+			this.lastMethod = "session/set_config_option";
 			const modelOpt = findModelConfigOption(configOptions);
 			if (modelOpt) {
 				const modelSetRes = await client.setConfigOption(sessionResult.sessionId, modelOpt.configId, input.model.id);
@@ -560,16 +620,19 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (thoughtValue !== null) {
 				const thoughtOpt = findThoughtLevelConfigOption(configOptions);
 				if (thoughtOpt) {
+					this.lastMethod = "session/set_config_option";
 					await client.setConfigOption(sessionResult.sessionId, thoughtOpt.configId, thoughtValue);
 				}
 			}
 			if (this.stopping) return;
 
+			this.lastMethod = "session/prompt";
 			let response = await client.prompt(sessionResult.sessionId, promptBlocks);
 			if (this.stopping) return;
 
 			if (!this.turn.finished && isEmptyThinkingOnlyStop(mapStopReason(response.stopReason), this.turn.getMessage())) {
 				this.turn.prepareForRetry();
+				this.lastMethod = "session/prompt";
 				response = await client.prompt(sessionResult.sessionId, [
 					{ type: "text", text: EMPTY_RESPONSE_RETRY_PROMPT },
 				]);
@@ -579,11 +642,17 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			if (!this.turn.finished) {
 				if (isEmptyThinkingOnlyStop(mapStopReason(response.stopReason), this.turn.getMessage())) {
 					this.turn.applyPromptUsage(response);
-					this.turn.fail(EMPTY_RESPONSE_ERROR_MESSAGE, "error");
-					await this.cleanup();
+					try {
+						await this.cleanup();
+					} finally {
+						this.turn.fail(EMPTY_RESPONSE_ERROR_MESSAGE, "error");
+					}
 				} else {
-					this.turn.finishPrompt(response);
-					await this.cleanup();
+					try {
+						await this.cleanup();
+					} finally {
+						this.turn.finishPrompt(response);
+					}
 				}
 			} else if (this.admitted.length > 0) {
 				// Antigravity ended the prompt while LearnHarness was parked waiting on admitted tool results.
@@ -595,8 +664,12 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			}
 		} catch (error) {
 			if (this.stopping) return;
-			const raw = error instanceof Error ? error.message : String(error);
-			const formatted = formatAntigravityError(raw, client.stderrTail(), this.platform);
+			const formatted = classifyAntigravityRpcError(error, {
+				method: this.lastMethod,
+				phase: "turn",
+				stderrTail: client.stderrTail(),
+				platform: this.platform,
+			});
 			this.fail(formatted);
 		}
 	}
@@ -660,8 +733,9 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		if (this.completedResponse && (this.bridge?.getPendingToolCalls().length ?? 0) === 0) {
 			const response = this.completedResponse;
 			this.completedResponse = undefined;
-			this.turn.finishPrompt(response);
-			void this.cleanup();
+			void this.cleanup().finally(() => {
+				this.turn.finishPrompt(response);
+			});
 			return;
 		}
 
@@ -759,6 +833,15 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				}
 			}
 		}
+		if (this.profileDir && this.acpSessionId) {
+			try {
+				removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
+					expectedCwd: this.turnCwd ?? undefined,
+				});
+			} catch {
+				// ignore
+			}
+		}
 		if (this.runDir) {
 			const dir = this.runDir;
 			this.runDir = null;
@@ -797,6 +880,10 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		this.stopping = true;
 		this.signal?.removeEventListener("abort", this.onAbort);
 
+		if (!forceGrace && this.client && this.acpSessionId && !this.client.isClosed()) {
+			await this.client.sessionClose(this.acpSessionId).catch(() => {});
+		}
+
 		const tasks: Promise<unknown>[] = [];
 		if (this.bridge) {
 			const bridge = this.bridge;
@@ -815,6 +902,11 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 			);
 		}
 		await Promise.allSettled(tasks);
+		if (this.profileDir && this.acpSessionId) {
+			removeAntigravitySessionFiles(this.profileDir, this.acpSessionId, {
+				expectedCwd: this.turnCwd ?? undefined,
+			});
+		}
 		if (this.runDir) {
 			const dir = this.runDir;
 			this.runDir = null;

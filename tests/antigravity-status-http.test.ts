@@ -128,7 +128,6 @@ test("POST /install starts background install (202), DELETE while busy returns 4
 				? {
 						runtime: {
 							source: "managed",
-							kind: "cli",
 							executablePath: "/data/antigravity",
 							args: ["acp"],
 							version: "1.5.14",

@@ -18,7 +18,6 @@ import {
 import {
 	antigravityRuntimeArgs,
 	buildAntigravitySpawnTarget,
-	type AntigravityRuntimeKind,
 	type ResolvedAntigravityRuntime,
 } from "./installation.ts";
 import { touchAntigravityKeyringUnavailable } from "./profile.ts";
@@ -136,8 +135,6 @@ export interface AcpSessionNewParams {
 	mcpServers?: AcpMcpServer[];
 	systemPromptAppend?: string;
 	supportsSystemPromptAppend?: boolean;
-	/** @deprecated Removed in Task 6 once models-discovery and stream migrate to _meta.disableBuiltInTools. */
-	disabledTools?: string[];
 }
 
 export interface AcpSessionLoadParams extends AcpSessionNewParams {
@@ -361,9 +358,7 @@ type PendingRpc = {
 export interface CreateAcpClientOptions {
 	cwd: string;
 	env: NodeJS.ProcessEnv;
-	runtime: Pick<ResolvedAntigravityRuntime, "executablePath" | "args" | "version"> & {
-		kind?: AntigravityRuntimeKind;
-	};
+	runtime: Pick<ResolvedAntigravityRuntime, "executablePath" | "args" | "version">;
 	profileDir?: string;
 	platform?: NodeJS.Platform;
 	spawnProcess?: typeof spawn;

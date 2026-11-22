@@ -68,7 +68,6 @@ export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatu
 export {
 	ANTIGRAVITY_PROVIDER,
 	ANTIGRAVITY_MINIMUM_CLI_VERSION,
-	ANTIGRAVITY_MANAGED_VERSION,
 	type AntigravitySettings,
 	type AntigravityRuntimeSource,
 	type AntigravityInstallPhase,

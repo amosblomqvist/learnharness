@@ -4,9 +4,6 @@ export const ANTIGRAVITY_PROFILE_DIRNAME = "antigravity-profile";
 
 export const ANTIGRAVITY_MINIMUM_CLI_VERSION = "1.5.13";
 
-/** @deprecated Removed in Task 6 */
-export const ANTIGRAVITY_MANAGED_VERSION = "1.4.5";
-
 export interface AntigravitySettings {
 	enabled?: boolean;
 	binaryPath?: string;

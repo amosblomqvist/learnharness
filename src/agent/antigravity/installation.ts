@@ -35,13 +35,9 @@ import {
 
 export { compareSemver };
 
-export type AntigravityRuntimeKind = "acp-server" | "cli";
-
 export interface ResolvedAntigravityRuntime {
 	source: AntigravityRuntimeSource;
-	kind: AntigravityRuntimeKind;
 	executablePath: string;
-	harnessPath?: string;
 	args: string[];
 	version: string | null;
 }
@@ -348,7 +344,6 @@ function buildCustomRuntime(
 	return {
 		runtime: {
 			source,
-			kind: "cli",
 			executablePath,
 			args: ["acp"],
 			version: null,
@@ -410,7 +405,6 @@ function readInstalledMarkerRuntime(
 	return {
 		runtime: {
 			source,
-			kind: "cli",
 			executablePath: execPath,
 			args: ["acp"],
 			version,
@@ -589,7 +583,6 @@ export async function resolveAntigravityRuntime(
 				return {
 					runtime: {
 						source: "cli",
-						kind: "cli",
 						executablePath: candidate,
 						args: ["acp"],
 						version: parsed,
@@ -689,7 +682,6 @@ export function resolveAntigravityRuntimeSync(
 		if (compareSemver(parsed, ANTIGRAVITY_MINIMUM_CLI_VERSION) >= 0) {
 			return {
 				source: "cli",
-				kind: "cli",
 				executablePath: candidate,
 				args: ["acp"],
 				version: parsed,
@@ -978,7 +970,6 @@ export function buildProbeEnvironment(options: {
 	baseEnv?: Record<string, string | undefined>;
 	geminiHome: string;
 	tempDir: string;
-	harnessPath?: string;
 	platform?: NodeJS.Platform;
 	fileExists?: (filePath: string) => boolean;
 }): NodeJS.ProcessEnv {
@@ -988,7 +979,7 @@ export function buildProbeEnvironment(options: {
 /** Appends `--gemini-dir <profileDir> --app-data-dir antigravity-acp` for
  *  `agy` / `antigravity` CLI runtimes, which ignore `GEMINI_HOME`. */
 export function antigravityRuntimeArgs(
-	runtime: Pick<ResolvedAntigravityRuntime, "args"> & { kind?: AntigravityRuntimeKind },
+	runtime: Pick<ResolvedAntigravityRuntime, "args">,
 	profileDir?: string,
 ): string[] {
 	const args = runtime.args.length > 0 ? [...runtime.args] : ["acp"];
@@ -1003,7 +994,7 @@ export function antigravityRuntimeArgs(
 }
 
 export function antigravityLoginArgs(
-	runtime: Pick<ResolvedAntigravityRuntime, "args"> & { kind?: AntigravityRuntimeKind },
+	runtime: Pick<ResolvedAntigravityRuntime, "args">,
 	profileDir: string,
 ): string[] {
 	const base = runtime.args.length > 0 ? [...runtime.args] : ["acp"];
@@ -1361,7 +1352,6 @@ export async function installManagedAntigravityRuntime(
 
 		const stagedRuntime: ResolvedAntigravityRuntime = {
 			source: "managed",
-			kind: "cli",
 			executablePath: stagedExecPath,
 			args: ["acp"],
 			version: entry.version,
@@ -1401,7 +1391,6 @@ export async function installManagedAntigravityRuntime(
 
 		const finalRuntime: ResolvedAntigravityRuntime = {
 			source: "managed",
-			kind: "cli",
 			executablePath: finalExecPath,
 			args: ["acp"],
 			version: resolvedVersion,

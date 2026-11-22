@@ -482,8 +482,6 @@ export interface BuildAntigravityEnvOptions {
 	geminiHome: string;
 	tempDir: string;
 	mode?: "acp" | "login";
-	/** @deprecated Removed in Task 6 once legacy callers drop harnessPath. */
-	harnessPath?: string;
 	platform?: NodeJS.Platform;
 	fileExists?: (filePath: string) => boolean;
 }

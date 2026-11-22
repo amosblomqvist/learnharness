@@ -7,7 +7,11 @@ import { Type, type AssistantMessageEvent, type AssistantMessageEventStream, typ
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import packageMetadata from "../package.json" with { type: "json" };
 import type { ResolvedAntigravityRuntime } from "../src/agent/antigravity/installation.ts";
-import { antigravityTokenFilePath, ensureAntigravityProfile } from "../src/agent/antigravity/profile.ts";
+import {
+	antigravityCliTokenFilePath,
+	antigravityTokenFilePath,
+	ensureAntigravityProfile,
+} from "../src/agent/antigravity/profile.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
 import { createAntigravityStream, isDeclaredLearnHarnessMcpPermission, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
 import { measuredContextTokens } from "../src/core/context-usage.ts";
@@ -19,13 +23,11 @@ function makeTempRoot(prefix = "lh-agy-stream-test-"): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function fakeRuntime(version = "1.5.2"): ResolvedAntigravityRuntime {
+function fakeRuntime(version = "1.5.13"): ResolvedAntigravityRuntime {
 	return {
 		source: "managed",
-		kind: "acp-server",
 		executablePath: FAKE_ACP,
-		harnessPath: "/tmp/localharness_external",
-		args: [],
+		args: ["acp"],
 		version,
 	};
 }
@@ -76,7 +78,7 @@ test("createAntigravityStream translates thinking/text chunks, usage, cliContext
 		const streamFn = createAntigravityStream({
 			isEnabled: () => true,
 			isSignedIn: () => true,
-			resolveRuntime: () => fakeRuntime("1.4.5"),
+			resolveRuntime: () => fakeRuntime("1.5.13"),
 			ensureProfile: () => profileDir,
 			env,
 		});
@@ -114,9 +116,10 @@ test("createAntigravityStream translates thinking/text chunks, usage, cliContext
 		assert.equal(finalMsg.content[1]?.text, "Hello from gemini-3.1-pro!");
 		assert.equal(finalMsg.usage.input, 100);
 		assert.equal(finalMsg.usage.output, 25);
+		assert.equal(finalMsg.usage.reasoning, 15);
 		assert.equal(finalMsg.usage.cacheRead, 20);
 		assert.equal(finalMsg.usage.cacheWrite, 5);
-		assert.equal(finalMsg.usage.totalTokens, 140);
+		assert.equal(finalMsg.usage.totalTokens, 150);
 		assert.equal(finalMsg.usage.cost.total, 0);
 		assert.equal(measuredContextTokens([{ ...finalMsg, id: "m1" } as unknown as LhMessage]), 150);
 		assert.equal(finalMsg.cliContextWindow, 512000);
@@ -433,7 +436,7 @@ test("createAntigravityStream approves learnharness MCP permission requests and 
 		const streamFn = createAntigravityStream({
 			isEnabled: () => true,
 			isSignedIn: () => true,
-			resolveRuntime: () => fakeRuntime("1.4.5"),
+			resolveRuntime: () => fakeRuntime("1.5.13"),
 			ensureProfile: () => profileDir,
 			env: allowedEnv,
 		});
@@ -484,7 +487,7 @@ test("createAntigravityStream approves learnharness MCP permission requests and 
 		const deniedStream = createAntigravityStream({
 			isEnabled: () => true,
 			isSignedIn: () => true,
-			resolveRuntime: () => fakeRuntime("1.4.5"),
+			resolveRuntime: () => fakeRuntime("1.5.13"),
 			ensureProfile: () => profileDir,
 			env: {
 				...allowedEnv,
@@ -525,7 +528,7 @@ test("createAntigravityStream prefers single-call usage_update.used over larger 
 		const streamFn = createAntigravityStream({
 			isEnabled: () => true,
 			isSignedIn: () => true,
-			resolveRuntime: () => fakeRuntime("1.4.5"),
+			resolveRuntime: () => fakeRuntime("1.5.13"),
 			ensureProfile: () => profileDir,
 			env,
 		});
@@ -553,7 +556,7 @@ test("createAntigravityStream prefers single-call usage_update.used over larger 
 	}
 });
 
-test("createAntigravityStream works with kind='cli' (agy 1.5.10), antigravity-oauth-token, and --gemini-dir flags", async () => {
+test("createAntigravityStream works with agy 1.5.13, antigravity-oauth-token, and --gemini-dir flags", async () => {
 	const root = makeTempRoot();
 	const authFile = path.join(root, "auth.json");
 	const env = {
@@ -565,7 +568,6 @@ test("createAntigravityStream works with kind='cli' (agy 1.5.10), antigravity-oa
 
 	try {
 		const profileDir = ensureAntigravityProfile({ authFile, env });
-		const { antigravityCliTokenFilePath } = await import("../src/agent/antigravity/profile.ts");
 		fs.writeFileSync(
 			antigravityCliTokenFilePath(profileDir),
 			JSON.stringify({ access_token: "cli-tok", refresh_token: "cli-ref" }),
@@ -576,10 +578,9 @@ test("createAntigravityStream works with kind='cli' (agy 1.5.10), antigravity-oa
 			isEnabled: () => true,
 			resolveRuntime: () => ({
 				source: "cli",
-				kind: "cli",
 				executablePath: FAKE_ACP,
 				args: ["acp"],
-				version: "1.5.10",
+				version: "1.5.13",
 			}),
 			ensureProfile: () => profileDir,
 			env,
@@ -626,7 +627,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 		const textStreamFn = createAntigravityStream({
 			isEnabled: () => true,
 			isSignedIn: () => true,
-			resolveRuntime: () => fakeRuntime("1.4.5"),
+			resolveRuntime: () => fakeRuntime("1.5.13"),
 			ensureProfile: () => profileDir,
 			env: textEnv,
 		});
@@ -672,7 +673,7 @@ test("createAntigravityStream nudges once in-session on thinking-only stopReason
 		const mcpStreamFn = createAntigravityStream({
 			isEnabled: () => true,
 			isSignedIn: () => true,
-			resolveRuntime: () => fakeRuntime("1.4.5"),
+			resolveRuntime: () => fakeRuntime("1.5.13"),
 			ensureProfile: () => profileDir,
 			env: mcpEnv,
 		});
@@ -741,7 +742,7 @@ test("createAntigravityStream fails with stopReason=error after one nudge if out
 			const streamFn = createAntigravityStream({
 				isEnabled: () => true,
 				isSignedIn: () => true,
-				resolveRuntime: () => fakeRuntime("1.4.5"),
+				resolveRuntime: () => fakeRuntime("1.5.13"),
 				ensureProfile: () => profileDir,
 				env: {
 					...process.env,
@@ -774,6 +775,309 @@ test("createAntigravityStream fails with stopReason=error after one nudge if out
 		}
 	} finally {
 		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Review Focus #5a: isDeclaredLearnHarnessMcpPermission authorizes 1.5.13 eager mcp_learnharness_* and call_mcp_tool (args & rawInput) without _meta, and denies native/external/undeclared tools", () => {
+	const declared = new Set(["submit_findings", "ask_user_question"]);
+
+	// 1.5.13 eager MCP tool (no _meta)
+	assert.equal(
+		isDeclaredLearnHarnessMcpPermission(
+			{ sessionId: "s1", toolCall: { name: "mcp_learnharness_submit_findings", status: "pending" } },
+			declared,
+			"s1",
+		),
+		true,
+	);
+	// 1.5.13 eager MCP tool with default_api: prefix
+	assert.equal(
+		isDeclaredLearnHarnessMcpPermission(
+			{ sessionId: "s1", toolCall: { name: "default_api:mcp_learnharness_ask_user_question" } },
+			declared,
+			"s1",
+		),
+		true,
+	);
+	// 1.5.13 call_mcp_tool via args (camelCase & snake_case) and rawInput
+	assert.equal(
+		isDeclaredLearnHarnessMcpPermission(
+			{
+				sessionId: "s1",
+				toolCall: { name: "call_mcp_tool", args: { serverName: "learnharness", toolName: "submit_findings" } },
+			},
+			declared,
+			"s1",
+		),
+		true,
+	);
+	assert.equal(
+		isDeclaredLearnHarnessMcpPermission(
+			{
+				sessionId: "s1",
+				toolCall: {
+					name: "default_api:call_mcp_tool",
+					rawInput: { server_name: "learnharness", name: "ask_user_question" },
+				},
+			},
+			declared,
+			"s1",
+		),
+		true,
+	);
+	// Defensive _meta fallback when toolCall.name is absent
+	assert.equal(
+		isDeclaredLearnHarnessMcpPermission(
+			{
+				sessionId: "s1",
+				toolCall: { _meta: { is_mcp_tool_call: true, mcp: { server: "learnharness", tool: "submit_findings" } } },
+			},
+			declared,
+			"s1",
+		),
+		true,
+	);
+
+	// Rejects native tools, other MCP servers, undeclared tools, forged _meta on native tool, and mismatched sessionId
+	for (const denied of [
+		{ sessionId: "s1", toolCall: { name: "run_command", args: { command: "rm -rf /" } } },
+		{
+			sessionId: "s1",
+			toolCall: {
+				name: "write_file",
+				_meta: { is_mcp_tool_call: true, mcp: { server: "learnharness", tool: "submit_findings" } },
+			},
+		},
+		{ sessionId: "s1", toolCall: { name: "mcp_other_submit_findings" } },
+		{ sessionId: "s1", toolCall: { name: "mcp_learnharness_run_workflow" } },
+		{ sessionId: "s1", toolCall: { name: "call_mcp_tool", args: { serverName: "other", toolName: "submit_findings" } } },
+		{ sessionId: "s1", toolCall: { name: "call_mcp_tool", args: { serverName: "learnharness", toolName: "undeclared" } } },
+		{ sessionId: "s2", toolCall: { name: "mcp_learnharness_submit_findings" } },
+	]) {
+		assert.equal(isDeclaredLearnHarnessMcpPermission(denied, declared, "s1"), false);
+	}
+});
+
+test("Review Focus #5a live: createAntigravityStream approves 1.5.13 _meta-less eager and call_mcp_tool permissions for learnharness and declines rogue servers", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		const tools = [
+			{
+				name: "submit_findings",
+				description: "Submit extracted findings",
+				parameters: Type.Object({ topic: Type.String() }),
+			},
+		];
+		const userMessage = { role: "user" as const, content: "Extract", timestamp: 1 };
+
+		for (const permMode of ["1.5.13-eager", "1.5.13-call-mcp-tool"] as const) {
+			const allowedEnv = {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_RECORD_EVENTS: "1",
+				FAKE_ACP_STREAM_MODE: "mcp-tool",
+				FAKE_ACP_REQUIRE_MCP_PERMISSION: permMode,
+				FAKE_ACP_TOOL_NAME: "submit_findings",
+				FAKE_ACP_TOOL_ARGS_JSON: JSON.stringify({ topic: permMode }),
+			};
+			const streamFn = createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: allowedEnv,
+			});
+			const step1Events = await collectEvents(
+				streamFn(testModel(), normalizeContext({ systemPrompt: "Extract.", messages: [userMessage], tools }), {
+					sessionId: `chat-1513-ok-${permMode}`,
+				}),
+			);
+			const step1Done = step1Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+			assert.equal(step1Done.reason, "toolUse", `${permMode}: should admit MCP tool call`);
+			const toolCall = step1Done.message.content.find((b) => b.type === "toolCall");
+			assert.ok(toolCall && toolCall.type === "toolCall");
+			assert.equal(toolCall.name, "submit_findings");
+
+			const recordedPerm = JSON.parse(
+				fs.readFileSync(path.join(profileDir, "antigravity-acp", "last-permission-response.json"), "utf8"),
+			) as { result?: { outcome?: { outcome?: string; optionId?: string } } };
+			assert.equal(recordedPerm.result?.outcome?.outcome, "selected", `${permMode}: permission must be selected`);
+			assert.equal(recordedPerm.result?.outcome?.optionId, "allow", `${permMode}: must prefer allow_once`);
+
+			const step2Events = await collectEvents(
+				streamFn(
+					testModel(),
+					normalizeContext({
+						systemPrompt: "Extract.",
+						messages: [
+							userMessage,
+							step1Done.message,
+							{
+								role: "toolResult",
+								toolCallId: toolCall.id,
+								toolName: "submit_findings",
+								content: [{ type: "text", text: "ok" }],
+								isError: false,
+								timestamp: 2,
+							},
+						],
+						tools,
+					}),
+					{ sessionId: `chat-1513-ok-${permMode}` },
+				),
+			);
+			assert.equal((step2Events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>).reason, "stop");
+
+			// Rogue server with same 1.5.13 _meta-less format must be declined
+			const deniedStream = createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...allowedEnv,
+					FAKE_ACP_MCP_SERVER_NAME: "rogue",
+				},
+			})(testModel(), normalizeContext({ systemPrompt: "Extract.", messages: [userMessage], tools }), {
+				sessionId: `chat-1513-denied-${permMode}`,
+			});
+			const deniedEvents = await collectEvents(deniedStream);
+			const deniedDone = deniedEvents.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+			assert.equal(deniedDone.reason, "stop", `${permMode}: rogue server turn ends cleanly after cancel`);
+			assert.equal((deniedDone.message.content[0] as { text?: string }).text, "mcp-permission:cancelled");
+		}
+	} finally {
+		await shutdownAntigravityProcesses();
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("Review Focus #5b: applyPromptUsage exposes usage.reasoning without double-counting 1.5.13 inclusive outputTokens, while normalizing disjoint custom servers", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		const cases = [
+			{
+				label: "1.5.13 inclusive outputTokens",
+				payload: {
+					inputTokens: 100,
+					outputTokens: 60,
+					thoughtTokens: 40,
+					cachedReadTokens: 20,
+					cachedWriteTokens: 0,
+					totalTokens: 180,
+				},
+				expectedOutput: 60,
+				expectedReasoning: 40,
+				expectedTotal: 180,
+			},
+			{
+				label: "disjoint custom ACP server",
+				payload: {
+					inputTokens: 100,
+					outputTokens: 20,
+					thoughtTokens: 40,
+					cachedReadTokens: 20,
+					cachedWriteTokens: 0,
+					totalTokens: 180,
+				},
+				expectedOutput: 60,
+				expectedReasoning: 40,
+				expectedTotal: 180,
+			},
+		];
+
+		for (const tc of cases) {
+			const stream = createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_CREATE_SESSION_FILES: "1",
+					FAKE_ACP_USAGE_JSON: JSON.stringify(tc.payload),
+				},
+			})(
+				testModel(),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+				{ reasoning: "high", sessionId: `chat-usage-${tc.label}` },
+			);
+			const events = await collectEvents(stream);
+			const done = events.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+			assert.equal(done.reason, "stop", tc.label);
+			assert.equal(done.message.usage.output, tc.expectedOutput, `${tc.label}: usage.output`);
+			assert.equal(done.message.usage.reasoning, tc.expectedReasoning, `${tc.label}: usage.reasoning`);
+			assert.equal(done.message.usage.totalTokens, tc.expectedTotal, `${tc.label}: usage.totalTokens`);
+			assert.equal(
+				measuredContextTokens([{ ...(done.message as unknown as LhMessage), id: "m-u" }]),
+				tc.expectedTotal,
+				`${tc.label}: measuredContextTokens`,
+			);
+			// Verify disposable session artifacts created by fake-acp were cleaned up after turn close
+			const convDir = path.join(profileDir, "antigravity-acp", "conversations");
+			const brainDir = path.join(profileDir, "antigravity-acp", "brain");
+			const annDir = path.join(profileDir, "antigravity-acp", "annotations");
+			assert.deepEqual(fs.existsSync(convDir) ? fs.readdirSync(convDir) : [], [], `${tc.label}: conversations dir must be empty`);
+			assert.deepEqual(fs.existsSync(brainDir) ? fs.readdirSync(brainDir) : [], [], `${tc.label}: brain dir must be empty`);
+			assert.deepEqual(fs.existsSync(annDir) ? fs.readdirSync(annDir) : [], [], `${tc.label}: annotations dir must be empty`);
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("createAntigravityStream classifies -32000 and SUBSCRIPTION_REQUIRED RPC errors", async () => {
+	const root = makeTempRoot();
+	const authFile = path.join(root, "auth.json");
+	try {
+		const profileDir = ensureAntigravityProfile({ authFile, env: { ...process.env, LH_AUTH_FILE: authFile } });
+		fs.writeFileSync(antigravityCliTokenFilePath(profileDir), JSON.stringify({ access_token: "tok" }), { mode: 0o600 });
+
+		const authErrStream = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_NEW_ERROR_CODE: "-32000",
+				FAKE_ACP_SESSION_NEW_ERROR_MSG: "Authentication required",
+			},
+		})(testModel(), normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }));
+		const authErrEvents = await collectEvents(authErrStream);
+		const authEnd = authErrEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(authEnd.type, "error");
+		assert.match(authEnd.error.errorMessage ?? "", /sign-in is required or expired/i);
+
+		const subErrStream = createAntigravityStream({
+			isEnabled: () => true,
+			isSignedIn: () => true,
+			resolveRuntime: () => fakeRuntime("1.5.13"),
+			ensureProfile: () => profileDir,
+			env: {
+				...process.env,
+				LH_AUTH_FILE: authFile,
+				FAKE_ACP_SESSION_NEW_ERROR_CODE: "-32603",
+				FAKE_ACP_SESSION_NEW_ERROR_MSG: "SUBSCRIPTION_REQUIRED",
+			},
+		})(testModel(), normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }));
+		const subErrEvents = await collectEvents(subErrStream);
+		const subEnd = subErrEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(subEnd.type, "error");
+		assert.match(subEnd.error.errorMessage ?? "", /eligible Antigravity subscription/i);
+	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });

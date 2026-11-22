@@ -203,19 +203,21 @@ function buildConfigOptions(models, selectedModelId, selectedThought) {
 	const active = models.find((m) => m.value === selectedModelId) ?? models[0];
 	const thoughtValues = active?.thoughtValues ?? [];
 	const currentThought = selectedThought && thoughtValues.includes(selectedThought) ? selectedThought : thoughtValues[0] ?? "";
-	const options = [
-		{
+	const thoughtCategory = process.env.FAKE_ACP_THOUGHT_CATEGORY || "thought_level";
+	const options = [];
+	if (process.env.FAKE_ACP_MODELS_FALLBACK_ONLY !== "1") {
+		options.push({
 			id: "model",
 			category: "model",
 			type: "select",
 			currentValue: active?.value ?? "",
 			options: modelChoices,
-		},
-	];
+		});
+	}
 	if (thoughtValues.length > 0) {
 		options.push({
-			id: "thought_level",
-			category: "thought_level",
+			id: thoughtCategory,
+			category: thoughtCategory,
 			type: "select",
 			currentValue: currentThought,
 			options: thoughtValues.map((v) => ({ value: v, name: v })),
@@ -567,6 +569,17 @@ rl.on("line", (line) => {
 		};
 		sessions.set(sessionId, session);
 		simulateSkillFileIfWorkflowEnabled(cwd, msg.params?._meta);
+		if (isNew && process.env.FAKE_ACP_CREATE_SESSION_FILES === "1") {
+			const appDir = effectiveAppDataDir();
+			if (appDir) {
+				fs.mkdirSync(path.join(appDir, "conversations"), { recursive: true });
+				fs.writeFileSync(path.join(appDir, "conversations", `${sessionId}.db`), "sqlite");
+				fs.mkdirSync(path.join(appDir, "brain", sessionId), { recursive: true });
+				fs.writeFileSync(path.join(appDir, "brain", sessionId, "scratch.md"), "# scratch\n");
+				fs.mkdirSync(path.join(appDir, "annotations"), { recursive: true });
+				fs.writeFileSync(path.join(appDir, "annotations", `${sessionId}.pbtxt`), "annotation {}\n");
+			}
+		}
 		const artifactName =
 			msg.method === "session/new"
 				? "last-session-new.json"
@@ -577,13 +590,24 @@ rl.on("line", (line) => {
 			initParams: recordedInitParams,
 			...(isNew ? { sessionNewParams: msg.params ?? null } : { params: msg.params ?? null }),
 		});
+		const sessionResult = {
+			sessionId,
+			configOptions: buildConfigOptions(models, session.currentModel, session.currentThought),
+		};
+		if (process.env.FAKE_ACP_MODELS_FALLBACK_ONLY === "1") {
+			sessionResult.models = {
+				currentModelId: session.currentModel,
+				availableModels: models.map((m) => ({
+					modelId: m.value,
+					name: m.name,
+					...(m._meta ? { _meta: m._meta } : {}),
+				})),
+			};
+		}
 		writeOut({
 			jsonrpc: "2.0",
 			id: msg.id,
-			result: {
-				sessionId,
-				configOptions: buildConfigOptions(models, session.currentModel, session.currentThought),
-			},
+			result: sessionResult,
 		});
 		if (isNew && process.env.FAKE_ACP_EMIT_USAGE_ON_SESSION_NEW === "1") {
 			const initialModel = models[0];
@@ -707,7 +731,7 @@ rl.on("line", (line) => {
 					}
 				}
 			}
-		} else if (configId === "thought_level") {
+		} else if (configId === "thought_level" || configId === "thinking") {
 			session.currentThought = value;
 		}
 
@@ -1234,22 +1258,41 @@ rl.on("line", (line) => {
 				const toolArgs = process.env.FAKE_ACP_TOOL_ARGS_JSON
 					? JSON.parse(process.env.FAKE_ACP_TOOL_ARGS_JSON)
 					: { query: "status" };
-				if (process.env.FAKE_ACP_REQUIRE_MCP_PERMISSION === "1") {
+				const reqPermMode = process.env.FAKE_ACP_REQUIRE_MCP_PERMISSION;
+				if (reqPermMode === "1" || reqPermMode === "1.5.13-eager" || reqPermMode === "1.5.13-call-mcp-tool") {
+					const serverName = process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness";
+					const toolCall =
+						reqPermMode === "1.5.13-eager"
+							? {
+									toolCallId: `mcp-perm-${toolName}`,
+									name: `mcp_${serverName}_${toolName}`,
+									status: "pending",
+									kind: "other",
+								}
+							: reqPermMode === "1.5.13-call-mcp-tool"
+								? {
+										toolCallId: `mcp-perm-${toolName}`,
+										name: "call_mcp_tool",
+										args: { serverName, toolName },
+										status: "pending",
+										kind: "execute",
+									}
+								: {
+										toolCallId: `mcp-perm-${toolName}`,
+										title: `learnharness_${toolName}`,
+										kind: "other",
+										status: "pending",
+										_meta: {
+											is_mcp_tool_call: true,
+											mcp: {
+												server: serverName,
+												tool: toolName,
+											},
+										},
+									};
 					const permResponse = await sendClientRequest("session/request_permission", {
 						sessionId,
-						toolCall: {
-							toolCallId: `mcp-perm-${toolName}`,
-							title: `learnharness_${toolName}`,
-							kind: "other",
-							status: "pending",
-							_meta: {
-								is_mcp_tool_call: true,
-								mcp: {
-									server: process.env.FAKE_ACP_MCP_SERVER_NAME ?? "learnharness",
-									tool: toolName,
-								},
-							},
-						},
+						toolCall,
 						options: [
 							{ optionId: "allow_always", name: "Allow Always", kind: "allow_always" },
 							{ optionId: "allow", name: "Allow", kind: "allow_once" },
@@ -1338,7 +1381,7 @@ rl.on("line", (line) => {
 						thoughtTokens: 15,
 						cachedReadTokens: 20,
 						cachedWriteTokens: 5,
-						totalTokens: 140,
+						totalTokens: 150,
 					};
 			writeOut({
 				jsonrpc: "2.0",

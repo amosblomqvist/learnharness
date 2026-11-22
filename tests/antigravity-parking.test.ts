@@ -61,13 +61,11 @@ function makeTempRoot(t: TestContext, prefix = "lh-agy-park-test-"): string {
 	return dir;
 }
 
-function fakeRuntime(version = "1.5.2"): ResolvedAntigravityRuntime {
+function fakeRuntime(version = "1.5.13"): ResolvedAntigravityRuntime {
 	return {
 		source: "managed",
-		kind: "acp-server",
 		executablePath: FAKE_ACP,
-		harnessPath: "/tmp/localharness_external",
-		args: [],
+		args: ["acp"],
 		version,
 	};
 }
@@ -857,11 +855,9 @@ const streamFn = createAntigravityStream({
 	isSignedIn: () => true,
 	resolveRuntime: () => ({
 		source: "managed",
-		kind: "acp-server",
 		executablePath: ${JSON.stringify(FAKE_ACP)},
-		harnessPath: "/tmp/localharness_external",
-		args: [],
-		version: "1.5.2",
+		args: ["acp"],
+		version: "1.5.13",
 	}),
 	ensureProfile: () => ${JSON.stringify(profileDir)},
 	spawnProcess: (cmd, args, options) => {
@@ -875,6 +871,7 @@ const streamFn = createAntigravityStream({
 		LH_AUTH_FILE: ${JSON.stringify(authFile)},
 		FAKE_ACP_STREAM_MODE: "mcp-tool",
 		FAKE_ACP_TOOL_NAME: "ask_user_question",
+		FAKE_ACP_CREATE_SESSION_FILES: "1",
 	},
 });
 
@@ -944,6 +941,8 @@ setInterval(() => {}, 1000);
 	}
 	assert.equal(grandchildAlive, false, "parked ACP grandchild must exit when host receives SIGTERM");
 	await waitForDirRemoved(runDir);
+	const convDir = path.join(profileDir, "antigravity-acp", "conversations");
+	assert.deepEqual(fs.existsSync(convDir) ? fs.readdirSync(convDir) : [], []);
 });
 
 test("parked ACP process that cancels/times out or moves on past held MCP tool call unparks cleanly and replays learner answer", async (t) => {

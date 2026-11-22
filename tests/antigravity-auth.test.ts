@@ -41,7 +41,6 @@ const NEXT_CONFIG_PATH = path.resolve(import.meta.dirname, "..", "next.config.ts
 function fakeRuntime(overrides: Partial<ResolvedAntigravityRuntime> = {}): ResolvedAntigravityRuntime {
 	return {
 		source: "managed",
-		kind: "cli",
 		executablePath: FAKE_ACP,
 		args: ["acp"],
 		version: "1.5.13",

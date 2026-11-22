@@ -644,7 +644,7 @@ test("installManagedAntigravityRuntime installs POSIX .tar.gz with SHA-512, prun
 
 test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersion, auth.logout, oauth-personal, and formats linux-arm64 4 KiB page-size errors", async (t) => {
 	const ok = await probeAntigravityInitialize(
-		{ source: "cli", kind: "cli", executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+		{ source: "cli", executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 		{
 			expectedVersion: "1.5.13",
 			baseEnv: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.13" },
@@ -654,7 +654,7 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 
 	await assert.rejects(
 		probeAntigravityInitialize(
-			{ source: "cli", kind: "cli", executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+			{ source: "cli", executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 			{
 				expectedVersion: "1.5.14",
 				baseEnv: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.13" },
@@ -700,7 +700,7 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 	for (const tc of negativeInitCases) {
 		await assert.rejects(
 			probeAntigravityInitialize(
-				{ source: "cli", kind: "cli", executablePath: customInitBin, args: ["acp"], version: "1.5.13" },
+				{ source: "cli", executablePath: customInitBin, args: ["acp"], version: "1.5.13" },
 				{
 					baseEnv: {
 						PATH: process.env.PATH,
@@ -720,7 +720,7 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 	);
 	await assert.rejects(
 		probeAntigravityInitialize(
-			{ source: "cli", kind: "cli", executablePath: pageSizeFailBin, args: ["acp"], version: "1.5.13" },
+			{ source: "cli", executablePath: pageSizeFailBin, args: ["acp"], version: "1.5.13" },
 			{ platform: "linux", baseEnv: { PATH: process.env.PATH } },
 		),
 		/4 KiB memory pages/i,
@@ -731,7 +731,6 @@ test("probeAntigravityInitialize verifies Antigravity ACP Server, expectedVersio
 	const winProbeRes = await probeAntigravityInitialize(
 		{
 			source: "cli",
-			kind: "cli",
 			executablePath: "C:\\Program Files\\Antigravity\\agy.cmd",
 			args: ["acp"],
 			version: "1.5.13",

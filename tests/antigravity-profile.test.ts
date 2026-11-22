@@ -389,7 +389,6 @@ test("Profile created with custom homeDir works cleanly with touchAntigravityKey
 		env,
 		profileDir,
 		runtime: {
-			kind: "cli",
 			executablePath: FAKE_ACP,
 			args: ["acp"],
 			version: "1.5.13",

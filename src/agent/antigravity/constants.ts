@@ -2,7 +2,6 @@ export {
 	ANTIGRAVITY_PROVIDER,
 	ANTIGRAVITY_PROFILE_DIRNAME,
 	ANTIGRAVITY_MINIMUM_CLI_VERSION,
-	ANTIGRAVITY_MANAGED_VERSION,
 } from "../../core/contracts/antigravity.ts";
 
 export const ANTIGRAVITY_API = "antigravity-acp";
@@ -28,9 +27,6 @@ export const ANTIGRAVITY_CANCEL_GRACE_MS = 2_000;
  *  unparks and cold-replays the learner answer. */
 export const ANTIGRAVITY_PARK_IDLE_TIMEOUT_MS = 10 * 60_000;
 export const ANTIGRAVITY_MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
-
-/** @deprecated Removed in Task 6 once models-discovery and stream migrate to _meta.disableBuiltInTools. */
-export const ANTIGRAVITY_DISABLED_TOOLS = ["run_workflow", "search_web"] as const;
 
 /** Default synthetic SSH_CONNECTION injected on non-auth ACP spawns so 1.5.13+
  *  never launches an unsolicited host browser window if credentials expire. */
