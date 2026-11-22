@@ -74,6 +74,10 @@ test("validateAntigravityReleaseManifest enforces semver >= 1.5.13, strict stora
 	assert.equal(compareSemver("1.5.13", "1.5.13"), 0);
 	assert.equal(compareSemver("1.5.14", "1.5.13"), 1);
 	assert.equal(compareSemver("1.5.12", "1.5.13"), -1);
+	assert.equal(compareSemver("1.5.13-rc.1", "1.5.13"), -1);
+	assert.equal(compareSemver("1.5.13", "1.5.13-rc.1"), 1);
+	assert.equal(compareSemver("1.5.13-rc.1", "1.5.13-rc.2"), -1);
+	assert.equal(compareSemver("1.5.14-rc.1", "1.5.13"), 1);
 
 	const linuxSpec = resolveAntigravityReleaseTarget("linux", "x64", { fileExists: () => false })!;
 	const validUrl =
@@ -102,10 +106,22 @@ test("validateAntigravityReleaseManifest enforces semver >= 1.5.13, strict stora
 			),
 		/below minimum/i,
 	);
-	assert.throws(
-		() => validateAntigravityReleaseManifest({ version: "1.5.14-rc1", url: validUrl, sha512: VALID_SHA512 }, linuxSpec),
-		/version/i,
-	);
+	for (const invalidVersion of ["1.5.14-rc1", "1.5.13-rc.1", "01.05.013", "1.05.13", "1.5.013"]) {
+		assert.equal(
+			isAllowedAntigravityAssetUrl(
+				`https://storage.googleapis.com/antigravity-public/antigravity-cli/${invalidVersion}-123/linux-x64/cli_linux_x64.tar.gz`,
+				invalidVersion,
+				linuxSpec,
+			),
+			false,
+			`must reject invalid semver ${invalidVersion} in URL check`,
+		);
+		assert.throws(
+			() => validateAntigravityReleaseManifest({ version: invalidVersion, url: validUrl, sha512: VALID_SHA512 }, linuxSpec),
+			/version/i,
+			`must reject invalid semver ${invalidVersion}`,
+		);
+	}
 
 	// Rejects invalid SHA-512
 	assert.throws(
@@ -113,8 +129,12 @@ test("validateAntigravityReleaseManifest enforces semver >= 1.5.13, strict stora
 		/sha512/i,
 	);
 
-	// Rejects disallowed hosts, query params, bare ?/#/@, non-canonical URLs, mismatched folders/targets, or non-https
+	// Rejects disallowed hosts, whitespace-padded URLs, query params, bare ?/#/@, non-canonical URLs, mismatched folders/targets, or non-https
 	for (const badUrl of [
+		` ${validUrl} `,
+		` ${validUrl}`,
+		`${validUrl} `,
+		`\t${validUrl}\n`,
 		"https://evil.example.com/antigravity-public/antigravity-cli/1.5.14-123/linux-x64/cli_linux_x64.tar.gz",
 		"http://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.14-123/linux-x64/cli_linux_x64.tar.gz",
 		`${validUrl}?alt=media`,

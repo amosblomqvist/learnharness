@@ -39,7 +39,7 @@ export interface AntigravityReleaseManifest {
 	executableName: "antigravity" | "agy.exe";
 }
 
-export const STRICT_SEMVER_RE = /^\d+\.\d+\.\d+$/;
+export const STRICT_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SHA512_HEX_RE = /^[a-fA-F0-9]{128}$/;
 
 function defaultFileExists(filePath: string): boolean {
@@ -50,14 +50,52 @@ function defaultFileExists(filePath: string): boolean {
 	}
 }
 
+function parseSemverForComparison(raw: string): { core: number[]; prerelease: string[] | null } {
+	const withoutBuild = raw.split("+", 1)[0] ?? "";
+	const dashIdx = withoutBuild.indexOf("-");
+	const coreStr = dashIdx === -1 ? withoutBuild : withoutBuild.slice(0, dashIdx);
+	const preStr = dashIdx === -1 ? "" : withoutBuild.slice(dashIdx + 1);
+	const core = coreStr.split(".").map(Number);
+	const prerelease = preStr.length > 0 ? preStr.split(".") : null;
+	return { core, prerelease };
+}
+
 export function compareSemver(a: string, b: string): number {
-	const pa = a.split(".").map(Number);
-	const pb = b.split(".").map(Number);
-	const len = Math.max(pa.length, pb.length);
+	const pa = parseSemverForComparison(a);
+	const pb = parseSemverForComparison(b);
+	const len = Math.max(pa.core.length, pb.core.length);
 	for (let i = 0; i < len; i++) {
-		const av = pa[i] ?? 0;
-		const bv = pb[i] ?? 0;
+		const av = pa.core[i] ?? 0;
+		const bv = pb.core[i] ?? 0;
 		if (av !== bv) return av > bv ? 1 : -1;
+	}
+	if (!pa.prerelease && !pb.prerelease) return 0;
+	if (pa.prerelease && !pb.prerelease) return -1;
+	if (!pa.prerelease && pb.prerelease) return 1;
+
+	const aPre = pa.prerelease!;
+	const bPre = pb.prerelease!;
+	const preLen = Math.min(aPre.length, bPre.length);
+	for (let i = 0; i < preLen; i++) {
+		const ai = aPre[i]!;
+		const bi = bPre[i]!;
+		if (ai === bi) continue;
+		const aNum = /^\d+$/.test(ai);
+		const bNum = /^\d+$/.test(bi);
+		if (aNum && bNum) {
+			const an = Number(ai);
+			const bn = Number(bi);
+			if (an !== bn) return an > bn ? 1 : -1;
+		} else if (aNum) {
+			return -1;
+		} else if (bNum) {
+			return 1;
+		} else {
+			return ai > bi ? 1 : -1;
+		}
+	}
+	if (aPre.length !== bPre.length) {
+		return aPre.length > bPre.length ? 1 : -1;
 	}
 	return 0;
 }
@@ -186,7 +224,7 @@ export function validateAntigravityReleaseManifest(
 	}
 	const sha512 = rawSha512.toLowerCase();
 
-	const url = typeof record.url === "string" ? record.url.trim() : "";
+	const url = typeof record.url === "string" ? record.url : "";
 	if (!isAllowedAntigravityAssetUrl(url, version, spec)) {
 		throw new Error(`Disallowed Antigravity release asset URL in manifest: ${url}`);
 	}

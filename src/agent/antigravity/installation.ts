@@ -308,11 +308,15 @@ export const readAntigravityCliVersion: ReadAntigravityVersion = (binary) => {
 
 export function parseAntigravityCliVersion(output: string): string | null {
 	const firstLine = output.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
-	const match = /^(?:(?:agy|antigravity)\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+.\s].*)?$/i.exec(firstLine);
+	const match =
+		/^(?:(?:agy|antigravity)\s+)?v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:[+\s].*)?$/i.exec(
+			firstLine,
+		);
 	if (!match) return null;
-	const parts = match.slice(1).map(Number);
+	const parts = match.slice(1, 4).map(Number);
 	if (!parts.every(Number.isSafeInteger)) return null;
-	return parts.join(".");
+	const prerelease = match[4];
+	return prerelease ? `${parts.join(".")}-${prerelease}` : parts.join(".");
 }
 
 function resolveDataDir(dataDir?: string, env: Record<string, string | undefined> = process.env): string {
@@ -1298,6 +1302,103 @@ function writeJsonAtomic(filePath: string, payload: unknown): void {
 	fs.renameSync(tmp, filePath);
 }
 
+async function sha512File(filePath: string): Promise<string> {
+	const hash = createHash("sha512");
+	for await (const chunk of fs.createReadStream(filePath)) {
+		hash.update(chunk as Buffer);
+	}
+	return hash.digest("hex");
+}
+
+async function canReuseVerifiedExistingReleaseDir(options: {
+	finalVersionDir: string;
+	stagedExecPath: string;
+	entry: AntigravityReleaseManifest;
+	resolvedVersion: string;
+	execBytes: number;
+	platform: NodeJS.Platform;
+	validateRuntime: ValidateAntigravityRuntime;
+}): Promise<boolean> {
+	const { finalVersionDir, stagedExecPath, entry, resolvedVersion, execBytes, platform, validateRuntime } = options;
+	let dirStat: fs.Stats;
+	try {
+		dirStat = fs.lstatSync(finalVersionDir);
+	} catch {
+		return false;
+	}
+	if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return false;
+
+	const markerPath = path.join(finalVersionDir, ".install-complete.json");
+	let markerStat: fs.Stats;
+	try {
+		markerStat = fs.lstatSync(markerPath);
+	} catch {
+		return false;
+	}
+	if (markerStat.isSymbolicLink() || !markerStat.isFile()) return false;
+
+	let existingMarker: InstallCompleteMarker;
+	try {
+		existingMarker = JSON.parse(fs.readFileSync(markerPath, "utf8")) as InstallCompleteMarker;
+	} catch {
+		return false;
+	}
+	if (
+		existingMarker?.releaseId !== entry.releaseId ||
+		existingMarker.harness != null ||
+		typeof existingMarker.version !== "string" ||
+		!STRICT_SEMVER_RE.test(existingMarker.version) ||
+		existingMarker.version !== resolvedVersion ||
+		compareSemver(existingMarker.version, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0 ||
+		existingMarker.executable?.name !== entry.executableName ||
+		existingMarker.executable?.bytes !== execBytes
+	) {
+		return false;
+	}
+
+	const existingExecPath = path.join(finalVersionDir, entry.executableName);
+	let execStat: fs.Stats;
+	try {
+		execStat = fs.lstatSync(existingExecPath);
+	} catch {
+		return false;
+	}
+	if (execStat.isSymbolicLink() || !execStat.isFile() || execStat.size !== execBytes) return false;
+	if (platform !== "win32" && !defaultIsExecutable(existingExecPath)) return false;
+
+	try {
+		const [existingHash, stagedHash] = await Promise.all([
+			sha512File(existingExecPath),
+			sha512File(stagedExecPath),
+		]);
+		if (existingHash !== stagedHash) return false;
+	} catch {
+		return false;
+	}
+
+	const existingRuntime: ResolvedAntigravityRuntime = {
+		source: "managed",
+		executablePath: existingExecPath,
+		args: ["acp"],
+		version: existingMarker.version,
+	};
+	try {
+		const probeResult = await validateRuntime(existingRuntime);
+		const existingVersion = probeResult.version ?? existingMarker.version;
+		if (
+			!STRICT_SEMVER_RE.test(existingVersion) ||
+			existingVersion !== resolvedVersion ||
+			compareSemver(existingVersion, ANTIGRAVITY_MINIMUM_CLI_VERSION) < 0
+		) {
+			return false;
+		}
+	} catch {
+		return false;
+	}
+
+	return true;
+}
+
 function parseOptionalContentLength(response: Response, maxBytes: number): number | undefined {
 	const raw = response.headers.get("content-length")?.trim();
 	if (!raw || !/^\d+$/.test(raw)) return undefined;
@@ -1456,44 +1557,58 @@ export async function installManagedAntigravityRuntime(
 		writeJsonAtomic(path.join(stagedVersionDir, ".install-complete.json"), marker);
 
 		const finalVersionDir = path.join(versionsDir, entry.releaseId);
-		const backupDir = path.join(versionsDir, `.backup-${entry.releaseId}-${stagingNonce}`);
-		let movedExistingToBackup = false;
-		try {
-			if (fs.existsSync(finalVersionDir)) {
-				renameDirSync(finalVersionDir, backupDir);
-				movedExistingToBackup = true;
-			}
-			renameDirSync(stagedVersionDir, finalVersionDir);
-		} catch (swapErr) {
-			if (movedExistingToBackup && !fs.existsSync(finalVersionDir) && fs.existsSync(backupDir)) {
-				try {
-					fs.renameSync(backupDir, finalVersionDir);
-				} catch {
-					// Best-effort rollback of existing active release
-				}
-			}
-			throw swapErr;
-		}
+		const reuseExisting = await canReuseVerifiedExistingReleaseDir({
+			finalVersionDir,
+			stagedExecPath,
+			entry,
+			resolvedVersion,
+			execBytes,
+			platform,
+			validateRuntime,
+		});
 
-		try {
+		if (reuseExisting) {
 			writeJsonAtomic(path.join(root, "active.json"), { releaseId: entry.releaseId } satisfies ActiveMarker);
-		} catch (activeErr) {
-			if (movedExistingToBackup && fs.existsSync(backupDir)) {
-				try {
-					fs.rmSync(finalVersionDir, { recursive: true, force: true });
-					fs.renameSync(backupDir, finalVersionDir);
-				} catch {
-					// Best-effort rollback of existing active release
-				}
-			}
-			throw activeErr;
-		}
-
-		if (movedExistingToBackup) {
+		} else {
+			const backupDir = path.join(versionsDir, `.backup-${entry.releaseId}-${stagingNonce}`);
+			let movedExistingToBackup = false;
 			try {
-				fs.rmSync(backupDir, { recursive: true, force: true });
-			} catch {
-				// Best-effort backup cleanup
+				if (fs.existsSync(finalVersionDir)) {
+					renameDirSync(finalVersionDir, backupDir);
+					movedExistingToBackup = true;
+				}
+				renameDirSync(stagedVersionDir, finalVersionDir);
+			} catch (swapErr) {
+				if (movedExistingToBackup && !fs.existsSync(finalVersionDir) && fs.existsSync(backupDir)) {
+					try {
+						fs.renameSync(backupDir, finalVersionDir);
+					} catch {
+						// Best-effort rollback of existing active release
+					}
+				}
+				throw swapErr;
+			}
+
+			try {
+				writeJsonAtomic(path.join(root, "active.json"), { releaseId: entry.releaseId } satisfies ActiveMarker);
+			} catch (activeErr) {
+				if (movedExistingToBackup && fs.existsSync(backupDir)) {
+					try {
+						fs.rmSync(finalVersionDir, { recursive: true, force: true });
+						fs.renameSync(backupDir, finalVersionDir);
+					} catch {
+						// Best-effort rollback of existing active release
+					}
+				}
+				throw activeErr;
+			}
+
+			if (movedExistingToBackup) {
+				try {
+					fs.rmSync(backupDir, { recursive: true, force: true });
+				} catch {
+					// Best-effort backup cleanup
+				}
 			}
 		}
 

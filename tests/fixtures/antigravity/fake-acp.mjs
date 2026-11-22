@@ -791,10 +791,20 @@ rl.on("line", (line) => {
 					used: 0,
 				});
 			}
-			const replyPayload =
-				process.env.FAKE_ACP_CONFIG_VIA_NOTIFICATION === "1"
-					? { jsonrpc: "2.0", id: msg.id, result: {} }
-					: { jsonrpc: "2.0", id: msg.id, result: { configOptions } };
+			const filteredConfigOptions =
+				process.env.FAKE_ACP_OMIT_MODEL_IN_SET_CONFIG_RESULT === "1"
+					? configOptions.filter((opt) => opt.category !== "model" && opt.id !== "model")
+					: configOptions;
+			const emptyResult =
+				process.env.FAKE_ACP_CONFIG_VIA_NOTIFICATION === "1" ||
+				process.env.FAKE_ACP_EMPTY_SET_CONFIG_RESULT === "1" ||
+				process.env.FAKE_ACP_FOREIGN_CONFIG_UPDATE_ON_MODEL_SET === "1";
+			const replyPayload = emptyResult
+				? { jsonrpc: "2.0", id: msg.id, result: {} }
+				: { jsonrpc: "2.0", id: msg.id, result: { configOptions: filteredConfigOptions } };
+			if (process.env.FAKE_ACP_FOREIGN_CONFIG_UPDATE_ON_MODEL_SET === "1") {
+				emitSessionUpdate(`${sessionId}-foreign`, { sessionUpdate: "config_option_update", configOptions });
+			}
 			if (process.env.FAKE_ACP_CONFIG_VIA_NOTIFICATION === "1") {
 				emitSessionUpdate(sessionId, { sessionUpdate: "config_option_update", configOptions });
 			}

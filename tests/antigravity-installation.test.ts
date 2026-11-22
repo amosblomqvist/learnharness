@@ -467,7 +467,12 @@ test("Windows .cmd/.bat spawn options, runtime args, login args, version parser,
 	);
 
 	assert.equal(parseAntigravityCliVersion("antigravity 1.5.13"), "1.5.13");
+	assert.equal(parseAntigravityCliVersion("antigravity 1.5.13-rc.1"), "1.5.13-rc.1");
+	assert.equal(parseAntigravityCliVersion("1.5.13-rc.1+build.42"), "1.5.13-rc.1");
+	assert.equal(parseAntigravityCliVersion("01.05.013"), null);
+	assert.equal(parseAntigravityCliVersion("antigravity 01.05.013"), null);
 	assert.equal(compareSemver("1.5.13", "1.5.12"), 1);
+	assert.equal(compareSemver("1.5.13-rc.1", "1.5.13"), -1);
 	assert.equal(antigravityInstallPhaseLabel({ phase: "downloading", downloadedBytes: 3 * 1024 * 1024 }), "Downloading… 3.0 MB");
 	assert.equal(antigravityInstallPhaseLabel({ phase: "downloading", downloadedBytes: 0 }), "Downloading…");
 
@@ -951,7 +956,49 @@ test("installManagedAntigravityRuntime preserves the existing working active rel
 	);
 	await assertActiveReleaseIntact("validation-failure");
 
-	// 3. Reinstalling same active release fails mid-swap (after existing dir moved to .backup-*) -> backup restored!
+	// 3. Reinstalling same already-verified active release reuses finalVersionDir directly with ZERO destructive rename/gap
+	let reuseRenameCalls = 0;
+	rmSync(activeJsonPath, { force: true }); // also verify active.json is restored/ensured to point to manifest.releaseId
+	const reusedInstall = await installManagedAntigravityRuntime({
+		dataDir,
+		platform: "linux",
+		arch: "x64",
+		manifestEntry: manifest,
+		fetchFn: async () => new Response(new Uint8Array(tarGzBuf), { status: 200 }),
+		env: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.14" },
+		renameSync: ((..._args: Parameters<typeof renameSync>) => {
+			reuseRenameCalls++;
+			throw new Error("renameSync must not be called when reusing a verified active release");
+		}) as typeof renameSync,
+	});
+	assert.equal(reuseRenameCalls, 0, "reinstalling a verified active release must reuse finalVersionDir without renaming");
+	assert.equal(reusedInstall.version, "1.5.14");
+	assert.equal(reusedInstall.runtime.executablePath, firstInstall.runtime.executablePath);
+	await assertActiveReleaseIntact("verified-reuse");
+
+	// 4. Upgrading to a different releaseId preserves the older working active release on mid-swap failure
+	const nextExecBuf = Buffer.from(`#!/bin/sh\n# v1.5.15\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+	const nextTarGzBuf = buildTarGzBuffer([{ name: "antigravity", content: nextExecBuf }]);
+	const nextManifest = makeFakeTarGzManifest(nextTarGzBuf, "1.5.15");
+	assert.notEqual(nextManifest.releaseId, manifest.releaseId);
+	await assert.rejects(
+		installManagedAntigravityRuntime({
+			dataDir,
+			platform: "linux",
+			arch: "x64",
+			manifestEntry: nextManifest,
+			fetchFn: async () => new Response(new Uint8Array(nextTarGzBuf), { status: 200 }),
+			validateRuntime: async () => ({ version: "1.5.15" }),
+			renameSync: (() => {
+				throw new Error("synthetic upgrade swap failure");
+			}) as unknown as typeof renameSync,
+		}),
+		/synthetic upgrade swap failure/,
+	);
+	await assertActiveReleaseIntact("different-release-swap-failure");
+
+	// 5. Reinstalling over a CORRUPTED existing finalVersionDir uses staging + atomic swap + backup rollback on mid-swap failure
+	writeFileSync(markerPath, "{corrupted-json", "utf8");
 	let renameAttempt = 0;
 	await assert.rejects(
 		installManagedAntigravityRuntime({
@@ -971,8 +1018,20 @@ test("installManagedAntigravityRuntime preserves the existing working active rel
 		}),
 		/synthetic swap rename failure/,
 	);
-	assert.equal(renameAttempt, 2);
-	await assertActiveReleaseIntact("swap-rollback");
+	assert.equal(renameAttempt, 2, "corrupted existing dir must take backup + swap path");
+	assert.equal(readFileSync(markerPath, "utf8"), "{corrupted-json", "failed swap must roll back backup dir");
+
+	// Retrying cleanly atomically replaces and repairs the corrupted release dir
+	const repaired = await installManagedAntigravityRuntime({
+		dataDir,
+		platform: "linux",
+		arch: "x64",
+		manifestEntry: manifest,
+		fetchFn: async () => new Response(new Uint8Array(tarGzBuf), { status: 200 }),
+		env: { PATH: process.env.PATH, FAKE_ACP_MODE: "cli-1510", FAKE_ACP_VERSION: "1.5.14" },
+	});
+	assert.equal(repaired.version, "1.5.14");
+	await assertActiveReleaseIntact("corrupted-dir-repaired");
 });
 
 test("explicit env/custom overrides enforce >= 1.5.13 floor when --version returns semver, allow versionless custom scripts, and markers require strict semver >= 1.5.13", async (t) => {
@@ -1066,7 +1125,78 @@ test("explicit env/custom overrides enforce >= 1.5.13 floor when --version retur
 	assert.equal(versionlessSync?.source, "custom");
 	assert.equal(versionlessSync?.version, null);
 
-	// 4. Installed markers reject missing or malformed marker.version, and surface updateRequiredVersion for valid semver < 1.5.13
+	const prereleaseBin = makeExecutable(
+		join(root, "prerelease-agy"),
+		"#!/bin/sh\necho 'antigravity 1.5.13-rc.1'\n",
+	);
+	const leadingZeroBinDir = join(root, "leading-zero-bin");
+	makeExecutable(
+		join(leadingZeroBinDir, "agy"),
+		"#!/bin/sh\necho 'antigravity 01.05.013'\n",
+	);
+
+	// 1b. Prerelease 1.5.13-rc.1 compares LESS than 1.5.13 and is rejected for env, custom, and PATH CLI
+	const envPrereleaseAsync = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		env: { LH_ANTIGRAVITY_BIN: prereleaseBin, PATH: "" },
+		readVersion: async () => "antigravity 1.5.13-rc.1",
+	});
+	assert.equal(envPrereleaseAsync.runtime, null);
+	assert.equal(envPrereleaseAsync.updateRequiredVersion, "1.5.13-rc.1");
+	assert.match(envPrereleaseAsync.error ?? "", /1\.5\.13-rc\.1.*1\.5\.13/i);
+
+	const envPrereleaseSync = resolveAntigravityRuntimeSync({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		env: { LH_ANTIGRAVITY_BIN: prereleaseBin, PATH: "" },
+	});
+	assert.equal(envPrereleaseSync, null);
+
+	const customPrereleaseAsync = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		binaryPath: prereleaseBin,
+		env: { PATH: "" },
+		readVersion: async () => "1.5.13-rc.1",
+	});
+	assert.equal(customPrereleaseAsync.runtime, null);
+	assert.equal(customPrereleaseAsync.updateRequiredVersion, "1.5.13-rc.1");
+	assert.match(customPrereleaseAsync.error ?? "", /1\.5\.13-rc\.1.*1\.5\.13/i);
+
+	const customPrereleaseSync = resolveAntigravityRuntimeSync({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		binaryPath: prereleaseBin,
+		env: { PATH: "" },
+	});
+	assert.equal(customPrereleaseSync, null);
+
+	// PATH CLI with leading-zero semver 01.05.013 is ignored (not accepted as >= 1.5.13)
+	const leadingZeroPathAsync = await resolveAntigravityRuntime({
+		platform: "linux",
+		arch: "x64",
+		dataDir,
+		homeDir,
+		cwd: root,
+		env: { PATH: leadingZeroBinDir },
+		readVersion: async () => "antigravity 01.05.013",
+	});
+	assert.equal(leadingZeroPathAsync.runtime, null);
+
+	// 4. Installed markers reject missing or malformed marker.version (including prereleases and leading zeros), and surface updateRequiredVersion for valid semver < 1.5.13
 	const managedRoot = managedRuntimeRoot(dataDir, "linux", "x64");
 	const releaseId = "b".repeat(64);
 	const versionDir = join(managedRoot, "versions", releaseId);
@@ -1074,7 +1204,19 @@ test("explicit env/custom overrides enforce >= 1.5.13 floor when --version retur
 	const execBytes = readFileSync(execPath).byteLength;
 	writeFileSync(join(managedRoot, "active.json"), JSON.stringify({ releaseId }));
 
-	for (const badVersion of [undefined, null, "", "   ", "abc", "1.5", "v1.5.14", "1.5.14-rc1", 1514]) {
+	for (const badVersion of [
+		undefined,
+		null,
+		"",
+		"   ",
+		"abc",
+		"1.5",
+		"v1.5.14",
+		"1.5.14-rc1",
+		"1.5.13-rc.1",
+		"01.05.013",
+		1514,
+	]) {
 		const marker: Record<string, unknown> = {
 			releaseId,
 			executable: { name: "antigravity", bytes: execBytes },

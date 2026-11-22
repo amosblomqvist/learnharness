@@ -935,6 +935,47 @@ export function listAntigravitySessionIds(profileDir: string): Set<string> {
 	return ids;
 }
 
+function isActiveSessionMarkerLive(
+	profileDir: string,
+	sessionId: string,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (!SAFE_SESSION_ID_RE.test(sessionId)) return false;
+	const active = resolveSafeCacheSubdir(profileDir, "lh-active-sessions", { create: false, platform });
+	if (active.unsafe) return true;
+	if (!active.dir) return false;
+	const entryPath = path.join(active.dir, `${sessionId}.json`);
+	const read = readMarkerJsonNoFollow(entryPath);
+	if (!read.ok) {
+		if (read.missing) {
+			try {
+				for (const entry of fs.readdirSync(active.dir)) {
+					if (!entry.startsWith(`${sessionId}.json.tmp.`)) continue;
+					const tmpPath = path.join(active.dir, entry);
+					const stat = lstatOptional(tmpPath);
+					if (!stat) continue;
+					if (stat.isSymbolicLink() || !stat.isFile()) return true;
+					const tmpMatch = TMP_MARKER_PID_RE.exec(entry);
+					if (tmpMatch) {
+						const tmpPid = Number(tmpMatch[1]);
+						if (Number.isInteger(tmpPid) && tmpPid > 0 && isLivePid(tmpPid)) {
+							return true;
+						}
+					}
+				}
+			} catch {
+				return true;
+			}
+			return false;
+		}
+		return true;
+	}
+	if (typeof read.data.pid === "number" && Number.isInteger(read.data.pid) && read.data.pid > 0) {
+		return isLivePid(read.data.pid);
+	}
+	return true;
+}
+
 /** Sweeps disposable session artifacts created before `session/new` returned a `sessionId`.
  *  Always removes any session whose `.meta` `cwd` matches `expectedCwd`; when `allowNewSessionSweep`
  *  is true, also removes newly created sessions absent from `preExistingSessionIds` and not in
@@ -947,6 +988,8 @@ export function sweepUnassignedAntigravitySessionFiles(
 		protectedSessionIds?: ReadonlySet<string>;
 		allowNewSessionSweep?: boolean;
 		excludeInFlightNonce?: string;
+		onAfterListCandidates?: (candidateIds: ReadonlySet<string>) => void;
+		onBeforeCandidateDelete?: (sessionId: string) => void;
 	} = {},
 ): void {
 	if (!isRealDirectory(profileDir)) return;
@@ -964,19 +1007,25 @@ export function sweepUnassignedAntigravitySessionFiles(
 	const conversationsDir = path.join(acpDir, "conversations");
 	const hasConversationsDir = isRealDirectory(conversationsDir);
 	const resolvedExpectedCwd = options.expectedCwd ? path.resolve(options.expectedCwd) : null;
-	const crossOwnership =
+
+	// List candidate session IDs FIRST, then read live cross-process ownership so a sibling
+	// that starts session/new and registers between ownership read and listing cannot be swept.
+	const candidateSessionIds = listAntigravitySessionIds(realProfileDir);
+	options.onAfterListCandidates?.(candidateSessionIds);
+
+	let crossOwnership =
 		options.allowNewSessionSweep === true
 			? readCrossProcessAntigravityOwnership(realProfileDir, {
 					excludeInFlightNonce: options.excludeInFlightNonce,
 				})
 			: null;
-	const canSnapshotDiff =
+	let canSnapshotDiff =
 		options.allowNewSessionSweep === true &&
 		crossOwnership !== null &&
 		!crossOwnership.unsafeBoundary &&
 		crossOwnership.liveInFlightKeys.size === 0;
 
-	for (const sid of listAntigravitySessionIds(realProfileDir)) {
+	for (const sid of candidateSessionIds) {
 		if (options.protectedSessionIds?.has(sid)) continue;
 
 		let matchedMetaCwd = false;
@@ -995,14 +1044,29 @@ export function sweepUnassignedAntigravitySessionFiles(
 			}
 		}
 
-		const isNewSession =
+		let isNewSession =
 			canSnapshotDiff &&
 			options.preExistingSessionIds !== undefined &&
 			!options.preExistingSessionIds.has(sid) &&
 			!crossOwnership!.liveActiveSessionIds.has(sid);
 
 		if (matchedMetaCwd || isNewSession) {
-			removeAntigravitySessionFiles(realProfileDir, sid, { expectedCwd: options.expectedCwd });
+			options.onBeforeCandidateDelete?.(sid);
+			if (isNewSession) {
+				const latestOwnership = readCrossProcessAntigravityOwnership(realProfileDir, {
+					excludeInFlightNonce: options.excludeInFlightNonce,
+				});
+				crossOwnership = latestOwnership;
+				if (latestOwnership.unsafeBoundary || latestOwnership.liveInFlightKeys.size > 0) {
+					canSnapshotDiff = false;
+					isNewSession = false;
+				} else if (latestOwnership.liveActiveSessionIds.has(sid)) {
+					isNewSession = false;
+				}
+			}
+			if ((matchedMetaCwd || isNewSession) && !isActiveSessionMarkerLive(realProfileDir, sid)) {
+				removeAntigravitySessionFiles(realProfileDir, sid, { expectedCwd: options.expectedCwd });
+			}
 		}
 	}
 }

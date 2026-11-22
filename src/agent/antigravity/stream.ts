@@ -584,6 +584,7 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 		});
 
 		let latestConfigOptions: AcpConfigOption[] | undefined;
+		let latestConfigOptionsSessionId: string | undefined;
 		let configUpdateGeneration = 0;
 		this.declaredToolNames = new Set(tools.map((tool) => tool.name));
 
@@ -598,10 +599,20 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 				if (this.stopping || this.cleanupStarted || this.closed || !this.acpSessionId) return false;
 				return isDeclaredLearnHarnessMcpPermission(params, this.declaredToolNames, this.acpSessionId);
 			},
-			onSessionUpdate: (_sid, update) => {
+			onSessionUpdate: (sid, update) => {
 				if (this.stopping || this.closed) return;
+				const updateSessionId =
+					typeof sid === "string" && sid.length > 0
+						? sid
+						: typeof update.sessionId === "string" && update.sessionId.length > 0
+							? update.sessionId
+							: undefined;
 				if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
+					if (this.acpSessionId && updateSessionId !== undefined && updateSessionId !== this.acpSessionId) {
+						return;
+					}
 					latestConfigOptions = update.configOptions;
+					latestConfigOptionsSessionId = updateSessionId;
 					configUpdateGeneration++;
 				}
 				if (update.sessionUpdate === "usage_update") {
@@ -689,7 +700,10 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 
 			let configOptions = Array.isArray(sessionResult.configOptions)
 				? sessionResult.configOptions
-				: (latestConfigOptions ?? []);
+				: latestConfigOptions &&
+					  (latestConfigOptionsSessionId === undefined || latestConfigOptionsSessionId === sessionResult.sessionId)
+					? latestConfigOptions
+					: [];
 
 			this.lastMethod = "session/set_config_option";
 			const modelOpt = findModelConfigOption(configOptions);
@@ -705,12 +719,29 @@ class AcpSessionProcess implements LiveAntigravityProcess {
 						: null;
 				if (updatedOptions) {
 					configOptions = updatedOptions;
-					const reported = readModelConfigCurrentValue(updatedOptions);
-					if (reported.found && reported.currentValue !== input.model.id) {
+				}
+				const reported = updatedOptions
+					? readModelConfigCurrentValue(updatedOptions)
+					: { found: false, currentValue: null };
+				const reportedModelsCurrentId = normalizeModelId(
+					(modelSetRes as { models?: { currentModelId?: unknown } }).models?.currentModelId,
+				);
+				if (reported.found) {
+					if (reported.currentValue !== input.model.id) {
 						throw new Error(
 							`Antigravity could not switch to requested model "${input.model.id}" (active model is "${reported.currentValue ?? "unknown"}").`,
 						);
 					}
+				} else if (reportedModelsCurrentId !== null) {
+					if (reportedModelsCurrentId !== input.model.id) {
+						throw new Error(
+							`Antigravity could not switch to requested model "${input.model.id}" (active model is "${reportedModelsCurrentId}").`,
+						);
+					}
+				} else if (modelOpt.currentValue !== input.model.id) {
+					throw new Error(
+						`Antigravity did not confirm requested model "${input.model.id}"${modelOpt.currentValue ? ` (active model was "${modelOpt.currentValue}")` : ""}.`,
+					);
 				}
 			} else if (currentModelId !== input.model.id) {
 				const genBeforeModelSet = configUpdateGeneration;

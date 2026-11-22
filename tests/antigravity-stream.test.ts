@@ -18,6 +18,9 @@ import {
 	antigravityInFlightDirPath,
 	antigravityTokenFilePath,
 	ensureAntigravityProfile,
+	sweepUnassignedAntigravitySessionFiles,
+	writeAntigravityActiveSessionMarker,
+	writeAntigravityInFlightMarker,
 } from "../src/agent/antigravity/profile.ts";
 import { toPiAntigravityModel } from "../src/agent/antigravity/provider.ts";
 import { createAntigravityStream, isDeclaredLearnHarnessMcpPermission, shutdownAntigravityProcesses } from "../src/agent/antigravity/stream.ts";
@@ -1749,6 +1752,105 @@ test("createAntigravityStream fails loudly when requested model cannot be select
 		assert.equal(fallbackUnconfirmedEnd.type, "error");
 		assert.match(fallbackUnconfirmedEnd.error.errorMessage ?? "", /did not confirm requested model "requested-model"/i);
 		assert.equal(fs.existsSync(promptHistoryPath), false, "must not silently prompt default model when switch is unconfirmed");
+
+		// 6) modelOption present + currentValue !== requested + set_config_option returns empty {} -> fails loudly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const emptySetConfigEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_EMPTY_SET_CONFIG_RESULT: "1",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const emptySetConfigEnd = emptySetConfigEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(emptySetConfigEnd.type, "error");
+		assert.match(emptySetConfigEnd.error.errorMessage ?? "", /did not confirm requested model "requested-model"/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "must not silently prompt when setConfigOption returns {}");
+
+		// 7) modelOption present + currentValue !== requested + set_config_option returns configOptions without model entry -> fails loudly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const modelLessSetConfigEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_OMIT_MODEL_IN_SET_CONFIG_RESULT: "1",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const modelLessSetConfigEnd = modelLessSetConfigEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(modelLessSetConfigEnd.type, "error");
+		assert.match(modelLessSetConfigEnd.error.errorMessage ?? "", /did not confirm requested model "requested-model"/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "must not silently prompt when setConfigOption omits model option");
+
+		// 8) Foreign-session config_option_update notification must be ignored and cannot confirm requested model switch
+		fs.rmSync(promptHistoryPath, { force: true });
+		const foreignConfigUpdateEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_FOREIGN_CONFIG_UPDATE_ON_MODEL_SET: "1",
+				},
+			})(
+				makeModel("requested-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const foreignConfigUpdateEnd = foreignConfigUpdateEvents.at(-1) as Extract<AssistantMessageEvent, { type: "error" }>;
+		assert.equal(foreignConfigUpdateEnd.type, "error");
+		assert.match(foreignConfigUpdateEnd.error.errorMessage ?? "", /did not confirm requested model "requested-model"/i);
+		assert.equal(fs.existsSync(promptHistoryPath), false, "foreign-session config_option_update must never confirm model switch");
+
+		// 9) modelOption present + currentValue === requested + empty set_config_option response -> proceeds cleanly
+		fs.rmSync(promptHistoryPath, { force: true });
+		const alreadySelectedEmptyEvents = await collectEvents(
+			createAntigravityStream({
+				isEnabled: () => true,
+				isSignedIn: () => true,
+				resolveRuntime: () => fakeRuntime("1.5.13"),
+				ensureProfile: () => profileDir,
+				env: {
+					...process.env,
+					LH_AUTH_FILE: authFile,
+					FAKE_ACP_RECORD_EVENTS: "1",
+					FAKE_ACP_MODELS_JSON: multiModelsJson,
+					FAKE_ACP_EMPTY_SET_CONFIG_RESULT: "1",
+				},
+			})(
+				makeModel("default-model"),
+				normalizeContext({ messages: [{ role: "user", content: "Hi", timestamp: 1 }], tools: [] }),
+			),
+		);
+		const alreadySelectedEmptyDone = alreadySelectedEmptyEvents.at(-1) as Extract<AssistantMessageEvent, { type: "done" }>;
+		assert.equal(alreadySelectedEmptyDone.type, "done");
+		assert.equal(alreadySelectedEmptyDone.reason, "stop");
 	} finally {
 		await shutdownAntigravityProcesses();
 		fs.rmSync(root, { recursive: true, force: true });
@@ -1984,6 +2086,64 @@ for await (const _ev of streamFn(model, normalizeContext({ messages: [{ role: "u
 
 		driverC.kill("SIGTERM");
 		await once(driverC, "close");
+
+		// Case 3: Post-list ownership read & per-candidate pre-delete re-check close the check-then-list race.
+		const convDir = path.join(acpDir, "conversations");
+		fs.mkdirSync(convDir, { recursive: true });
+
+		// 3a) Sibling creates .db BEFORE listing and registers active marker right AFTER candidate listing (before ownership read).
+		const siblingAfterListId = "sibling-registered-after-list";
+		const siblingAfterListDb = path.join(convDir, `${siblingAfterListId}.db`);
+		const siblingLateCreatedId = "sibling-created-after-list";
+		const siblingLateCreatedDb = path.join(convDir, `${siblingLateCreatedId}.db`);
+		fs.writeFileSync(siblingAfterListDb, "sqlite");
+
+		sweepUnassignedAntigravitySessionFiles(profileDir, {
+			preExistingSessionIds: new Set(),
+			allowNewSessionSweep: true,
+			onAfterListCandidates: (candidates) => {
+				assert.equal(candidates.has(siblingAfterListId), true);
+				assert.equal(writeAntigravityActiveSessionMarker(profileDir, siblingAfterListId, "nonce-after-list"), true);
+				// Sibling that both creates .db and registers after listing cannot be in candidates at all.
+				fs.writeFileSync(siblingLateCreatedDb, "sqlite");
+				assert.equal(writeAntigravityActiveSessionMarker(profileDir, siblingLateCreatedId, "nonce-late-create"), true);
+			},
+		});
+		assert.equal(fs.existsSync(siblingAfterListDb), true, "post-list ownership read must protect sibling registered after listing");
+		assert.equal(fs.existsSync(siblingLateCreatedDb), true, "list-first order must never sweep sibling created after listing");
+
+		// 3b) Sibling registers lh-active-sessions/<id>.json right BEFORE deletion of its candidate ID.
+		const siblingBeforeDeleteId = "sibling-registered-before-delete";
+		const siblingBeforeDeleteDb = path.join(convDir, `${siblingBeforeDeleteId}.db`);
+		fs.writeFileSync(siblingBeforeDeleteDb, "sqlite");
+
+		sweepUnassignedAntigravitySessionFiles(profileDir, {
+			preExistingSessionIds: new Set(),
+			allowNewSessionSweep: true,
+			onBeforeCandidateDelete: (sid) => {
+				if (sid === siblingBeforeDeleteId) {
+					assert.equal(writeAntigravityActiveSessionMarker(profileDir, siblingBeforeDeleteId, "nonce-before-del"), true);
+				}
+			},
+		});
+		assert.equal(fs.existsSync(siblingBeforeDeleteDb), true, "pre-delete ownership re-check must protect newly registered active session");
+
+		// 3c) Live foreign lh-inflight marker appears right BEFORE candidate deletion -> aborts snapshot-diff.
+		const inflightRacedId = "sibling-inflight-before-delete";
+		const inflightRacedDb = path.join(convDir, `${inflightRacedId}.db`);
+		fs.writeFileSync(inflightRacedDb, "sqlite");
+
+		sweepUnassignedAntigravitySessionFiles(profileDir, {
+			preExistingSessionIds: new Set(),
+			allowNewSessionSweep: true,
+			excludeInFlightNonce: "caller-nonce",
+			onBeforeCandidateDelete: (sid) => {
+				if (sid === inflightRacedId) {
+					assert.equal(writeAntigravityInFlightMarker(profileDir, "foreign-nonce-race"), true);
+				}
+			},
+		});
+		assert.equal(fs.existsSync(inflightRacedDb), true, "pre-delete foreign lh-inflight appearance must abort snapshot-diff");
 	} finally {
 		for (const driver of childDrivers) {
 			if (driver.exitCode === null && driver.signalCode === null) {
