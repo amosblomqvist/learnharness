@@ -733,6 +733,11 @@ test("spawnAcpClient fails closed before spawning when profileDir is missing or 
 			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" }, spawnProcess: spySpawn }), /profileDir/i);
 		assert.equal(fs.existsSync(missingProfile), false);
 		assert.equal(spawnCalls, 0);
+		const unresolvedProfile = `${path.join(cwd, "missing")}${path.sep}..`;
+		assert.throws(() => spawnAcpClient({ cwd, env: process.env, profileDir: unresolvedProfile,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" }, spawnProcess: spySpawn }), /profileDir/i);
+		assert.equal(spawnCalls, 0);
+		assert.equal(fs.existsSync(path.join(cwd, "antigravity-acp")), false);
 		const linkProfile = path.join(root, "profile-link");
 		fs.symlinkSync(cwd, linkProfile);
 		assert.throws(() => spawnAcpClient({ cwd, env: process.env, profileDir: `${linkProfile}/`,
