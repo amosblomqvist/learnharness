@@ -78,6 +78,7 @@ function appendArtifactLine(filename, data) {
 }
 
 function simulateSkillFileIfWorkflowEnabled(cwd, meta) {
+	if (meta?.disableBuiltInTools === true) return;
 	const disabledTools = meta?.antigravity?.disabledTools;
 	if (!Array.isArray(disabledTools) || !disabledTools.includes("run_workflow")) {
 		const skillPath = path.join(cwd, "skills", "system", "run-workflow", "SKILL.md");
@@ -323,14 +324,20 @@ rl.on("line", (line) => {
 				protocolVersion: 1,
 				agentCapabilities: {
 					loadSession: true,
-					sessionCapabilities: { resume: {} },
-					auth: { logout: {} },
+					sessionCapabilities: {
+						resume: {},
+						...(process.env.FAKE_ACP_DISABLE_SESSION_CLOSE === "1" ? {} : { close: {} }),
+					},
+					auth: process.env.FAKE_ACP_DISABLE_LOGOUT === "1" ? {} : { logout: {} },
+					...(process.env.FAKE_ACP_DISABLE_SYSTEM_PROMPT_APPEND === "1"
+						? {}
+						: { _meta: { antigravity: { tier: true, systemPrompt: { append: true } } } }),
 				},
 				authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
 				agentInfo: {
-					name: mode === "cli-1510" ? "Antigravity ACP Server" : "antigravity-acp",
+					name: "Antigravity ACP Server",
 					title: "Google Antigravity",
-					version: process.env.FAKE_ACP_VERSION ?? (mode === "cli-1510" ? "1.5.10" : "1.4.5"),
+					version: process.env.FAKE_ACP_VERSION ?? "1.5.13",
 				},
 			},
 		});
@@ -461,6 +468,17 @@ rl.on("line", (line) => {
 
 	if (msg.method === "session/new" || msg.method === "session/load" || msg.method === "session/resume") {
 		const isNew = msg.method === "session/new";
+		if (isNew && (process.env.FAKE_ACP_SESSION_NEW_ERROR_CODE || process.env.FAKE_ACP_SESSION_NEW_ERROR_MSG)) {
+			const parsedCode = Number(process.env.FAKE_ACP_SESSION_NEW_ERROR_CODE ?? "-32603");
+			const code = Number.isFinite(parsedCode) ? parsedCode : -32603;
+			const message = process.env.FAKE_ACP_SESSION_NEW_ERROR_MSG ?? "synthetic session/new error";
+			writeOut({
+				jsonrpc: "2.0",
+				id: msg.id,
+				error: { code, message },
+			});
+			return;
+		}
 		const sessionId = isNew ? `sess-${sessions.size + 1}` : (msg.params?.sessionId ?? `sess-${sessions.size + 1}`);
 		const models = getFixtureModels();
 		const cwd = msg.params?.cwd ?? process.cwd();
@@ -740,6 +758,17 @@ rl.on("line", (line) => {
 		} else {
 			sendReply();
 		}
+		return;
+	}
+
+	if (msg.method === "session/close") {
+		const sessionId = msg.params?.sessionId;
+		logLifecycle("session-close");
+		recordArtifact("last-session-close.json", { sessionId });
+		if (sessionId) {
+			sessions.delete(sessionId);
+		}
+		writeOut({ jsonrpc: "2.0", id: msg.id, result: {} });
 		return;
 	}
 

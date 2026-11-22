@@ -6,9 +6,15 @@ import { test } from "node:test";
 import packageMetadata from "../package.json" with { type: "json" };
 import {
 	AcpRpcError,
+	buildAntigravitySessionMeta,
+	classifyAntigravityRpcError,
 	clientInfoForRuntime,
 	formatAntigravityError,
+	isAntigravitySignInRequiredError,
 	spawnAcpClient,
+	supportsAntigravityLogout,
+	supportsAntigravitySessionClose,
+	supportsAntigravitySystemPromptAppend,
 } from "../src/agent/antigravity/acp-client.ts";
 import { buildAntigravityEnvironment } from "../src/agent/antigravity/profile.ts";
 
@@ -18,12 +24,41 @@ function makeTempRoot(prefix = "lh-agy-acp-"): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-test("clientInfoForRuntime uses zed 0.0.0 below 1.5.1 and learnharness package version at or above 1.5.1", () => {
-	assert.deepEqual(clientInfoForRuntime({ version: null }), { name: "zed", version: "0.0.0" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.4.5" }), { name: "zed", version: "0.0.0" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.5.0" }), { name: "zed", version: "0.0.0" });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.5.1" }), { name: "learnharness", version: packageMetadata.version });
-	assert.deepEqual(clientInfoForRuntime({ version: "1.6.0" }), { name: "learnharness", version: packageMetadata.version });
+test("clientInfoForRuntime always identifies LearnHarness and capability helpers inspect 1.5.13 initialize payload", () => {
+	assert.deepEqual(clientInfoForRuntime(), {
+		name: "learnharness",
+		title: "LearnHarness",
+		version: packageMetadata.version,
+	});
+	assert.equal(
+		supportsAntigravitySystemPromptAppend({
+			agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } },
+		}),
+		true,
+	);
+	assert.equal(supportsAntigravitySystemPromptAppend({ agentCapabilities: {} }), false);
+	assert.equal(supportsAntigravitySystemPromptAppend(null), false);
+	assert.equal(supportsAntigravitySessionClose({ agentCapabilities: { sessionCapabilities: { close: {} } } }), true);
+	assert.equal(supportsAntigravitySessionClose({ agentCapabilities: { session_capabilities: { close: {} } } }), true);
+	assert.equal(supportsAntigravitySessionClose({ agentCapabilities: { sessionCapabilities: { resume: {} } } }), false);
+	assert.equal(supportsAntigravityLogout({ agentCapabilities: { auth: { logout: {} } } }), true);
+	assert.equal(supportsAntigravityLogout({ agentCapabilities: {} }), false);
+
+	assert.deepEqual(
+		buildAntigravitySessionMeta({ systemPromptAppend: "You are a tutor.", supportsSystemPromptAppend: true }),
+		{
+			disableBuiltInTools: true,
+			antigravity: { systemPrompt: { append: "You are a tutor." } },
+		},
+	);
+	assert.deepEqual(
+		buildAntigravitySessionMeta({ systemPromptAppend: "You are a tutor.", supportsSystemPromptAppend: false }),
+		{ disableBuiltInTools: true },
+	);
+	assert.deepEqual(
+		buildAntigravitySessionMeta({ systemPromptAppend: "   ", supportsSystemPromptAppend: true }),
+		{ disableBuiltInTools: true },
+	);
 });
 
 test("formatAntigravityError adds Linux IPv6 remediation hint on AF_INET6 / enforce_kernel_ipv6_support", () => {
@@ -38,7 +73,131 @@ test("formatAntigravityError adds Linux IPv6 remediation hint on AF_INET6 / enfo
 	assert.equal(formatAntigravityError("Plain failure", "", "linux"), "Plain failure");
 });
 
-test("spawnAcpClient handles initialize, session/new metadata/disabledTools, config options, and unconditionally declines session/request_permission", async () => {
+test("classifyAntigravityRpcError and isAntigravitySignInRequiredError classify 1.5.13 auth, subscription, session/new, IPv6, and large-page kernel failures", () => {
+	const unauth = new AcpRpcError("Authentication required", -32000);
+	const noBrowser = new AcpRpcError("No browser is available here (this is a remote (SSH) session)", -32603);
+	const subReq = new AcpRpcError("SUBSCRIPTION_REQUIRED: upgrade plan", -32603);
+	const sessionFail = new AcpRpcError("internal model load failure", -32603);
+
+	assert.equal(isAntigravitySignInRequiredError(unauth), true);
+	assert.equal(isAntigravitySignInRequiredError(noBrowser), true);
+	assert.equal(isAntigravitySignInRequiredError(sessionFail), false);
+	assert.equal(isAntigravitySignInRequiredError(new Error("Authentication required")), false);
+
+	assert.match(classifyAntigravityRpcError(unauth), /sign-in is required or expired/i);
+	assert.match(classifyAntigravityRpcError(noBrowser), /sign-in is required or expired/i);
+	assert.match(classifyAntigravityRpcError(subReq), /eligible Antigravity subscription/i);
+	assert.match(
+		classifyAntigravityRpcError(new Error("oauth error: access_denied"), { phase: "auth" }),
+		/Google sign-in was not approved/i,
+	);
+	assert.match(
+		classifyAntigravityRpcError(sessionFail, { method: "session/new" }),
+		/could not initialize a session or load models/i,
+	);
+	assert.match(
+		classifyAntigravityRpcError(new Error("socket failed"), {
+			stderrTail: "Address family not supported (AF_INET6)",
+			platform: "linux",
+		}),
+		/kernel IPv6 support is disabled/i,
+	);
+	assert.match(
+		classifyAntigravityRpcError(new Error("exited"), {
+			stderrTail: "page-size.cc: Compile-time page size does not match",
+			platform: "linux",
+		}),
+		/4 KiB memory pages/i,
+	);
+});
+
+test("spawnAcpClient gates _meta.antigravity.systemPrompt.append and session/close on 1.5.13 capabilities and always sends disableBuiltInTools: true", async () => {
+	const root = makeTempRoot();
+	const geminiHome = path.join(root, "profile");
+	const tempDir = path.join(root, "tmp");
+	const cwd = path.join(root, "cwd");
+	fs.mkdirSync(geminiHome, { recursive: true });
+	fs.mkdirSync(tempDir, { recursive: true });
+	fs.mkdirSync(cwd, { recursive: true });
+
+	try {
+		// 1. Capabilities advertised: sends systemPrompt.append and session/close
+		const envOn = buildAntigravityEnvironment({
+			baseEnv: { ...process.env, FAKE_ACP_RECORD_EVENTS: "1" },
+			geminiHome,
+			tempDir,
+		});
+		const clientOn = spawnAcpClient({
+			cwd,
+			env: envOn,
+			profileDir: geminiHome,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+		});
+		try {
+			assert.equal(clientOn.getInitializeResult(), null);
+			const init = await clientOn.initialize(5_000);
+			assert.equal(init.agentInfo?.name, "Antigravity ACP Server");
+			assert.deepEqual(clientOn.getInitializeResult(), init);
+			const sess = await clientOn.sessionNew({ cwd, systemPromptAppend: "You are a tutor." }, 5_000);
+			await clientOn.sessionClose(sess.sessionId, 2_000);
+
+			const rec = JSON.parse(
+				fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-new.json"), "utf8"),
+			) as {
+				initParams: { clientInfo: { name: string; title?: string; version: string } };
+				sessionNewParams: { _meta: Record<string, unknown> };
+			};
+			assert.deepEqual(rec.initParams.clientInfo, {
+				name: "learnharness",
+				title: "LearnHarness",
+				version: packageMetadata.version,
+			});
+			assert.deepEqual(rec.sessionNewParams._meta, {
+				disableBuiltInTools: true,
+				antigravity: { systemPrompt: { append: "You are a tutor." } },
+			});
+			assert.equal(fs.existsSync(path.join(geminiHome, "antigravity-acp", "last-session-close.json")), true);
+		} finally {
+			await clientOn.close();
+		}
+
+		// 2. Capabilities omitted: omits systemPrompt.append and skips session/close
+		fs.rmSync(path.join(geminiHome, "antigravity-acp", "last-session-close.json"), { force: true });
+		const envOff = buildAntigravityEnvironment({
+			baseEnv: {
+				...process.env,
+				FAKE_ACP_RECORD_EVENTS: "1",
+				FAKE_ACP_DISABLE_SYSTEM_PROMPT_APPEND: "1",
+				FAKE_ACP_DISABLE_SESSION_CLOSE: "1",
+			},
+			geminiHome,
+			tempDir,
+		});
+		const clientOff = spawnAcpClient({
+			cwd,
+			env: envOff,
+			profileDir: geminiHome,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+		});
+		try {
+			await clientOff.initialize(5_000);
+			const sess = await clientOff.sessionNew({ cwd, systemPromptAppend: "Should be omitted" }, 5_000);
+			await clientOff.sessionClose(sess.sessionId, 2_000);
+
+			const rec = JSON.parse(
+				fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-new.json"), "utf8"),
+			) as { sessionNewParams: { _meta: Record<string, unknown> } };
+			assert.deepEqual(rec.sessionNewParams._meta, { disableBuiltInTools: true });
+			assert.equal(fs.existsSync(path.join(geminiHome, "antigravity-acp", "last-session-close.json")), false);
+		} finally {
+			await clientOff.close();
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("spawnAcpClient handles initialize, session/new metadata, config options, and unconditionally declines session/request_permission", async () => {
 	const root = makeTempRoot();
 	const geminiHome = path.join(root, "profile");
 	const tempDir = path.join(root, "tmp");
@@ -55,14 +214,14 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 		},
 		geminiHome,
 		tempDir,
-		harnessPath: "/tmp/lh_harness",
 	});
 
 	const seenPermissions: unknown[] = [];
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.0" },
+		profileDir: geminiHome,
+		runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 		onPermissionRequest: (params) => {
 			seenPermissions.push(params);
 		},
@@ -70,14 +229,13 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 
 	try {
 		const init = await client.initialize(5_000);
-		assert.equal(init.agentInfo?.name, "antigravity-acp");
+		assert.equal(init.agentInfo?.name, "Antigravity ACP Server");
 
 		const sess = await client.sessionNew(
 			{
 				cwd,
 				mcpServers: [],
 				systemPromptAppend: "You are a tutor.",
-				disabledTools: ["run_workflow"],
 			},
 			5_000,
 		);
@@ -87,28 +245,26 @@ test("spawnAcpClient handles initialize, session/new metadata/disabledTools, con
 			fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-new.json"), "utf8"),
 		) as {
 			initParams: {
-				clientInfo: { name: string; version: string };
+				clientInfo: { name: string; title?: string; version: string };
 				clientCapabilities: { fs: { readTextFile: boolean; writeTextFile: boolean }; terminal: boolean };
 			};
 			sessionNewParams: {
-				_meta: {
-					antigravity: {
-						disabledTools: string[];
-						systemPrompt?: { append: string };
-					};
-				};
+				_meta: Record<string, unknown>;
 			};
 		};
-		assert.deepEqual(recordedSessionNew.initParams.clientInfo, { name: "zed", version: "0.0.0" });
+		assert.deepEqual(recordedSessionNew.initParams.clientInfo, {
+			name: "learnharness",
+			title: "LearnHarness",
+			version: packageMetadata.version,
+		});
 		assert.deepEqual(recordedSessionNew.initParams.clientCapabilities, {
 			fs: { readTextFile: false, writeTextFile: false },
 			terminal: false,
 		});
-		assert.deepEqual(recordedSessionNew.sessionNewParams._meta.antigravity.disabledTools, [
-			"run_workflow",
-			"search_web",
-		]);
-		assert.equal(recordedSessionNew.sessionNewParams._meta.antigravity.systemPrompt?.append, "You are a tutor.");
+		assert.deepEqual(recordedSessionNew.sessionNewParams._meta, {
+			disableBuiltInTools: true,
+			antigravity: { systemPrompt: { append: "You are a tutor." } },
+		});
 
 		await client.setConfigOption(sess.sessionId, "model", "gemini-3.1-pro", 5_000);
 		const promptRes = await client.prompt(sess.sessionId, [{ type: "text", text: "Hi" }], 5_000);
@@ -142,13 +298,13 @@ test("spawnAcpClient selects allow_once only when approvePermission returns true
 		},
 		geminiHome,
 		tempDir,
-		harnessPath: "/tmp/lh_harness",
 	});
 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.4.5" },
+		profileDir: geminiHome,
+		runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 		approvePermission: () => true,
 	});
 
@@ -167,7 +323,7 @@ test("spawnAcpClient selects allow_once only when approvePermission returns true
 	}
 });
 
-test("spawnAcpClient surfaces AcpRpcError with IPv6 context on Linux stderr failure", async () => {
+test("spawnAcpClient surfaces AcpRpcError with IPv6 context on Linux stderr failure and classifies session/new errors", async () => {
 	const root = makeTempRoot();
 	const geminiHome = path.join(root, "profile");
 	const tempDir = path.join(root, "tmp");
@@ -176,38 +332,70 @@ test("spawnAcpClient surfaces AcpRpcError with IPv6 context on Linux stderr fail
 	fs.mkdirSync(tempDir, { recursive: true });
 	fs.mkdirSync(cwd, { recursive: true });
 
-	const env = buildAntigravityEnvironment({
-		baseEnv: {
-			...process.env,
-			FAKE_ACP_STREAM_MODE: "ipv6-error",
-		},
-		geminiHome,
-		tempDir,
-		harnessPath: "/tmp/lh_harness",
-	});
-
-	const client = spawnAcpClient({
-		cwd,
-		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
-		platform: "linux",
-	});
-
 	try {
-		await client.initialize(5_000);
-		const sess = await client.sessionNew({ cwd }, 5_000);
-		await assert.rejects(
-			() => client.prompt(sess.sessionId, [{ type: "text", text: "Hi" }], 5_000),
-			(err: unknown) =>
-				err instanceof AcpRpcError && /Linux/.test(err.message) && /IPv6/i.test(err.message),
-		);
+		const env = buildAntigravityEnvironment({
+			baseEnv: {
+				...process.env,
+				FAKE_ACP_STREAM_MODE: "ipv6-error",
+			},
+			geminiHome,
+			tempDir,
+		});
+
+		const client = spawnAcpClient({
+			cwd,
+			env,
+			profileDir: geminiHome,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+			platform: "linux",
+		});
+
+		try {
+			await client.initialize(5_000);
+			const sess = await client.sessionNew({ cwd }, 5_000);
+			await assert.rejects(
+				() => client.prompt(sess.sessionId, [{ type: "text", text: "Hi" }], 5_000),
+				(err: unknown) =>
+					err instanceof AcpRpcError && /Linux/.test(err.message) && /IPv6/i.test(err.message),
+			);
+		} finally {
+			await client.close();
+		}
+
+		const envSessionErr = buildAntigravityEnvironment({
+			baseEnv: {
+				...process.env,
+				FAKE_ACP_SESSION_NEW_ERROR_CODE: "-32603",
+				FAKE_ACP_SESSION_NEW_ERROR_MSG: "No browser is available here (SSH)",
+			},
+			geminiHome,
+			tempDir,
+		});
+		const errClient = spawnAcpClient({
+			cwd,
+			env: envSessionErr,
+			profileDir: geminiHome,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
+		});
+		try {
+			await errClient.initialize(5_000);
+			await assert.rejects(
+				() => errClient.sessionNew({ cwd }, 5_000),
+				(err: unknown) =>
+					err instanceof AcpRpcError &&
+					err.code === -32603 &&
+					isAntigravitySignInRequiredError(err) &&
+					/sign-in is required or expired/i.test(classifyAntigravityRpcError(err, { method: "session/new" })),
+			);
+		} finally {
+			await errClient.close();
+		}
 	} finally {
-		await client.close();
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
 
-test("spawnAcpClient enforces disabledTools=['run_workflow','search_web'] on sessionNew, sessionLoad, and sessionResume without creating SKILL.md", async () => {
+test("spawnAcpClient sends _meta.disableBuiltInTools: true (never disabledTools) on sessionNew, sessionLoad, and sessionResume without creating SKILL.md", async () => {
 	const root = makeTempRoot();
 	const geminiHome = path.join(root, "profile");
 	const tempDir = path.join(root, "tmp");
@@ -223,39 +411,34 @@ test("spawnAcpClient enforces disabledTools=['run_workflow','search_web'] on ses
 		},
 		geminiHome,
 		tempDir,
-		harnessPath: "/tmp/lh_harness",
 	});
 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		profileDir: geminiHome,
+		runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 	});
 
 	try {
 		await client.initialize(5_000);
-		// Intentionally pass disabledTools: [] or other tools to verify default disabledTools are always merged.
-		const created = await client.sessionNew({ cwd, disabledTools: [] }, 5_000);
-		await client.sessionLoad({ sessionId: created.sessionId, cwd, disabledTools: ["other_tool"] }, 5_000);
+		const created = await client.sessionNew({ cwd }, 5_000);
+		await client.sessionLoad({ sessionId: created.sessionId, cwd }, 5_000);
 		await client.sessionResume({ sessionId: created.sessionId, cwd }, 5_000);
 
 		const newRec = JSON.parse(fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-new.json"), "utf8")) as {
-			sessionNewParams: { _meta: { antigravity: { disabledTools: string[] } } };
+			sessionNewParams: { _meta: Record<string, unknown> };
 		};
 		const loadRec = JSON.parse(fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-load.json"), "utf8")) as {
-			params: { _meta: { antigravity: { disabledTools: string[] } } };
+			params: { _meta: Record<string, unknown> };
 		};
 		const resumeRec = JSON.parse(fs.readFileSync(path.join(geminiHome, "antigravity-acp", "last-session-resume.json"), "utf8")) as {
-			params: { _meta: { antigravity: { disabledTools: string[] } } };
+			params: { _meta: Record<string, unknown> };
 		};
 
-		assert.deepEqual(newRec.sessionNewParams._meta.antigravity.disabledTools, ["run_workflow", "search_web"]);
-		assert.deepEqual(loadRec.params._meta.antigravity.disabledTools, [
-			"other_tool",
-			"run_workflow",
-			"search_web",
-		]);
-		assert.deepEqual(resumeRec.params._meta.antigravity.disabledTools, ["run_workflow", "search_web"]);
+		assert.deepEqual(newRec.sessionNewParams._meta, { disableBuiltInTools: true });
+		assert.deepEqual(loadRec.params._meta, { disableBuiltInTools: true });
+		assert.deepEqual(resumeRec.params._meta, { disableBuiltInTools: true });
 		assert.equal(fs.existsSync(path.join(cwd, "skills", "system", "run-workflow", "SKILL.md")), false);
 	} finally {
 		await client.close();
@@ -282,13 +465,13 @@ test("client.close closes stdin cleanly first and escalates directly to SIGKILL 
 		},
 		geminiHome,
 		tempDir,
-		harnessPath: "/tmp/lh_harness",
 	});
 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		profileDir: geminiHome,
+		runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 	});
 
 	try {
@@ -309,7 +492,7 @@ test("client.close closes stdin cleanly first and escalates directly to SIGKILL 
 	}
 });
 
-test("spawnAcpClient passes --gemini-dir/--app-data-dir and refreshes keyring marker for cli runtimes only", async () => {
+test("spawnAcpClient refreshes keyring marker and passes --gemini-dir/--app-data-dir uniformly", async () => {
 	const root = makeTempRoot();
 	const geminiHome = path.join(root, "profile");
 	const tempDir = path.join(root, "tmp");
@@ -332,13 +515,13 @@ test("spawnAcpClient passes --gemini-dir/--app-data-dir and refreshes keyring ma
 		cwd,
 		env,
 		profileDir: geminiHome,
-		runtime: { kind: "cli", executablePath: FAKE_ACP, args: ["acp"], version: "1.5.10" },
+		runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 	});
 
 	try {
 		const init = await client.initialize(5_000);
 		assert.equal(init.agentInfo?.name, "Antigravity ACP Server");
-		assert.equal(init.agentInfo?.version, "1.5.10");
+		assert.equal(init.agentInfo?.version, "1.5.13");
 
 		const markerPath = path.join(geminiHome, "antigravity-acp", "cache", "antigravity-keyring-unavailable");
 		assert.equal(fs.existsSync(markerPath), true);
@@ -372,13 +555,13 @@ test("spawnAcpClient reports isStdoutDrained() === false on premature stdout des
 			baseEnv: { ...process.env },
 			geminiHome,
 			tempDir,
-			harnessPath: "/tmp/lh_harness",
 		});
 
 		const client = spawnAcpClient({
 			cwd,
 			env,
-			runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+			profileDir: geminiHome,
+			runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 		});
 
 		try {
@@ -428,13 +611,13 @@ test("spawnAcpClient.close settles promptly as undrained if stdout is destroyed 
 		},
 		geminiHome,
 		tempDir,
-		harnessPath: "/tmp/lh_harness",
 	});
 
 	const client = spawnAcpClient({
 		cwd,
 		env,
-		runtime: { executablePath: FAKE_ACP, args: [], version: "1.5.2" },
+		profileDir: geminiHome,
+		runtime: { executablePath: FAKE_ACP, args: ["acp"], version: "1.5.13" },
 	});
 
 	try {
