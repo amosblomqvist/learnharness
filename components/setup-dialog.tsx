@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SetupDialogBody, SetupDialogFooter, SetupDialogFrame } from "@/components/setup-dialog-frame";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelSlotName, type ModelsSettings } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, isCustomProviderId, type ModelCatalogEntry, type ModelCatalogHttpResponse, type ModelSlotName, type ModelsSettings } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -238,7 +238,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 							const levelsForEntry = metadata?.supportedLevels ?? (entry ? Object.keys(THINKING_LABEL) : []);
 							const available = catalog?.models ?? (failed ? [] : undefined);
 							const slotCatalog = slot === "vision"
-								? available?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
+								? available?.filter((m) => m.input.includes("image") || isCustomProviderId(m.provider))
 								: available;
 							return (
 								<div key={slot} data-testid={`setup-slot-${slot}`} className="flex flex-col gap-1.5">

@@ -39,25 +39,51 @@ interface KeysResponse {
 	providers?: ProviderKeyInfo[];
 }
 
-/** The custom endpoint's non-secret status (GET /api/custom-provider). */
-interface CustomStatus {
-	keyReuseRequired: boolean;
-	revision: string;
+/** One custom endpoint's non-secret status (GET /api/custom-provider). */
+interface CustomEndpointStatus {
+	id: string;
+	/** What the learner calls it. */
+	name: string;
+	baseUrl: string;
 	authMode: "keyless" | "apiKey";
 	keySource: "env" | "file" | "none";
-	baseUrl: string;
+	keyPresent: boolean;
+	keyReuseRequired: boolean;
 	models: CustomModel[];
 	/** User pins by model id (context / max output / thinking). */
 	overrides: Record<string, CustomModelOverride>;
 	manualModels: string[];
-	keyPresent: boolean;
 }
+
+/** Every stored endpoint, plus the record's revision and its cap. */
+interface CustomStatus {
+	endpoints: CustomEndpointStatus[];
+	revision: string;
+	limit: number;
+}
+
+const CUSTOM_ENDPOINT_FALLBACK_LIMIT = 20;
 
 async function readCustomStatus(inspectKey = false): Promise<CustomStatus> {
 	const response = await fetch(`/api/custom-provider${inspectKey ? "?authMode=apiKey" : ""}`);
 	if (!response.ok) throw new Error("Unable to load custom configuration.");
-	const cp = await response.json() as Partial<CustomStatus>;
-	return { keyReuseRequired: Boolean(cp.keyReuseRequired), revision: response.headers.get("etag") ?? "", authMode: cp.authMode ?? "keyless", keySource: cp.keySource ?? "none", baseUrl: cp.baseUrl ?? "", models: cp.models ?? [], overrides: cp.overrides ?? {}, manualModels: cp.manualModels ?? [], keyPresent: Boolean(cp.keyPresent) };
+	const body = (await response.json()) as Partial<CustomStatus>;
+	return {
+		endpoints: (body.endpoints ?? []).map((e) => ({
+			id: e.id ?? "",
+			name: e.name ?? "Custom endpoint",
+			baseUrl: e.baseUrl ?? "",
+			authMode: e.authMode === "apiKey" ? "apiKey" : "keyless",
+			keySource: e.keySource ?? "none",
+			keyPresent: Boolean(e.keyPresent),
+			keyReuseRequired: Boolean(e.keyReuseRequired),
+			models: e.models ?? [],
+			overrides: e.overrides ?? {},
+			manualModels: e.manualModels ?? [],
+		})),
+		revision: body.revision ?? response.headers.get("etag") ?? "",
+		limit: body.limit ?? CUSTOM_ENDPOINT_FALLBACK_LIMIT,
+	};
 }
 
 /** The curated tools group, pinned by id (the catalog owns the copy;
@@ -214,8 +240,14 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	const [loadFailed, setLoadFailed] = useState(false);
 	const [openRow, setOpenRow] = useState<string | null>(null);
 	const [pendingProviders, setPendingProviders] = useState<ProviderKeyInfo[]>([]);
+	/** Every custom endpoint's status, plus which one is being edited. */
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
 	const [customFailed, setCustomFailed] = useState(false);
+	/** The endpoint whose connect editor is open ("" while adding a new one). */
+	const [customTarget, setCustomTarget] = useState<string | null>(null);
+	/** What the MOUNTED editor edits ("__new__" = an endpoint being added).
+	 *  Separate from customTarget so folding with Escape keeps its drafts. */
+	const [customEditorId, setCustomEditorId] = useState("__new__");
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
 	const editorScopeRef = useRef<HTMLDivElement>(null);
 	const returnTo = useRef<string[] | null>(null);
@@ -242,6 +274,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 				: isDictationEditor(row) ? [dictationEditorTrigger(row)]
 				: [`${keyTestid(row)}-field`, searchRows.some(key => key.id === row) ? "add-search-provider" : "add-provider"];
 		}
+		if (row === CUSTOM_ROW) setCustomTarget(null);
 		setOpenRow(current => current === row ? null : current);
 	}
 	useInteractionLayer({
@@ -301,10 +334,23 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 		announceKeys();
 		return null;
 	}
-	const discardCustomEditor = () => { foldRow(CUSTOM_ROW); setCustomEditorMounted(false); };
+	function toggleCustomEndpoint(id: string) {
+		setCustomEditorMounted(true);
+		if (customTarget === id) {
+			setCustomTarget(null);
+			foldRow(CUSTOM_ROW);
+		} else {
+			setCustomEditorId(id);
+			setCustomTarget(id);
+			setOpenRow(CUSTOM_ROW);
+		}
+	}
+	const discardCustomEditor = () => { setCustomTarget(null); foldRow(CUSTOM_ROW); setCustomEditorMounted(false); };
 	async function refreshCustom() { await reload(); announceKeys(); }
-	async function disconnectCustom(revision: string): Promise<string | null> {
-		const res = await fetch("/api/custom-provider", { method: "DELETE", headers: { "content-type": "application/json", "if-match": revision }, body: JSON.stringify({}) }).catch(() => null);
+	/** Forget ONE custom endpoint (config + key server-side), same rhythm as
+	 *  deleteKey: fire, re-read, broadcast so the catalog narrows everywhere. */
+	async function disconnectCustom(id: string, revision: string): Promise<string | null> {
+		const res = await fetch("/api/custom-provider", { method: "DELETE", headers: { "content-type": "application/json", "if-match": revision }, body: JSON.stringify({ id }) }).catch(() => null);
 		if (!res?.ok) return res ? ((await res.json().catch(() => ({}))).error ?? "Disconnect failed.") : "Disconnect failed. Check your connection.";
 		await refreshCustom();
 		discardCustomEditor();
@@ -330,23 +376,48 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 				: !keys && <p role="status" className="text-xs text-muted-foreground">Loading keys…</p>}
 			{modelRows.map(status => renderKey(status, providerKeyLabel(status.id, keys?.providers) ?? status.info?.label ?? status.id,
 				providerRows.includes(status) || openRow === status.id))}
-			{custom?.baseUrl && <CustomEndpointRow status={custom} expanded={customOpen}
-				onToggle={() => { setCustomEditorMounted(true); if (customOpen) foldRow(CUSTOM_ROW); else setOpenRow(CUSTOM_ROW); }} />}
-			{customEditorMounted && <div hidden={!customOpen} inert={!customOpen} className={customOpen ? undefined : "hidden"}>
-				{custom ? <CustomEndpointEditor active={customOpen} revision0={custom.revision} authMode0={custom.authMode}
-					keySource0={custom.keySource} keyReuseRequired0={custom.keyReuseRequired}
-					baseUrl0={custom.baseUrl} keyPresent={custom.keyPresent} models={custom.models}
-					overrides={custom.overrides} manualModels0={custom.manualModels}
-					onReload={async () => { await reload(); discardCustomEditor(); }}
-					onSaved={async () => { await refreshCustom(); discardCustomEditor(); }} onPinsSaved={refreshCustom}
-					onDelete={disconnectCustom} onCancel={discardCustomEditor} /> : <div className="flex flex-wrap gap-2 text-xs">
+			{custom?.endpoints.map((endpoint) => (
+				<CustomEndpointRow
+					key={endpoint.id}
+					status={endpoint}
+					expanded={customTarget === endpoint.id}
+					onToggle={() => toggleCustomEndpoint(endpoint.id)}
+				/>
+			))}
+			{customEditorMounted && <div hidden={customTarget === null} inert={customTarget === null} className={customTarget === null ? "hidden" : undefined}>
+				{custom ? (() => {
+					const editing = custom.endpoints.find((e) => e.id === customEditorId);
+					return <CustomEndpointEditor
+						key={customEditorId}
+						id0={editing?.id ?? ""}
+						name0={editing?.name ?? ""}
+						active={customTarget !== null}
+						revision0={custom.revision}
+						authMode0={editing?.authMode ?? "keyless"}
+						keySource0={editing?.keySource ?? "none"}
+						keyReuseRequired0={editing?.keyReuseRequired ?? false}
+						baseUrl0={editing?.baseUrl ?? ""}
+						keyPresent={editing?.keyPresent ?? false}
+						models={editing?.models ?? []}
+						overrides={editing?.overrides ?? {}}
+						manualModels0={editing?.manualModels ?? []}
+						onReload={async () => { await reload(); discardCustomEditor(); }}
+						onSaved={async () => { await refreshCustom(); discardCustomEditor(); }} onPinsSaved={refreshCustom}
+						onDelete={editing ? (rev) => disconnectCustom(editing.id, rev) : undefined}
+						onCancel={discardCustomEditor} />;
+				})() : <div className="flex flex-wrap gap-2 text-xs">
 					{customFailed ? <p role="alert">Could not load custom configuration. <button type="button" className="underline" onClick={() => void reload()}>Retry</button></p>
 						: <p role="status">Loading custom configuration…</p>}
 					<button type="button" className="underline" onClick={discardCustomEditor}>Cancel</button>
 				</div>}
 			</div>}
-			{keys?.providers && <AddProviderMenu addable={custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]} onPick={provider => {
-				if (provider.id === CUSTOM_PROVIDER.id) { setCustomEditorMounted(true); setOpenRow(CUSTOM_ROW); }
+			{keys?.providers && <AddProviderMenu addable={[...addable, ...(custom && custom.endpoints.length >= custom.limit ? [] : [CUSTOM_PROVIDER_INFO])]} onPick={provider => {
+				if (provider.id === CUSTOM_PROVIDER.id) {
+					setCustomEditorMounted(true);
+					setCustomEditorId("__new__");
+					setCustomTarget("");
+					setOpenRow(CUSTOM_ROW);
+				}
 				else {
 					setPendingProviders(previous => previous.some(p => p.envVar === provider.envVar) ? previous : [...previous, provider]);
 					setOpenRow(provider.envVar);
@@ -369,20 +440,21 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	</div>;
 }
 
-/** The custom endpoint's status row (shown once configured); clicking re-opens the editor. */
+/** One custom endpoint's status row (shown once configured); clicking re-opens
+ *  the editor. The name is what tells two of them apart. */
 function CustomEndpointRow({
 	status,
 	expanded,
 	onToggle,
 }: {
-	status: CustomStatus;
+	status: CustomEndpointStatus;
 	expanded: boolean;
 	onToggle: () => void;
 }) {
 	const count = status.models.length;
 	const line = `${status.baseUrl} · ${count} model${count === 1 ? "" : "s"} · ${status.authMode === "keyless" ? "keyless" : status.keyPresent ? "API key" : "API key missing"}`;
 	return (
-		<div data-testid="custom-endpoint-row">
+		<div data-testid="custom-endpoint-row" data-endpoint-id={status.id}>
 			<button
 				type="button"
 				data-testid="custom-endpoint-row-btn"
@@ -390,7 +462,7 @@ function CustomEndpointRow({
 				onClick={onToggle}
 				className="flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left cursor-pointer transition-colors hover:bg-accent/50"
 			>
-				<span className="font-ui text-xs text-foreground">Custom endpoint</span>
+				<span data-testid="custom-endpoint-name" className="font-ui text-xs text-foreground">{status.name}</span>
 				<span data-testid="custom-endpoint-status" className="max-w-[60%] truncate font-mono text-[11px] text-muted-foreground">
 					{line}
 				</span>
@@ -455,6 +527,8 @@ const pinTestid = (prefix: string, id: string) => `${prefix}-${id.replace(/[^a-z
  *  detected automatically. */
 function CustomEndpointEditor({
 	active = true,
+	id0,
+	name0,
 	revision0, authMode0, keySource0, keyReuseRequired0, onReload,
 	baseUrl0,
 	keyPresent: initialKeyPresent,
@@ -467,6 +541,10 @@ function CustomEndpointEditor({
 	onDelete,
 }: {
 	active?: boolean;
+	/** The endpoint being edited; "" adds a new one. */
+	id0: string;
+	/** Its stored name — the learner's own word for it. */
+	name0: string;
 	revision0: string;
 	authMode0: "keyless" | "apiKey";
 	keySource0: "env" | "file" | "none";
@@ -501,16 +579,20 @@ function CustomEndpointEditor({
 		if (authMode !== "apiKey") return;
 		let cancelled = false;
 		setAuthLoading(true);
+		// A new endpoint has no key to inspect yet; only a stored one does.
+		if (!id0) { setAuthLoading(false); return; }
 		readCustomStatus(true).then((status) => {
 			if (cancelled) return;
-			setKeySource(status.keySource);
-			setKeyPresent(status.keyPresent);
-			setKeyReuseRequired(status.keyReuseRequired);
-			if (status.keySource === "env") setKey("");
+			const mine = status.endpoints.find((e) => e.id === id0);
+			setKeySource(mine?.keySource ?? "none");
+			setKeyPresent(Boolean(mine?.keyPresent));
+			setKeyReuseRequired(Boolean(mine?.keyReuseRequired));
+			if (mine?.keySource === "env") setKey("");
 		}).catch(() => { if (!cancelled) setError("Unable to inspect effective key. Reload configuration and retry."); })
 			.finally(() => { if (!cancelled) setAuthLoading(false); });
 		return () => { cancelled = true; };
-	}, [authMode]);
+	}, [authMode, id0]);
+	const [name, setName] = useState(name0);
 	const [baseUrl, setBaseUrl] = useState(baseUrl0);
 	const [key, setKey] = useState("");
 	const [keyTouched, setKeyTouched] = useState(false);
@@ -525,6 +607,13 @@ function CustomEndpointEditor({
 	const [pinsError, setPinsError] = useState<string | null>(null);
 	const changedTarget = normalizeBaseUrl(baseUrl) !== normalizeBaseUrl(baseUrl0);
 	const canConnect = Boolean(baseUrl.trim()) && (authMode === "keyless" || (!authLoading && ((Boolean(key.trim()) && keySource !== "env") || (keyPresent && (!(changedTarget || keyReuseRequired) || reuseKey)))));
+	// Only the name changed: nothing to re-probe, nothing to re-authorize.
+	const renameOnly = Boolean(id0)
+		&& name.trim() !== name0.trim()
+		&& normalizeBaseUrl(baseUrl) === normalizeBaseUrl(baseUrl0)
+		&& authMode === authMode0
+		&& !(keyTouched && key.trim())
+		&& manualModels.trim() === manualModels0.join(", ").trim();
 
 	const draftOf = (m: CustomModel): PinDraft => drafts[m.id] ?? pinDraft(overrides[m.id]);
 	const setDraft = (m: CustomModel, patch: Partial<PinDraft>) =>
@@ -539,7 +628,7 @@ function CustomEndpointEditor({
 		const res = await fetch("/api/custom-provider", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", "if-match": revision },
-			body: JSON.stringify({ overrides: pinsPayload(current) }),
+			body: JSON.stringify({ id: id0, overrides: pinsPayload(current) }),
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			const b = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
@@ -558,13 +647,15 @@ function CustomEndpointEditor({
 	}
 
 	async function save() {
-		if (busy || pinsBusy || !canConnect) return;
+		if (busy || pinsBusy || (!renameOnly && !canConnect)) return;
 		setBusy(true);
 		setError(null);
 		const res = await fetch("/api/custom-provider", {
 			method: "POST",
 			headers: { "content-type": "application/json", "if-match": revision },
-			body: JSON.stringify({ baseUrl, authMode, reuseKey, manualModels, ...(authMode === "apiKey" && keyTouched && key.trim() && keySource !== "env" ? { key } : {}) }),
+			body: JSON.stringify(renameOnly
+				? { id: id0, name }
+				: { id: id0, name, baseUrl, authMode, reuseKey, manualModels, ...(authMode === "apiKey" && keyTouched && key.trim() && keySource !== "env" ? { key } : {}) }),
 		}).catch(() => null);
 		if (!res || !res.ok) {
 			const b = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
@@ -579,7 +670,16 @@ function CustomEndpointEditor({
 	return (
 		<div data-testid="custom-endpoint-editor" className="flex flex-col gap-2 rounded-sm px-1 py-1.5">
 			<div className="flex items-center gap-2">
-				<span className="shrink-0 font-ui text-xs text-foreground">Custom endpoint</span>
+				<input
+					type="text"
+					value={name}
+					onChange={(e) => setName(e.target.value)}
+					placeholder="Name"
+					aria-label="Custom endpoint name"
+					data-testid="custom-name-input"
+					disabled={busy}
+					className="h-7 w-28 shrink-0 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50"
+				/>
 				<input
 					ref={baseUrlRef}
 					type="text"
@@ -627,11 +727,11 @@ function CustomEndpointEditor({
 				<button
 					type="button"
 					onClick={() => void save()}
-					disabled={busy || pinsBusy || !canConnect}
+					disabled={busy || pinsBusy || (!renameOnly && !canConnect)}
 					data-testid="custom-save"
 					className="shrink-0 text-xs text-foreground underline-offset-2 hover:underline disabled:text-muted-foreground/40 disabled:no-underline"
 				>
-					{busy ? "Connecting…" : "Connect"}
+					{busy ? (renameOnly ? "Saving…" : "Connecting…") : renameOnly ? "Save name" : "Connect"}
 				</button>
 				<button
 					type="button"

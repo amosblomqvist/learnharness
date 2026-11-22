@@ -59,9 +59,10 @@ import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { antigravityAvailable } from "./antigravity-config.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
-import { CUSTOM_AUTH_BINDING, customBindingMatches } from "../core/custom-provider-auth.ts";
+import { isCustomAuthRecord, customBindingMatches } from "../core/custom-provider-auth.ts";
 import { customAuthState } from "./custom-provider-auth.ts";
 import { readSettings } from "../store/settings.ts";
+import { isCustomProviderId } from "../core/settings.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
 // without importing this store-backed module into the agent layer.
@@ -70,7 +71,7 @@ import { authEnvRecord as boot } from "../core/auth-env.ts";
 /** Ordinary writable key names. Custom auth writes must use the atomic
  * endpoint-binding seam, never the generic single-key API. */
 export function isWritableAuthKey(id: string): boolean {
-	return id !== CUSTOM_AUTH_BINDING && id !== CUSTOM_PROVIDER.envVar && (isKnownAuthKey(id) || isProviderEnvVar(id));
+	return !isCustomAuthRecord(id) && id !== CUSTOM_PROVIDER.envVar && (isKnownAuthKey(id) || isProviderEnvVar(id));
 }
 
 /** The settings page's provider dropdown: every pi-ai provider that takes
@@ -96,7 +97,7 @@ export function envKeysIgnored(): boolean {
  */
 export function initAuthEnv(): void {
 	const record = boot();
-	const fileVars = Object.fromEntries(Object.entries(authStore.authVars()).filter(([name]) => name !== CUSTOM_AUTH_BINDING));
+	const fileVars = Object.fromEntries(Object.entries(authStore.authVars()).filter(([name]) => !isCustomAuthRecord(name)));
 	const managed = new Set<string>([
 		...Object.keys(fileVars),
 		...AUTH_KEYS.map((k) => k.id),
@@ -132,7 +133,7 @@ export function initAuthEnv(): void {
 /** Is this env-var name one the keys system manages (curated, provider,
  *  or held in the file)? */
 function isManagedName(name: string): boolean {
-	return name !== CUSTOM_AUTH_BINDING && (isWritableAuthKey(name) || name in authStore.authVars());
+	return !isCustomAuthRecord(name) && (isWritableAuthKey(name) || name in authStore.authVars());
 }
 
 /**
@@ -154,7 +155,7 @@ export function resolveKeyStatuses(
 	}
 	const rows: AuthKeyStatus[] = [];
 	for (const id of ids) {
-		if (id === CUSTOM_AUTH_BINDING) continue;
+		if (isCustomAuthRecord(id)) continue;
 		const envValue = env[id];
 		const fileValue = fileVars[id];
 		const isRealEnv = realEnv.has(id);
@@ -186,7 +187,7 @@ export function keyStatuses(): AuthKeyStatus[] {
  *  STT route was the one cold-boot hole: a first-ever request to it would
  *  otherwise read env before any fill-gap ran). */
 export function keyValue(id: string): string | undefined {
-	if (id === CUSTOM_AUTH_BINDING) return undefined;
+	if (isCustomAuthRecord(id)) return undefined;
 	// The fresh-user switch: ONLY the file store counts (belt-and-
 	// suspenders — the boot deletion already emptied the env; this guards
 	// any env key reintroduced after boot).
@@ -203,10 +204,10 @@ function ordinaryProviderKeyMissing(provider: string): boolean {
  * subscription and CLI status say nothing about API keys. For custom endpoints
  * use the local authorization binding without installing a catalog entry. */
 export function readProviderKeyMissing(provider: string): boolean {
-	if (provider === CUSTOM_PROVIDER.id) {
-		const config = readSettings()?.customProvider;
+	if (isCustomProviderId(provider)) {
+		const config = readSettings()?.customProviders?.find((cp) => cp.id === provider);
 		if (config?.authMode !== "apiKey") return false;
-		const auth = customAuthState(true, config);
+		const auth = customAuthState(provider, true, config);
 		return auth.readable && customBindingMatches(config, auth.binding) && !auth.key;
 	}
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
@@ -223,7 +224,7 @@ export function readProviderKeyMissing(provider: string): boolean {
  * (gate by what would run). Providers absent from AUTH_PROVIDER_KEYS take
  * no key at all: nothing to gate, present by definition. */
 export function providerKeyPresent(provider: string): boolean {
-	if (provider === CUSTOM_PROVIDER.id) return customProviderAvailable();
+	if (isCustomProviderId(provider)) return customProviderAvailable(provider);
 	// Native CLI availability is checked at admission, not in running loops.
 	// Claude Code uses installation/opt-in; Antigravity also requires a
 	// discovered model list. Neither constitutes a quota/billing verdict.
@@ -240,7 +241,7 @@ export function providerKeyPresent(provider: string): boolean {
  * reports shadowedByEnv so the page can explain it).
  */
 export function saveKey(id: string, value: string): { ok: true; status: AuthKeyStatus } | { ok: false; error: string } {
-	if (id === CUSTOM_PROVIDER.envVar || id === CUSTOM_AUTH_BINDING) return { ok: false, error: "Use the custom endpoint editor" };
+	if (id === CUSTOM_PROVIDER.envVar || isCustomAuthRecord(id)) return { ok: false, error: "Use the custom endpoint editor" };
 	const shape = isProviderEnvVar(id) ? genericProviderKeyGuard(id, value) : validateKeyShape(id, value);
 	if (!shape.ok) return { ok: false, error: shape.error };
 	const trimmed = value.trim();
@@ -260,7 +261,7 @@ export function saveKey(id: string, value: string): { ok: true; status: AuthKeyS
  * wins) and the status shows the key still present from env.
  */
 export function deleteKey(id: string): AuthKeyStatus {
-	if (id === CUSTOM_PROVIDER.envVar || id === CUSTOM_AUTH_BINDING) throw new Error("Use the custom endpoint editor");
+	if (id === CUSTOM_PROVIDER.envVar || isCustomAuthRecord(id)) throw new Error("Use the custom endpoint editor");
 	authStore.deleteAuthVar(id);
 	const record = boot();
 	if (record.fillGap.has(id) && !record.realEnv.has(id)) {
