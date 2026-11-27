@@ -70,37 +70,43 @@ export function ModelMenuList({
 	// The shortlist: ticked models are all the menu lists until the user
 	// searches or asks for everything. The ticks as they stood when this menu
 	// opened decide the order and stay listed, so rows neither jump nor vanish
-	// while ticking; the next opening starts from the saved ticks.
+	// while ticking; the next opening starts from the saved ticks. The saved
+	// ticks are read from the settings record on a window's first opening —
+	// until they are known the menu is loading, like a catalog still on its way.
 	const { shortlist, toggle } = useModelShortlist();
-	const [openedWith] = useState(shortlist);
-	// Decided once the catalog is known: this opening is short when a ticked
-	// model is on offer here, else it lists everything (nothing ticked, or none
-	// of them fits this list) and stays that way — the bar never appears
-	// mid-opening, so ticking the first models cannot shift the rows.
+	const [openedWith, setOpenedWith] = useState(shortlist);
+	if (openedWith === undefined && shortlist) setOpenedWith(shortlist);
+	const items = openedWith && shortlist ? visionItems : undefined;
+	// Decided once the catalog and the ticks are known: this opening is short
+	// when a ticked model is on offer here, else it lists everything (nothing
+	// ticked, or none of them fits this list) and stays that way — the bar
+	// never appears mid-opening, so ticking the first models cannot shift the rows.
 	const [startedShort, setStartedShort] = useState<boolean>();
 	const [showAll, setShowAll] = useState(false);
-	if (startedShort === undefined && visionItems) setStartedShort(visionItems.some((m) => openedWith.has(shortlistKey(m))));
+	if (startedShort === undefined && items && openedWith) setStartedShort(items.some((m) => openedWith.has(shortlistKey(m))));
 	const short = startedShort === true && !showAll;
 	const isSelected = (m: ModelCatalogEntry) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider);
-	const ticked = visionItems?.filter((m) => shortlist.has(shortlistKey(m))).length ?? 0;
+	const isTicked = (m: ModelCatalogEntry) => shortlist?.has(shortlistKey(m)) ?? false;
+	const openedTicked = (m: ModelCatalogEntry) => openedWith?.has(shortlistKey(m)) ?? false;
+	const ticked = items?.filter(isTicked).length ?? 0;
 	return (
 		<>
 			<SearchMenuList
-				items={visionItems}
+				items={items}
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
 				compare={(a, b) => a.id.localeCompare(b.id)}
-				prioritize={(m) => (openedWith.has(shortlistKey(m)) ? 2 : 0) + (vision && m.input.includes("image") ? 1 : 0)}
+				prioritize={(m) => (openedTicked(m) ? 2 : 0) + (vision && m.input.includes("image") ? 1 : 0)}
 				// The model in use stays listed even when it is not ticked.
-				idleFilter={short ? (m) => shortlist.has(shortlistKey(m)) || openedWith.has(shortlistKey(m)) || isSelected(m) : undefined}
+				idleFilter={short ? (m) => isTicked(m) || openedTicked(m) || isSelected(m) : undefined}
 				isSelected={isSelected}
 				rowAction={(m) => (
 					<input
 						type="checkbox"
 						data-testid={`model-shortlist-${m.id.replace(/[^a-z0-9-]/gi, "_")}`}
 						aria-label={`Keep ${m.name} in the short list`}
-						checked={shortlist.has(shortlistKey(m))}
-						onChange={() => toggle(shortlistKey(m))}
+						checked={isTicked(m)}
+						onChange={() => toggle(m)}
 						// Focus stays in the search field (the keyboard machine's home).
 						onMouseDown={(e) => e.preventDefault()}
 						className="size-3.5 shrink-0 cursor-pointer accent-primary"
@@ -126,20 +132,20 @@ export function ModelMenuList({
 					</span>
 				</>}
 			/>
-			{visionItems && startedShort && (
+			{items && startedShort && (
 				<div data-testid="model-shortlist-bar" className="mt-1 flex items-center justify-between gap-2 border-t px-2 pt-1.5 text-xs text-muted-foreground">
-					<span>{short ? `${ticked} checked` : `Showing all ${visionItems.length}`}</span>
+					<span>{short ? `${ticked} checked` : `Showing all ${items.length}`}</span>
 					<button
 						type="button"
 						data-testid="model-shortlist-toggle"
 						onClick={() => setShowAll(!showAll)}
 						onMouseDown={(e) => e.preventDefault()}
 						className="transition-colors hover:text-foreground"
-					>{short ? `Show all ${visionItems.length}` : "Checked only"}</button>
+					>{short ? `Show all ${items.length}` : "Checked only"}</button>
 				</div>
 			)}
 			{footer && (
-				<div className={`px-2 pt-1.5 text-xs text-muted-foreground${visionItems && startedShort ? "" : " mt-1 border-t"}`}>{footer}</div>
+				<div className={`px-2 pt-1.5 text-xs text-muted-foreground${items && startedShort ? "" : " mt-1 border-t"}`}>{footer}</div>
 			)}
 		</>
 	);

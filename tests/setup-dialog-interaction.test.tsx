@@ -53,6 +53,8 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 		assert.equal(init?.method ?? "GET", "GET", "interaction tests must not write data");
 		const path = new URL(String(input), "http://localhost").pathname;
 		if (path === "/api/keys") return Response.json({ providers: [provider], keys: [] });
+		// The model menu reads its ticked models from the settings record.
+		if (path === "/api/settings") return Response.json({ settings: null });
 		assert.equal(path, "/api/models");
 		if (catalogFails) throw new Error("fixture catalog failure");
 		return Response.json({

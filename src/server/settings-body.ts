@@ -25,6 +25,7 @@ import type {
 	DictationSettings,
 	GraphSettings,
 	ModelsSettings,
+	ModelShortlistSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
@@ -469,6 +470,27 @@ export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<Di
 	return { ok: true, settings: { language: raw.language } };
 }
 
+/** modelShortlist: { models?: {provider, id}[] } — the model menu's whole
+ *  ticked list, replace-whole ({} clears it). Strict write side: every entry
+ *  must carry both coordinates as non-empty strings. NOT checked against the
+ *  catalog — ticks for a disconnected provider are kept on purpose. */
+export function parseModelShortlistSettingsBody(body: unknown): SettingsBodyResult<ModelShortlistSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.models === undefined) return { ok: true, settings: {} };
+	const error = "models must be an array of {provider, id}";
+	if (!Array.isArray(raw.models)) return { ok: false, error };
+	const models: { provider: string; id: string }[] = [];
+	for (const value of raw.models) {
+		const entry = asRecord(value);
+		if (!entry || typeof entry.provider !== "string" || !entry.provider || typeof entry.id !== "string" || !entry.id) {
+			return { ok: false, error };
+		}
+		models.push({ provider: entry.provider, id: entry.id });
+	}
+	return { ok: true, settings: { models } };
+}
+
 /** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
  *  whole desired map, replace-whole like every section. Strict write side — a
  *  token count must be a whole number at or above the floor (the read side
@@ -520,6 +542,7 @@ export const SETTINGS_SECTIONS = {
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	modelShortlist: parseModelShortlistSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

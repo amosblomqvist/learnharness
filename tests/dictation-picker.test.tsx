@@ -294,19 +294,27 @@ test("the shared model menu preserves ranking, provider identity, keyboard clamp
 	assert.match(document.body.textContent!, /No models match/);
 });
 
-function shortlistFixture(saved?: string) {
-	const stored = new Map<string, string>(saved === undefined ? [] : [["lh:model-shortlist", saved]]);
-	Object.defineProperty(window, "localStorage", { configurable: true, value: {
-		getItem: (key: string) => stored.get(key) ?? null,
-		setItem: (key: string, value: string) => { stored.set(key, value); },
-	} });
+/** The settings record's modelShortlist section as the server holds it. */
+async function shortlistFixture(f: Awaited<ReturnType<typeof fixture>>, section: unknown = {}) {
+	f.state.record = { ...f.state.record, modelShortlist: section } as UserSettings;
+	const other = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+	globalThis.fetch = (async (url: string, init?: RequestInit) => {
+		if (url !== "/api/settings/modelShortlist") return other(url, init);
+		f.state.record = { ...f.state.record, modelShortlist: JSON.parse(init!.body as string) };
+		return Response.json({ settings: f.state.record });
+	}) as unknown as typeof fetch;
+	// The ticked list lives for the window; a fixture is a distinct server
+	// record, announced to a mounted menu like any other writer's save.
+	await f.render(<ModelMenuList models={[]} effectiveId={undefined} onPick={() => {}} />);
+	await act(async () => { notifySettingsSaved("modelShortlist"); });
+	await f.render(null);
 	const model = (id: string, input: ModelCatalogEntry["input"] = ["text"]): ModelCatalogEntry => ({
 		id, provider: "p1", name: `Model ${id}`, contextWindow: 32000, maxTokens: 4096,
 		cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 }, input, reasoning: false, supportedLevels: [],
 	});
 	return {
 		model,
-		saved: () => JSON.parse(stored.get("lh:model-shortlist") ?? "[]") as string[],
+		saved: () => (f.state.record.modelShortlist?.models ?? []).map((m) => `${m.provider}:${m.id}`),
 		rows: () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="model-list"] button')].map((row) => row.dataset.testid!.replace("model-option-", "")),
 		bar: () => document.querySelector('[data-testid="model-shortlist-bar"]')?.textContent ?? null,
 		// linkedom omits the browser's checkbox activation behavior.
@@ -316,7 +324,7 @@ function shortlistFixture(saved?: string) {
 
 test("ticked models are all the model menu lists on its next opening, while search and Show all still reach every model", async () => {
 	const f = await fixture();
-	const s = shortlistFixture();
+	const s = await shortlistFixture(f);
 	const models = ["beta", "gamma", "alpha", "delta"].map((id) => s.model(id));
 	const picked: ModelCatalogEntry[] = [];
 	const open = async () => { await f.render(null); await f.render(<ModelMenuList models={models} effectiveId="delta" effectiveProvider="p1" onPick={(m) => picked.push(m)} footer="Model footer" />); };
@@ -326,7 +334,7 @@ test("ticked models are all the model menu lists on its next opening, while sear
 	assert.deepEqual(s.rows(), ["alpha", "beta", "delta", "gamma"], "nothing ticked lists everything");
 	assert.equal(s.bar(), null);
 	await s.tick("gamma");
-	assert.deepEqual(s.saved(), ["p1:gamma"]);
+	assert.deepEqual(f.state.record.modelShortlist, { models: [{ provider: "p1", id: "gamma" }] }, "the tick lands in the settings record");
 	assert.deepEqual(s.rows(), ["alpha", "beta", "delta", "gamma"], "ticking neither reorders nor narrows the open menu");
 	assert.equal(s.bar(), null, "the bar never appears mid-opening, so the rows cannot shift");
 	assert.equal(picked.length, 0, "ticking does not pick the model");
@@ -361,7 +369,7 @@ test("ticked models are all the model menu lists on its next opening, while sear
 
 test("a short list with nothing on offer falls back to the full model menu", async () => {
 	const f = await fixture();
-	const s = shortlistFixture(JSON.stringify(["p1:alpha", "gone:model"]));
+	const s = await shortlistFixture(f, { models: [{ provider: "p1", id: "alpha" }, { provider: "gone", id: "model" }] });
 	const models = [s.model("alpha"), s.model("beta", ["text", "image"]), s.model("gamma", ["text", "image"])];
 	await f.render(<ModelMenuList models={models} effectiveId={undefined} onPick={() => {}} vision />);
 	assert.deepEqual(s.rows(), ["beta", "gamma"], "the only ticked model cannot fill the vision slot");
@@ -370,9 +378,9 @@ test("a short list with nothing on offer falls back to the full model menu", asy
 	assert.deepEqual(s.saved(), ["p1:alpha", "gone:model", "p1:beta"], "ticks for models not on offer are kept");
 
 	await f.render(null);
-	shortlistFixture("{");
+	await shortlistFixture(f, "{");
 	await f.render(<ModelMenuList models={models} effectiveId={undefined} onPick={() => {}} />);
-	assert.deepEqual(s.rows(), ["alpha", "beta", "gamma"], "a corrupt saved value means nothing ticked");
+	assert.deepEqual(s.rows(), ["alpha", "beta", "gamma"], "a corrupt saved section means nothing ticked");
 });
 
 test("clearing each search restores the complete catalog order with Multilingual first", async () => {

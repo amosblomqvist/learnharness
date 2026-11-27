@@ -16,6 +16,7 @@ import {
 	parseGeneralSettingsBody,
 	parseCompactionSettingsBody,
 	parseGraphSettingsBody,
+	parseModelShortlistSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
 
@@ -285,6 +286,24 @@ describe("parseCompactionSettingsBody (owner round 14)", () => {
 	});
 });
 
+describe("parseModelShortlistSettingsBody", () => {
+	it("parses {} (clears the list) and the whole ticked list, replace-whole", () => {
+		const empty = parseModelShortlistSettingsBody({});
+		assert.ok(empty.ok);
+		assert.deepEqual(empty.settings, {});
+		const list = parseModelShortlistSettingsBody({ models: [{ provider: "p1", id: "a", extra: 1 }, { provider: "gone", id: "model" }] });
+		assert.ok(list.ok);
+		assert.deepEqual(list.settings, { models: [{ provider: "p1", id: "a" }, { provider: "gone", id: "model" }] });
+	});
+
+	it("rejects non-objects, a non-array list and entries missing a coordinate", () => {
+		for (const body of ["x", { models: "p1:a" }, { models: ["p1:a"] }, { models: [{ provider: "p1" }] }, { models: [{ provider: "", id: "a" }] }]) {
+			const r = parseModelShortlistSettingsBody(body);
+			assert.ok(!r.ok, JSON.stringify(body));
+		}
+	});
+});
+
 describe("SETTINGS_SECTIONS (the route's section map)", () => {
 	it("maps exactly the eight record sections", () => {
 		// compaction joined (owner round 14): its own section PUT — the
@@ -293,7 +312,7 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "modelShortlist"],
 		);
 	});
 });

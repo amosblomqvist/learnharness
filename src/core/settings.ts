@@ -515,6 +515,18 @@ export interface CompactionSettings {
 	includeReasoning?: boolean;
 }
 
+/** The model menu's shortlist: the models the user ticked in the shared
+ *  model menu. VIEW ONLY — it narrows what the menu lists and changes
+ *  nothing about which models exist or can run. Stored here, not in
+ *  localStorage: the packaged app serves from a new port on every launch, so
+ *  origin-scoped storage never survives a restart. Entries are never pruned
+ *  against the catalog: a provider that is disconnected for a while keeps
+ *  its ticks. */
+export interface ModelShortlistSettings {
+	/** The ticked models, both catalog coordinates each. Absent = none. */
+	models?: { provider: string; id: string }[];
+}
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -531,6 +543,8 @@ export interface UserSettings {
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
+	/** The model menu's ticked models (a view filter only). */
+	modelShortlist?: ModelShortlistSettings;
 	[key: string]: unknown;
 }
 
@@ -890,6 +904,27 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	return out;
 }
 
+/** The modelShortlist section: well-formed {provider, id} entries only (both
+ *  non-empty strings), duplicates dropped, order kept. An empty list drops
+ *  the key (absent = nothing ticked). */
+function sanitizeModelShortlist(raw: unknown): ModelShortlistSettings {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+	const list = (raw as Record<string, unknown>).models;
+	if (!Array.isArray(list)) return {};
+	const seen = new Set<string>();
+	const models: { provider: string; id: string }[] = [];
+	for (const entry of list) {
+		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+		const { provider, id } = entry as Record<string, unknown>;
+		if (typeof provider !== "string" || !provider || typeof id !== "string" || !id) continue;
+		const key = JSON.stringify([provider, id]);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		models.push({ provider, id });
+	}
+	return models.length ? { models } : {};
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -937,6 +972,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
 	}
+	// A malformed section resolves to {} (nothing ticked) instead of riding
+	// along raw — readers index into it.
+	if (r.modelShortlist !== undefined) out.modelShortlist = sanitizeModelShortlist(r.modelShortlist);
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
 	// default-settings section) died with per-session models (owner,
