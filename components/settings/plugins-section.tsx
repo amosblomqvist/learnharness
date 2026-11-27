@@ -5,7 +5,7 @@ import { ChevronRight, FolderOpen, RefreshCw, Settings, Shield } from "lucide-re
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { Button } from "@/components/ui/button";
-import { SettingsGroup, SettingsRow, SettingsSection, Toggle } from "./controls";
+import { SettingsRow, SettingsSection, Toggle } from "./controls";
 
 import { CatalogOperationStatus, CommunityPluginBrowser, pluginLinkClass } from "./community-plugin-browser";
 import { communitySource } from "@/src/core";
@@ -23,23 +23,26 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
-		{core ? installed : <>
-			<div className={allowed ? "border-b border-border/60 pb-4" : "rounded-lg border border-border bg-muted/25 p-4"}>
-				<PluginSettingsAction
-					label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}Restricted mode</span>}
-					hint={allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off."}>
-					<Button variant={allowed ? "outline" : "default"} type="button" disabled={!manager || modeBusy} onClick={() => void manager?.setCommunityEnabled(!allowed)}>
-						{allowed ? "Turn on restricted mode" : "Exit restricted mode"}
-					</Button>
-				</PluginSettingsAction>
-				{!allowed && <div className="mt-3 space-y-1 border-t border-border/60 pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
-					<p>{PLUGIN_TRUST_WARNING}</p>
-					<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
-				</div>}
+		{core ? installed : <div className="flex flex-col gap-3 [&>*:not(:last-child)]:border-b [&>*:not(:last-child)]:border-border/60 [&>*:not(:last-child)]:pb-4">
+			<div>
+				<div className={allowed ? undefined : "rounded-lg border border-border bg-muted/25 p-4"}>
+					<PluginSettingsAction
+						label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}Restricted mode</span>}
+						hint={allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off."}>
+						<Button variant={allowed ? "outline" : "default"} type="button" disabled={!manager || modeBusy} onClick={() => void manager?.setCommunityEnabled(!allowed)}>
+							{allowed ? "Turn on restricted mode" : "Exit restricted mode"}
+						</Button>
+					</PluginSettingsAction>
+					{!allowed && <div className="mt-3 space-y-1 border-t border-border/60 pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
+						<p>{PLUGIN_TRUST_WARNING}</p>
+						<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
+					</div>}
+				</div>
+				{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			</div>
-			{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			{allowed && !snapshot.communityChanging && <BrowseControl />}
-			<SettingsGroup label="Build a plugin" testid="plugin-authoring-help">
+			<div className="space-y-3" data-testid="plugin-authoring-help">
+				<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Build a plugin</h3>
 				<PluginSettingsAction label="Authoring skill" hint="Download the authoring skill for your coding agent.">
 					<Button variant="outline" size="sm" asChild><a href="/plugin-authoring/learnharness-plugins.zip" download={`learnharness-plugins-${process.env.LH_VERSION ?? "authoring"}.zip`} data-testid="download-plugin-authoring">Download authoring skill</a></Button>
 				</PluginSettingsAction>
@@ -52,9 +55,9 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 						<li>Restart LearnHarness after changing loaded code. Preserve the plugin’s <code>data/</code> when updating.</li>
 					</ol>
 				</details>}
-			</SettingsGroup>
+			</div>
 			{allowed && !snapshot.communityChanging && <InstalledCommunityPlugins>{installed}</InstalledCommunityPlugins>}
-		</>}
+		</div>}
 	</SettingsSection>;
 }
 
@@ -72,7 +75,7 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 	const { manager, snapshot } = usePlugins();
 	const openFolder = window.lh?.openPluginsFolder;
 	const [folderError, setFolderError] = useState(false);
-	return <div className="mt-5 space-y-2 border-t border-border/60 pt-4" data-testid="group-installed-plugins">
+	return <div className="space-y-3" data-testid="group-installed-plugins">
 		<div className="flex items-center justify-between gap-2">
 			<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Installed plugins</h3>
 			<div className="flex items-center gap-1">
@@ -98,13 +101,13 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 function BrowseControl() {
 	const { manager, snapshot } = usePlugins();
 	const [open, setOpen] = useState(false);
-	return <>
+	return <div className="space-y-3">
 		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
 			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
 		</PluginSettingsAction>
 		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} />
 			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}
-	</>;
+	</div>;
 }
 
 function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
