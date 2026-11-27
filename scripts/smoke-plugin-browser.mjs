@@ -587,8 +587,8 @@ export async function verifyPluginBrowser(url, options = {}) {
 		const documentResponse = await page.goto(base, { waitUntil: "domcontentloaded" });
 		assert.equal(documentResponse?.status(), 200, "The caller's live app must serve its home screen");
 		await openPlugins(false);
-		const communityMode = '[role="switch"][aria-label="Allow community plugins"]';
-		await page.waitForSelector(`${communityMode}[aria-checked="false"]`);
+		const communityMode = '::-p-aria(Exit restricted mode)';
+		await page.waitForSelector(communityMode);
 		const warning = await page.$eval('[data-testid="section-plugins"]', element => element.textContent);
 		for (const copy of ["unreviewed third-party code", "not sandboxed", "chats and credentials", "network requests", "previously enabled"]) assert.ok(warning.includes(copy), `Missing trust/default-state warning: ${copy}`);
 		await page.locator(communityMode).click();

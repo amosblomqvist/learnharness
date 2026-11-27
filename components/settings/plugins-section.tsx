@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { RefreshCw, Settings } from "lucide-react";
+import { ChevronRight, FolderOpen, RefreshCw, Settings, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { SettingsGroup, SettingsRow, SettingsSection, Toggle } from "./controls"
 import { CatalogOperationStatus, CommunityPluginBrowser, pluginLinkClass } from "./community-plugin-browser";
 import { communitySource } from "@/src/core";
 
-export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files LearnHarness can access, including your chats and credentials, and make network requests. Only enable plugins you trust. Turning this on resumes any plugins you previously enabled.";
+export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
 
 export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpenSettings?: (pluginId: string) => void; origin?: "core" | "community" }) {
 	const { manager, snapshot } = usePlugins();
@@ -23,43 +23,74 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
 	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{snapshot.error && <p role="alert" className="text-xs text-destructive">{snapshot.error}</p>}
-		{!core && <SettingsRow label="Allow community plugins" hint={allowed ? "On" : "Off"}>
-			<Toggle label="Allow community plugins" checked={allowed} disabled={!manager || modeBusy} onChange={enabled => void manager?.setCommunityEnabled(enabled)} />
-		</SettingsRow>}
-		{!core && !allowed && <p className="font-prose text-sm text-muted-foreground">{PLUGIN_TRUST_WARNING}</p>}
-		{!core && (!allowed || snapshot.communityChanging) && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
-		{!core && allowed && !snapshot.communityChanging && <>
-		<BrowseControl />
-		<details data-testid="plugin-install-help" className="text-xs text-muted-foreground">
-			<summary className="w-fit cursor-pointer list-none text-muted-foreground underline underline-offset-2 hover:text-foreground [&::-webkit-details-marker]:hidden">Manual installation</summary>
-			<ol className="mt-2 list-decimal space-y-2 pl-5">
-				<li>Clone or copy the plugin into the directory below, using its plugin ID as the folder name.</li>
-				<li>For source projects, follow the repository’s dependency setup and run <code>npm run build</code>. Prebuilt packages already contain <code>dist/manifest.json</code> and need no build.</li>
-				<li>Refresh the list, then enable the plugin. New plugins are disabled by default.</li>
-				<li>Restart LearnHarness after changing loaded code. Preserve <code>data/</code> beside <code>dist/</code> when updating.</li>
-			</ol>
-		</details>
-		<div data-testid="plugin-directory">
-			<p className="text-xs text-muted-foreground">Plugins directory</p>
-			<div className="mt-1 flex items-center gap-3">
-				<code className="min-w-0 flex-1 break-all text-xs select-text">{snapshot.directory}</code>
-				<Button variant="outline" size="icon-sm" aria-label="Refresh plugins" title="Refresh plugins" aria-busy={snapshot.refreshing}
+		{core ? installed : <>
+			<div className={allowed ? "border-b border-border/60 pb-4" : "rounded-lg border border-border bg-muted/25 p-4"}>
+				<PluginSettingsAction
+					label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}Restricted mode</span>}
+					hint={allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off."}>
+					<Button variant={allowed ? "outline" : "default"} type="button" disabled={!manager || modeBusy} onClick={() => void manager?.setCommunityEnabled(!allowed)}>
+						{allowed ? "Turn on restricted mode" : "Exit restricted mode"}
+					</Button>
+				</PluginSettingsAction>
+				{!allowed && <div className="mt-3 space-y-1 border-t border-border/60 pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
+					<p>{PLUGIN_TRUST_WARNING}</p>
+					<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
+				</div>}
+			</div>
+			{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
+			{allowed && !snapshot.communityChanging && <BrowseControl />}
+			<SettingsGroup label="Build a plugin" testid="plugin-authoring-help">
+				<PluginSettingsAction label="Authoring skill" hint="Download the authoring skill for your coding agent.">
+					<Button variant="outline" size="sm" asChild><a href="/plugin-authoring/learnharness-plugins.zip" download={`learnharness-plugins-${process.env.LH_VERSION ?? "authoring"}.zip`} data-testid="download-plugin-authoring">Download authoring skill</a></Button>
+				</PluginSettingsAction>
+				{allowed && <details data-testid="plugin-install-help" className="group font-prose text-sm text-muted-foreground">
+					<summary className="flex w-fit cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" /> Manual installation</summary>
+					<ol className="mt-2 list-decimal space-y-2 pl-5">
+						<li>Use the folder button next to Installed plugins on desktop, or find <code>plugins/</code> inside your LearnHarness data folder.</li>
+						<li>Copy or clone the plugin into a folder named for its plugin ID. A prebuilt plugin contains <code>dist/manifest.json</code>; follow the project’s build instructions if it doesn’t.</li>
+						<li>Refresh Installed plugins, then enable the plugin if you trust it.</li>
+						<li>Restart LearnHarness after changing loaded code. Preserve the plugin’s <code>data/</code> when updating.</li>
+					</ol>
+				</details>}
+			</SettingsGroup>
+			{allowed && !snapshot.communityChanging && <InstalledCommunityPlugins>{installed}</InstalledCommunityPlugins>}
+		</>}
+	</SettingsSection>;
+}
+
+function PluginSettingsAction({ label, hint, children }: { label: React.ReactNode; hint: string; children: React.ReactNode }) {
+	return <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+		<div className="min-w-0 font-prose">
+			<div className="text-base font-semibold">{label}</div>
+			<p className="text-sm text-muted-foreground">{hint}</p>
+		</div>
+		{children}
+	</div>;
+}
+
+function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) {
+	const { manager, snapshot } = usePlugins();
+	const openFolder = window.lh?.openPluginsFolder;
+	const [folderError, setFolderError] = useState(false);
+	return <div className="mt-5 space-y-2 border-t border-border/60 pt-4" data-testid="group-installed-plugins">
+		<div className="flex items-center justify-between gap-2">
+			<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Installed plugins</h3>
+			<div className="flex items-center gap-1">
+				<Button variant="ghost" size="icon-sm" aria-label="Refresh plugins" title="Refresh plugins" aria-busy={snapshot.refreshing}
 					disabled={!manager || snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)} onClick={() => void manager?.refresh()}>
 					<RefreshCw aria-hidden="true" className={snapshot.refreshing ? "animate-spin" : undefined} />
 				</Button>
+				{openFolder && <Button variant="ghost" size="icon-sm" aria-label="Open plugins folder" title="Open plugins folder" onClick={() => {
+					setFolderError(false);
+					void openFolder().catch(() => setFolderError(true));
+				}}><FolderOpen aria-hidden="true" /></Button>}
 			</div>
 		</div>
-		{snapshot.conflicts.map(conflict => <p role="alert" key={conflict.id} className="break-words text-xs text-destructive">{conflict.error}</p>)}
-		<SettingsGroup label="Installed" testid="group-installed-plugins">
-			<p className="text-xs text-muted-foreground">Community plugins are unreviewed and not sandboxed. Only enable plugins you trust.</p>
-			{installed}
-		</SettingsGroup>
-		</>}
-		{core ? installed : <SettingsGroup label="Build a plugin" testid="plugin-authoring-help">
-			<p className="font-prose text-sm text-muted-foreground">Download the authoring skill for your coding agent.</p>
-			<div><Button variant="outline" size="sm" asChild><a href="/plugin-authoring/learnharness-plugins.zip" download={`learnharness-plugins-${process.env.LH_VERSION ?? "authoring"}.zip`} data-testid="download-plugin-authoring">Download authoring skill</a></Button></div>
-		</SettingsGroup>}
-	</SettingsSection>;
+		{folderError && <p role="alert" className="font-prose text-sm text-destructive">Could not open the plugins folder.</p>}
+		{snapshot.conflicts.map(conflict => <p role="alert" key={conflict.id} className="break-words font-prose text-sm text-destructive">{conflict.error}</p>)}
+		<p className="font-prose text-sm text-muted-foreground">Community plugins are unreviewed and not sandboxed. Only enable plugins you trust.</p>
+		{children}
+	</div>;
 }
 
 // Off removes this subtree, including the open intent, even when the change
@@ -68,7 +99,9 @@ function BrowseControl() {
 	const { manager, snapshot } = usePlugins();
 	const [open, setOpen] = useState(false);
 	return <>
-		<div><Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button></div>
+		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
+			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
+		</PluginSettingsAction>
 		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} />
 			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 	</>;

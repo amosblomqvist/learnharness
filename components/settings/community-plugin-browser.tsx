@@ -11,7 +11,7 @@ import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, c
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
 const date = (timestamp: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
-	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "text-sm text-destructive" : "text-sm"}>{operation.message}</p>;
+	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 export function CommunityPluginBrowser({ onClose, onInstall, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; operation?: CatalogOperation }) {
 	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation } | null>(null);

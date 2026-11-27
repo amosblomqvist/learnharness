@@ -647,23 +647,25 @@ describe("plugin frontend surface and native importer", () => {
 		try {
 			await act(async () => { root.render(<React.StrictMode><AppRouterContext.Provider value={router}><PathnameContext.Provider value="/plugins/fixture/overview"><ServerEventsProvider connect={connect}><PluginsProvider><SettingsDialogBody initialSection="plugins" onClose={() => {}} /></PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></React.StrictMode>); });
 			assert.equal(activated, 1); assert.equal(activeSources, 1); assert.equal(settingsMounts, 0);
-			assert.ok(document.body.textContent?.includes("/fixture/writable/plugins"));
+			assert.ok(!document.body.textContent?.includes("/fixture/writable/plugins"));
 			const ids = [...document.querySelectorAll('[data-testid]')].map(node => node.getAttribute("data-testid"));
-			assert.ok(ids.indexOf("plugin-directory") < ids.indexOf("group-installed-plugins"));
+			assert.ok(ids.indexOf("plugin-authoring-help") < ids.indexOf("group-installed-plugins"));
 			assert.ok(ids.indexOf("group-installed-plugins") < ids.indexOf("plugin-fixture"));
 			const installed = document.querySelector('[data-testid="group-installed-plugins"]')!;
-			assert.equal(installed.firstElementChild?.textContent, "Installed");
+			assert.equal(installed.querySelector("h3")?.textContent, "Installed plugins");
 			assert.ok(installed.contains(document.querySelector('[data-testid="plugin-fixture"]')));
 			const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh plugins"]')!;
 			const help = document.querySelector('[data-testid="plugin-install-help"]')!;
 			assert.equal(help.hasAttribute("open"), false);
-			assert.equal(help.querySelector("summary")?.textContent, "Manual installation");
+			assert.equal(help.querySelector("summary")?.textContent?.trim(), "Manual installation");
+			assert.ok(document.querySelector('[data-testid="plugin-authoring-help"]')?.contains(help));
 			assert.equal(help.contains(refresh), false);
 			const download = document.querySelector('[data-testid="plugin-authoring-help"] [data-testid="download-plugin-authoring"]')!;
 			assert.equal(help.contains(download), false);
 			assert.equal(download.getAttribute("href"), "/plugin-authoring/learnharness-plugins.zip");
 			assert.equal(download.hasAttribute("download"), true);
-			assert.ok(document.querySelector('[data-testid="plugin-directory"]')?.contains(refresh));
+			assert.ok(installed.contains(refresh));
+			assert.equal(document.querySelector('[aria-label="Open plugins folder"]'), null, "browser has no native folder action");
 			assert.equal(refresh.textContent, "");
 			assert.equal(refresh.disabled, false);
 			pendingRefresh = deferred<Response>();
@@ -743,11 +745,11 @@ describe("plugin frontend surface and native importer", () => {
 		const html = renderToStaticMarkup(<PluginsSection />);
 		for (const copy of ["unreviewed third-party code", "not sandboxed", "read or change local files", "chats and credentials", "network requests", "resumes any plugins you previously enabled"]) assert.ok(html.includes(copy), copy);
 		const document = parseHTML(html).document;
-		assert.equal(document.querySelector('[aria-label="Allow community plugins"]')?.getAttribute("aria-checked"), "false");
+		assert.ok([...document.querySelectorAll('button')].some(button => button.textContent === "Exit restricted mode"));
 		assert.ok(document.querySelector('[data-testid="plugin-authoring-help"] [data-testid="download-plugin-authoring"]'));
 		for (const text of ["Browse", "Installed", "Manual installation", "Refresh plugins"]) assert.equal(html.includes(text), false, text);
 		const core = renderToStaticMarkup(<PluginsSection origin="core" />);
-		assert.doesNotMatch(core, /Allow community plugins|Browse|Manual installation and authoring|Refresh plugins/);
+		assert.doesNotMatch(core, /Restricted mode|Browse|Manual installation|Refresh plugins/);
 	});
 	it("native ESM wrapper is a public module, with no dynamic evaluation or bundled import escape hatch", async () => {
 		const script = await readFile(new URL("../public/plugin-loader.js", import.meta.url), "utf8");
