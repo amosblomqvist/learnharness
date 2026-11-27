@@ -14,6 +14,7 @@ import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCaptur
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { guardSavedWorkStream, savedWorkAvailable, savedWorkRevoked } from "../saved-work-consumption.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
+import { appendLanguageDirective } from "../../core/language.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
 
@@ -79,6 +80,8 @@ export interface PdfReaderOptions {
 	maxIterations?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** Optional explicit response language (absent/undefined = Auto). */
+	language?: string;
 	/** Test seam for Antigravity ACP pdf-reader runs. */
 	runAcp?: RunAcpBinary;
 }
@@ -223,6 +226,7 @@ export async function runPdfReaderAgent(
 	let nudged = false;
 	let captureError: unknown;
 
+	const systemPrompt = appendLanguageDirective(INSTRUCTIONS, opts.language, "subagent");
 	// The task owns tool execution and the citation ledger. Both frontends
 	// use these same operations; only the image carrier is transport-specific.
 	type RenderedPage = { page: number; image: ProcessImageResult };
@@ -331,7 +335,7 @@ export async function runPdfReaderAgent(
 				identity: APP_IDENTITY,
 				sessionId,
 				initialState: {
-					systemPrompt: INSTRUCTIONS,
+					systemPrompt,
 					model: engine.model,
 					thinkingLevel: reasoning,
 					tools: agentTools,
@@ -422,7 +426,7 @@ export async function runPdfReaderAgent(
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
 			const result = await streamOnce(
 				streamEngine,
-				INSTRUCTIONS,
+				systemPrompt,
 				messages,
 				toolDeclarations,
 				sessionId,
