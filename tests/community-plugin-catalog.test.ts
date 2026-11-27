@@ -77,9 +77,10 @@ function fixture(t: TestContext) {
 	};
 }
 
-test("the nine seeds use verified compatible releases or source-only, and listing reports are distinguishable from author issues", () => {
+test("the ten seeds use verified compatible releases or source-only, and listing reports are distinguishable from author issues", () => {
 	const { plugins } = parseCommunityFeed(seed, coreIds);
-	assert.equal(plugins.length, 9);
+	assert.equal(plugins.length, 10);
+	assert.equal(plugins.find(plugin => plugin.id === "mistracker")?.releases[0]?.version, "0.3.0");
 	assert.deepEqual(plugins.filter(p => !p.releases.length).map(p => p.id), ["activity-heatmap", "meme-plugin"]);
 	const english = plugins.find(p => p.id === "speak-english")!;
 	assert.equal(compatibleCommunityRelease(english, "0.6.1", 1), null);

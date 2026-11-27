@@ -90,6 +90,24 @@
       "releases": []
     },
     {
+      "id": "mistracker",
+      "name": "Mistracker",
+      "author": "Hardik",
+      "description": "Review mistakes from practice: the agent proposes entries for thinking gaps, and you choose which to save and review by subject.",
+      "repository": "hrdkj/mistracker-plugin",
+      "releases": [
+        {
+          "version": "0.3.0",
+          "apiVersion": 1,
+          "minAppVersion": "0.6.0",
+          "publishedAt": "2026-11-20T13:27:07Z",
+          "tag": "v0.3.0",
+          "asset": "mistracker-0.3.0.zip",
+          "sha256": "87c5c5fb88e010a87f601454302c8dcaa69c3713f58f33ae45a47d0af56a7e23"
+        }
+      ]
+    },
+    {
       "id": "question-patterns",
       "name": "Question Patterns",
       "author": "sevenRevy",
