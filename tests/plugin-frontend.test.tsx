@@ -629,7 +629,8 @@ describe("plugin frontend surface and native importer", () => {
 		} }, { fetch: async (_url, init) => {
 			if (init?.method === "POST") { refreshPosts++; if (pendingRefresh) return pendingRefresh.promise; }
 			if (init?.method === "PUT") enabled = JSON.parse(String(init.body)).enabled;
-			return Response.json({ plugins: [info("fixture", { enabled, status: enabled ? "active" : "disabled" })], directory: "/fixture/writable/plugins", communityEnabled: true });
+			const plugin = info("fixture", { enabled, status: enabled ? "active" : "disabled", repository: "example/fixture" });
+			return Response.json({ plugins: [{ ...plugin, manifest: { ...plugin.manifest!, author: "Fixture author", description: "Fixture description" } }], directory: "/fixture/writable/plugins", communityEnabled: true });
 		} });
 		window.__lhPluginWindow = createPluginWindowOwner(f.host);
 		const frames = new Map<string, (raw: string) => void>();
@@ -653,7 +654,12 @@ describe("plugin frontend surface and native importer", () => {
 			assert.ok(ids.indexOf("group-installed-plugins") < ids.indexOf("plugin-fixture"));
 			const installed = document.querySelector('[data-testid="group-installed-plugins"]')!;
 			assert.equal(installed.querySelector("h3")?.textContent, "Installed plugins");
-			assert.ok(installed.contains(document.querySelector('[data-testid="plugin-fixture"]')));
+			const fixtureRow = document.querySelector('[data-testid="plugin-fixture"]')!;
+			assert.ok(installed.contains(fixtureRow));
+			const metadata = fixtureRow.querySelector('[data-testid="community-plugin-metadata"]')!;
+			assert.deepEqual([...metadata.children].map(node => node.textContent), ["Plugin fixture", "v1.0.0", "Fixture author"]);
+			assert.equal(metadata.nextElementSibling?.textContent, "Fixture description");
+			assert.equal(fixtureRow.querySelector('a[aria-label^="Catalog source"]')?.getAttribute("href"), "https://github.com/example/fixture");
 			const refresh = document.querySelector<HTMLButtonElement>('[aria-label="Refresh plugins"]')!;
 			const help = document.querySelector('[data-testid="plugin-install-help"]')!;
 			assert.equal(help.hasAttribute("open"), false);

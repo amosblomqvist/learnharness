@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronRight, FolderOpen, RefreshCw, Settings, Shield } from "lucide-react";
+import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Settings, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { Button } from "@/components/ui/button";
 import { SettingsRow, SettingsSection, Toggle } from "./controls";
 
-import { CatalogOperationStatus, CommunityPluginBrowser, pluginLinkClass } from "./community-plugin-browser";
+import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
 import { communitySource } from "@/src/core";
 
 export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
@@ -114,19 +114,34 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 	const { manager, snapshot } = usePlugins();
 	const { info } = plugin;
 	const name = info.manifest?.name ?? info.id;
+	const community = info.origin === "community";
+	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
+	const controls = <div className="flex shrink-0 items-center gap-2">
+		{community && info.repository && <Button asChild variant="ghost" size="icon-sm">
+			<a href={communitySource(info.repository)} target="_blank" rel="noreferrer" aria-label={`Catalog source for ${name}: ${info.repository}`} title={info.repository}><ExternalLink aria-hidden="true" /></a>
+		</Button>}
+		{info.enabled && <button type="button" aria-label={`Settings for ${name}`} title={`Settings for ${name}`}
+			className="flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+			onClick={onSettings}><Settings className="size-3.5" aria-hidden="true" /></button>}
+		<Toggle label={`Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (community && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
+	</div>;
+	const description = info.manifest?.description;
 	return <div className="border-t border-border/60 pt-3" data-testid={`plugin-${info.id}`}>
-		<SettingsRow label={name} hint={[info.origin === "community" ? info.manifest?.version : undefined, plugin.busy ? "Saving…" : plugin.error ? "Error" : plugin.phase === "loading" ? "Loading…" : info.enabled ? "Enabled" : "Disabled"].filter(Boolean).join(" · ")}>
-			<div className="flex shrink-0 items-center gap-2">
-				{info.enabled && <button type="button" aria-label={`Settings for ${name}`} title={`Settings for ${name}`}
-					className="flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					onClick={onSettings}><Settings className="size-3.5" aria-hidden="true" /></button>}
-				<Toggle label={`Enable ${name}`} checked={info.enabled} disabled={!manager || plugin.busy || snapshot.refreshing || (info.origin === "community" && snapshot.communityChanging) || (info.restartRequired && !info.enabled) || (!info.manifest && !info.enabled)} onChange={enabled => void manager?.setEnabled(info.id, enabled)} />
+		{community ? <div className="flex items-start justify-between gap-4">
+			<div className="min-w-0 font-prose">
+				<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 break-words" data-testid="community-plugin-metadata">
+					<span className="text-base font-semibold">{name}</span>
+					{info.manifest && <span className="text-sm text-muted-foreground">v{info.manifest.version}</span>}
+					{info.manifest?.author && <span className="text-sm text-muted-foreground">{info.manifest.author}</span>}
+				</div>
+				{description && <p className="mt-0.5 break-words text-sm text-muted-foreground">{description}</p>}
+				{status && <p role="status" className="text-sm text-muted-foreground">{status}</p>}
 			</div>
-		</SettingsRow>
-		{info.origin === "community" && info.manifest && <p className="mt-1 text-xs text-muted-foreground">
-			Declared author: {info.manifest.author || "Not provided"} · {info.repository ? <>Catalog source: <a className={pluginLinkClass} href={communitySource(info.repository)} target="_blank" rel="noreferrer">{info.repository}</a></> : "Local package · source not verified"}
-		</p>}
-		{info.manifest?.description && <p className="mt-1 font-prose text-sm text-muted-foreground">{info.manifest.description}</p>}
+			{controls}
+		</div> : <>
+			<SettingsRow label={name} hint={plugin.busy ? "Saving…" : plugin.error ? "Error" : status ?? (info.enabled ? "Enabled" : "Disabled")}>{controls}</SettingsRow>
+			{description && <p className="mt-1 font-prose text-sm text-muted-foreground">{description}</p>}
+		</>}
 		{plugin.error && <p role="alert" className="mt-2 break-words text-xs text-destructive">{plugin.error}</p>}
 	</div>;
 }

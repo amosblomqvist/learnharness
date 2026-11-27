@@ -594,7 +594,7 @@ export async function verifyPluginBrowser(url, options = {}) {
 		await page.locator(communityMode).click();
 		await page.waitForSelector(TOGGLE);
 		assert.equal(await page.$eval(TOGGLE, element => element.getAttribute("aria-checked")), "false", "verifyPluginServer must leave the runtime fixture disabled");
-		assert.ok((await page.$eval(ROW, element => element.textContent)).includes("Disabled"), "Package row must show the disabled status");
+		assert.ok(await page.$(`${ROW} [data-testid="community-plugin-metadata"]`), "Package row must display its compact metadata");
 		assert.equal(await page.$$eval(SIDEBAR_LINK, elements => elements.length), 0, "A disabled package must not expose a sidebar view");
 		await health();
 		evidence.assertions.push("Settings exposes the trust warning and disabled Runtime proof package");
