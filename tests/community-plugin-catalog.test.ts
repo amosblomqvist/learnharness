@@ -77,11 +77,13 @@ function fixture(t: TestContext) {
 	};
 }
 
-test("the ten seeds use verified compatible releases or source-only, and listing reports are distinguishable from author issues", () => {
+test("each seed offers a compatible release and listing reports are distinguishable from author issues", () => {
 	const { plugins } = parseCommunityFeed(seed, coreIds);
-	assert.equal(plugins.length, 10);
+	assert.equal(plugins.length, 9);
+	for (const plugin of plugins) assert.ok(compatibleCommunityRelease(plugin, "0.7.0", 1), plugin.id);
 	assert.equal(plugins.find(plugin => plugin.id === "mistracker")?.releases[0]?.version, "0.3.0");
-	assert.deepEqual(plugins.filter(p => !p.releases.length).map(p => p.id), ["activity-heatmap", "meme-plugin"]);
+	assert.equal(plugins.find(plugin => plugin.id === "learnharness-wikipedia")?.releases[0]?.version, "0.2.1");
+	assert.deepEqual(plugins.find(plugin => plugin.id === "learning-path")?.releases.map(release => release.version), ["0.1.0"]);
 	const english = plugins.find(p => p.id === "speak-english")!;
 	assert.equal(compatibleCommunityRelease(english, "0.6.1", 1), null);
 	assert.equal(compatibleCommunityRelease(english, "0.7.0", 2), null);
