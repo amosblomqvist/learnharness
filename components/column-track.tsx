@@ -129,13 +129,21 @@ export const COLUMN_MIN_WIDTH = 200;
  *  that happens to be panned (owner, 2026-11-28). */
 export const COLUMN_FIT_RATIO = 2.5;
 
-/** The board column for a Transcript-width setting: the measure minus the
- *  transcript column's own horizontal padding (5rem), floored at
- *  COLUMN_MIN_WIDTH. null = Full, which has no measure and therefore no
- *  board — it reads as the plain vertical transcript. */
+/** The board column for a Transcript-width setting: the same text measure the
+ *  vertical transcript gives at that setting, floored at COLUMN_MIN_WIDTH.
+ *
+ *  Vertical, the transcript box is (setting + 1)rem wide and its text is that
+ *  minus 3rem of column padding minus the message's own ~34px — 82px in, and
+ *  16px per setting step. A board column is the box the text sits in, and the
+ *  pane adds that same ~34px, so the column is (setting - 2)rem: one setting,
+ *  one line length, whether the turns read down or across (owner,
+ *  2026-11-28 — the switch must not resize the text).
+ *
+ *  null = Full, which has no measure and therefore no board — it reads as the
+ *  plain vertical transcript. */
 export function boardColumnWidth(setting: number | null, rem: number): number | null {
 	if (setting === null) return null;
-	return Math.max(COLUMN_MIN_WIDTH, (setting - 5) * rem);
+	return Math.max(COLUMN_MIN_WIDTH, (setting - 2) * rem);
 }
 
 /** The board takes over when the session area (minus the track's own padding)

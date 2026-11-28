@@ -294,25 +294,29 @@ describe("the board appears at 2.5 columns of the learner's measure", () => {
 	it("Full has no measure, so it reads vertically", () => {
 		assert.equal(boardColumnWidth(null, 16), null);
 	});
-	it("the column is the measure minus the transcript's own padding", () => {
-		assert.equal(boardColumnWidth(46, 16), 656); // 41rem
-		assert.equal(boardColumnWidth(18, 16), 208); // 13rem
-		assert.equal(boardColumnWidth(120, 16), 1840);
+	it("the column is the width the vertical transcript gives at that setting", () => {
+		// Vertical: box (setting + 1)rem, text that minus 82px; the board column
+		// is the text's box, so the text comes out the same width in both.
+		for (const setting of [18, 26, 34, 46, 60, 120]) {
+			const column = boardColumnWidth(setting, 16);
+			assert.equal(column, (setting - 2) * 16, `${setting}rem`);
+			assert.equal((column ?? 0) - 34, (setting + 1) * 16 - 82, `${setting}rem: same line length`);
+		}
 	});
 	it("never under 200px, however small the setting", () => {
 		assert.equal(COLUMN_MIN_WIDTH, 200);
-		assert.equal(boardColumnWidth(17, 16), 200);
+		assert.equal(boardColumnWidth(14, 16), 200);
 		assert.equal(boardColumnWidth(10, 16), 200);
 	});
 	it("needs 2.5 columns of room in the session area", () => {
 		const padding = 64;
 		assert.equal(COLUMN_FIT_RATIO, 2.5);
-		// 2.5 * 656 = 1640: the session area must be that wide, plus the padding.
-		assert.equal(boardFits(1640 + padding, 656, padding), true);
-		assert.equal(boardFits(1639 + padding, 656, padding), false);
+		// 2.5 * 704 = 1760: the session area must be that wide, plus the padding.
+		assert.equal(boardFits(1760 + padding, 704, padding), true);
+		assert.equal(boardFits(1759 + padding, 704, padding), false);
 		// Narrower columns come in sooner.
-		assert.equal(boardFits(520 + padding, 208, padding), true);
-		assert.equal(boardFits(519 + padding, 208, padding), false);
+		assert.equal(boardFits(640 + padding, 256, padding), true);
+		assert.equal(boardFits(639 + padding, 256, padding), false);
 	});
 	it("no measure, no board", () => {
 		assert.equal(boardFits(4000, 0, 64), false);

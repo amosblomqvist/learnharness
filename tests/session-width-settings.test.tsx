@@ -66,7 +66,7 @@ it("the appearance mapping sets the transcript variable only when capped", () =>
 	const capped = appearanceVars(resolveAppearance({ transcriptMaxWidth: 64 }), DEFAULT_THEME);
 	// The board's column is that same measure (its content box): the setting
 	// defines BOTH the transcript's max width and one column of the board.
-	assert.deepEqual(capped, { ...full, "--lh-transcript-max": "64rem", "--lh-column-width": "calc(64rem - 5rem)" });
+	assert.deepEqual(capped, { ...full, "--lh-transcript-max": "64rem", "--lh-column-width": "calc(64rem - 2rem)" });
 	// The adaptive toggle is behavior, not a stylesheet variable.
 	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false }), DEFAULT_THEME), full);
 });
