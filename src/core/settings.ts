@@ -396,6 +396,16 @@ export interface MdRenderingSettings {
 	italicColor?: string | null;
 }
 
+/** The transcript layout: "vertical" is the classic single scrolling
+ *  transcript; "columns" is the experimental hybrid multi-column view
+ *  (turns left-to-right in stretchy panes). Absent/invalid = "vertical". */
+export type AppearanceLayout = "vertical" | "columns";
+
+/** A valid stored layout (the write side rejects, the read side drops). */
+export function isAppearanceLayout(value: unknown): value is AppearanceLayout {
+	return value === "vertical" || value === "columns";
+}
+
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
 export interface AppearanceSettings {
 	/** The active theme id (core/themes.ts presets or a custom file under
@@ -429,6 +439,8 @@ export interface AppearanceSettings {
 	/** Native questions adapt the bottom region's width/layout while
 	 *  expanded (wide content; question/answers side by side). Default true. */
 	adaptiveQuestions?: boolean;
+	/** The session transcript layout (default "vertical"). */
+	layout?: AppearanceLayout;
 	mdRendering?: MdRenderingSettings;
 }
 
@@ -556,6 +568,7 @@ export interface FactorySettings {
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
 		adaptiveQuestions: boolean;
+		layout: AppearanceLayout;
 		mdRendering: {
 			headingWeight: number;
 			boldColor: string | null;
@@ -582,6 +595,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
+		layout: "vertical", // the classic single-column transcript
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
@@ -843,6 +857,8 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
 	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
 	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
+	// Invalid layouts drop on read (= vertical); the PUT parser rejects them.
+	if (isAppearanceLayout(raw.layout)) out.layout = raw.layout;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
 	return out;
 }

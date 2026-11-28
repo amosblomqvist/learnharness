@@ -39,6 +39,7 @@ import {
 	TRANSCRIPT_WIDTH_STEP_REM,
 	resolveSettings,
 	THEME_COLOR_KEYS,
+	type AppearanceLayout,
 	type AppearanceSettings,
 	type GraphSettings,
 	type ThemeColorKey,
@@ -49,7 +50,7 @@ import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
-import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
+import { CommitInput, SettingsMenuTrigger, SettingsRow, SettingsSegmentedControl, Toggle } from "./controls.tsx";
 
 /** The slider position past the last width step: Full (no cap). */
 const TRANSCRIPT_FULL_POSITION = TRANSCRIPT_WIDTH_MAX_REM + TRANSCRIPT_WIDTH_STEP_REM;
@@ -513,6 +514,22 @@ export function AppearanceSection({
 					checked={resolved.adaptiveQuestions}
 					label="Adapt question layout"
 					onChange={(on) => onSectionChange({ ...appearance, adaptiveQuestions: on })}
+				/>
+			</SettingsRow>
+			<SettingsRow
+				label="Transcript layout"
+				hint="Columns is experimental: turns sit side by side"
+				testid="row-layout"
+			>
+				<SettingsSegmentedControl<AppearanceLayout>
+					label="Transcript layout"
+					testidPrefix="layout"
+					options={[
+						{ value: "vertical", label: "Vertical" },
+						{ value: "columns", label: "Columns" },
+					]}
+					value={resolved.layout}
+					onChange={(layout) => onSectionChange({ ...appearance, layout })}
 				/>
 			</SettingsRow>
 		</>

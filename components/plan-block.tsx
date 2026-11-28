@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { MaximizeIcon, MinusIcon, PlusIcon, XIcon, ZoomInIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -511,13 +511,36 @@ export function PlanDiagram({
  * popup. Full-only by design since the 2026-09-11 pivot (the neighborhood
  * fragments are retired — position derives live in the popup and the
  * future DAG window).
+ *
+ * `compact` is the column layout's miniature (components/column-track.tsx):
+ * a DAG drawn at a pane's width is unreadable, so the pane carries one small
+ * card — the plan's name and step count — and the diagram itself lives in
+ * the popup this card opens.
  */
-export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () => void }) {
+export function PlanBlock({ data, onOpen, compact = false }: { data: PlanBlockData; onOpen: () => void; compact?: boolean }) {
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const statusMap = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.status] as const)), [data]);
 	const statusOf = (id: string): PlanNodeStatus => statusMap.get(id) ?? "upcoming";
 	const plan = usePlanLayout(data);
 	const { appearance } = useAppearance();
+	if (compact) {
+		const steps = `${data.nodes.length} ${data.nodes.length === 1 ? "step" : "steps"}`;
+		return (
+			<Hint label="Open the full plan" side="bottom">
+<button
+				type="button"
+				data-testid="plan-block-compact"
+				aria-label="Open the full plan"
+				onClick={onOpen}
+				className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-border/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent hover:text-foreground"
+			>
+				<ZoomInIcon aria-hidden="true" className="size-3.5 shrink-0" />
+				<span className="font-medium">The plan</span>
+				<span className="min-w-0 flex-1 truncate">{steps}</span>
+			</button>
+		</Hint>
+		);
+	}
 	return (
 		<Hint label="Open the full plan" side="bottom">
 <button

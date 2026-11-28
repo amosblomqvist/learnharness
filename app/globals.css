@@ -853,3 +853,76 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* ============================================================
+ * Hybrid column layout (column-layout wave, T3) — the CSS
+ * primitives for appearance.layout = "columns". Everything here
+ * is scoped under .lh-column-track / .lh-column-pane, so vertical
+ * mode (.lh-transcript-column and the rules above) is untouched.
+ * ============================================================ */
+
+/* The horizontal multi-column flow (68ch fixed measure). Content fills
+ * column 1 top-to-bottom, then spills automatically into column 2 to the
+ * right, with horizontal scrolling only (no vertical scroll).
+ * Absolutely positioned so its height is DEFINITE: multi-column
+ * fragmentation only works against a definite block size, otherwise the
+ * browser piles every row into one clipped column. */
+.lh-column-track {
+	position: absolute;
+	inset: 0;
+	display: block;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+	column-width: 68ch;
+	column-gap: 3rem;
+	column-fill: auto;
+	padding: 1.5rem 2rem;
+}
+
+/* Turn wrapper inside the multi-column track: plain block flow so prose
+ * fragments cleanly across columns without clipping or flex barriers. */
+.lh-column-pane {
+	display: block;
+}
+
+/* The active composer / question dock starts in its own rightmost column
+ * and never splits across two columns. */
+.lh-column-pane[data-testid="column-dock-pane"] {
+	break-before: column;
+}
+
+/* Wide math, code and tables keep their own horizontal scroll box in
+ * column mode instead of panning the outer track (the same boxes the
+ * vertical rules above already give overflow-x: auto). */
+.lh-column-track .katex-display,
+.lh-column-track :not(.katex-display) > .katex,
+.lh-column-track [data-testid="md-table"] > .overflow-x-auto,
+.lh-column-track pre {
+	overscroll-behavior-x: contain;
+}
+
+/* Cards fragment BETWEEN their rows so a card's background and border
+ * continue into the next column instead of one monolithic list jumping
+ * whole. A single option row is atomic: it moves intact to the next
+ * column rather than splitting mid-row. */
+.lh-column-track [data-kbdrow],
+.lh-column-track [data-testid="answered-other"],
+.lh-column-track [data-answered-option] {
+	break-inside: avoid;
+}
+
+/* A card can only fragment when nothing in its chain is a grid or a
+ * vertical scroller, so the adaptive two-column arrangements are undone
+ * in the horizontal layout: the card renders stacked and its rows flow
+ * one by one across columns, backgrounds included. */
+.lh-column-track [data-question-layout] > div,
+.lh-column-track [data-testid="question-columns"] {
+	display: block;
+}
+
+.lh-column-track [data-testid="question-columns"],
+.lh-column-track [data-question-layout] [data-dock-scroll-area] {
+	max-height: none;
+	overflow: visible;
+}

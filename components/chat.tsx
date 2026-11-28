@@ -63,6 +63,7 @@ import {
 	type ChatInput,
 	type ChatSettings,
 	type LhMessage,
+	type LhViewMessage,
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
@@ -79,6 +80,7 @@ import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type Pl
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
+import { COLUMN_MIN_FIT, ColumnTrack, columnsThatFit, groupMessagesIntoColumns } from "@/components/column-track";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -102,7 +104,7 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
-import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+import { isSubagentSteer, isProbeHandoff, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
@@ -356,6 +358,43 @@ export function Chat({
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
+	// The transcript layout (Appearance, column-layout wave): "vertical" is
+	// today's Conversation + bottom dock; "columns" pans the turns as panes with
+	// the dock as the rightmost one (components/column-track.tsx).
+	const { appearance } = useAppearance();
+	const layout = appearance.layout;
+	const columnGroups = useMemo(() => groupMessagesIntoColumns(messages), [messages]);
+	// A column layout needs two 68ch panes side by side; when the session area
+	// is narrower the transcript reads vertically instead (null = not measured
+	// yet: columns, so a wide window never flashes the vertical tree).
+	const [trackFits, setTrackFits] = useState<boolean | null>(null);
+	const columnsMode = layout === "columns" && trackFits !== false;
+	useLayoutEffect(() => {
+		if (layout !== "columns") {
+			setTrackFits(null);
+			return;
+		}
+		const host = sessionFindScopeRef.current;
+		if (!host) return;
+		const measure = () => {
+			// 68ch is the track's column width; measuring it in place keeps the
+			// decision honest when the prose font or its size changes.
+			const probe = host.ownerDocument.createElement("div");
+			probe.style.cssText = "position:absolute;visibility:hidden;width:68ch;height:0;pointer-events:none";
+			host.appendChild(probe);
+			const columnWidth = probe.getBoundingClientRect().width;
+			probe.remove();
+			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
+			// globals.css: 3rem column gap, 2rem padding on each side.
+			const avail = host.clientWidth - 4 * rem;
+			setTrackFits(columnWidth > 0 ? columnsThatFit(avail, columnWidth, 3 * rem) >= COLUMN_MIN_FIT : false);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(host);
+		return () => observer.disconnect();
+	}, [layout]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -1607,6 +1646,423 @@ export function Chat({
 
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+
+	// The rows, the live tail and the dock are created ONCE here: vertical
+	// renders them in today's Conversation + bottom-overlay tree, "columns"
+	// renders the same rows as left-to-right panes with the dock as the
+	// rightmost column (components/column-track.tsx). Two layouts, one source.
+	const transcriptEmpty = (
+		<ConversationEmptyState
+			title="New session"
+			description="The teacher will open by probing what you already know."
+		/>
+	);
+	// The live tail of the newest turn: in column mode these rows belong to the
+	// newest pane — that is where the newest turn is.
+	const transcriptTail = (
+		<>
+			{/* THE placeholder, ACTION-gated (owner, optimistic round 3, 2026-10-02):
+			    spinner + shimmered Thinking… from the instant of any action that
+			    produces tokens — send, answer, session start, reattach (status flips
+			    to submitted SYNCHRONOUSLY with the action) — until the turn's first
+			    APPLIED event, where the stream takes over with the same look: an
+			    arrived-but-empty message renders the thinking ROW (view.ts projects
+			    one empty reasoning part), so submitted ⟺ placeholder and streaming ⟺
+			    a rendered row, mutually exclusive by construction. Protocol events
+			    (agent_start) apply nothing and release nothing — the placeholder
+			    covers the whole provider-connect gap. Optional plugin grading/
+			    processing uses EVALUATING… until its POST acknowledges; this changes
+			    only the wording, never the action or stream gates. turnInFlight: the
+			    same state entered by external discovery (wake) / the poll fallback.
+			    Never collapsible itself. */}
+			{/* Compaction (owner round 15): the same register as the thinking
+			    placeholder — a visible session-wide state while the summarizer holds
+			    the model gate. Mutually exclusive with the THINKING placeholder by
+			    construction (the gate sits BEFORE beginTurn; the settle kick runs
+			    after endTurn). */}
+			{compacting && (
+				<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
+					<BrailleSpinner label="Compacting context" />
+					<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
+				</span>
+			)}
+			{(status === "submitted" || turnInFlight) && (
+				<PendingTurnIndicator evaluating={evaluating} />
+			)}
+			{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+			{error && (
+				<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+					<span>Something went wrong: {error.message}</span>
+					{retryable && (
+						<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
+							Retry
+						</Button>
+					)}
+				</div>
+			)}
+		</>
+	);
+	// One row renderer for both layouts: the vertical column renders the rows in
+	// order, column mode renders the same rows inside panes.
+	const renderTranscriptRow = (m: LhViewMessage, mi: number) => (
+		m.role === "user" && isSubagentSteer(m) ? (
+			// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
+			// artifact card sits in the transcript column directly, full width
+			// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
+			// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
+			// can still hold empty ids — the index keeps keys unique for them.
+			<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
+		) : isProbeHandoff(m) ? (
+		// The probe→teach handoff wake (custom-message scheme): the
+		// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
+		// replaced the "Preparing your plan…" system line; the marker
+		// renders in the right spot by record construction, so the old
+		// fold-based divider — which floated to the transcript top once
+		// Wave D grouping merged the whole probe into one giant
+		// assistant group — is gone). Never a user bubble: the wake is
+		// scaffolding; the model-facing instruction lives in the adapter.
+		<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
+		) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
+		// Marker cards (custom messages, 2026-10-04): user-side
+		// scaffolding — the graph-context pick, the practice
+		// thinking trace — render as cards in the transcript
+		// column directly, NO chat bubble (the subagent-steer
+		// precedent). The user branch below renders text only;
+		// without this hoist a data-only message read as an
+		// EMPTY bubble (owner report, 2026-10-04).
+		<Fragment key={m.id || `m-${mi}`}>
+			{m.parts.map((part, pi) => {
+				switch (part.type) {
+					case "data-graph-context":
+						return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
+					case "data-compaction":
+						return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
+					case "data-compaction-cut":
+						return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
+					case "data-plugin-problem-submission": {
+						const submitted = readPluginProblemSubmission(part.data);
+						return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
+					}
+					case "data-practice-thinking":
+						return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
+					case "data-practice-next":
+						// The learner's move-on signal (owner round 16): a compact
+						// centered mono-caps line — chrome, the dismissal register.
+						return (
+							<div
+								key={pi}
+								data-testid="practice-next-line"
+								className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
+							>
+								<ArrowRightIcon className="size-3" />
+								Next problem
+							</div>
+						);
+					default:
+						return null;
+				}
+			})}
+		</Fragment>
+		) : (
+			<Fragment key={m.id || `m-${mi}`}>
+			{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
+			death): teaching begins where the FIRST nodeId-tagged quiz is
+			posed — the fold (phaseTimeline, the same derivation the phase chip
+			reads) flips to teach exactly AT this assistant group. STEP-LEVEL
+			since owner round 8 (2026-10-05 — the stacked-dividers bug): the
+			plan presentation often lives in the SAME message, an earlier
+			provider step than the quiz call, and the old message-level seam
+			drew this divider before the plan too (Planning and Teaching
+			stacked back-to-back, nothing between). teachStepIndex finds the
+			step boundary governing the flip call: -1 = the message's first
+			step → prepend before the whole block (this branch); a later
+			index → the divider renders AT that part boundary in the loop
+			below (replacing the plain step hairline — a labeled phase rule
+			supersedes it). The boundary check (this index flips, the
+			previous didn't) still guarantees exactly ONE divider per session.
+			PREPENDED, never a replacement branch: the teach group is a real
+			message with content — a replacement ternary swallowed the entire
+			first lesson block (the Lacan session, 2026-09-27). */}
+			{m.role === "assistant" &&
+			mi > 0 &&
+			phases[mi] === "teach" &&
+			phases[mi - 1] !== "teach" &&
+			teachStepIndex(m.parts) === -1 ? (
+				<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
+			) : null}
+			{m.role === "user" ? (
+				/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
+				    bubble — the transcript reads as a document. User text is a
+				    full-width quote block: muted "You" label, muted rail,
+				    FULL-opacity text (learner words are content, not whisper).
+				    Distinguished from user thinking at a glance: thinking is
+				    collapsed + 50% italic; this is upright and present.
+				    User text renders plain — the model's LaTeX pipeline is not
+				    applied to learner-authored text ($ stays $, no surprises).
+				    Rendered WITHOUT the Message wrapper — that is the bubble. */
+					<div
+				data-testid="user-message"
+				data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
+				/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
+				    no chat side — the user message is a full-width card-color
+				    BAND, the IDENTICAL geometry as the thinking rows: 5px band
+				    padding, the left gap matches it, the rail fills the 3ch
+				    inset (the band is the authorship mark against the agent's
+				    transparent prose). The "You" label stays — one register
+				    with the thinking labels. */
+				className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
+			>
+						{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
+						    sits INSIDE the rail, same mono-xs register and same 1ch
+						    rail as the thinking rows — one quote geometry. */}
+						<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+						<div className="lh-prose whitespace-pre-wrap text-foreground">
+							<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
+						</div>
+						<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
+					</div>
+			) : (
+			<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+			<MessageContent className="w-full">
+					{m.parts.map((part, pi) => {
+						if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
+						if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
+						const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
+						// The step boundary where teaching begins (round 8): when
+						// the teach flip happens in a LATER step, its PhaseDivider
+						// replaces this boundary's plain hairline.
+						const teachBoundary =
+							m.role === "assistant" &&
+							mi > 0 &&
+							phases[mi] === "teach" &&
+							phases[mi - 1] !== "teach" &&
+							teachStepIndex(m.parts) === pi;
+						// A tool call that errored BACK TO THE AGENT (validation
+						// failure, malformed args) is invisible work — the agent
+						// reads the error and retries. Owner ruling 2026-09-26:
+						// surface the retry loop as one quiet line, any tool,
+						// instead of silence (question tools used to render null,
+						// so a flailing quiz loop read as a stall). Aborts are
+						// terminal — nothing retries — so they stay silent.
+						if (
+							part.state === "output-error" &&
+							part.type.startsWith("tool-") &&
+							part.errorText !== "Operation aborted"
+						) {
+							return (
+								<SystemLine key={`retry-${pi}`} testId="tool-retry">
+									Retrying…
+								</SystemLine>
+							);
+						}
+						switch (part.type) {
+							case "text": {
+								const sourceId = textPartMessageId(part.id);
+								const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
+								return (
+									<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
+										<MessageResponse>{part.text}</MessageResponse>
+									</div>
+								);
+							}
+							case "reasoning":
+								return (
+									<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
+										<ReasoningTrigger />
+										<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+									</Reasoning>
+								);
+							case "step-start":
+								return <Fragment key={`step-${pi}`}>
+									{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
+									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+								</Fragment>;
+							case "data-plan-block":
+								// The plan in the chat (wave 4): a frozen snapshot
+								// block — rendered as carried, never re-derived. In the
+								// column layout a pane shows only the compact card; its
+								// diagram belongs to the centered popup.
+								return (
+									<PlanBlock
+										key={pi}
+										data={part.data as PlanBlockData}
+										onOpen={() => setPlanOpen(true)}
+										compact={columnsMode}
+									/>
+								);
+							case "tool-quiz":
+							case "tool-probe":
+							case "tool-ask_user_question":
+							case "tool-explain":
+							case "tool-recall": {
+								const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
+								if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
+									reason={pending ? "Answer or discard the remaining question first." : undefined}
+									onRetry={() => {
+										draftRef.current = null;
+										void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
+									}} />;
+								// Pending/streaming questions live in the dock, not the
+								// transcript; answered ones render as graded records.
+								if (part.state === "output-available") {
+									return (
+										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
+									);
+								}
+								return null;
+							}
+							default: {
+								// Built-in presentation stays authoritative; plugin renderers
+								// extend only the generic native-tool fallback slot.
+								if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
+								return null;
+							}
+						}
+					})}
+				</MessageContent>
+				{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
+			</Message>
+			)}
+		</Fragment>
+		)
+	);
+	// The plan marginalia is a vertical-mode flank: in the column layout the
+	// compact plan card in its pane is the way into the popup, so the dock
+	// passes no plan (plan-block.tsx `compact`).
+	const dockOverlay = (
+		<DockOverlay
+			viewReader={inputViewReader}
+			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
+			pending={pending}
+			onPrepareBuiltin={prepareBuiltin}
+			onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
+			onPrepareThinking={prepareThinking}
+			pendingThinkingInput={pendingThinkingInput}
+			onPreparePluginQuestion={preparePluginQuestion}
+			preparing={submissionRunner.occupied}
+			preparationStatus={<>
+				{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
+			</>}
+			pluginQuestion={pendingPlugin}
+			pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
+			pluginAvailable={!!pendingPlugin && pluginQuestionAvailability?.questionId === pendingPlugin.questionId && pluginQuestionAvailability.status === "available"}
+			pluginReady={!busy && !compacting && reconciliation === "ready"}
+			onPluginMicAvailable={setPluginMicAvailable}
+			onPluginSend={send}
+			onPluginDismiss={() => pendingPlugin ? dismissPluginQuestion(pendingPlugin.occurrence, pendingPlugin.questionId) : unreadablePlugin ? dismissPluginQuestion(unreadablePlugin.occurrence, unreadablePlugin.annotation.status === "unreadable" ? unreadablePlugin.annotation.identity?.questionId : undefined) : Promise.resolve()}
+			unreadablePlugin={!!unreadablePlugin}
+			unavailableOccurrence={unreadablePlugin?.occurrence}
+			reconciliation={reconciliation}
+			onRetrySync={() => { void reconcile(); }}
+			initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
+			onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
+			workingRef={workingRef}
+			practice={activeProblem}
+			pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
+				snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
+				available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
+				ready: !busy && !compacting && reconciliation === "ready", reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing",
+				prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
+			} : undefined}
+			compactionRunning={compacting}
+			onSubmitThinking={submitThinking}
+			chatId={chatId}
+			onModelChange={recordSelectedModel}
+			plan={hasPlan && !columnsMode ? <PlanMarginalia messages={messages} /> : undefined}
+			onOpenPlan={() => setPlanOpen(true)}
+			requiresReveal={requiresReveal}
+			readingThinking={readingThinkingSeed.value}
+			readingThinkingRevision={readingThinkingSeed.revision}
+			onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+			phase={phases.at(-1) ?? "probe"}
+			turns={turns}
+			contextTokens={contextTokens}
+			cliContextWindow={cliContextWindowOf(nativeMessages)}
+			pricing={pricing}
+			onReserve={setDockReserve}
+			dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+			dictationCancel={dictation.cancel}
+			queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+			setupCta={
+				zeroKeys ? (
+					<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
+				) : (
+					!configured && (
+						<div className="pointer-events-auto mb-2 flex justify-center">
+							<button
+								type="button"
+								data-testid="setup-cta"
+								onClick={() => setSetupOpen(true)}
+								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
+							>
+								Set up your models
+							</button>
+						</div>
+					)
+				)
+			}
+			composer={
+				<ChatSessionComposer
+					// Stop aborts ANY in-flight turn (stream-reattach wave): the
+					// square renders while a reattached/wake turn runs too — the
+					// abort channel kills it server-side; stop() alone would
+					// only detach our view.
+					busy={busy}
+					value={textRef.current}
+					pendingInput={pendingTextInput}
+					revision={composerDraftRevision}
+					onChange={recordComposerText}
+					inputRef={composerInputRef}
+					onSend={onSend}
+					onStop={abortInFlightTurn}
+					sendAllowed={sendAllowed}
+					dictationActive={dictation.active}
+					onEscape={dictation.active ? dictation.cancel : undefined}
+					// The pause affordance (owner round 16): the placeholder
+					// IS the hint — empty state, exactly where Enter-on-empty
+					// applies.
+					nextProblem={nextReady}
+					onNext={sendNext}
+					placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+				/>
+			}
+			onSubmitAnswer={(output) => {
+				if (!pending) return;
+				// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
+				// 2026-09-26): one input event, one turn — the hook appends
+				// the optimistic graded result (the AnsweredCard shows at
+				// once) and the server's write-ahead persists it before the
+				// turn; the teacher's reaction streams below it. Dismissals
+				// ride the same callback (QuestionAnswerData.dismissed). The
+				// reading-thinking draft rides along (owner 2026-10-03) — the
+				// check answer is its only carrier.
+				saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
+				const reading = readingThinkingRef.current.trim() || undefined;
+				// The pending-id effect clears this only when the question
+				// actually leaves. An offline preflight keeps the draft visible.
+				const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
+				// Never wait for the helper. The server atomically appends new
+				// raw side updates with this main answer.
+				send();
+			}}
+		/>
+	);
+
+	// Column mode's dock pane: a StickToBottom provider, because the dock's own
+	// height budget measures a column (the pane's height) to fit the question,
+	// and because its fold machine has no transcript to leave here — the dock
+	// never folds in a column. The empty scroller IS that column; the dock
+	// overlay paints over it exactly as it does over the vertical transcript.
+	const columnDock = (
+		<Conversation className="h-full w-full" role="region" aria-label="Composer" initial="instant">
+			{(context) => (
+				<>
+					<div ref={context.scrollRef} aria-hidden="true" className="h-full w-full overflow-y-auto" />
+					{dockOverlay}
+				</>
+			)}
+		</Conversation>
+	);
 	return (
 		<ChatActionsContext.Provider
 			value={{
@@ -1759,280 +2215,25 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				{columnsMode ? (
+					<ColumnTrack
+						groups={columnGroups}
+						onTrackElement={setTranscriptElement}
+						tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
+						dock={columnDock}
+						renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
+					/>
+				) : (
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{messages.length === 0 && !busy && (
-								<ConversationEmptyState
-									title="New session"
-									description="The teacher will open by probing what you already know."
-								/>
-							)}
+							{messages.length === 0 && !busy && transcriptEmpty}
 
-							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
-									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
-									// artifact card sits in the transcript column directly, full width
-									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
-									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
-									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
-								) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
-								// The probe→teach handoff wake (custom-message scheme): the
-								// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
-								// replaced the "Preparing your plan…" system line; the marker
-								// renders in the right spot by record construction, so the old
-								// fold-based divider — which floated to the transcript top once
-								// Wave D grouping merged the whole probe into one giant
-								// assistant group — is gone). Never a user bubble: the wake is
-								// scaffolding; the model-facing instruction lives in the adapter.
-								<PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
-							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
-								// Marker cards (custom messages, 2026-10-04): user-side
-								// scaffolding — the graph-context pick, the practice
-								// thinking trace — render as cards in the transcript
-								// column directly, NO chat bubble (the subagent-steer
-								// precedent). The user branch below renders text only;
-								// without this hoist a data-only message read as an
-								// EMPTY bubble (owner report, 2026-10-04).
-								<Fragment key={m.id || `m-${mi}`}>
-									{m.parts.map((part, pi) => {
-										switch (part.type) {
-											case "data-graph-context":
-												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
-											case "data-compaction":
-												return <CompactionMomentDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-compaction-cut":
-												return <CompactionCutDivider key={pi} data={part.data as CompactionDividerData} />;
-											case "data-plugin-problem-submission": {
-												const submitted = readPluginProblemSubmission(part.data);
-												return <PluginProblemSubmitted key={pi} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
-											}
-											case "data-practice-thinking":
-												return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
-											case "data-practice-next":
-												// The learner's move-on signal (owner round 16): a compact
-												// centered mono-caps line — chrome, the dismissal register.
-												return (
-													<div
-														key={pi}
-														data-testid="practice-next-line"
-														className="my-4 flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground"
-													>
-														<ArrowRightIcon className="size-3" />
-														Next problem
-													</div>
-												);
-											default:
-												return null;
-										}
-									})}
-								</Fragment>
-							) : (
-									<Fragment key={m.id || `m-${mi}`}>
-									{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
-									death): teaching begins where the FIRST nodeId-tagged quiz is
-									posed — the fold (phaseTimeline, the same derivation the phase chip
-									reads) flips to teach exactly AT this assistant group. STEP-LEVEL
-									since owner round 8 (2026-10-05 — the stacked-dividers bug): the
-									plan presentation often lives in the SAME message, an earlier
-									provider step than the quiz call, and the old message-level seam
-									drew this divider before the plan too (Planning and Teaching
-									stacked back-to-back, nothing between). teachStepIndex finds the
-									step boundary governing the flip call: -1 = the message's first
-									step → prepend before the whole block (this branch); a later
-									index → the divider renders AT that part boundary in the loop
-									below (replacing the plain step hairline — a labeled phase rule
-									supersedes it). The boundary check (this index flips, the
-									previous didn't) still guarantees exactly ONE divider per session.
-									PREPENDED, never a replacement branch: the teach group is a real
-									message with content — a replacement ternary swallowed the entire
-									first lesson block (the Lacan session, 2026-09-27). */}
-									{m.role === "assistant" &&
-									mi > 0 &&
-									phases[mi] === "teach" &&
-									phases[mi - 1] !== "teach" &&
-									teachStepIndex(m.parts) === -1 ? (
-										<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
-									) : null}
-									{m.role === "user" ? (
-										/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
-										    bubble — the transcript reads as a document. User text is a
-										    full-width quote block: muted "You" label, muted rail,
-										    FULL-opacity text (learner words are content, not whisper).
-										    Distinguished from user thinking at a glance: thinking is
-										    collapsed + 50% italic; this is upright and present.
-										    User text renders plain — the model's LaTeX pipeline is not
-										    applied to learner-authored text ($ stays $, no surprises).
-										    Rendered WITHOUT the Message wrapper — that is the bubble. */
-											<div
-										data-testid="user-message"
-										data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-										/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
-										    no chat side — the user message is a full-width card-color
-										    BAND, the IDENTICAL geometry as the thinking rows: 5px band
-										    padding, the left gap matches it, the rail fills the 3ch
-										    inset (the band is the authorship mark against the agent's
-										    transparent prose). The "You" label stays — one register
-										    with the thinking labels. */
-										className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
-									>
-												{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
-												    sits INSIDE the rail, same mono-xs register and same 1ch
-												    rail as the thinking rows — one quote geometry. */}
-												<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-												<div className="lh-prose whitespace-pre-wrap text-foreground">
-													<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
-												</div>
-												<SubmittedImages images={m.parts.filter((part) => part.type === "image").map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
-											</div>
-									) : (
-									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
-									<MessageContent className="w-full">
-											{m.parts.map((part, pi) => {
-												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
-												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
-												// The step boundary where teaching begins (round 8): when
-												// the teach flip happens in a LATER step, its PhaseDivider
-												// replaces this boundary's plain hairline.
-												const teachBoundary =
-													m.role === "assistant" &&
-													mi > 0 &&
-													phases[mi] === "teach" &&
-													phases[mi - 1] !== "teach" &&
-													teachStepIndex(m.parts) === pi;
-												// A tool call that errored BACK TO THE AGENT (validation
-												// failure, malformed args) is invisible work — the agent
-												// reads the error and retries. Owner ruling 2026-09-26:
-												// surface the retry loop as one quiet line, any tool,
-												// instead of silence (question tools used to render null,
-												// so a flailing quiz loop read as a stall). Aborts are
-												// terminal — nothing retries — so they stay silent.
-												if (
-													part.state === "output-error" &&
-													part.type.startsWith("tool-") &&
-													part.errorText !== "Operation aborted"
-												) {
-													return (
-														<SystemLine key={`retry-${pi}`} testId="tool-retry">
-															Retrying…
-														</SystemLine>
-													);
-												}
-												switch (part.type) {
-													case "text": {
-														const sourceId = textPartMessageId(part.id);
-														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
-														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
-															</div>
-														);
-													}
-													case "reasoning":
-														return (
-															<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
-																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
-															</Reasoning>
-														);
-													case "step-start":
-														return <Fragment key={`step-${pi}`}>
-															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
-														</Fragment>;
-													case "data-plan-block":
-														// The plan in the chat (wave 4): a frozen snapshot
-														// block — rendered as carried, never re-derived.
-														return (
-															<PlanBlock
-																key={pi}
-																data={part.data as PlanBlockData}
-																onOpen={() => setPlanOpen(true)}
-															/>
-														);
-													case "tool-quiz":
-													case "tool-probe":
-													case "tool-ask_user_question":
-													case "tool-explain":
-													case "tool-recall": {
-														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending || compacting}
-															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
-																draftRef.current = null;
-																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-															}} />;
-														// Pending/streaming questions live in the dock, not the
-														// transcript; answered ones render as graded records.
-														if (part.state === "output-available") {
-															return (
-																<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
-															);
-														}
-														return null;
-													}
-													default: {
-														// Built-in presentation stays authoritative; plugin renderers
-														// extend only the generic native-tool fallback slot.
-														if (part.type.startsWith("tool-")) return <ToolPartRenderer key={pi} part={part} />;
-														return null;
-													}
-												}
-											})}
-										</MessageContent>
-										{m.role === "assistant" && renderSideEntry(sideEntries.get(m.id)?.get(m.parts.length))}
-									</Message>
-									)}
-								</Fragment>
-							))}
+							{messages.map((m, mi) => renderTranscriptRow(m, mi))}
 
-							{/* THE placeholder, ACTION-gated (owner, optimistic round
-							    3, 2026-10-02): spinner + shimmered Thinking… from the
-							    instant of any action that produces tokens — send,
-							    answer, session start, reattach (status flips to
-							    submitted SYNCHRONOUSLY with the action) — until the
-							    turn's first APPLIED event, where the stream takes over
-							    with the same look: an arrived-but-empty message renders
-							    the thinking ROW (view.ts projects one empty reasoning
-							    part), so submitted ⟺ placeholder and streaming ⟺ a
-							    rendered row, mutually exclusive by construction.
-							    Protocol events (agent_start) apply nothing and release
-							    nothing — the placeholder covers the whole
-							    provider-connect gap. Optional plugin grading/processing
-							    uses EVALUATING… until its POST acknowledges; this changes
-							    only the wording, never the action or stream gates.
-							    turnInFlight: the same state
-							    entered by external discovery (wake) / the poll
-							    fallback. Never collapsible itself. */}
-							{/* Compaction (owner round 15): the same register as the
-						    thinking placeholder — a visible session-wide state while
-						    the summarizer holds the model gate. Mutually exclusive with
-						    the THINKING placeholder by construction (the gate sits
-						    BEFORE beginTurn; the settle kick runs after endTurn). */}
-							{compacting && (
-								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-									<BrailleSpinner label="Compacting context" />
-									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
-								</span>
-							)}
-							{(status === "submitted" || turnInFlight) && (
-								<PendingTurnIndicator evaluating={evaluating} />
-							)}
-							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
-							{error && (
-								<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-									<span>Something went wrong: {error.message}</span>
-									{retryable && (
-										<Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>
-											Retry
-										</Button>
-									)}
-								</div>
-							)}
+							{transcriptTail}
 						</div>
 
 						{/* The dock's reserved tail (DockOverlay reports its height):
@@ -2042,129 +2243,9 @@ export function Chat({
 						    effect reports before paint). */}
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
-				{/* The dock: an overlay sibling of the scroller (the
-				    use-stick-to-bottom pattern). The scroll-down button lives
-				    INSIDE the overlay now (owner refinement round, 2026-09-24):
-				    anchored to the dock block's top edge, so it rides every
-				    height morph (typing, a question growing the band, the
-				    fold) and NEVER overlaps the composer. */}
-				<DockOverlay
-					viewReader={inputViewReader}
-					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
-					pending={pending}
-					onPrepareBuiltin={prepareBuiltin}
-					onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
-					onPrepareThinking={prepareThinking}
-					pendingThinkingInput={pendingThinkingInput}
-					onPreparePluginQuestion={preparePluginQuestion}
-					preparing={submissionRunner.occupied}
-					preparationStatus={<>
-						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
-					</>}
-					pluginQuestion={pendingPlugin}
-					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
-					pluginAvailable={!!pendingPlugin && pluginQuestionAvailability?.questionId === pendingPlugin.questionId && pluginQuestionAvailability.status === "available"}
-					pluginReady={!busy && !compacting && reconciliation === "ready"}
-					onPluginMicAvailable={setPluginMicAvailable}
-					onPluginSend={send}
-					onPluginDismiss={() => pendingPlugin ? dismissPluginQuestion(pendingPlugin.occurrence, pendingPlugin.questionId) : unreadablePlugin ? dismissPluginQuestion(unreadablePlugin.occurrence, unreadablePlugin.annotation.status === "unreadable" ? unreadablePlugin.annotation.identity?.questionId : undefined) : Promise.resolve()}
-					unreadablePlugin={!!unreadablePlugin}
-					unavailableOccurrence={unreadablePlugin?.occurrence}
-					reconciliation={reconciliation}
-					onRetrySync={() => { void reconcile(); }}
-					initialQuestionDraft={pending ? questionDraft(pending.key)?.form : undefined}
-					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
-					workingRef={workingRef}
-					practice={activeProblem}
-					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
-						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
-						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
-						ready: !busy && !compacting && reconciliation === "ready", reconciliation: activeProblemOf(canonicalMessages)?.pluginProblem?.problemId === activeProblem.pluginProblem.problemId ? reconciliation : "syncing",
-						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
-					} : undefined}
-					compactionRunning={compacting}
-					onSubmitThinking={submitThinking}
-					chatId={chatId}
-					onModelChange={recordSelectedModel}
-					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
-					onOpenPlan={() => setPlanOpen(true)}
-					requiresReveal={requiresReveal}
-					readingThinking={readingThinkingSeed.value}
-					readingThinkingRevision={readingThinkingSeed.revision}
-					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
-					phase={phases.at(-1) ?? "probe"}
-					turns={turns}
-					contextTokens={contextTokens}
-					cliContextWindow={cliContextWindowOf(nativeMessages)}
-					pricing={pricing}
-					onReserve={setDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
-					dictationCancel={dictation.cancel}
-					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
-					setupCta={
-						zeroKeys ? (
-							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
-						) : (
-							!configured && (
-								<div className="pointer-events-auto mb-2 flex justify-center">
-									<button
-										type="button"
-										data-testid="setup-cta"
-										onClick={() => setSetupOpen(true)}
-										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
-									>
-										Set up your models
-									</button>
-								</div>
-							)
-						)
-					}
-					composer={
-						<ChatSessionComposer
-							// Stop aborts ANY in-flight turn (stream-reattach wave): the
-							// square renders while a reattached/wake turn runs too — the
-							// abort channel kills it server-side; stop() alone would
-							// only detach our view.
-							busy={busy}
-							value={textRef.current}
-							pendingInput={pendingTextInput}
-							revision={composerDraftRevision}
-							onChange={recordComposerText}
-							inputRef={composerInputRef}
-							onSend={onSend}
-							onStop={abortInFlightTurn}
-							sendAllowed={sendAllowed}
-							dictationActive={dictation.active}
-							onEscape={dictation.active ? dictation.cancel : undefined}
-							// The pause affordance (owner round 16): the placeholder
-							// IS the hint — empty state, exactly where Enter-on-empty
-							// applies.
-							nextProblem={nextReady}
-							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
-						/>
-					}
-					onSubmitAnswer={(output) => {
-						if (!pending) return;
-						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
-						// 2026-09-26): one input event, one turn — the hook appends
-						// the optimistic graded result (the AnsweredCard shows at
-						// once) and the server's write-ahead persists it before the
-						// turn; the teacher's reaction streams below it. Dismissals
-						// ride the same callback (QuestionAnswerData.dismissed). The
-						// reading-thinking draft rides along (owner 2026-10-03) — the
-						// check answer is its only carrier.
-						saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
-						const reading = readingThinkingRef.current.trim() || undefined;
-						// The pending-id effect clears this only when the question
-						// actually leaves. An offline preflight keeps the draft visible.
-						const send = () => submitAnswer(pending.tool, pending.toolCallId, reading ? { ...output, readingThinking: reading } : output, pending.key);
-						// Never wait for the helper. The server atomically appends new
-						// raw side updates with this main answer.
-						send();
-					}}
-				/>
+				{dockOverlay}
 				</Conversation>
+				)}
 				{sideThread.state?.mode === "panel" && (
 					<SideThreadPanel>
 						<SideThreadBody
