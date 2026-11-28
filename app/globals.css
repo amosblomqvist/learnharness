@@ -440,6 +440,13 @@ body {
 	overflow-y: hidden;
 }
 
+/* The slack a formula's scroll box is allowed beyond its container before it
+ * starts scrolling (owner, 2026-11-28). Bigger = fewer bars on formulas that
+ * only just exceed the measure. */
+[data-session-surface] {
+	--lh-math-box-slack: 1rem;
+}
+
 /* Inline code and inline math never wrap on the session page (owner,
  * session-appearance-layout): a split box or formula reads badly. A span
  * moves to the next line whole; one wider than its column scrolls sideways
@@ -471,7 +478,7 @@ body {
  * group the spans themselves neither scroll nor cap their width. */
 [data-session-surface] .lh-nobreak {
 	display: inline-block;
-	max-width: 100%;
+	max-width: calc(100% + var(--lh-math-box-slack, 1rem));
 	overflow-x: auto;
 	overflow-y: hidden;
 	white-space: nowrap;
@@ -491,9 +498,11 @@ body {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
 	/* The side margins shrink a shrink-to-fit parent (an option label) by
-	   0.4em; the cap gives that back so a formula never scrolls in its own
-	   label. The margin box still never exceeds the column. */
-	max-width: calc(100% + 0.4em);
+	   0.4em, so the cap has to give that back; on top of that the box gets
+	   --lh-math-box-slack of room (owner, 2026-11-28: "just increase the size
+	   of the bounding box") so a formula that is a hair too wide does not grow
+	   a scrollbar it does not need. Set the knob on [data-session-surface]. */
+	max-width: calc(100% + 0.4em + var(--lh-math-box-slack, 1rem));
 }
 /* (Display math is a block, never glued: every formula in a group is inline.) */
 [data-session-surface] .lh-nobreak .katex {

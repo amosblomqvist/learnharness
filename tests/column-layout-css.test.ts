@@ -194,7 +194,7 @@ it("an answer's choice gives its formula a definite width, and the formula keeps
 	// The scroll box stays the formula itself, as in vertical mode.
 	const katex = rulesFor("[data-session-surface] :not(.katex-display) > .katex").flatMap(style => style.declarations);
 	assert.ok(katex.includes("overflow-x: auto"), "the inline formula scrolls");
-	assert.ok(katex.includes("max-width: 100%"), "and is capped at its container");
+	assert.ok(katex.some(d => d.startsWith("max-width: calc(100% + 0.4em + var(--lh-math-box-slack")), "and is capped at its container plus the slack");
 	// Vertical mode is untouched: no label-scoped box outside the board.
 	assert.equal(rulesFor('[data-answered-option-label]').length, 0);
 });
