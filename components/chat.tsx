@@ -1049,6 +1049,9 @@ export function Chat({
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
 	// The board's last column: the pending question is portalled into it below.
 	const [questionColumn, setQuestionColumn] = useState<HTMLDivElement | null>(null);
+	// The foot of that column: stats, dictate, model and thinking live there on
+	// the board (owner, 2026-11-29) instead of in the bottom-left corner.
+	const [questionFooter, setQuestionFooter] = useState<HTMLDivElement | null>(null);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1970,6 +1973,7 @@ export function Chat({
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
 			boardColumn={columnsMode ? questionColumn : null}
+			boardStats={columnsMode ? questionFooter : null}
 			onJumpToEnd={() => {
 				const el = transcriptElement;
 				if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
@@ -2270,7 +2274,10 @@ export function Chat({
 							   history, so it lands after the newest pane's last line and
 							   only uses another column when the text runs out of room. */
 							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}{(pending || pendingPlugin) ? (
-								<div ref={setQuestionColumn} data-testid="board-question-column" className="lh-board-question" />
+								<div data-testid="board-question-column" className="lh-board-question">
+									<div ref={setQuestionColumn} data-testid="board-question-card" />
+									<div ref={setQuestionFooter} data-testid="board-question-footer" />
+								</div>
 							) : null}</>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
@@ -2570,6 +2577,7 @@ export function DockOverlay({
 	dictating,
 	onJumpToEnd,
 	boardColumn,
+	boardStats,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
@@ -2587,6 +2595,10 @@ export function DockOverlay({
 	 *  is portalled into it, so the board shows the question at the end of the
 	 *  document (owner, 2026-11-29) while the dock keeps ONE mounted form. */
 	boardColumn?: HTMLElement | null;
+	/** Board layout: the foot of that column. The stats row — token usage, cost,
+	 *  dictate, model and thinking — is portalled there instead of sitting in
+	 *  the bottom-left corner over the board (owner, 2026-11-29). */
+	boardStats?: HTMLElement | null;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -3231,16 +3243,31 @@ export function DockOverlay({
 					</div>
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
-					    morphing shell so it never joins a height animation. */}
-					<StatsBar
-						turns={turns}
-						contextTokens={contextTokens}
-						cliContextWindow={cliContextWindow}
-						pricing={pricing}
-						dictationSlot={dictationSlot}
-						chatId={chatId}
-						onModelChange={onModelChange}
-					/>
+					    morphing shell so it never joins a height animation.
+					    On the board it moves to the foot of the question's column
+					    (owner, 2026-11-29) instead of the bottom-left corner. */}
+					{boardStats ? createPortal(
+						<StatsBar
+							turns={turns}
+							contextTokens={contextTokens}
+							cliContextWindow={cliContextWindow}
+							pricing={pricing}
+							dictationSlot={dictationSlot}
+							chatId={chatId}
+							onModelChange={onModelChange}
+						/>,
+						boardStats,
+					) : (
+						<StatsBar
+							turns={turns}
+							contextTokens={contextTokens}
+							cliContextWindow={cliContextWindow}
+							pricing={pricing}
+							dictationSlot={dictationSlot}
+							chatId={chatId}
+							onModelChange={onModelChange}
+						/>
+					)}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in

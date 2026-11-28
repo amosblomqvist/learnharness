@@ -891,11 +891,6 @@ body {
 .lh-column-track {
 	position: absolute;
 	inset: 0;
-	/* The question sheet is a COLUMN, not an overlay (owner, 2026-11-28: "it
-	 * overlaps with the latest column when displayed, it should create a new
-	 * blank column on the far right to display on top of"). The dock writes the
-	 * strip it needs here — its own width plus the gutter and this track's
-	 * right padding — and the board simply stops one strip earlier. */
 	display: block;
 	overflow-x: auto;
 	overflow-y: auto;
@@ -942,6 +937,34 @@ body {
 	background-color: var(--color-card);
 	border: 1px solid var(--color-border);
 	border-radius: 1rem;
+	/* The card may take up to 80% of the column (owner, 2026-11-29). Its scroll
+	   cap is the track's own height (a size container), not the dock's 55dvh
+	   window budget — the board column IS the room there is. */
+	--dock-max-h: calc(80cqh - 3rem);
+	/* Room for the footer below the card (owner, 2026-11-29): without it the
+	   card fills the column to the pixel and the stats row is pushed into a
+	   column of its own at the end of the board. */
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100cqh - 2rem);
+}
+
+.lh-column-track [data-testid="board-question-card"] {
+	min-height: 0;
+	overflow: hidden;
+}
+
+.lh-column-track [data-testid="board-question-footer"] {
+	flex: 0 0 auto;
+}
+
+/* The foot of that column — token usage, cost, dictate, model, thinking — is a
+ * row built for the full width of the window; in a column it wraps instead of
+ * widening the block and splitting the card over two columns (owner,
+ * 2026-11-29). */
+.lh-column-track [data-testid="board-question-footer"] > * {
+	flex-wrap: wrap;
+	min-width: 0;
 }
 
 .lh-column-pane {
