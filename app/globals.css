@@ -946,7 +946,21 @@ body {
 	   column of its own at the end of the board. */
 	display: flex;
 	flex-direction: column;
-	max-height: calc(100cqh - 2rem);
+	/* Centred on the column, which is the window's own height (owner,
+	   2026-11-29): the card's middle sits on the middle of the window instead
+	   of hanging from the top of the board. */
+	height: calc(100cqh - 2rem);
+	justify-content: center;
+	/* Monolithic: with overflow visible a column-height block fragments, and
+	   the last pixel of it lands in a trailing column of its own. */
+	overflow: hidden;
+}
+
+/* The board's last pane ends in the question's column: its bottom padding
+ * would be a fragment of its own, a whole empty column at the end (owner,
+ * 2026-11-29). The column itself carries the breathing room. */
+.lh-column-track [data-testid="column-pane"]:last-child {
+	padding-bottom: 0;
 }
 
 .lh-column-track [data-testid="board-question-card"] {
