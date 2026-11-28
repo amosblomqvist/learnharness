@@ -2234,9 +2234,6 @@ export function Chat({
 							groups={columnGroups}
 							onTrackElement={setTranscriptElement}
 							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
-							// The dock floats over the board's bottom edge; its height is
-							// reserved inside the track so no column ends under it.
-							bottomInset={dockReserve}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
 						{/* The floating dock layer: inert everywhere except on the dock

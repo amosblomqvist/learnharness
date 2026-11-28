@@ -16,7 +16,6 @@ import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.share
 import {
 	COLUMN_MIN_FIT,
 	ColumnTrack,
-	columnBottomReserve,
 	switchLayoutDecision,
 	columnAtRightEnd,
 	columnsThatFit,
@@ -171,7 +170,6 @@ describe("ColumnTrack — panes, reserve and the horizontal follow", () => {
 				await act(async () => root.render(
 					<ColumnTrack
 						groups={groups}
-						bottomInset={120}
 						tail={<span data-testid="tail" />}
 						renderGroup={(group) => <div data-testid="row">{group.key}</div>}
 					/>,
@@ -308,15 +306,6 @@ describe("switchLayoutDecision — the board never blinks at the knife edge", ()
 	});
 	it("an unmeasurable column never fits", () => {
 		assert.equal(switchLayoutDecision(null, width, 0, gap, padding), false);
-	});
-});
-
-describe("columnBottomReserve — the dock never eats the board's block size", () => {
-	it("reserves the dock's height up to 40% of the track", () => {
-		assert.equal(columnBottomReserve(90, 800), 90);
-		assert.equal(columnBottomReserve(976, 900), 360, "a full-height sheet floats instead of shattering the board");
-		assert.equal(columnBottomReserve(0, 900), 0);
-		assert.equal(columnBottomReserve(90, 0), 0, "unmeasured: reserve nothing");
 	});
 });
 
