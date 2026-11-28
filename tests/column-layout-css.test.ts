@@ -239,7 +239,7 @@ it("the question is met in a room of its own: blank column, then the plan column
 		"width: 100%",
 		"height: 100%",
 	]);
-	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="board-plan"]'), ["max-height: 88%"]);
+	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="board-plan"]'), ["max-height: 50%"]);
 });
 
 it("vertical mode: .lh-transcript-column keeps its single max-width rule", () => {
