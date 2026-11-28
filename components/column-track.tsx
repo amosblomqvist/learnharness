@@ -108,6 +108,38 @@ export function columnTrackSignature(groups: readonly ColumnGroup[]): string {
 	return `${groups.length}:${newest.messages.length}:${last?.parts.length ?? 0}:${text}`;
 }
 
+/** The box's scrollbar gutters, from the difference between its border box and
+ *  its content box: an 8px bar reads as 8 (the app styles one, app/globals.css).
+ *  Overlay scrollbars read as 0 and take no pointer room, so there is nothing
+ *  to hit — correctly. */
+export interface ScrollbarBox {
+	clientWidth: number;
+	clientHeight: number;
+	offsetWidth: number;
+	offsetHeight: number;
+	scrollWidth: number;
+	scrollHeight: number;
+	getBoundingClientRect(): { left: number; top: number };
+}
+
+/** True when the pointer sits ON one of `el`'s scrollbars rather than on its
+ *  content. Wheeling there belongs to that element — the browser scrolls the
+ *  box the bar belongs to — so the board must not take the gesture (owner,
+ *  2026-11-28: "if mouse is on a scrollbar, scrolling scrolls that bar"). */
+export function wheelOverScrollbar(el: ScrollbarBox, clientX: number, clientY: number): boolean {
+	const rect = el.getBoundingClientRect();
+	const inWidth = clientX >= rect.left && clientX <= rect.left + el.offsetWidth;
+	const inHeight = clientY >= rect.top && clientY <= rect.top + el.offsetHeight;
+	if (!inWidth || !inHeight) return false;
+	// A gutter exists only where there is something to scroll.
+	const vGutter = el.offsetWidth - el.clientWidth;
+	if (vGutter > 0 && el.scrollHeight > el.clientHeight + 1
+		&& clientX >= rect.left + el.clientWidth) return true;
+	const hGutter = el.offsetHeight - el.clientHeight;
+	return hGutter > 0 && el.scrollWidth > el.clientWidth + 1
+		&& clientY >= rect.top + el.clientHeight;
+}
+
 /** The scrollLeft that pins the track to its newest (rightmost) pane. */
 export function columnStickTarget(track: { scrollWidth: number; clientWidth: number }): number {
 	return Math.max(0, track.scrollWidth - track.clientWidth);
@@ -177,7 +209,6 @@ export interface ColumnTrackProps {
 
 export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQuestion, onRetireQuestion, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
-	const boardRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
@@ -237,11 +268,6 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 		if (typeof ResizeObserver === "undefined") return;
 		const track = trackRef.current;
 		const observer = new ResizeObserver(() => {
-			// The board's content height IS the column height — the room there
-			// is to display a card. The CSS caps an over-tall card at 0.8 of it
-			// (app/globals.css, --lh-column-height).
-			const board = boardRef.current;
-			if (board) board.style.setProperty("--lh-column-height", `${board.clientHeight}px`);
 			if (followingRef.current) pinToLatest();
 		});
 		if (track) observer.observe(track);
@@ -283,6 +309,12 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 		const track = trackRef.current;
 		if (!track) return;
 		const onWheel = (event: WheelEvent) => {
+			// A wheel ON a scrollbar is that bar's own gesture, at any depth: the
+			// card's vertical bar, a formula's bar. Leave it to the browser
+			// instead of panning the board under the pointer.
+			for (let el = event.target instanceof HTMLElement ? event.target : null; el && el !== track; el = el.parentElement) {
+				if (wheelOverScrollbar(el, event.clientX, event.clientY)) return;
+			}
 			if (track.scrollWidth <= track.clientWidth) return;
 			const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
 			if (delta === 0) return;
@@ -319,7 +351,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 				 * multicol as wide as the whole track would resolve to a single
 				 * column of track width — cards laid out 1350px wide in a 650px
 				 * pane (owner's report, 2026-11-28). */}
-				<div ref={boardRef} data-testid="column-board" className="lh-column-board">
+				<div data-testid="column-board" className="lh-column-board">
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
 						{tail}

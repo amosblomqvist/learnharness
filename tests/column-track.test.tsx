@@ -23,6 +23,7 @@ import {
 	columnStickTarget,
 	columnTrackSignature,
 	groupMessagesIntoColumns,
+	wheelOverScrollbar,
 	type ColumnGroup,
 } from "../components/column-track.tsx";
 import { Chat } from "../components/chat.tsx";
@@ -323,3 +324,42 @@ describe("the board appears at 2.5 columns of the learner's measure", () => {
 	});
 });
 
+
+describe("a wheel on a scrollbar belongs to that bar", () => {
+	// A 400x300 box whose 8px bars take layout room: content box 392x292,
+	// scrolled in both directions.
+	const box = (over: Partial<Record<string, number>> = {}) => {
+		const el = {
+			offsetWidth: 400, offsetHeight: 300,
+			clientWidth: 392, clientHeight: 292,
+			scrollWidth: 1200, scrollHeight: 900,
+			getBoundingClientRect: () => ({ left: 100, top: 50 }),
+			...over,
+		};
+		return el;
+	};
+
+	it("a vertical bar hit is the bar's", () => {
+		// Past the content box's right edge, inside the box vertically.
+		assert.equal(wheelOverScrollbar(box(), 100 + 392 + 4, 50 + 100), true);
+	});
+	it("a horizontal bar hit is the bar's", () => {
+		assert.equal(wheelOverScrollbar(box(), 100 + 100, 50 + 292 + 4), true);
+	});
+	it("the corner is a bar hit", () => {
+		assert.equal(wheelOverScrollbar(box(), 100 + 392 + 4, 50 + 292 + 4), true);
+	});
+	it("the content area is not: the board keeps its pan", () => {
+		assert.equal(wheelOverScrollbar(box(), 100 + 200, 50 + 150), false);
+	});
+	it("outside the box is not", () => {
+		assert.equal(wheelOverScrollbar(box(), 100 - 10, 50 + 100), false);
+		assert.equal(wheelOverScrollbar(box(), 100 + 392 + 4, 50 + 900), false);
+	});
+	it("no bar, no hit: nothing scrolls, so nothing is there to grab", () => {
+		// Overlay scrollbars (macOS default) take no room: offset === client.
+		assert.equal(wheelOverScrollbar(box({ offsetWidth: 392, offsetHeight: 292, scrollWidth: 392, scrollHeight: 292 }), 100 + 392 + 4, 50 + 100), false);
+		// A gutter without overflow is a bar no one can move.
+		assert.equal(wheelOverScrollbar(box({ scrollWidth: 392, scrollHeight: 292 }), 100 + 392 + 4, 50 + 292 + 4), false);
+	});
+});
