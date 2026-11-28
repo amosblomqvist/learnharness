@@ -70,8 +70,6 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
 		"position: absolute",
 		"inset: 0",
-		// The question sheet reserves a column on the right while it is up
-		// (owner, 2026-11-28): the board stops a strip short of the edge.
 		"display: block",
 		"overflow-x: auto",
 		"overflow-y: auto",
