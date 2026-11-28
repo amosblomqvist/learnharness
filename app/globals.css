@@ -872,33 +872,16 @@ body {
  * break and would be clipped by `hidden`; with auto the rare one can still
  * be reached. When every block fits, no vertical scrollbar appears. */
 .lh-column-track {
-	/* Bounded stretch (owner, 2026-11-28): columns are a little taller than
-	 * the window, so a block that overflows by a small amount stays in its
-	 * column instead of being pushed into a mostly empty one. The cost is a
-	 * short vertical scroll of the whole track, never an endless column. */
-	--lh-column-stretch: 1.3;
 	position: absolute;
-	top: 0;
-	left: 0;
-	right: 0;
-	bottom: auto;
-	height: calc(100% * var(--lh-column-stretch));
+	inset: 0;
 	display: block;
 	overflow-x: auto;
-	overflow-y: hidden;
+	overflow-y: auto;
 	overscroll-behavior-x: contain;
 	column-width: 68ch;
 	column-gap: 3rem;
 	column-fill: auto;
 	padding: 1.5rem 2rem;
-}
-
-/* The window the stretched track is read through: it owns the (bounded)
- * vertical scroll, the track keeps the horizontal one. */
-.lh-column-viewport {
-	overflow-y: auto;
-	overflow-x: hidden;
-	overscroll-behavior-y: contain;
 }
 
 /* Turn wrapper inside the multi-column track: plain block flow so prose
@@ -950,9 +933,6 @@ body {
  * reads as broken, so every card, code block, table and display equation
  * moves whole into the next column instead of splitting. Prose still
  * fragments between blocks — that is what fills a column to its bottom. */
-/* Nothing inside the track may vertically scroll its own box: the stretch is
- * the only vertical movement, so a block taller than the stretched column
- * still starts a fresh column rather than becoming a scroll window. */
 .lh-column-track [data-testid="answered-card"],
 .lh-column-track [data-testid="column-dock-pane"] > *,
 .lh-column-track [data-testid="plan-block-compact"],
