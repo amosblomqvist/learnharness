@@ -485,11 +485,6 @@ body {
 	vertical-align: baseline;
 	baseline-source: first;
 }
-[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
-[data-session-surface] .lh-nobreak .katex {
-	max-width: none;
-	overflow: visible;
-}
 /* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
  * margin, so lines keep their height) keeps the clip and the scroller off
  * them — on the formula's own scroller, or on its group's. */
@@ -503,6 +498,19 @@ body {
 	   of the bounding box") so a formula that is a hair too wide does not grow
 	   a scrollbar it does not need. Set the knob on [data-session-surface]. */
 	max-width: calc(100% + 0.4em + var(--lh-math-box-slack, 1rem));
+}
+/* ONE box scrolls a formula, never two (owner, 2026-11-28: "some expressions
+ * sometimes get two horizontal scrolling bars, like if it was inside two
+ * boxes"). Inside a glued group the GROUP is the scroller; the formula's own
+ * box gives up its cap and its overflow. The doubled .katex is deliberate: it
+ * lifts the selector to 0,4,0 so it outranks the inline-box rule
+ * ([data-session-surface] :not(.katex-display) > .katex, 0,3,0) instead of
+ * depending on source order — that rule re-armed overflow-x: auto on a box that
+ * already sat inside a scroller, which is the second bar. */
+[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
+[data-session-surface] .lh-nobreak .katex.katex {
+	max-width: none;
+	overflow: visible;
 }
 /* (Display math is a block, never glued: every formula in a group is inline.) */
 [data-session-surface] .lh-nobreak .katex {
@@ -883,6 +891,12 @@ body {
 .lh-column-track {
 	position: absolute;
 	inset: 0;
+	/* The question sheet is a COLUMN, not an overlay (owner, 2026-11-28: "it
+	 * overlaps with the latest column when displayed, it should create a new
+	 * blank column on the far right to display on top of"). The dock writes the
+	 * strip it needs here — its own width plus the gutter and this track's
+	 * right padding — and the board simply stops one strip earlier. */
+	right: var(--lh-board-dock-column, 0px);
 	display: block;
 	overflow-x: auto;
 	overflow-y: auto;

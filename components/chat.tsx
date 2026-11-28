@@ -2264,6 +2264,12 @@ export function Chat({
 							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
+						{/* The finish (owner, 2026-11-28: "bring back some type of
+						    gradient for the finish"): the board gets the same bottom
+						    fade the vertical transcript has, so a column's last lines
+						    run out of the edge instead of being sliced by it. Under the
+						    dock layer, over the board, and never in the way. */}
+						<div aria-hidden="true" data-testid="board-fade" className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						{/* The floating dock layer: inert everywhere except on the dock
 						    itself (DockOverlay is pointer-events-none at its root), so
 						    the board still pans and its cards still take clicks. */}
@@ -3054,6 +3060,21 @@ export function DockOverlay({
 	const boardPill = !!overBoard && ownsDock && mode !== "chat";
 	const collapsedPill = boardPill && !expanded;
 
+	// The question sheet is a column of the board, not an overlay (owner,
+	// 2026-11-28): while it is up, the track stops a strip short of the right
+	// edge — the sheet's own width plus the 3rem gutter and the track's 2rem
+	// padding — so the question occupies a blank column of its own instead of
+	// covering the newest one. Written on the root because the track is a
+	// sibling, not a child, of this shell.
+	useIsoLayoutEffect(() => {
+		const root = document.documentElement;
+		if (boardPill && expanded) root.style.setProperty("--lh-board-dock-column", `calc(${Math.round(dockW)}px + 5rem)`);
+		else root.style.removeProperty("--lh-board-dock-column");
+		return () => {
+			root.style.removeProperty("--lh-board-dock-column");
+		};
+	}, [boardPill, expanded, dockW]);
+
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
 	const initialModeRef = useRef(mode);
@@ -3146,7 +3167,7 @@ export function DockOverlay({
 					    the bottom of the board. */}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
-						boardPill && "fixed top-1/2 right-4 z-20 w-[calc(100vw-5rem)] -translate-y-1/2",
+						boardPill && "fixed top-1/2 right-8 z-20 w-[calc(100vw-5rem)] -translate-y-1/2",
 						collapsedPill && "pointer-events-none opacity-0",
 						boardPill && expanded && "lh-board-sheet-in",
 					)} style={boardPill ? { maxWidth: adaptedW ?? DOCK_W } : undefined}>
