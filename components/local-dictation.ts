@@ -7,7 +7,8 @@ import { onSettingsSaved } from "@/components/settings-signal";
 /**
  * Browser side of on-device dictation: the cached engine/model status, the
  * one-at-a-time download consent, and the clip upload. The engine rule is
- * simple: a Deepgram key means Deepgram, no key means the local model.
+ * simple: a Deepgram key means Deepgram, no key means on-device: Apple's
+ * recognizer where macOS has it, else the downloadable Parakeet model.
  */
 
 const listeners = new Set<() => void>();
@@ -38,7 +39,27 @@ function checkedStatus(body: unknown): LocalSttStatus {
 	if (typeof candidate?.deepgramKey !== "boolean" || typeof candidate.model?.state !== "string") {
 		throw new Error("Dictation status unavailable");
 	}
-	return candidate as LocalSttStatus;
+	if (candidate.engine === "apple" && typeof candidate.apple?.state !== "string") throw new Error("Dictation status unavailable");
+	return { ...candidate, engine: candidate.engine === "apple" ? "apple" : "parakeet" } as LocalSttStatus;
+}
+
+/** The on-device engine's model, whichever engine it is: progress as a fraction. */
+export type LocalModelProgress =
+	| { state: "missing"; error?: string }
+	| { state: "downloading"; fraction: number }
+	| { state: "ready" };
+
+export function localModelProgress(current: LocalSttStatus): LocalModelProgress {
+	if (current.engine === "apple" && current.apple) {
+		const { apple } = current;
+		return apple.state === "downloading" ? { state: "downloading", fraction: apple.fraction }
+			: apple.state === "missing" ? { state: "missing", ...(apple.error ? { error: apple.error } : {}) }
+				: { state: "ready" };
+	}
+	const { model } = current;
+	return model.state === "downloading" ? { state: "downloading", fraction: model.receivedBytes / Math.max(1, model.totalBytes) }
+		: model.state === "missing" ? { state: "missing", ...(model.error ? { error: model.error } : {}) }
+			: { state: "ready" };
 }
 
 function publish(next: LocalSttStatus): LocalSttStatus {
@@ -98,7 +119,7 @@ const POLL_MS = 500;
 /** Polls while a download runs; stops when nothing is downloading or no one listens. */
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 function schedulePoll() {
-	if (pollTimer || status?.model.state !== "downloading" || listeners.size === 0) return;
+	if (pollTimer || !status || localModelProgress(status).state !== "downloading" || listeners.size === 0) return;
 	pollTimer = setTimeout(() => {
 		pollTimer = null;
 		fetchLocalSttStatus().then(schedulePoll, () => {});
@@ -118,14 +139,14 @@ export function useLocalSttStatus(): LocalSttStatus | null {
 	return current;
 }
 
-/** Resolves once the model is installed; rejects with the download's error.
- *  An abort only stops waiting: the download itself keeps going. */
-export function waitForLocalModel(signal: AbortSignal, onProgress?: (receivedBytes: number) => void): Promise<void> {
+/** Resolves once the engine's model is installed; rejects with the download's
+ *  error. An abort only stops waiting: the download itself keeps going. */
+export function waitForLocalModel(signal: AbortSignal, onProgress?: (fraction: number) => void): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const check = () => {
 			if (signal.aborted) return;
-			const model = status?.model;
-			if (model?.state === "downloading") onProgress?.(model.receivedBytes);
+			const model = status ? localModelProgress(status) : null;
+			if (model?.state === "downloading") onProgress?.(model.fraction);
 			if (model?.state === "ready") {
 				done();
 				resolve();
@@ -214,6 +235,18 @@ export async function transcribeLocally(pcm: Uint8Array<ArrayBuffer>, signal: Ab
 	if (!res.ok) throw new Error(await errorText(res, `On-device transcription failed (${res.status})`));
 	const body = (await res.json()) as { text?: unknown };
 	return typeof body.text === "string" ? body.text : "";
+}
+
+/** Apple's recognizer: save the language, then have macOS fetch its model if needed. */
+export async function saveAppleDictationLocale(locale: string): Promise<LocalSttStatus> {
+	const res = await fetch("/api/settings/appleDictation", {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ locale }),
+	});
+	if (!res.ok) throw new Error(await errorText(res, `Dictation language could not be saved (${res.status})`));
+	const next = await fetchLocalSttStatus();
+	return next.apple?.state === "missing" ? startLocalModelDownload() : next;
 }
 
 export function formatMegabytes(bytes: number): string {

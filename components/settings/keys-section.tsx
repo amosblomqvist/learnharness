@@ -44,6 +44,8 @@ import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { LocalDictationRow } from "@/components/settings/local-dictation-row";
+import { AppleDictationLanguageSetting } from "@/components/apple-dictation-language";
+import { useLocalSttStatus } from "@/components/local-dictation";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
@@ -372,6 +374,8 @@ export function KeysSection({
 	initialRow?: string;
 }) {
 	const [statuses, setStatuses] = useState<AuthKeyStatus[] | null>(null);
+	/** On-device dictation's engine, for the Apple language row. */
+	const localStatus = useLocalSttStatus();
 	const [providers, setProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
 	const [loading, setLoading] = useState(true);
 	/** The unfolded row (its id), null = all folded. Seeded by the
@@ -474,6 +478,7 @@ export function KeysSection({
 	}
 
 	const { providerRows, toolRows, unknownRows, addable } = classifyKeys(statuses, providers);
+	const deepgramKey = toolRows.some((status) => status.id === "DEEPGRAM_API_KEY" && status.present);
 
 	async function saveNewProvider(p: ProviderKeyInfo, value: string) {
 		const err = await saveKey(p.envVar, value);
@@ -601,9 +606,12 @@ export function KeysSection({
 					/>
 				))}
 				{label === "Dictation" && <>
-					{/* Only Deepgram takes a language; the on-device model detects it. */}
-					{toolRows.some((status) => status.id === "DEEPGRAM_API_KEY" && status.present) && <DictationLanguageSetting />}
+					{/* The language row belongs to the engine in use: Deepgram's under
+					    its key, Apple's under the on-device row. Parakeet detects the
+					    language itself. */}
+					{deepgramKey && <DictationLanguageSetting />}
 					<LocalDictationRow />
+					{!deepgramKey && localStatus?.engine === "apple" && localStatus.apple && <AppleDictationLanguageSetting apple={localStatus.apple} />}
 					<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
 						Create a <a
 							href="https://console.deepgram.com/"

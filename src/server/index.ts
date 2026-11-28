@@ -47,6 +47,7 @@ export {
 	localSttDownloadResponse,
 	localSttRemoveResponse,
 	localSttTranscribeResponse,
+	appleDictationSupports,
 } from "./local-stt/http.ts";
 export { authStore } from "../store/auth.ts";
 export * from "./settings-body.ts";

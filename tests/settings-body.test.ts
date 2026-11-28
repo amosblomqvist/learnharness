@@ -16,8 +16,10 @@ import {
 	parseGeneralSettingsBody,
 	parseCompactionSettingsBody,
 	parseGraphSettingsBody,
+	parseAppleDictationSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
+import { sanitizeUserSettings } from "../src/core/settings.ts";
 
 describe("parseGeneralSettingsBody", () => {
 	it("parses {} and {autoUpdate} replace-whole", () => {
@@ -293,8 +295,25 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "appleDictation", "claudeCode"],
 		);
+	});
+});
+
+describe("parseAppleDictationSettingsBody", () => {
+	it("takes an Apple locale id or nothing, and refuses anything else", () => {
+		assert.deepEqual(parseAppleDictationSettingsBody({}), { ok: true, settings: {} });
+		assert.deepEqual(parseAppleDictationSettingsBody({ locale: "de_DE" }), { ok: true, settings: { locale: "de_DE" } });
+		assert.deepEqual(parseAppleDictationSettingsBody({ locale: "yue_CN" }), { ok: true, settings: { locale: "yue_CN" } });
+		for (const locale of ["", "de DE", "../x", 7, "a_b_c_d_e_f"]) {
+			assert.equal(parseAppleDictationSettingsBody({ locale }).ok, false, String(locale));
+		}
+	});
+	it("survives the record sanitizer only when valid, apart from the Deepgram language", () => {
+		assert.deepEqual(sanitizeUserSettings({ version: 1, dictation: { language: "de" }, appleDictation: { locale: "de_DE" } }), {
+			version: 1, dictation: { language: "de" }, appleDictation: { locale: "de_DE" },
+		});
+		assert.deepEqual(sanitizeUserSettings({ version: 1, appleDictation: { locale: "<script>" } })?.appleDictation, {});
 	});
 });
 

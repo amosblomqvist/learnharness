@@ -126,6 +126,10 @@ mac:
   # reads this string; macOS asks regardless of Electron's own handlers.
   extendInfo:
     NSMicrophoneUsageDescription: "LearnHarness uses the microphone only for speech-to-text input into your sessions."
+    # Keyless dictation on macOS 26+ uses Apple's on-device recognizer
+    # (bin/apple-speech). It ran without a speech prompt in testing; the
+    # string is here in case macOS asks, since a missing one aborts the process.
+    NSSpeechRecognitionUsageDescription: "LearnHarness converts your dictation to text on this Mac. Audio never leaves it."
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   # Signing + notarization (flipped 2026-10-08): identity auto-detects the

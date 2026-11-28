@@ -8,6 +8,7 @@ import { deepgramListenUrl, LOCAL_STT_MAX_BYTES, type DictationLanguage } from "
 import {
 	formatMegabytes,
 	joinPcm,
+	localModelProgress,
 	localSttStatus,
 	refreshLocalSttStatus,
 	requestLocalModelConsent,
@@ -309,6 +310,8 @@ export type DictationPhase = "idle" | "preparing" | "connecting" | "recording" |
 /** Which engine a run uses: the Deepgram key decides. */
 type DictationEngine = "deepgram" | "local";
 
+export interface LocalDownload { fraction: number; totalBytes: number | null }
+
 export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
 
 export type Dictation = {
@@ -347,8 +350,9 @@ export type Dictation = {
 	 * the keyless click leaves for Settings and the surface must come
 	 * back clean. */
 	clearError: () => void;
-	/** The local model download a "preparing" run waits on, once it has begun. */
-	download?: { receivedBytes: number; totalBytes: number } | null;
+	/** The local model download a "preparing" run waits on, once it has begun.
+	 *  `totalBytes` is null for Apple's models, whose size macOS doesn't report. */
+	download?: LocalDownload | null;
 };
 
 /**
@@ -382,7 +386,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		errorRef.current = next;
 		setErrorState(next);
 	}, []);
-	const [download, setDownload] = useState<{ receivedBytes: number; totalBytes: number } | null>(null);
+	const [download, setDownload] = useState<LocalDownload | null>(null);
 	/** Latest RMS from the worklet — the meter samples this (dictate pattern). */
 	const levelRef = useRef(0);
 	/** Fresh fallback for the next start; a live run retains its own target. */
@@ -608,27 +612,30 @@ export function useDictation({ append, destination = "primary", disabled = false
 		submitLocal(genRef.current, pcm);
 	}, [submitLocal]);
 
-	/** No key and no model yet: ask, download, and wait, all with the mic off.
-	 *  Resolves true when the model is ready for this run. */
-	const prepareLocalModel = useCallback(async (gen: number, totalBytes: number, alreadyDownloading: boolean): Promise<boolean> => {
+	/** No key and no model yet: ask (Parakeet only), download, and wait, all
+	 *  with the mic off. `consentBytes` is null for Apple's recognizer, whose
+	 *  models macOS fetches without a dialog. Resolves true when ready. */
+	const prepareLocalModel = useCallback(async (gen: number, consentBytes: number | null, alreadyDownloading: boolean): Promise<boolean> => {
 		const controller = new AbortController();
 		runAbortRef.current = controller;
 		setPhase("preparing");
 		try {
 			if (!alreadyDownloading) {
-				const choice = await requestLocalModelConsent(totalBytes, controller.signal);
-				if (gen !== genRef.current) return false;
-				if (choice !== "download") {
-					cleanup();
-					return false;
+				if (consentBytes !== null) {
+					const choice = await requestLocalModelConsent(consentBytes, controller.signal);
+					if (gen !== genRef.current) return false;
+					if (choice !== "download") {
+						cleanup();
+						return false;
+					}
 				}
 				await startLocalModelDownload();
 				if (gen !== genRef.current) return false;
 			}
-			setDownload({ receivedBytes: 0, totalBytes });
+			setDownload({ fraction: 0, totalBytes: consentBytes });
 			// Cancelling this run leaves the download going (Settings shows it).
-			await waitForLocalModel(controller.signal, (receivedBytes) => {
-				if (gen === genRef.current) setDownload({ receivedBytes, totalBytes });
+			await waitForLocalModel(controller.signal, (fraction) => {
+				if (gen === genRef.current) setDownload({ fraction, totalBytes: consentBytes });
 			});
 			if (gen !== genRef.current) return false;
 			runAbortRef.current = null;
@@ -670,8 +677,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const status = await localSttStatus().catch(() => null);
 		if (gen !== genRef.current) return;
 		const engine: DictationEngine = status && !status.deepgramKey ? "local" : "deepgram";
-		if (status && engine === "local" && status.model.state !== "ready") {
-			const ready = await prepareLocalModel(gen, status.model.totalBytes, status.model.state === "downloading");
+		const local = status && engine === "local" ? localModelProgress(status) : null;
+		if (status && local && local.state !== "ready") {
+			const consentBytes = status.engine === "apple" ? null : status.model.totalBytes;
+			const ready = await prepareLocalModel(gen, consentBytes, local.state === "downloading");
 			if (!ready || gen !== genRef.current) return;
 			setPhase("connecting");
 		}
@@ -1040,7 +1049,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 
 	// No key and no local model yet: the consent dialog, then the download.
 	if (phase === "preparing") {
-		const percent = download && download.totalBytes > 0 ? Math.floor((download.receivedBytes / download.totalBytes) * 100) : null;
+		const percent = download ? Math.floor(download.fraction * 100) : null;
 		return (
 			<div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
 				<Hint label="Stop (the download continues)" side="top">
@@ -1058,7 +1067,9 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" data-testid="dictation-download">
 					{percent === null
 						? "Setting up on-device dictation"
-						: `Downloading speech model · ${percent}% of ${formatMegabytes(download!.totalBytes)}`}
+						: download!.totalBytes === null
+							? `Downloading speech model · ${percent}%`
+							: `Downloading speech model · ${percent}% of ${formatMegabytes(download!.totalBytes)}`}
 				</span>
 			</div>
 		);

@@ -35,7 +35,7 @@ import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
+import { isAppleLocaleId, isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 
@@ -347,6 +347,13 @@ export interface DictationSettings {
 	language?: DictationLanguage;
 }
 
+/** Apple's on-device recognizer (macOS 26+) takes its own language: an Apple
+ *  locale id (en_US). Unset means the Mac's language. Kept apart from the
+ *  Deepgram language so neither engine's choice overwrites the other's. */
+export interface AppleDictationSettings {
+	locale?: string;
+}
+
 /** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
 	/** Maximum simultaneous background-worker model requests (default 8).
@@ -521,6 +528,7 @@ export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
+	appleDictation?: AppleDictationSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	agent?: AgentSettings;
@@ -910,6 +918,13 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
 			isDictationLanguage((raw as Record<string, unknown>).language)
 			? { language: (raw as DictationSettings).language }
+			: {};
+	}
+	if (r.appleDictation !== undefined) {
+		const raw = r.appleDictation;
+		out.appleDictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
+			isAppleLocaleId((raw as Record<string, unknown>).locale)
+			? { locale: (raw as AppleDictationSettings).locale }
 			: {};
 	}
 	if (r.claudeCode !== undefined) {

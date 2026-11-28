@@ -95,10 +95,40 @@ export type LocalSttModelState =
 	| { state: "downloading"; receivedBytes: number; totalBytes: number }
 	| { state: "ready"; totalBytes: number };
 
-/** GET /api/stt/local. A Deepgram key decides the engine: with one, dictation uses Deepgram. */
+/** A language Apple's on-device recognizer supports on this Mac. `id` is
+ * Apple's locale identifier (en_US); `installed` means its model is present. */
+export interface AppleSpeechLocale {
+	id: string;
+	label: string;
+	installed: boolean;
+}
+
+/** The chosen language's model, which macOS downloads and owns. */
+export type AppleSpeechModelState =
+	| { state: "missing"; error?: string }
+	| { state: "downloading"; fraction: number }
+	| { state: "ready" };
+
+/** Apple's recognizer (macOS 26+): the language in use and its model. */
+export type AppleSpeechStatus = AppleSpeechModelState & {
+	locale: string;
+	label: string;
+	locales: AppleSpeechLocale[];
+};
+
+/** GET /api/stt/local. A Deepgram key decides the engine: with one, dictation
+ * uses Deepgram. Without one it runs on-device: Apple's recognizer where
+ * macOS has it (`apple` is then set), else the downloadable Parakeet model. */
 export interface LocalSttStatus {
 	deepgramKey: boolean;
+	engine: "apple" | "parakeet";
 	model: LocalSttModelState & { id: string; label: string };
+	apple?: AppleSpeechStatus;
+}
+
+/** Apple locale identifiers: letters, digits, "_" and "-" (en_US, zh-Hant_TW). */
+export function isAppleLocaleId(value: unknown): value is string {
+	return typeof value === "string" && /^[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{2,8}){0,3}$/.test(value);
 }
 
 export const LOCAL_STT_SAMPLE_RATE = 16_000;

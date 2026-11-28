@@ -45,21 +45,28 @@ let dispose: (() => Promise<void>) | undefined;
 
 type ModelState = LocalSttStatus["model"]["state"];
 
-async function fixture({ key = false, model = "ready" as ModelState } = {}) {
+async function fixture({ key = false, model = "ready" as ModelState, engine = "parakeet" as LocalSttStatus["engine"] } = {}) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	const state = {
-		key, model, received: 0,
+		key, model, engine, received: 0, fraction: 0,
 		captures: 0, stops: 0,
 		appends: [] as string[],
 		uploads: [] as Uint8Array[],
 		requests: [] as string[],
 		nextUpload: undefined as Promise<Response> | undefined,
 	};
+	// With engine "apple", `model` is the chosen language's Apple model instead.
+	const apple = (): NonNullable<LocalSttStatus["apple"]> => ({
+		...(state.model === "downloading" ? { state: "downloading", fraction: state.fraction } : { state: state.model }) as NonNullable<LocalSttStatus["apple"]>,
+		locale: "de_DE", label: "German (Germany)", locales: [{ id: "de_DE", label: "German (Germany)", installed: state.model === "ready" }],
+	});
 	const status = (): LocalSttStatus => ({
 		deepgramKey: state.key,
-		model: state.model === "downloading"
+		engine: state.engine,
+		model: state.engine === "parakeet" && state.model === "downloading"
 			? { state: "downloading", receivedBytes: state.received, totalBytes: 670, id: "p", label: "Parakeet v3" }
-			: { state: state.model, totalBytes: 670, id: "p", label: "Parakeet v3" } as LocalSttStatus["model"],
+			: { state: state.engine === "parakeet" ? state.model : "missing", totalBytes: 670, id: "p", label: "Parakeet v3" } as LocalSttStatus["model"],
+		...(state.engine === "apple" ? { apple: apple() } : {}),
 	});
 	Socket.all = [];
 	Worklet.all = [];
@@ -165,7 +172,7 @@ test("Download starts the model download, shows progress, then records into the 
 	assert.equal(f.state.captures, 0, "no mic while downloading");
 	f.state.received = 335;
 	await f.poll();
-	assert.deepEqual(f.dictation.download, { receivedBytes: 335, totalBytes: 670 });
+	assert.deepEqual(f.dictation.download, { fraction: 0.5, totalBytes: 670 });
 	f.state.model = "ready";
 	await f.poll();
 	await act(async () => {});
@@ -258,4 +265,43 @@ test("recording stops itself at the ten-minute cap and transcribes what it has",
 	assert.equal(f.state.stops, 1);
 	assert.equal(f.state.uploads[0]!.byteLength, LOCAL_STT_MAX_BYTES);
 	assert.deepEqual(f.state.appends, ["spoken words"]);
+});
+
+test("Apple's recognizer: a missing language model downloads with no dialog, then records", async () => {
+	const f = await fixture({ engine: "apple", model: "missing" });
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.consent, null, "no consent dialog for an OS-managed model");
+	assert.ok(f.state.requests.includes("POST /api/stt/local/model"));
+	assert.equal(f.dictation.phase, "preparing");
+	assert.equal(f.state.captures, 0, "no mic while downloading");
+	f.state.fraction = 0.42;
+	await f.poll();
+	assert.deepEqual(f.dictation.download, { fraction: 0.42, totalBytes: null });
+	f.state.model = "ready";
+	await f.poll();
+	await act(async () => {});
+	assert.equal(f.dictation.phase, "recording");
+	await act(async () => { Worklet.all[0]!.audio([1, 0]); });
+	await act(async () => { f.dictation.toggle(); });
+	await act(async () => {});
+	assert.deepEqual(f.state.appends, ["spoken words"]);
+	assert.equal(f.state.uploads.length, 1);
+});
+
+test("Apple's recognizer: a failed model download ends the attempt with its error", async () => {
+	const f = await fixture({ engine: "apple", model: "missing" });
+	await act(async () => { f.dictation.toggle(); });
+	f.state.model = "missing";
+	await f.poll();
+	await act(async () => {});
+	assert.equal(f.dictation.phase, "idle");
+	assert.equal(f.state.captures, 0);
+	assert.ok(f.dictation.error);
+});
+
+test("Apple's recognizer with its model installed records at once", async () => {
+	const f = await fixture({ engine: "apple" });
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.dictation.phase, "recording");
+	assert.ok(!f.state.requests.includes("POST /api/stt/local/model"));
 });
