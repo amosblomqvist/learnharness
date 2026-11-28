@@ -25,8 +25,6 @@ import {
 	groupMessagesIntoColumns,
 	scrollbarAxisAt,
 	verticalScrollerAt,
-	boardPan,
-	overscrollShift,
 	type ColumnGroup,
 } from "../components/column-track.tsx";
 import { Chat } from "../components/chat.tsx";
@@ -366,39 +364,6 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		scrollTop: 0, scrollHeight: 0, clientHeight: 0, overflowY: "auto",
 		parentElement: null,
 		...over,
-	});
-
-	it("inside its range the step is the pan, with no stretch", () => {
-		assert.deepEqual(boardPan(1000, 120, 5000), { scrollLeft: 1120, over: 0 });
-		assert.deepEqual(boardPan(1000, -120, 5000), { scrollLeft: 880, over: 0 });
-	});
-	it("past the right end the scroll stops and the rest is stretch", () => {
-		assert.deepEqual(boardPan(4980, 120, 5000), { scrollLeft: 5000, over: 100 });
-	});
-	it("past the left end the same, with the sign kept", () => {
-		assert.deepEqual(boardPan(60, -120, 5000), { scrollLeft: 0, over: -60 });
-	});
-	it("the stretch saturates instead of running away", () => {
-		const at = (over: number) => Math.abs(overscrollShift(over, 400));
-		assert.ok(overscrollShift(100, 400) < 0, "a pull past the right end shifts the board left");
-		assert.ok(at(1000) > at(100));
-		assert.ok(at(100000) <= 400, "it never passes its limit");
-		// Diminishing returns: the first 200px of pull move it more than the
-		// next 200, which is what makes it read as tension rather than slack.
-		assert.ok(at(200) - at(0) > at(400) - at(200));
-		assert.ok(at(400) - at(200) > at(600) - at(400));
-	});
-	it("a pull past the left end shifts the board the other way", () => {
-		assert.ok(overscrollShift(-100, 400) > 0);
-		assert.equal(overscrollShift(0, 400), 0);
-	});
-	it("the stretch cannot be accumulated forever", () => {
-		let state = { scrollLeft: 5000, over: 0 };
-		for (let i = 0; i < 50; i++) state = boardPan(state.scrollLeft, 500, 5000, 400);
-		assert.ok(Math.abs(state.over) <= 400 * 4);
-	});
-	it("a board with nothing to scroll never stretches", () => {
-		assert.deepEqual(boardPan(0, 500, 0), { scrollLeft: 0, over: 0 });
 	});
 
 	it("a card that scrolls vertically takes the wheel, not the board", () => {

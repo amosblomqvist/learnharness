@@ -247,38 +247,8 @@ export function verticalScrollerAt(
 	return null;
 }
 
-/** How far the board is pushed past its end, from the wheel the board could not
- *  spend: the saturation is what makes it feel stretchy rather than sloppy —
- *  the first 100px of a gesture move it most of the way, the next 1000 hardly
- *  at all. `limit` is the hard ceiling, a fraction of the window's width. */
-export function overscrollShift(over: number, limit: number): number {
-	if (over === 0 || limit <= 0) return 0;
-	const pulled = limit * Math.tanh(Math.abs(over) / limit);
-	return over > 0 ? -pulled : pulled;
-}
-
-/** One wheel step on the board: inside its range the step is the pan; past
- *  either end the scroll stops at the edge and the rest is overscroll, which is
- *  painted as a stretch and let go of when the gesture stops (owner,
- *  2026-11-29: "if scrolled slowly the window can 'stretch' past the max
- *  scroll ... if stopped the window goes back in place"). */
-export function boardPan(scrollLeft: number, delta: number, max: number, limit = 400): { scrollLeft: number; over: number } {
-	if (max <= 0) return { scrollLeft, over: 0 };
-	const next = scrollLeft + delta;
-	if (next < 0) return { scrollLeft: 0, over: Math.max(next, -limit * 4) };
-	if (next > max) return { scrollLeft: max, over: Math.min(next - max, limit * 4) };
-	return { scrollLeft: next, over: 0 };
-}
-
 export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
-	// The fragmented box inside the track: translating it paints the stretch
-	// past the board's ends. The track itself cannot move — it is the window.
-	const boardRef = useRef<HTMLDivElement | null>(null);
-	const overscrollRef = useRef(0);
-	const settleRef = useRef<number | null>(null);
-	const settleFrameRef = useRef<number | null>(null);
-	const strainSideRef = useRef<"start" | "end" | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
@@ -371,8 +341,6 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
-		const reduceMotion = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		const board = boardRef.current;
 		const onWheel = (event: WheelEvent) => {
 			const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
 			// A wheel ON a scrollbar is that bar's own gesture, at any depth: a
@@ -410,60 +378,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			}
 			if (track.scrollWidth <= track.clientWidth) return;
 			if (delta === 0) return;
-			const limit = Math.max(120, Math.round(track.clientWidth * 0.16));
-			const pan = boardPan(track.scrollLeft, delta, track.scrollWidth - track.clientWidth, limit);
-			const edge = track.scrollWidth - track.clientWidth;
-			track.scrollLeft = pan.scrollLeft;
-			overscrollRef.current = pan.over;
-			strainSideRef.current = pan.over > 0 ? "end" : pan.over < 0 ? "start" : null;
-			if (settleFrameRef.current !== null) {
-				cancelAnimationFrame(settleFrameRef.current);
-				settleFrameRef.current = null;
-			}
-			if (board && !reduceMotion) {
-				// The stretch follows the wheel with no transition, so it feels held
-				// rather than animated; it is let go of 140ms after the last step.
-				board.style.transform = `translateX(${Math.round(overscrollShift(pan.over, limit))}px)`;
-				if (settleRef.current !== null) window.clearTimeout(settleRef.current);
-				settleRef.current = window.setTimeout(() => {
-					settleRef.current = null;
-					const side = strainSideRef.current;
-					const from = Math.round(overscrollShift(overscrollRef.current, limit));
-					const started = performance.now();
-					const spring = (now: number) => {
-						const t = Math.min(1, (now - started) / 380);
-						const eased = 1 - Math.pow(1 - t, 3);
-						board.style.transform = `translateX(${Math.round(from * (1 - eased))}px)`;
-						if (t < 1) {
-							// A stretched board is a shorter board: its scroll range shrinks
-							// with the pull, so the browser pulls scrollLeft in behind us.
-							// Following the edge each frame is what brings both back.
-							if (side === "end") track.scrollLeft = track.scrollWidth - track.clientWidth;
-							else if (side === "start") track.scrollLeft = 0;
-							settleFrameRef.current = requestAnimationFrame(spring);
-							return;
-						}
-						settleFrameRef.current = null;
-						overscrollRef.current = 0;
-						strainSideRef.current = null;
-						board.style.transform = "";
-						if (edge >= 0) track.scrollLeft = side === "start" ? 0 : track.scrollWidth - track.clientWidth;
-					};
-					settleFrameRef.current = requestAnimationFrame(spring);
-				}, 140);
-			}
+			track.scrollLeft += delta;
 			event.preventDefault();
 		};
 		track.addEventListener("wheel", onWheel, { passive: false });
-		return () => {
-			track.removeEventListener("wheel", onWheel);
-			if (settleRef.current !== null) window.clearTimeout(settleRef.current);
-			settleRef.current = null;
-			if (settleFrameRef.current !== null) cancelAnimationFrame(settleFrameRef.current);
-			settleFrameRef.current = null;
-			overscrollRef.current = 0;
-			if (board) board.style.transform = "";
-		};
+		return () => track.removeEventListener("wheel", onWheel);
 	}, []);
 
 	return (
@@ -482,7 +401,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				 * multicol as wide as the whole track would resolve to a single
 				 * column of track width — cards laid out 1350px wide in a 650px
 				 * pane (owner's report, 2026-11-28). */}
-				<div ref={boardRef} data-testid="column-board" className="lh-column-board">
+				<div data-testid="column-board" className="lh-column-board">
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
 						{tail}
