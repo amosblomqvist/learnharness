@@ -109,6 +109,13 @@ it("blocks are atomic: cards, code, tables and math never split across columns",
 		false,
 		"the adaptive card layout is no longer forced open",
 	);
+	// Blink slices through flex containers, so the message wrappers must be
+	// block flow before a card's break-inside can be honoured.
+	for (const wrapper of [".is-assistant", ".is-user", ".is-assistant > *", ".is-user > *"]) {
+		const declarations = rulesFor(`.lh-column-track ${wrapper}`).flatMap(style => style.declarations);
+		assert.ok(declarations.includes("display: block"), `${wrapper} is block flow in column mode`);
+		assert.ok(declarations.includes("overflow: visible"), `${wrapper} does not clip (a clipping box is monolithic)`);
+	}
 });
 
 it("wide math, code and tables scroll inside their own box under the track", () => {

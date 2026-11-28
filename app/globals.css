@@ -907,6 +907,28 @@ body {
 	overscroll-behavior-x: contain;
 }
 
+/* Blink cannot fragment a flex container — it slices straight through it at
+ * the column boundary, which cut cards in half no matter what the card's own
+ * break-inside said. So in column mode the message wrappers (Message and
+ * MessageContent are flex columns, components/ai-elements/message.tsx) are
+ * block flow with the same 0.5rem rhythm: the block chain is fragmentable and
+ * `break-inside: avoid` on a card is honoured, so the card moves whole into
+ * the next column. */
+.lh-column-track .is-assistant,
+.lh-column-track .is-user,
+.lh-column-track .is-assistant > *,
+.lh-column-track .is-user > * {
+	display: block;
+	/* MessageContent clips (overflow-hidden) for the user bubble's rounded
+	 * corners; a clipping box is monolithic too. */
+	overflow: visible;
+}
+
+.lh-column-track .is-assistant > * + *,
+.lh-column-track .is-user > * + * {
+	margin-top: 0.5rem;
+}
+
 /* A BLOCK IS ATOMIC (owner, 2026-11-28): a card cut in two across columns
  * reads as broken, so every card, code block, table and display equation
  * moves whole into the next column instead of splitting. Prose still
