@@ -209,13 +209,11 @@ export interface ColumnTrackProps {
 	/** Wheel back from the right end: they are done with the question. */
 }
 
-/** The box a vertical wheel should scroll instead of the board: the nearest
- *  ancestor of `target` (up to, never including, the track) that can still
- *  move vertically in the wheel's direction. A card that scrolls itself takes
- *  the gesture, and so does the question card (owner, 2026-11-29: "scrolling on
- *  a card that can be scrolled vertically should scroll through it vertically
- *  instead of global horizontal scroll"). At its end the board pans again, so
- *  the gesture is never swallowed. */
+/** The nearest ancestor of `target` (up to, never including, the track) that
+ *  really scrolls vertically — the card under the pointer. Whether it has room
+ *  left in this direction, and what happens when it does not, is the caller's
+ *  business: a card keeps the wheel while it can move, and stretches when it
+ *  cannot (owner, 2026-11-29). */
 export interface VerticalScrollerBox {
 	scrollTop: number;
 	scrollHeight: number;
@@ -224,32 +222,62 @@ export interface VerticalScrollerBox {
 	parentElement: VerticalScrollerBox | null;
 }
 
-export function verticalScrollerAt(
+export function verticalScrollerUnder(
 	target: VerticalScrollerBox | null,
 	track: VerticalScrollerBox,
-	delta: number,
 	overflowYOf: (el: VerticalScrollerBox) => string = el => el.overflowY ?? "",
 ): VerticalScrollerBox | null {
-	if (delta === 0) return null;
 	for (let el = target; el && el !== track; el = el.parentElement) {
 		// Only a box that really scrolls owns the wheel. Content that merely
 		// overflows a visible box (a long paragraph, a tall wrapper) reports
-		// scrollHeight over clientHeight and scrollTop pinned at 0: counting it
-		// made the wheel die on the way down and pass on the way up, which is
-		// the asymmetry this rule exists to remove (owner, 2026-11-29:
+		// scrollHeight over clientHeight with nothing to scroll: counting it made
+		// the wheel die on the way down and pass on the way up (owner, 2026-11-29:
 		// "weirdly baised towards scrolling up, scrolling down never takes
 		// priority").
 		if (!/auto|scroll/.test(overflowYOf(el))) continue;
 		if (el.scrollHeight <= el.clientHeight + 1) continue;
-		const room = delta > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
-		if (room) return el;
+		return el;
 	}
 	return null;
+}
+
+/** How far a scrolled card's content is pushed past its end, from the wheel the
+ *  card could not spend. The saturation is what makes it read as tension: the
+ *  first 100px of pull move it most of the way, the next 1000 hardly at all.
+ *  `limit` is the ceiling, a fraction of the card's height. */
+export function stretchShift(over: number, limit: number): number {
+	if (over === 0 || limit <= 0) return 0;
+	const pulled = limit * Math.tanh(Math.abs(over) / limit);
+	return over > 0 ? -pulled : pulled;
+}
+
+/** One wheel step over a card that scrolls vertically. Inside its range the
+ *  step is the scroll. Past either end the scroll stops at the edge and the
+ *  rest is overscroll, painted as a stretch and let go of when the gesture
+ *  stops (owner, 2026-11-29: "if scrolled slowly the window can 'stretch' past
+ *  the max scroll ... if stopped the window goes back in place"). Past the
+ *  stretch's own ceiling the card has nothing left to give, so the step is
+ *  handed to the board: scrolling past a card's bottom still carries on
+ *  sideways. */
+export function cardWheel(scrollTop: number, delta: number, max: number, limit = 200): { scrollTop: number; over: number; board: number } {
+	if (max <= 0) return { scrollTop, over: 0, board: delta };
+	const next = scrollTop + delta;
+	if (next < 0) return { scrollTop: 0, over: Math.max(next, -limit * 4), board: Math.abs(next) > limit ? delta : 0 };
+	if (next > max) return { scrollTop: max, over: Math.min(next - max, limit * 4), board: next - max > limit ? delta : 0 };
+	return { scrollTop: next, over: 0, board: 0 };
 }
 
 export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
+	// The card being stretched, one at a time: the wheel is one pointer, so only
+	// one card can be pulled at once.
+	const strainRef = useRef<{ el: HTMLElement | null; side: "start" | "end" | null; frame: number | null; timer: number | null }>({
+		el: null,
+		side: null,
+		frame: null,
+		timer: null,
+	});
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
 	followingRef.current = following;
@@ -263,6 +291,71 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	// reader stays at the same scrollLeft and their history is gone. This anchor
 	// is scrolled back into place after every render.
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
+
+	const paintCard = useCallback((card: HTMLElement, px: number) => {
+		// The card's children are the content inside its clip box: moving them is
+		// what shows a stretch, since the box itself cannot move.
+		for (const node of Array.from(card.children)) {
+			(node as HTMLElement).style.transform = px === 0 ? "" : `translateY(${px}px)`;
+		}
+	}, []);
+
+	const stepCard = useCallback(
+		(card: HTMLElement, delta: number) => {
+			const track = trackRef.current;
+			const limit = Math.max(80, Math.round(card.clientHeight * 0.45));
+			const pan = cardWheel(card.scrollTop, delta, card.scrollHeight - card.clientHeight, limit);
+			card.scrollTop = pan.scrollTop;
+			if (pan.board !== 0 && track && track.scrollWidth > track.clientWidth) track.scrollLeft += pan.board;
+			const strain = strainRef.current;
+			if (strain.el && strain.el !== card) {
+				paintCard(strain.el, 0);
+				if (strain.frame !== null) cancelAnimationFrame(strain.frame);
+				if (strain.timer !== null) window.clearTimeout(strain.timer);
+				strain.frame = null;
+				strain.timer = null;
+			}
+			strain.el = card;
+			strain.side = pan.over > 0 ? "end" : pan.over < 0 ? "start" : null;
+			if (strain.frame !== null) {
+				cancelAnimationFrame(strain.frame);
+				strain.frame = null;
+			}
+			if (strain.timer !== null) window.clearTimeout(strain.timer);
+			if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+				paintCard(card, 0);
+				return;
+			}
+			const from = Math.round(stretchShift(pan.over, limit));
+			paintCard(card, from);
+			strain.timer = window.setTimeout(() => {
+				strain.timer = null;
+				if (from === 0) return;
+				const side = strain.side;
+				const started = performance.now();
+				const spring = (now: number) => {
+					const t = Math.min(1, (now - started) / 380);
+					const eased = 1 - Math.pow(1 - t, 3);
+					paintCard(card, Math.round(from * (1 - eased)));
+					if (t < 1) {
+						// Stretched content is shorter content, so the card's scroll range
+						// shrinks with the pull and the browser drags scrollTop in behind
+						// us. Following the edge each frame is what brings both back.
+						if (side === "end") card.scrollTop = card.scrollHeight - card.clientHeight;
+						else if (side === "start") card.scrollTop = 0;
+						strain.frame = requestAnimationFrame(spring);
+						return;
+					}
+					strain.frame = null;
+					paintCard(card, 0);
+					if (side === "end") card.scrollTop = card.scrollHeight - card.clientHeight;
+					else if (side === "start") card.scrollTop = 0;
+				};
+				strain.frame = requestAnimationFrame(spring);
+			}, 140);
+		},
+		[paintCard],
+	);
 
 	const pinToLatest = useCallback(() => {
 		const track = trackRef.current;
@@ -365,14 +458,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			// a fast one behave the same (owner, 2026-11-29: "not sure im a fan of
 			// speed here we are not doing tactile"). The gesture is consumed
 			// either way, so nothing scrolls twice.
-			const nested = verticalScrollerAt(
+			const card = verticalScrollerUnder(
 				event.target instanceof HTMLElement ? event.target : null,
 				track,
-				delta,
 				el => getComputedStyle(el as unknown as Element).overflowY,
-			);
-			if (nested) {
-				nested.scrollTop += delta;
+			) as unknown as HTMLElement | null;
+			if (card) {
+				stepCard(card, delta);
 				event.preventDefault();
 				return;
 			}
@@ -382,8 +474,15 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			event.preventDefault();
 		};
 		track.addEventListener("wheel", onWheel, { passive: false });
-		return () => track.removeEventListener("wheel", onWheel);
-	}, []);
+		return () => {
+			track.removeEventListener("wheel", onWheel);
+			const strain = strainRef.current;
+			if (strain.frame !== null) cancelAnimationFrame(strain.frame);
+			if (strain.timer !== null) window.clearTimeout(strain.timer);
+			if (strain.el) paintCard(strain.el, 0);
+			strain.el = null;
+		};
+	}, [paintCard, stepCard]);
 
 	return (
 		<div className="relative h-full min-h-0 w-full min-w-0">

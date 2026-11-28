@@ -24,7 +24,9 @@ import {
 	columnTrackSignature,
 	groupMessagesIntoColumns,
 	scrollbarAxisAt,
-	verticalScrollerAt,
+	verticalScrollerUnder,
+	cardWheel,
+	stretchShift,
 	type ColumnGroup,
 } from "../components/column-track.tsx";
 import { Chat } from "../components/chat.tsx";
@@ -369,24 +371,17 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 	it("a card that scrolls vertically takes the wheel, not the board", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, parentElement: track });
-		assert.equal(verticalScrollerAt(card, track, 120), card);
+		assert.equal(verticalScrollerUnder(card, track), card);
 	});
-	it("a card already at its end lets the board pan", () => {
+	it("a card keeps the wheel at its end too — it stretches there", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const card = scroller({ scrollTop: 500, scrollHeight: 900, clientHeight: 400, parentElement: track });
-		assert.equal(verticalScrollerAt(card, track, 120), null);
-	});
-	it("scrolling up from a card's top pans the board, from inside it scrolls the card", () => {
-		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
-		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, parentElement: track });
-		assert.equal(verticalScrollerAt(card, track, -120), null);
-		card.scrollTop = 200;
-		assert.equal(verticalScrollerAt(card, track, -120), card);
+		assert.equal(verticalScrollerUnder(card, track), card);
 	});
 	it("a box with no vertical overflow is not a scroller", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const box = scroller({ scrollTop: 0, scrollHeight: 400, clientHeight: 400, parentElement: track });
-		assert.equal(verticalScrollerAt(box, track, 120), null);
+		assert.equal(verticalScrollerUnder(box, track), null);
 	});
 	it("overflowing but non-scrollable content is not a scroller", () => {
 		// The regression that made the wheel die on the way down: a wrapper whose
@@ -394,23 +389,52 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const wrapper = scroller({ scrollTop: 0, scrollHeight: 2000, clientHeight: 400, overflowY: "visible", parentElement: track });
 		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, parentElement: wrapper });
-		assert.equal(verticalScrollerAt(card, track, 120), card);
-		assert.equal(verticalScrollerAt(wrapper, track, 120), null);
+		assert.equal(verticalScrollerUnder(card, track), card);
+		assert.equal(verticalScrollerUnder(wrapper, track), null);
 	});
 	it("the computed overflow is what counts, not a property on the element", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, overflowY: "visible", parentElement: track });
-		assert.equal(verticalScrollerAt(card, track, 120), null);
-		assert.equal(verticalScrollerAt(card, track, 120, () => "auto"), card);
+		assert.equal(verticalScrollerUnder(card, track), null);
+		assert.equal(verticalScrollerUnder(card, track, () => "auto"), card);
+	});
+	it("inside its range a card's step is the scroll", () => {
+		assert.deepEqual(cardWheel(100, 120, 500), { scrollTop: 220, over: 0, board: 0 });
+	});
+	it("past its end a card stretches, and does not pass the step on", () => {
+		assert.deepEqual(cardWheel(480, 120, 500), { scrollTop: 500, over: 100, board: 0 });
+	});
+	it("past its top the same, with the sign kept", () => {
+		assert.deepEqual(cardWheel(60, -120, 500), { scrollTop: 0, over: -60, board: 0 });
+	});
+	it("once the stretch is spent the board carries on sideways", () => {
+		// Past `limit` of accumulated pull the card has nothing left to give.
+		const once = cardWheel(500, 500, 500, 200);
+		assert.equal(once.board, 500);
+		assert.ok(Math.abs(once.over) > 200);
+	});
+	it("a card with nothing to scroll hands the wheel straight to the board", () => {
+		assert.deepEqual(cardWheel(0, 120, 0), { scrollTop: 0, over: 0, board: 120 });
+	});
+	it("the stretch saturates instead of running away", () => {
+		const at = (over: number) => Math.abs(stretchShift(over, 200));
+		assert.ok(stretchShift(100, 200) < 0, "a pull past the bottom shifts the content up");
+		assert.ok(at(1000) > at(100));
+		assert.ok(at(100000) <= 200, "it never passes its limit");
+		assert.ok(at(200) - at(0) > at(400) - at(200), "diminishing returns");
+	});
+	it("a pull past the top shifts the content the other way", () => {
+		assert.ok(stretchShift(-100, 200) > 0);
+		assert.equal(stretchShift(0, 200), 0);
 	});
 	it("a box whose vertical overflow is hidden is not a scroller", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const box = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, overflowY: "hidden", parentElement: track });
-		assert.equal(verticalScrollerAt(box, track, 120), null);
+		assert.equal(verticalScrollerUnder(box, track), null);
 	});
 	it("the track itself is never the answer", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 5000, clientHeight: 400 });
-		assert.equal(verticalScrollerAt(track, track, 120), null);
+		assert.equal(verticalScrollerUnder(track, track), null);
 	});
 	it("a bar that only scrolls sideways is still an x bar", () => {
 		// A formula's box: horizontal overflow only, so a vertical bar is absent.
