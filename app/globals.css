@@ -1008,6 +1008,10 @@ body {
 	display: contents;
 }
 .lh-column-track [data-answered-card-body] {
+	/* A BOX, explicitly: the vertical rule above is display: contents and
+	 * matches here too, and an element that generates no box has no height
+	 * to cap and nothing to scroll — the cards silently stopped scrolling. */
+	display: block;
 	max-height: 80cqh;
 	overflow-x: hidden;
 	overflow-y: auto;

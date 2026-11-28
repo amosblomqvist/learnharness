@@ -167,6 +167,9 @@ it("a card taller than one column scrolls inside the column instead of being sli
 		"the card body is capped at 80% of the track height (the room to display it)",
 	);
 	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
+	// The vertical rule is display: contents and matches in the board too; a
+	// box that generates no box has nothing to cap or scroll.
+	assert.ok(declarations.includes("display: block"), "the board card body IS a box");
 	// The scroll box is the body, never the card: a clipping card is a scroll
 	// container, and the adaptive question layout measures the card's width.
 	const card = rulesFor('.lh-column-track [data-testid="answered-card"]').flatMap(style => style.declarations);
