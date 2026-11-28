@@ -1,0 +1,39 @@
+{
+	"id": "study",
+	"college": null,
+	"domain": null,
+	"greeting": "Welcome to Study",
+	"tagline": "Learn anything at your own pace. Your tutor remembers what you know.",
+	"fonts": { "heading": "Fraunces", "body": "Source Sans 3", "mono": "JetBrains Mono" },
+	"radius": 10,
+	"palettes": {
+		"light": {
+			"background": "#f7f3ec",
+			"surface": "#efe8dc",
+			"border": "#d9cfbf",
+			"text": "#2a2420",
+			"textMuted": "#6f655b",
+			"accent": "#9a4a2b",
+			"bold": "#7a2e1d",
+			"italic": "#4f5d3a",
+			"code": "#8a4b14",
+			"error": "#b3261e",
+			"success": "#2e7d4f",
+			"warning": "#a86a00"
+		},
+		"dark": {
+			"background": "#1b1815",
+			"surface": "#24201c",
+			"border": "#3d362f",
+			"text": "#ece5d8",
+			"textMuted": "#a39886",
+			"accent": "#e08a5e",
+			"bold": "#f0b48c",
+			"italic": "#c4cf9a",
+			"code": "#e6b36a",
+			"error": "#ef6b5e",
+			"success": "#6cc58f",
+			"warning": "#e3b04b"
+		}
+	}
+}

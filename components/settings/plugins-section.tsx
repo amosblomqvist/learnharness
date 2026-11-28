@@ -50,10 +50,10 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 				{allowed && <details data-testid="plugin-install-help" className="group font-prose text-sm text-muted-foreground">
 					<summary className="flex w-fit cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-3 transition-transform group-open:rotate-90" /> Manual installation</summary>
 					<ol className="mt-2 list-decimal space-y-2 pl-5">
-						<li>Use the folder button next to Installed plugins on desktop, or find <code>plugins/</code> inside your LearnHarness data folder.</li>
+						<li>Use the folder button next to Installed plugins on desktop, or find <code>plugins/</code> inside your Study data folder.</li>
 						<li>Copy or clone the plugin into a folder named for its plugin ID. A prebuilt plugin contains <code>dist/manifest.json</code>; follow the project’s build instructions if it doesn’t.</li>
 						<li>Refresh Installed plugins, then enable the plugin if you trust it.</li>
-						<li>Restart LearnHarness after changing loaded code. Preserve the plugin’s <code>data/</code> when updating.</li>
+						<li>Restart Study after changing loaded code. Preserve the plugin’s <code>data/</code> when updating.</li>
 					</ol>
 				</details>}
 			</div>

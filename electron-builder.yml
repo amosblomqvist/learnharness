@@ -10,10 +10,15 @@
 #     the login keychain; notary credentials in the LH_NOTARY keychain
 #     profile; the profile + team env vars are baked into desktop:dist).
 appId: com.learnharness.LearnHarness
-productName: LearnHarness
+productName: Study
 directories:
   output: dist
-# Icons (owner ruling, 2026-10-13) — per-platform sources in build/:
+# Icons — BRAND PACKS (2026-11-28): every platform's icon now comes from the
+# selected pack's logo.svg, rendered by scripts/brand/generate.mjs into
+# build/brand/ (icon-1024.png for mac, icon.ico, icon.png). The original
+# LearnHarness set below stays in build/ (unused by branded builds;
+# scripts/after-pack.cjs skips its icns swap when build/brand/ exists).
+# Original icons (owner ruling, 2026-10-13) — per-platform sources in build/:
 #   mac   build/icon.icon  — the Icon Composer document (layered Liquid
 #         Glass); actool (Xcode 26+) compiles Assets.car (CFBundleIconName,
 #         macOS 26+ renders the true layered icon) + an actool fallback icns
@@ -105,7 +110,7 @@ mac:
   extraResources:
     - from: electron/server-title-guard.cjs
       to: server-title-guard.cjs
-  icon: build/icon.icon
+  icon: build/brand/icon-1024.png
   # zip rides next to dmg (flipped 2026-10-08): Squirrel.Mac — Electron's
   # macOS auto-updater — installs from ZIP and cannot read DMGs. DMG is
   # for humans; ZIP + blockmap are the updater's payload.
@@ -125,7 +130,7 @@ mac:
   # Laid for the STT milestone (researcher-verified): the TCC mic prompt
   # reads this string; macOS asks regardless of Electron's own handlers.
   extendInfo:
-    NSMicrophoneUsageDescription: "LearnHarness uses the microphone only for speech-to-text input into your sessions."
+    NSMicrophoneUsageDescription: "Study uses the microphone only for speech-to-text input into your sessions."
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   # Signing + notarization (flipped 2026-10-08): identity auto-detects the
@@ -152,7 +157,7 @@ dmg:
       path: /Applications
 afterPack: scripts/after-pack.cjs
 win:
-  icon: build/icon.ico
+  icon: build/brand/icon.ico
   target:
     - target: nsis
       arch:
@@ -166,7 +171,7 @@ nsis:
   oneClick: true
   perMachine: false
 linux:
-  icon: build/icon.png
+  icon: build/brand/icon.png
   target:
     - target: AppImage
       arch:

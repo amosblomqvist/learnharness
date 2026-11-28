@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { ROOT } from "../../../config.ts";
 import { standardFontsDir } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
@@ -161,14 +161,19 @@ export function browserServiceSpawnEnv(
 }
 
 /** The helper binary: inside the packaged app the server runs under
- *  ELECTRON_RUN_AS_NODE so process.execPath IS the app binary; in dev
- *  (plain node) the electron package resolves to the dev binary path. */
+ *  ELECTRON_RUN_AS_NODE so process.execPath IS the app binary. In dev,
+ *  read Electron's installed path directly: Next bundles require("electron")
+ *  with a virtual __dirname, so its index.js cannot find path.txt. */
 export function browserServiceBinary(): string | null {
 	if (process.versions.electron) return process.execPath;
 	try {
-		const req = createRequire(import.meta.url);
-		const p = req("electron") as unknown as string;
-		return typeof p === "string" && p.length > 0 ? p : null;
+		const electronDir = path.join(/* turbopackIgnore: true */ ROOT, "node_modules", "electron");
+		const pathFile = path.join(/* turbopackIgnore: true */ electronDir, "path.txt");
+		const executable = fs.existsSync(pathFile) ? fs.readFileSync(pathFile, "utf8").trim() : "";
+		if (path.isAbsolute(executable) || executable.split(/[\\/]/).includes("..")) return null;
+		const dist = process.env.ELECTRON_OVERRIDE_DIST_PATH ?? path.join(/* turbopackIgnore: true */ electronDir, "dist");
+		const binary = path.join(/* turbopackIgnore: true */ dist, executable || "electron");
+		return fs.existsSync(binary) ? binary : null;
 	} catch {
 		return null;
 	}

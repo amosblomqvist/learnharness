@@ -19,6 +19,12 @@ const path = require("node:path");
 
 module.exports = async function afterPack(context) {
 	if (context.electronPlatformName !== "darwin") return;
+	// BRAND PACKS: a branded build's icon comes from build/brand/ (the pack's
+	// logo); the LearnHarness icns must not replace it.
+	if (fs.existsSync(path.join(context.packager.info.projectDir, "build", "brand", "icon-1024.png"))) {
+		console.log("[after-pack] brand pack icon in use — keeping electron-builder's icns");
+		return;
+	}
 	const appBundle = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
 	const target = path.join(appBundle, "Contents", "Resources", "icon.icns");
 	const source = path.join(context.packager.info.projectDir, "build", "icon.icns");

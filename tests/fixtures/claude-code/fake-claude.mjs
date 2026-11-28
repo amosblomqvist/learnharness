@@ -17,9 +17,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { on } from "node:events";
 import { createInterface } from "node:readline";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-
 const parentMessages = on(process, "message");
 const HOLD_INTERVAL_MS = 60_000;
 const BRIDGE_SERVER_NAME = "learnharness";
@@ -35,6 +32,8 @@ function streamEvent(event) {
 let lastSend = Promise.resolve();
 
 async function connectBridge(mcpConfig) {
+	const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+	const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
 	const { url, headers } = JSON.parse(mcpConfig).mcpServers[BRIDGE_SERVER_NAME];
 	const client = new Client({ name: "fake-claude", version: "1.0.0" });
 

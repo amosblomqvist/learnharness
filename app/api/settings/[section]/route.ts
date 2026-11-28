@@ -30,7 +30,16 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import {
+	ACTIVE_BRAND,
+	brandLockError,
+	isBuiltinThemeId,
+	mergeLockedAppearance,
+	type AgentSettings,
+	type AppearanceSettings,
+	type ChatSettings,
+	type ModelsSettings,
+} from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -91,7 +100,15 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// A newly selected theme must exist. A saved theme whose file vanished
 	// already renders as Default: heal that unchanged reference on write,
 	// rather than trapping unrelated font/size/ligature edits behind a 400.
-	if (section === "appearance") {
+	// BRAND PACKS: a branded build locks appearance to the reading size; the
+	// write merges onto the stored section so the dormant keys survive.
+	let appearanceLocked: AppearanceSettings | undefined;
+	if (section === "appearance" && ACTIVE_BRAND) {
+		const lockError = brandLockError(parsed.settings as AppearanceSettings);
+		if (lockError) return Response.json({ error: lockError }, { status: 403 });
+		appearanceLocked = mergeLockedAppearance(record.appearance, parsed.settings as AppearanceSettings);
+	}
+	if (section === "appearance" && !ACTIVE_BRAND) {
 		const appearance = parsed.settings as AppearanceSettings;
 		const theme = appearance.theme;
 		if (theme !== undefined && !isBuiltinThemeId(theme) && themeStore.readTheme(theme) === null) {
@@ -139,7 +156,9 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 				? clampModelsLevels(parsed.settings as ModelsSettings)
 				: section === "agent" && agentHealed
 					? agentHealed
-					: parsed.settings;
+					: section === "appearance" && appearanceLocked
+						? appearanceLocked
+						: parsed.settings;
 
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).

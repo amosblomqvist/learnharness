@@ -24,8 +24,10 @@ function getWindowsSearchSpec(env: BinaryLookup["env"], homeDir: string): Search
 	return {
 		paths,
 		// Direct spawn deliberately uses no shell. A .cmd-only npm install
-		// is not runnable and must not count as an available provider.
-		names: ["claude.exe"],
+		// is not runnable and must not count as an available provider. An npm
+		// global install (including nvm-windows) only puts .cmd/.ps1 shims in the
+		// prefix, but ships the native claude.exe inside the package; spawn that.
+		names: ["claude.exe", paths.join("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")],
 		knownDirs: [
 			paths.join(homeDir, ".local", "bin"),
 			paths.join(homeDir, ".claude", "local"),

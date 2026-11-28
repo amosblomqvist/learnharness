@@ -24,7 +24,8 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { Hint } from "@/components/ui/hint";
-import type { ChatSummary, GraphCostSummary, GraphSnapshot } from "@/src/core";
+import { ACTIVE_BRAND, type ActiveBrand, type ChatSummary, type GraphCostSummary, type GraphSnapshot } from "@/src/core";
+import { BrandHero } from "@/components/brand-hero";
 
 /** The quiet centered summary — a pure body (props in, markup out) so
  * the render suite can pin it statically. Very quiet by owner ruling:
@@ -35,17 +36,28 @@ export function KnowledgeSummary({
 	teachSessions,
 	practiceSessions,
 	importedNotes,
+	brand = ACTIVE_BRAND,
 }: {
 	propositions: number;
 	chains: number;
 	teachSessions: number;
 	practiceSessions: number;
 	importedNotes: number;
+	/** The build's brand pack (null = STUDY_BRAND=none). */
+	brand?: ActiveBrand | null;
 }) {
 	const empty =
 		propositions === 0 && chains === 0 && teachSessions === 0 && practiceSessions === 0 && importedNotes === 0;
+	// BRAND PACKS: the college welcome shows while the graph is empty (the
+	// same trigger as the graph view's placeholder) and replaces the hint.
+	const hero = brand && propositions === 0 && chains === 0 ? brand : null;
 	return (
 		<div data-testid="knowledge-summary" className="flex flex-col items-center text-center">
+			{hero ? (
+				<div className="mb-8">
+					<BrandHero brand={hero} />
+				</div>
+			) : null}
 			{/* Own-line law (owner, 2026-10-06): every count sits on its own
 			    row — no dot separators; the two blocks (graph, sessions)
 			    part with one empty line; the notes COUNT (never the file
@@ -71,7 +83,7 @@ export function KnowledgeSummary({
 			<p className="font-ui text-sm text-muted-foreground">
 				{importedNotes} {importedNotes === 1 ? "imported note" : "imported notes"}
 			</p>
-			{empty && (
+			{empty && !hero && (
 				<div className="pt-2 font-ui text-xs text-muted-foreground/70">
 					<p>Start a session to begin learning.</p>
 					<p className="mt-1">Attach your material with the paperclip or drag and drop.</p>

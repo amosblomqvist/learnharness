@@ -76,6 +76,11 @@ export * from "./file-access.ts";
 // presets and the theme → CSS-token adapter — pure, shared by the layout,
 // the provider, Settings and the themes API.
 export * from "./themes.ts";
+// brand.ts (college brand wave, 2026-11-28): brand.json validation, the
+// pack-as-theme adapter and the appearance lock. Pure, browser-safe.
+export * from "./brand.ts";
+// The pack this build was generated for (null = STUDY_BRAND=none).
+export { ACTIVE_BRAND } from "./brand-active.generated.ts";
 export * from "./dictation.ts";
 // graph-deletion.ts (wave 6): the whole module is PURE but storage-port
 // driven — the deletion RUNS server-side only. The shell needs exactly one

@@ -20,6 +20,7 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		constructor(readonly options: unknown) {}
 		webContents = { on() {}, setWindowOpenHandler() {} };
 		loadURL() {}
+		on() {}
 		once() {}
 	}
 	const electron = {
@@ -50,6 +51,7 @@ describe("desktop development startup", () => {
 			static getAllWindows() { return []; }
 			webContents = { on() {}, setWindowOpenHandler() {} };
 			loadURL(url: string) { loaded.push(url); }
+			on() {}
 			once() {}
 		}
 		const electron = {
@@ -104,7 +106,7 @@ describe("desktop appearance boot and IPC", () => {
 			background: string | undefined;
 			overlay: unknown;
 			constructor(readonly options: { backgroundColor: string; titleBarOverlay: unknown }) { windows.push(this); }
-			loadURL() {} once() {} isDestroyed() { return false; }
+			loadURL() {} once() {} on() {} isDestroyed() { return false; }
 			setBackgroundColor(color: string) { this.background = color; }
 			setTitleBarOverlay(colors: unknown) { this.overlay = colors; }
 		}

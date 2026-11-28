@@ -23,7 +23,7 @@ export async function claudeCodeInstallationResponse(
 		|| request.headers.get("x-learnharness-claude-code") !== "1"
 		|| request.headers.get("sec-fetch-site") === "cross-site"
 		|| (supplied !== null && supplied !== origin)) {
-		return Response.json({ error: "Claude Code checks require a same-origin LearnHarness request." }, { status: 403, headers });
+		return Response.json({ error: "Claude Code checks require a same-origin Study request." }, { status: 403, headers });
 	}
 	if (!enabled()) return Response.json({ error: "Claude Code is disabled." }, { status: 403, headers });
 	return Response.json(await inspect(), { headers });

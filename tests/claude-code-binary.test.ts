@@ -86,6 +86,29 @@ test("windows prefers claude.exe anywhere over claude.cmd, which Node cannot spa
 	assert.equal(resolveWith(executables, env, "win32", winHome), `${winHome}\\.local\\bin\\claude.exe`);
 });
 
+test("windows finds the native claude.exe inside an npm global install next to the .cmd shim", () => {
+	const winHome = "C:\\Users\\u";
+	const pkgExe = (prefix: string) => `${prefix}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
+	const env = { PATH: "C:\\tools;C:\\nvm4w\\nodejs", APPDATA: `${winHome}\\AppData\\Roaming` };
+	// nvm-windows prefix on PATH
+	assert.equal(resolveWith(["C:\\nvm4w\\nodejs\\claude.cmd", pkgExe("C:\\nvm4w\\nodejs")], env, "win32", winHome), pkgExe("C:\\nvm4w\\nodejs"));
+	// default npm prefix under APPDATA, not on PATH
+	assert.equal(resolveWith([pkgExe(`${winHome}\\AppData\\Roaming\\npm`)], { PATH: "" }, "win32", winHome), pkgExe(`${winHome}\\AppData\\Roaming\\npm`));
+	// npm_config_prefix override
+	assert.equal(resolveWith([pkgExe("D:\\npm")], { PATH: "", npm_config_prefix: "D:\\npm" }, "win32", winHome), pkgExe("D:\\npm"));
+});
+
+test("windows prefers a directly installed claude.exe anywhere over an npm package exe", () => {
+	const winHome = "C:\\Users\\u";
+	const env = { PATH: "C:\\nvm4w\\nodejs", APPDATA: `${winHome}\\AppData\\Roaming` };
+	const pkg = "C:\\nvm4w\\nodejs\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
+	assert.equal(resolveWith([pkg, `${winHome}\\.local\\bin\\claude.exe`], env, "win32", winHome), `${winHome}\\.local\\bin\\claude.exe`);
+});
+
+test("posix lookup does not probe npm package internals", () => {
+	assert.equal(resolveWith(["/usr/bin/node_modules/@anthropic-ai/claude-code/bin/claude"], { PATH: "/usr/bin" }), null);
+});
+
 test("relative Windows PATH entries are fixed to an absolute discovery identity", () => {
 	assert.equal(resolveClaudeBinary({ env: { PATH: ".\\bin" }, platform: "win32", homeDir: "C:\\Users\\u", cwd: "C:\\server",
 		isExecutable: (candidate) => candidate === "C:\\server\\bin\\claude.exe",
