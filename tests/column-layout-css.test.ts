@@ -81,15 +81,11 @@ it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overf
 	]);
 });
 
-it("pane: plain block flow; dock starts in its own rightmost column", () => {
+it("pane: plain block flow; the dock is no longer a column", () => {
 	assert.deepEqual(declarationsFor(".lh-column-pane"), ["display: block"]);
-	// The dock's content is an overlay, so the pane needs a real height or the
-	// composer is pushed above the window.
-	assert.deepEqual(declarationsFor('.lh-column-pane[data-testid="column-dock-pane"]'), [
-		"height: 100%",
-		"break-before: column",
-		"break-inside: avoid",
-	]);
+	// The dock floats over the board's bottom edge (a layer in chat.tsx), so it
+	// must not keep column rules of its own.
+	assert.equal(rulesFor('.lh-column-pane[data-testid="column-dock-pane"]').length, 0);
 });
 
 it("blocks are atomic: cards, code, tables and math never split across columns", () => {
@@ -97,7 +93,6 @@ it("blocks are atomic: cards, code, tables and math never split across columns",
 	const atomicSelectors = atomic.map(style => style.selector).join(" ");
 	for (const hook of [
 		'[data-testid="answered-card"]',
-		'[data-testid="column-dock-pane"] > *',
 		'[data-testid="plan-block-compact"]',
 		'[data-testid="md-table"]',
 		".katex-display",

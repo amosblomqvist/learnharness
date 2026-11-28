@@ -1,8 +1,10 @@
 "use client";
 /**
  * THE COLUMN TRACK (column-layout wave, T4): appearance.layout = "columns" —
- * the transcript's turns laid left-to-right as panes that pan horizontally,
- * with the dock (composer / question / practice) as the rightmost pane.
+ * the transcript's turns laid left-to-right as panes that pan horizontally.
+ * The dock (composer / question / practice) is NOT a pane: it floats over the
+ * bottom of the board, pinned to the window, so it stays reachable wherever the
+ * learner has panned to and never scrolls away with the board.
  *
  * The grouping IS the layout's grammar (groupMessagesIntoColumns): one pane
  * per learner exchange — a learner message and the teacher's reply to it —
@@ -101,6 +103,20 @@ export function columnAtRightEnd(track: { scrollLeft: number; scrollWidth: numbe
 	return columnStickTarget(track) - track.scrollLeft <= slack;
 }
 
+/** How much of a column the floating dock may reserve at the bottom of the
+ *  track: at most this share of the track's height. A full-height reserve (an
+ *  expanded question sheet) would leave the multicol container with no block
+ *  size at all and shatter the board into thousands of empty columns, so past
+ *  the share the sheet simply floats over the tiles. */
+export const COLUMN_DOCK_RESERVE_SHARE = 0.4;
+
+/** The track padding that keeps the floating dock clear of a column's last
+ *  lines, clamped to COLUMN_DOCK_RESERVE_SHARE of the track height. */
+export function columnBottomReserve(bottomInset: number, trackHeight: number): number {
+	if (!(bottomInset > 0) || !(trackHeight > 0)) return 0;
+	return Math.min(Math.round(bottomInset), Math.round(trackHeight * COLUMN_DOCK_RESERVE_SHARE));
+}
+
 /** The horizontal layout needs room for at least two panes to be a layout at
  *  all; below that the transcript falls back to vertical reading. */
 export const COLUMN_MIN_FIT = 2;
@@ -125,19 +141,23 @@ export interface ColumnTrackProps {
 	/** The live tail of the newest turn (placeholder, compaction, errors) —
 	 *  the last pane's, since that is where the newest turn is. */
 	tail?: React.ReactNode;
-	/** The dock — composer, question or practice — as the rightmost pane. */
-	dock: React.ReactNode;
+	/** Height of the floating dock (composer / question / practice) over the
+	 *  board's bottom edge: reserved as track padding so no pane's last lines
+	 *  end up underneath it. */
+	bottomInset?: number;
 	/** Reports the track as the session's transcript scope (citation reveal
 	 *  and the selection toolbar read it). */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, bottomInset, onTrackElement }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
 	followingRef.current = following;
 	const signature = columnTrackSignature(groups);
+	// Measured, not assumed: the reserve is a share of the track's real height.
+	const [trackHeight, setTrackHeight] = useState(0);
 	// Null on mount: the first run pins the freshly laid-out track to its newest
 	// pane (a session opens on the latest turn, exactly like the vertical column).
 	const lastSignatureRef = useRef<string | null>(null);
@@ -167,11 +187,15 @@ export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }:
 		const track = trackRef.current;
 		if (!track || typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(() => {
+			setTrackHeight(track.clientHeight);
 			if (followingRef.current) pinToLatest();
 		});
 		observer.observe(track);
+		setTrackHeight(track.clientHeight);
 		return () => observer.disconnect();
 	}, [pinToLatest]);
+
+	const reserve = columnBottomReserve(bottomInset ?? 0, trackHeight);
 
 	// The scroll position IS the follow state: a scroll event that leaves the
 	// right end is the learner (or a reveal) moving into history.
@@ -207,7 +231,14 @@ export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }:
 
 	return (
 		<div className="relative h-full min-h-0 w-full min-w-0">
-			<div ref={trackRef} data-testid="column-track" role="log" aria-label="Transcript" className="lh-column-track">
+			<div
+				ref={trackRef}
+				data-testid="column-track"
+				role="log"
+				aria-label="Transcript"
+				className="lh-column-track"
+				style={reserve > 0 ? { paddingBottom: reserve } : undefined}
+			>
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
 						{tail}
@@ -219,9 +250,6 @@ export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }:
 						{index === groups.length - 1 ? tail : null}
 					</div>
 				))}
-				<div data-testid="column-dock-pane" className="lh-column-pane relative">
-					{dock}
-				</div>
 			</div>
 			{!following && (
 				<button

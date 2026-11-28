@@ -2048,11 +2048,12 @@ export function Chat({
 		/>
 	);
 
-	// Column mode's dock pane: a StickToBottom provider, because the dock's own
-	// height budget measures a column (the pane's height) to fit the question,
-	// and because its fold machine has no transcript to leave here — the dock
-	// never folds in a column. The empty scroller IS that column; the dock
-	// overlay paints over it exactly as it does over the vertical transcript.
+	// Column mode's dock: a StickToBottom provider, because the dock's own height
+	// budget measures a column to fit the question, and because its fold machine
+	// has no transcript to leave here — the dock never folds on the board. It is
+	// NOT a pane of the track: the layer below pins it over the board's bottom
+	// edge, so it stays put wherever the learner pans and the question sheet
+	// opens upward over the tiles instead of scrolling away to the right.
 	const columnDock = (
 		<Conversation className="h-full w-full" role="region" aria-label="Composer" initial="instant">
 			{(context) => (
@@ -2216,13 +2217,23 @@ export function Chat({
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
 				{columnsMode ? (
-					<ColumnTrack
-						groups={columnGroups}
-						onTrackElement={setTranscriptElement}
-						tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
-						dock={columnDock}
-						renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
-					/>
+					<>
+						<ColumnTrack
+							groups={columnGroups}
+							onTrackElement={setTranscriptElement}
+							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
+							// The dock floats over the board's bottom edge; its height is
+							// reserved inside the track so no column ends under it.
+							bottomInset={dockReserve}
+							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
+						/>
+						{/* The floating dock layer: inert everywhere except on the dock
+						    itself (DockOverlay is pointer-events-none at its root), so
+						    the board still pans and its cards still take clicks. */}
+						<div data-testid="column-dock-layer" className="pointer-events-none absolute inset-0 z-10">
+							{columnDock}
+						</div>
+					</>
 				) : (
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />

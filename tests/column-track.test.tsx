@@ -2,7 +2,7 @@
  * Hybrid column layout (column-layout wave, T4): the tracker's grouping
  * grammar, its stick-to-right controller, and the two layouts chat.tsx
  * renders — vertical keeps today's Conversation tree untouched, "columns"
- * pans the turns and puts the dock in the rightmost pane.
+ * pans the turns while the dock floats over the board's bottom edge.
  */
 
 import React, { act } from "react";
@@ -16,6 +16,7 @@ import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.share
 import {
 	COLUMN_MIN_FIT,
 	ColumnTrack,
+	columnBottomReserve,
 	columnAtRightEnd,
 	columnsThatFit,
 	trackFitsColumns,
@@ -158,8 +159,8 @@ function setTrackMetrics(track: Element, width: number, viewport: number) {
 	return metrics;
 }
 
-describe("ColumnTrack — panes, dock and the horizontal follow", () => {
-	it("renders the exchanges left to right, then the dock pane; the tail rides the newest pane", async () => {
+describe("ColumnTrack — panes, reserve and the horizontal follow", () => {
+	it("renders the exchanges left to right; the tail rides the newest pane and the dock's height is reserved", async () => {
 		const dom = installDom();
 		try {
 			const { createRoot } = await import("react-dom/client");
@@ -169,7 +170,7 @@ describe("ColumnTrack — panes, dock and the horizontal follow", () => {
 				await act(async () => root.render(
 					<ColumnTrack
 						groups={groups}
-						dock={<div data-testid="dock" />}
+						bottomInset={120}
 						tail={<span data-testid="tail" />}
 						renderGroup={(group) => <div data-testid="row">{group.key}</div>}
 					/>,
@@ -177,16 +178,16 @@ describe("ColumnTrack — panes, dock and the horizontal follow", () => {
 				const panes = [...dom.document.querySelectorAll('[data-testid="column-pane"]')];
 				assert.equal(panes.length, 2, "one pane per exchange");
 				assert.deepEqual(panes.map((pane) => pane.querySelector('[data-testid="row"]')!.textContent), ["u1", "u2"]);
-				// The dock is the track's LAST column, inside its own pane.
-				const dockPane = dom.document.querySelector('[data-testid="column-dock-pane"]')!;
-				assert.equal(dockPane.parentElement!.lastElementChild, dockPane);
-				assert.equal(dockPane.querySelector('[data-testid="dock"]') !== null, true);
+				// The dock is not a pane of the track any more: it floats over the
+				// board's bottom edge, and its height is reserved inside the track so
+				// no column's last lines end up underneath it.
+				assert.equal(dom.document.querySelector('[data-testid="column-dock-pane"]'), null);
+				assert.equal(dom.document.querySelector('[data-testid="column-dock-layer"]'), null, "the layer belongs to chat.tsx");
 				// The newest turn's live tail sits at the bottom of the newest pane.
 				assert.equal(panes[1]!.querySelector('[data-testid="tail"]') !== null, true);
 				assert.equal(panes[0]!.querySelector('[data-testid="tail"]'), null);
-				// Each transcript pane is its own session-find root; the dock's is not.
+				// Every pane is its own session-find root.
 				assert.equal(panes[0]!.hasAttribute("data-session-find-root"), true);
-				assert.equal(dockPane.hasAttribute("data-session-find-root"), false);
 			} finally {
 				await act(async () => root.unmount());
 			}
@@ -202,7 +203,7 @@ describe("ColumnTrack — panes, dock and the horizontal follow", () => {
 			const root = createRoot(dom.document.getElementById("root")!);
 			try {
 				const render = async (groups: ColumnGroup[]) => act(async () => root.render(
-					<ColumnTrack groups={groups} dock={<div data-testid="dock" />} renderGroup={() => <div data-testid="row" />} />,
+					<ColumnTrack groups={groups} renderGroup={() => <div data-testid="row" />} />,
 				));
 				await render(groupMessagesIntoColumns([user("u1"), assistant("a1")]));
 				const track = dom.document.querySelector('[data-testid="column-track"]')!;
@@ -277,15 +278,25 @@ describe("appearance.layout decides the transcript tree", () => {
 		}
 	});
 
-	it('"columns" renders the track with the dock as its rightmost pane', () => {
+	it('"columns" renders the track with a floating dock layer over its bottom edge', () => {
 		const html = chatHtml({ layout: "columns" });
 		assert.match(html, /class="lh-column-track[^"]*"/);
-		assert.match(html, /data-testid="column-dock-pane"/);
 		assert.equal(html.includes("lh-transcript-column"), false, "the vertical transcript column is not rendered");
 		assert.equal(html.includes("dock-spacer"), false, "column mode needs no dock reserve");
-		// The dock (composer) really is inside the track's dock pane.
-		const pane = html.slice(html.indexOf('data-testid="column-dock-pane"'));
-		assert.match(pane, /data-attachment-composer/);
+		// The dock is not a pane: it floats over the board in its own inert layer,
+		// so it stays put wherever the learner pans.
+		assert.equal(html.includes("column-dock-pane"), false, "the dock is no longer a column");
+		const layer = html.slice(html.indexOf('data-testid="column-dock-layer"'));
+		assert.match(layer, /data-attachment-composer/, "the composer lives in the floating layer");
+	});
+});
+
+describe("columnBottomReserve — the dock never eats the board's block size", () => {
+	it("reserves the dock's height up to 40% of the track", () => {
+		assert.equal(columnBottomReserve(90, 800), 90);
+		assert.equal(columnBottomReserve(976, 900), 360, "a full-height sheet floats instead of shattering the board");
+		assert.equal(columnBottomReserve(0, 900), 0);
+		assert.equal(columnBottomReserve(90, 0), 0, "unmeasured: reserve nothing");
 	});
 });
 

@@ -899,17 +899,6 @@ body {
 	contain-intrinsic-block-size: none;
 }
 
-/* The active composer / question dock starts in its own rightmost column
- * and never splits across two columns. */
-.lh-column-pane[data-testid="column-dock-pane"] {
-	/* The dock's own height is zero (its content is an overlay), which pushed
-	 * the composer above the window in column mode. It now fills its column, so
-	 * the composer sits at the bottom of the board's last column. */
-	height: 100%;
-	break-before: column;
-	break-inside: avoid;
-}
-
 /* Wide math, code and tables keep their own horizontal scroll box in
  * column mode instead of panning the outer track (the same boxes the
  * vertical rules above already give overflow-x: auto). */
@@ -947,7 +936,6 @@ body {
  * moves whole into the next column instead of splitting. Prose still
  * fragments between blocks — that is what fills a column to its bottom. */
 .lh-column-track [data-testid="answered-card"],
-.lh-column-track [data-testid="column-dock-pane"] > *,
 .lh-column-track [data-testid="plan-block-compact"],
 .lh-column-track [data-testid="md-table"],
 .lh-column-track .katex-display,
