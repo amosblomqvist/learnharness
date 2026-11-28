@@ -936,19 +936,12 @@ body {
 .lh-column-track [data-testid="board-question-column"] {
 	break-before: column;
 	break-inside: avoid;
-}
-
-/* The portalled card is a column block, not the board's fixed sheet. */
-.lh-column-track [data-testid="board-question-column"] [data-attachment-composer] {
-	position: static;
-	display: block;
-	width: 100%;
-	max-width: none;
-	transform: none;
-	opacity: 1;
-	max-height: none;
-	overflow: visible;
-	box-shadow: none;
+	/* The same surface as the vertical dock's card (owner, 2026-11-29):
+	   rounded, bordered, on the card colour, and no shadow — the board is a
+	   document, not a floating layer. */
+	background-color: var(--color-card);
+	border: 1px solid var(--color-border);
+	border-radius: 1rem;
 }
 
 .lh-column-pane {
