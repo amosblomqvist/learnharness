@@ -981,14 +981,15 @@ body {
 	break-inside: avoid;
 }
 
-/* A card is never taller than its column (owner, 2026-11-28): a card that
- * outgrows the column height cannot MOVE whole to another column either —
- * the column is its only room — so the browser slices it. Capping it at the
- * column's content height (measured by components/column-track.tsx and set
- * as --lh-column-height on the board) turns the rare over-tall card into a
- * one-column scroll box instead: every card visible, none cut. */
+/* A card is never taller than HALF its column (owner, 2026-11-28): a card
+ * that outgrows the column's height cannot MOVE whole to another column
+ * either — the column is its only room — so the browser slices it. Capping
+ * it at half the column means one tall card still shares its column with
+ * the blocks around it, and scrolls inside itself instead of being cut.
+ * The column height is measured by components/column-track.tsx and set as
+ * --lh-column-height on the board. */
 .lh-column-track [data-testid="answered-card"] {
-	max-height: var(--lh-column-height, none);
+	max-height: calc(var(--lh-column-height, 200vh) / 2);
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
