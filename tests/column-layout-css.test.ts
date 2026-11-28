@@ -136,6 +136,18 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 	assert.deepEqual(declarationsFor(".katex-display"), ["overflow-x: auto", "overflow-y: hidden"]);
 });
 
+it("older rows stay painted in column mode: no content-visibility: auto oscillation", () => {
+	assert.deepEqual(declarationsFor(".lh-column-track [data-older-transcript-row]"), [
+		"content-visibility: visible",
+		"contain-intrinsic-block-size: none",
+	]);
+	// Vertical mode keeps its content-visibility optimization untouched.
+	assert.deepEqual(declarationsFor("[data-older-transcript-row]"), [
+		"content-visibility: auto",
+		"contain-intrinsic-block-size: auto 800px",
+	]);
+});
+
 it("vertical mode: .lh-transcript-column keeps its single max-width rule", () => {
 	assert.deepEqual(declarationsFor(".lh-transcript-column"), ["max-width: calc(var(--lh-transcript-max) + 1rem)"]);
 });

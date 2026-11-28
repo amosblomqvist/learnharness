@@ -890,6 +890,15 @@ body {
 	display: block;
 }
 
+/* Vertical mode skips off-screen older turns with content-visibility: auto.
+ * Inside CSS multi-column, a skipped row becomes a single monolithic blank box
+ * of its remembered block size, which turns history white and makes scrollWidth
+ * and scrollbars oscillate violently at the right end. */
+.lh-column-track [data-older-transcript-row] {
+	content-visibility: visible;
+	contain-intrinsic-block-size: none;
+}
+
 /* The active composer / question dock starts in its own rightmost column
  * and never splits across two columns. */
 .lh-column-pane[data-testid="column-dock-pane"] {
