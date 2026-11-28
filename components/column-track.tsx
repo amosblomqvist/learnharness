@@ -175,15 +175,22 @@ export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }:
 		return () => onTrackElement?.(null);
 	}, [onTrackElement]);
 
-	// Vertical wheel moves the track horizontally (this layout has no vertical
-	// scroll of its own). Native listener: React's onWheel is passive and could
-	// not prevent the page from scrolling instead.
+	// Wheel: the columns are a little taller than the window, so a vertical
+	// wheel reads that extra height first and only pans the track horizontally
+	// once the vertical scroll has reached its end. Native listener: React's
+	// onWheel is passive and could not prevent the page from scrolling.
 	useEffect(() => {
 		const track = trackRef.current;
+		const viewport = track?.parentElement ?? null;
 		if (!track) return;
 		const onWheel = (event: WheelEvent) => {
+			const vertical = Math.abs(event.deltaY) > Math.abs(event.deltaX);
+			if (vertical && viewport) {
+				const roomDown = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+				if ((event.deltaY > 0 && roomDown > 1) || (event.deltaY < 0 && viewport.scrollTop > 1)) return;
+			}
 			if (track.scrollWidth <= track.clientWidth) return;
-			const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+			const delta = vertical ? event.deltaY : event.deltaX;
 			if (delta === 0) return;
 			track.scrollLeft += delta;
 			event.preventDefault();
@@ -193,7 +200,7 @@ export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }:
 	}, []);
 
 	return (
-		<div className="relative h-full min-h-0 w-full min-w-0">
+		<div className="lh-column-viewport relative h-full min-h-0 w-full min-w-0">
 			<div ref={trackRef} data-testid="column-track" role="log" aria-label="Transcript" className="lh-column-track">
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">

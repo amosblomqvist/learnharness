@@ -67,9 +67,16 @@ function declarationsFor(selector: string): string[] {
 }
 
 it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overflow valve", () => {
+	// Columns are taller than the window by a bounded factor, and the extra
+	// height is read through the viewport's own vertical scroll.
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
+		"--lh-column-stretch: 1.3",
 		"position: absolute",
-		"inset: 0",
+		"top: 0",
+		"left: 0",
+		"right: 0",
+		"bottom: auto",
+		"height: calc(100% * var(--lh-column-stretch))",
 		"display: block",
 		"overflow-x: auto",
 		"overflow-y: auto",
@@ -79,11 +86,19 @@ it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overf
 		"column-fill: auto",
 		"padding: 1.5rem 2rem",
 	]);
+	assert.deepEqual(declarationsFor(".lh-column-viewport"), [
+		"overflow-y: auto",
+		"overflow-x: hidden",
+		"overscroll-behavior-y: contain",
+	]);
 });
 
 it("pane: plain block flow; dock starts in its own rightmost column", () => {
 	assert.deepEqual(declarationsFor(".lh-column-pane"), ["display: block"]);
+	// The dock keeps the WINDOW height, so the composer never goes below the
+	// fold when the columns stretch.
 	assert.deepEqual(declarationsFor('.lh-column-pane[data-testid="column-dock-pane"]'), [
+		"height: calc(100% / var(--lh-column-stretch))",
 		"break-before: column",
 		"break-inside: avoid",
 	]);
