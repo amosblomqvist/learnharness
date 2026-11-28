@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -1968,6 +1968,10 @@ export function Chat({
 			controlRef={columnsMode ? boardDockControl : undefined}
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
+			onJumpToEnd={() => {
+				const el = transcriptElement;
+				if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
+			}}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 			pending={pending}
@@ -2566,6 +2570,7 @@ export function DockOverlay({
 	overBoard,
 	onDictate,
 	dictating,
+	onJumpToEnd,
 	controlRef,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
@@ -2577,6 +2582,9 @@ export function DockOverlay({
 	 *  collapsed, so speech lands in its thinking field). */
 	onDictate?: () => void;
 	dictating?: boolean;
+	/** Board layout: the pill's arrow goes to the end of the board — where the
+	 *  question is — instead of opening the sheet (owner, 2026-11-29). */
+	onJumpToEnd?: () => void;
 	/** Board layout: the track's wheel overscroll and the pill drive the sheet
 	 *  through this ref (a native wheel listener cannot use a prop). */
 	controlRef?: { current: BoardDockControl | null };
@@ -3338,12 +3346,12 @@ export function DockOverlay({
 					<button
 						type="button"
 						data-testid="column-dock-open"
-						aria-label="Answer"
-						title="Pull the question in"
-						onClick={() => setExpanded(true)}
+						aria-label="Go to the end of the board"
+						title="Go to the end of the board"
+						onClick={onJumpToEnd}
 						className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
 					>
-						<ArrowLeftIcon className="size-4" />
+						<ArrowRightIcon className="size-4" />
 					</button>
 				</div>
 			)}
