@@ -388,7 +388,13 @@ export function Chat({
 		const host = sessionFindScopeRef.current;
 		if (!host) return;
 		const measure = () => {
-			const width = Math.round(host.clientWidth);
+			// The fit is decided on the WINDOW, not on the session area. The side
+			// panels take width from the area — the session list on the left, the
+			// plan tree on the right — and opening one must not re-choose the
+			// layout (owner, 2026-11-28: "it counts to what the visible area is,
+			// it shouldn't"). The board scrolls sideways, so a narrower area
+			// still reads; only the window narrowing does.
+			const width = Math.round(host.ownerDocument.documentElement.clientWidth);
 			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
 			// The column IS the learner's Transcript width setting, and the
 			// setting is read directly: a settings change repaints without
@@ -410,10 +416,17 @@ export function Chat({
 			setTrackFits(next);
 		};
 		measure();
-		if (typeof ResizeObserver === "undefined") return;
+		// A panel opening resizes the host and a window resize does too; measure()
+		// returns early when the window width and the setting are unchanged.
+		const onResize = () => measure();
+		window.addEventListener("resize", onResize);
+		if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", onResize);
 		const observer = new ResizeObserver(measure);
 		observer.observe(host);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("resize", onResize);
+		};
 	}, [appearance.transcriptMaxWidth]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
