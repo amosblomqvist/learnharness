@@ -1027,7 +1027,7 @@ body {
  * band's flank. Half height leaves the picture 300-odd pixels tall in a 1103px
  * column, which no edge of the board can reach. */
 .lh-column-track [data-testid="board-plan"] {
-	max-height: 50%;
+	max-height: 75%;
 }
 
 .lh-column-pane {
