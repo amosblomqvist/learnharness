@@ -209,6 +209,32 @@ export interface ColumnTrackProps {
 	/** Wheel back from the right end: they are done with the question. */
 }
 
+/** The box a vertical wheel should scroll instead of the board: the nearest
+ *  ancestor of `target` (up to, never including, the track) that can still
+ *  move vertically in the wheel's direction. A card that scrolls itself takes
+ *  the gesture, and so does the question card (owner, 2026-11-29: "scrolling on
+ *  a card that can be scrolled vertically should scroll through it vertically
+ *  instead of global horizontal scroll"). At its end the board pans again, so
+ *  the gesture is never swallowed. */
+export interface VerticalScrollerBox {
+	scrollTop: number;
+	scrollHeight: number;
+	clientHeight: number;
+	overflowY?: string;
+	parentElement: VerticalScrollerBox | null;
+}
+
+export function verticalScrollerAt(target: VerticalScrollerBox | null, track: VerticalScrollerBox, delta: number): VerticalScrollerBox | null {
+	if (delta === 0) return null;
+	for (let el = target; el && el !== track; el = el.parentElement) {
+		if (el.scrollHeight <= el.clientHeight + 1) continue;
+		if (el.overflowY && !/auto|scroll/.test(el.overflowY)) continue;
+		const room = delta > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
+		if (room) return el;
+	}
+	return null;
+}
+
 export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
@@ -320,6 +346,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				}
 				return;
 			}
+			// A card that scrolls vertically owns the wheel: it scrolls through
+			// itself rather than panning the board under the pointer.
+			if (verticalScrollerAt(event.target instanceof HTMLElement ? event.target : null, track, delta)) return;
 			if (track.scrollWidth <= track.clientWidth) return;
 			if (delta === 0) return;
 			track.scrollLeft += delta;

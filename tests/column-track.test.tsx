@@ -24,6 +24,7 @@ import {
 	columnTrackSignature,
 	groupMessagesIntoColumns,
 	scrollbarAxisAt,
+	verticalScrollerAt,
 	type ColumnGroup,
 } from "../components/column-track.tsx";
 import { Chat } from "../components/chat.tsx";
@@ -358,6 +359,43 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		assert.equal(scrollbarAxisAt(box({ offsetWidth: 392, offsetHeight: 292, scrollWidth: 392, scrollHeight: 292 }), 100 + 392 + 4, 50 + 100), null);
 		// A gutter without overflow is a bar no one can move.
 		assert.equal(scrollbarAxisAt(box({ scrollWidth: 392, scrollHeight: 292 }), 100 + 392 + 4, 50 + 292 + 4), null);
+	});
+	const scroller = (over: Record<string, unknown> = {}) => ({
+		scrollTop: 0, scrollHeight: 0, clientHeight: 0, overflowY: "auto",
+		parentElement: null,
+		...over,
+	});
+
+	it("a card that scrolls vertically takes the wheel, not the board", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, parentElement: track });
+		assert.equal(verticalScrollerAt(card, track, 120), card);
+	});
+	it("a card already at its end lets the board pan", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const card = scroller({ scrollTop: 500, scrollHeight: 900, clientHeight: 400, parentElement: track });
+		assert.equal(verticalScrollerAt(card, track, 120), null);
+	});
+	it("scrolling up from a card's top pans the board, from inside it scrolls the card", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, parentElement: track });
+		assert.equal(verticalScrollerAt(card, track, -120), null);
+		card.scrollTop = 200;
+		assert.equal(verticalScrollerAt(card, track, -120), card);
+	});
+	it("a box with no vertical overflow is not a scroller", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const box = scroller({ scrollTop: 0, scrollHeight: 400, clientHeight: 400, parentElement: track });
+		assert.equal(verticalScrollerAt(box, track, 120), null);
+	});
+	it("a box whose vertical overflow is hidden is not a scroller", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const box = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, overflowY: "hidden", parentElement: track });
+		assert.equal(verticalScrollerAt(box, track, 120), null);
+	});
+	it("the track itself is never the answer", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 5000, clientHeight: 400 });
+		assert.equal(verticalScrollerAt(track, track, 120), null);
 	});
 	it("a bar that only scrolls sideways is still an x bar", () => {
 		// A formula's box: horizontal overflow only, so a vertical bar is absent.
