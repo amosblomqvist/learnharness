@@ -128,6 +128,30 @@ export function columnsThatFit(availableWidth: number, columnWidth: number, gap:
 	return Math.max(0, Math.floor((availableWidth + gap) / (columnWidth + gap)));
 }
 
+/** How far past the exact two-pane width the session area must move before
+ *  the layout switches. The two layouts measure the area differently, so at the
+ *  knife edge an unlatched test flips board ↔ vertical column on every observer
+ *  callback: a full-screen blink. */
+export const COLUMN_FIT_HYSTERESIS = 0.04;
+
+/** The latched fit decision (pure, exported for tests): the width a board needs
+ *  for COLUMN_MIN_FIT panes, widened by the hysteresis in the direction that
+ *  keeps the current layout. */
+export function switchLayoutDecision(
+	current: boolean | null,
+	availableWidth: number,
+	columnWidth: number,
+	gap: number,
+	padding: number,
+): boolean {
+	const inner = availableWidth - padding;
+	const needed = COLUMN_MIN_FIT * columnWidth + (COLUMN_MIN_FIT - 1) * gap;
+	if (!(columnWidth > 0) || !(needed > 0)) return false;
+	if (current === true) return inner >= needed * (1 - COLUMN_FIT_HYSTERESIS);
+	if (current === false) return inner >= needed * (1 + COLUMN_FIT_HYSTERESIS);
+	return inner >= needed;
+}
+
 /** Whether the session area is wide enough to lay turns out as columns. */
 export function trackFitsColumns(availableWidth: number, columnWidth: number, gap: number, minimum = COLUMN_MIN_FIT): boolean {
 	return columnsThatFit(availableWidth, columnWidth, gap) >= minimum;

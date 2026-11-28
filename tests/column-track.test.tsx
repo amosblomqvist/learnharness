@@ -17,6 +17,7 @@ import {
 	COLUMN_MIN_FIT,
 	ColumnTrack,
 	columnBottomReserve,
+	switchLayoutDecision,
 	columnAtRightEnd,
 	columnsThatFit,
 	trackFitsColumns,
@@ -288,6 +289,25 @@ describe("appearance.layout decides the transcript tree", () => {
 		assert.equal(html.includes("column-dock-pane"), false, "the dock is no longer a column");
 		const layer = html.slice(html.indexOf('data-testid="column-dock-layer"'));
 		assert.match(layer, /data-attachment-composer/, "the composer lives in the floating layer");
+	});
+});
+
+describe("switchLayoutDecision — the board never blinks at the knife edge", () => {
+	// 68ch = 653px, gap 48, padding 64: a board needs 2*653 + 48 + 64 = 1418px.
+	const width = 1418, column = 653, gap = 48, padding = 64;
+	it("switches on the exact requirement when nothing is decided yet", () => {
+		assert.equal(switchLayoutDecision(null, width, column, gap, padding), true);
+		assert.equal(switchLayoutDecision(null, width - 1, column, gap, padding), false);
+	});
+	it("latches: a board survives a small shrink, and never returns without real room", () => {
+		const shrink = Math.round(width * 0.98); // inside the hysteresis band
+		assert.equal(switchLayoutDecision(true, shrink, column, gap, padding), true, "a board does not blink out over 2%");
+		assert.equal(switchLayoutDecision(false, shrink, column, gap, padding), false, "and a vertical column does not blink in");
+		assert.equal(switchLayoutDecision(true, Math.round(width * 0.9), column, gap, padding), false, "a real shrink still falls back");
+		assert.equal(switchLayoutDecision(false, Math.round(width * 1.1), column, gap, padding), true, "a real growth still comes back");
+	});
+	it("an unmeasurable column never fits", () => {
+		assert.equal(switchLayoutDecision(null, width, 0, gap, padding), false);
 	});
 });
 

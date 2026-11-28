@@ -80,7 +80,7 @@ import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type Pl
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
-import { COLUMN_MIN_FIT, ColumnTrack, columnsThatFit, groupMessagesIntoColumns } from "@/components/column-track";
+import { COLUMN_MIN_FIT, ColumnTrack, switchLayoutDecision, groupMessagesIntoColumns } from "@/components/column-track";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -369,14 +369,26 @@ export function Chat({
 	// yet: columns, so a wide window never flashes the vertical tree).
 	const [trackFits, setTrackFits] = useState<boolean | null>(null);
 	const columnsMode = layout === "columns" && trackFits !== false;
+	// The decision latches (switchLayoutDecision): the two layouts measure the
+	// session area differently, so at a knife-edge width the plain test flips
+	// the tree between board and vertical column on every observer callback —
+	// a full-screen blink, with the vertical tree's own rows still blank for a
+	// frame. A latched decision needs a real width change to reverse.
+	const fitRef = useRef<boolean | null>(null);
+	const widthRef = useRef(0);
 	useLayoutEffect(() => {
 		if (layout !== "columns") {
+			fitRef.current = null;
+			widthRef.current = 0;
 			setTrackFits(null);
 			return;
 		}
 		const host = sessionFindScopeRef.current;
 		if (!host) return;
 		const measure = () => {
+			const width = Math.round(host.clientWidth);
+			if (width === widthRef.current) return;
+			widthRef.current = width;
 			// 68ch is the track's column width; measuring it in place keeps the
 			// decision honest when the prose font or its size changes.
 			const probe = host.ownerDocument.createElement("div");
@@ -385,9 +397,9 @@ export function Chat({
 			const columnWidth = probe.getBoundingClientRect().width;
 			probe.remove();
 			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
-			// globals.css: 3rem column gap, 2rem padding on each side.
-			const avail = host.clientWidth - 4 * rem;
-			setTrackFits(columnWidth > 0 ? columnsThatFit(avail, columnWidth, 3 * rem) >= COLUMN_MIN_FIT : false);
+			const next = switchLayoutDecision(fitRef.current, width, columnWidth, 3 * rem, 4 * rem);
+			fitRef.current = next;
+			setTrackFits(next);
 		};
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
