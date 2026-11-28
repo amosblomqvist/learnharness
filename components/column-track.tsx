@@ -22,7 +22,7 @@
  * deferred (plan §Rejected alternatives).
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { LhViewMessage } from "@/src/core";
 import { isSubagentSteer, isProbeHandoff } from "./transcript-rows";
 
@@ -169,6 +169,10 @@ export interface ColumnTrackProps {
 	/** Reports the track as the session's transcript scope (citation reveal
 	 *  and the selection toolbar read it). */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
+	/** The measure the board actually uses, in px, when the learner's
+	 *  transcript width has to be clamped to keep two panes on screen. Unset
+	 *  = the stylesheet's --lh-column-width. */
+	columnWidthPx?: number;
 	/** Wheel past the right end of the transcript: the learner is asking for
 	 *  the waiting question, so the dock pulls it up. */
 	onPullQuestion?: () => void;
@@ -176,7 +180,7 @@ export interface ColumnTrackProps {
 	onRetireQuestion?: () => void;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQuestion, onRetireQuestion }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQuestion, onRetireQuestion, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
@@ -306,6 +310,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 				role="log"
 				aria-label="Transcript"
 				className="lh-column-track"
+				style={columnWidthPx ? ({ "--lh-column-width": `${Math.round(columnWidthPx)}px` } as CSSProperties) : undefined}
 			>
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">

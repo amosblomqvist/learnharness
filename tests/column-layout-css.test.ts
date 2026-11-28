@@ -66,7 +66,7 @@ function declarationsFor(selector: string): string[] {
 	return matched[0]!.declarations;
 }
 
-it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overflow valve", () => {
+it("track: a horizontal multi-column flow at the learner's measure, vertical scroll only as an overflow valve", () => {
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
 		"position: absolute",
 		"inset: 0",
@@ -74,7 +74,8 @@ it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overf
 		"overflow-x: auto",
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
-		"column-width: 68ch",
+		// The Transcript width setting (--lh-column-width); unset = 68ch.
+		"column-width: var(--lh-column-width, 68ch)",
 		"column-gap: 3rem",
 		"column-fill: auto",
 		"padding: 1.5rem 2rem",

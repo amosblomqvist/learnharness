@@ -365,10 +365,15 @@ export function Chat({
 	const { appearance } = useAppearance();
 	const layout = appearance.layout;
 	const columnGroups = useMemo(() => groupMessagesIntoColumns(messages), [messages]);
-	// A column layout needs two 68ch panes side by side; when the session area
+	// A column layout needs two panes side by side; when the session area
 	// is narrower the transcript reads vertically instead (null = not measured
 	// yet: columns, so a wide window never flashes the vertical tree).
 	const [trackFits, setTrackFits] = useState<boolean | null>(null);
+	// The measure the board uses. The learner's Transcript width defines it
+	// (--lh-column-width), but a column can never be so wide that two of them
+	// no longer fit the session area: past that the measure is clamped down so
+	// the board stays a board. Null = the stylesheet's own value.
+	const [columnWidthPx, setColumnWidthPx] = useState<number | null>(null);
 	const columnsMode = layout === "columns" && trackFits !== false;
 	// The decision latches (switchLayoutDecision): the two layouts measure the
 	// session area differently, so at a knife-edge width the plain test flips
@@ -390,16 +395,29 @@ export function Chat({
 			const width = Math.round(host.clientWidth);
 			if (width === widthRef.current) return;
 			widthRef.current = width;
-			// 68ch is the track's column width; measuring it in place keeps the
-			// decision honest when the prose font or its size changes.
+			// The track's own column width (--lh-column-width: the learner's
+			// transcript measure, 68ch when unset); measuring the live value
+			// keeps the decision honest when the setting, the prose font or its
+			// size changes.
 			const probe = host.ownerDocument.createElement("div");
-			probe.style.cssText = "position:absolute;visibility:hidden;width:68ch;height:0;pointer-events:none";
+			probe.style.cssText = "position:absolute;visibility:hidden;width:var(--lh-column-width, 68ch);height:0;pointer-events:none";
 			host.appendChild(probe);
-			const columnWidth = probe.getBoundingClientRect().width;
+			const measured = probe.getBoundingClientRect().width;
 			probe.remove();
 			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
-			const next = switchLayoutDecision(fitRef.current, width, columnWidth, 3 * rem, 4 * rem);
+			const gap = 3 * rem;
+			const padding = 4 * rem;
+			// Two panes of `room` fit by construction; a wider setting is clamped
+			// to it, a narrower one keeps the learner's measure exactly.
+			const room = (width - padding - gap) / COLUMN_MIN_FIT;
+			const columnWidth = Math.min(measured, room);
+			// A pane narrower than ~36rem (45ch) is not a column worth panning to:
+			// that window wants the vertical transcript instead.
+			const readable = 36 * rem;
+			const next = columnWidth >= readable
+				&& switchLayoutDecision(fitRef.current, width, columnWidth, gap, padding);
 			fitRef.current = next;
+			setColumnWidthPx(Math.round(columnWidth));
 			setTrackFits(next);
 		};
 		measure();
@@ -2237,6 +2255,7 @@ export function Chat({
 					<>
 						<ColumnTrack
 							groups={columnGroups}
+							columnWidthPx={columnWidthPx ?? undefined}
 							onPullQuestion={() => boardDockControl.current?.expand()}
 							onRetireQuestion={() => boardDockControl.current?.collapse()}
 							onTrackElement={setTranscriptElement}

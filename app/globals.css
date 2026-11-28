@@ -861,7 +861,7 @@ body {
  * mode (.lh-transcript-column and the rules above) is untouched.
  * ============================================================ */
 
-/* The horizontal multi-column flow (68ch fixed measure). Content fills
+/* The horizontal multi-column flow (the transcript's measure). Content fills
  * column 1 top-to-bottom, then spills automatically into column 2 to the
  * right, with horizontal scrolling only.
  * Absolutely positioned so its height is DEFINITE: multi-column
@@ -878,7 +878,11 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	column-width: 68ch;
+	/* The column measure is the learner's Transcript width setting
+	 * (--lh-column-width, set by components/settings/appearance.tsx): one
+	 * board column is one transcript column, so the same text measure and the
+	 * same line length apply in both layouts. Unset (Full) keeps 68ch. */
+	column-width: var(--lh-column-width, 68ch);
 	column-gap: 3rem;
 	column-fill: auto;
 	padding: 1.5rem 2rem;
