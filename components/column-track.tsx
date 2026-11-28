@@ -297,6 +297,10 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
 	const paintCard = useCallback((root: HTMLElement, px: number) => {
+		// A composited layer: the card lives inside a multicol fragment, and an
+		// unpromoted transform there repaints the whole board — it flashed white
+		// (owner, 2026-11-29). The hint is dropped with the transform.
+		root.style.willChange = px === 0 ? "" : "transform";
 		root.style.transform = px === 0 ? "" : `translateY(${px}px)`;
 	}, []);
 
@@ -315,8 +319,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			// of the card is static"). The card is the outermost box the board gave
 			// this pane, and its own children are often `display: contents`, where a
 			// transform paints nothing at all.
+			// The card's surface is painted by the column, so the moving part is the
+			// box inside it: the content slides within a frame that keeps its colour
+			// instead of dragging a white hole across the board.
 			let root = card;
-			while (root.parentElement && root.parentElement !== track && root.parentElement.dataset.testid !== "column-pane") root = root.parentElement;
+			while (root.parentElement && root.parentElement !== track && root.parentElement.dataset.testid !== "column-pane" && root.dataset.testid !== "board-question-card") {
+				root = root.parentElement;
+			}
 			if (pan.board !== 0 && track && track.scrollWidth > track.clientWidth) track.scrollLeft += pan.board;
 			const strain = strainRef.current;
 			if (strain.el && strain.el !== root) {
