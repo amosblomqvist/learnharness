@@ -75,6 +75,8 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
 		"padding: 1.5rem 2rem",
+		// The card cap is a fraction of THIS box's height (80cqh).
+		"container-type: size",
 	]);
 });
 
@@ -161,8 +163,8 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 it("a card taller than one column scrolls inside the column instead of being sliced", () => {
 	const declarations = rulesFor(".lh-column-track [data-answered-card-body]").flatMap(style => style.declarations);
 	assert.ok(
-		declarations.includes("max-height: calc(var(--lh-column-height, 200vh) * 0.8)"),
-		"the card body is capped at 80% of the column height",
+		declarations.includes("max-height: 80cqh"),
+		"the card body is capped at 80% of the track height (the room to display it)",
 	);
 	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
 	// The scroll box is the body, never the card: a clipping card is a scroll
@@ -174,16 +176,22 @@ it("a card taller than one column scrolls inside the column instead of being sli
 	assert.deepEqual(rulesFor("[data-session-surface] .lh-answered-card-body").map(style => style.declarations), [["display: contents"]]);
 });
 
-it("a formula inside an answer's choice scrolls in its own label, not across columns", () => {
-	for (const box of [
+it("an answer's choice gives its formula a definite width, and the formula keeps the scroll box", () => {
+	for (const label of [
 		'.lh-column-track [data-answered-option-label]',
 		'.lh-column-track [data-testid="answered-other"] > span',
 	]) {
-		const declarations = rulesFor(box).flatMap(style => style.declarations);
-		assert.ok(declarations.includes("max-width: 100%"), `${box} is capped at its row`);
-		assert.ok(declarations.includes("overflow-x: auto"), `${box} scrolls sideways`);
-		assert.ok(declarations.includes("overscroll-behavior-x: contain"), `${box} keeps the pull gesture`);
+		const declarations = rulesFor(label).flatMap(style => style.declarations);
+		assert.ok(declarations.includes("flex: 1 1 0"), `${label} takes the rest of its row`);
+		assert.ok(declarations.includes("min-width: 0"), `${label} may shrink below its content`);
+		// The label must NOT scroll: the formula's own box carries 0.4em of
+		// glyph-room slack, so a scrolling label would bar every formula.
+		assert.ok(!declarations.some(d => d.startsWith("overflow")), `${label} is not the scroll box`);
 	}
+	// The scroll box stays the formula itself, as in vertical mode.
+	const katex = rulesFor("[data-session-surface] :not(.katex-display) > .katex").flatMap(style => style.declarations);
+	assert.ok(katex.includes("overflow-x: auto"), "the inline formula scrolls");
+	assert.ok(katex.includes("max-width: 100%"), "and is capped at its container");
 	// Vertical mode is untouched: no label-scoped box outside the board.
 	assert.equal(rulesFor('[data-answered-option-label]').length, 0);
 });

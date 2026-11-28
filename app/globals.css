@@ -879,6 +879,11 @@ body {
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
 	padding: 1.5rem 2rem;
+	/* The room there is to display a block: this box's own height. A size
+	 * query container makes it readable from inside as 100cqh, so a cap can
+	 * be a fraction of the space that actually exists instead of a number
+	 * measured in JavaScript and left stale by the next resize. */
+	container-type: size;
 }
 
 /* The fragmented box: exactly ONE column wide, so the used column width is the
@@ -982,17 +987,15 @@ body {
 }
 
 /* A card is never taller than 80% of the room there is to display it
- * (owner's rule, 2026-11-28): the COLUMN height — the session area the board
- * actually fills — at 0.8. Not the viewport (that includes chrome the board
- * never uses) and not the whole column (a card at full column height leaves
- * its neighbours none of the same column).
+ * (owner's rule, 2026-11-28): 80cqh, where the query container is
+ * .lh-column-track and 100cqh is the height it actually has. Not the viewport
+ * (it counts chrome the board never uses — a 1140px window is not 1140px of
+ * column, which is why 80vh put the card past the bottom of the column) and
+ * not the whole column (a card at full height leaves its neighbours none).
  *
  * The cap exists because a card taller than its column cannot MOVE whole into
  * another one — the column is all the room there is — so the browser slices
  * it. The card scrolls in itself instead.
- *
- * The column height is measured on the board by components/column-track.tsx
- * and published as --lh-column-height.
  *
  * The scroll box is the card's OWN CHILD, never the card. `overflow-y: auto`
  * on the card would make it a scroll container, and the adaptive question
@@ -1005,26 +1008,29 @@ body {
 	display: contents;
 }
 .lh-column-track [data-answered-card-body] {
-	max-height: calc(var(--lh-column-height, 200vh) * 0.8);
+	max-height: 80cqh;
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
 }
 
-/* An equation inside an answer's choice: the choice's label is a
- * shrink-to-fit flex item, and inside a multi-column flow a percentage
- * resolves against its auto width — so the equation, which in vertical mode
- * scrolls inside its own box (the :not(.katex-display) > .katex rule above),
- * is unconstrained here and spills past the card into the next column.
- * Cap the label at its row's definite width and make THE LABEL the scroll
- * box in board mode: the formula scrolls where the reader sees it. */
+/* An equation inside an answer's choice: the choice's label is a flex item
+ * that stays shrink-to-fit, so a percentage inside it has no definite width
+ * to resolve against and the formula's own scroll box never caps — it spilled
+ * past the card into the next column.
+ *
+ * The label takes the rest of its row (flex: 1 1 0 + min-width: 0), which
+ * gives that 100% a number. The label is deliberately NOT the scroll box: the
+ * formula's own box carries 0.4em of glyph-room slack (see the
+ * :not(.katex-display) > .katex rule above), so a label acting as the scroller
+ * would overflow by that slack on EVERY formula and show a bar even when the
+ * formula has room to spare. With a definite width, the mechanism is exactly
+ * the vertical layout's: the formula scrolls only when it is genuinely too
+ * wide. */
 .lh-column-track [data-answered-option-label],
 .lh-column-track [data-testid="answered-other"] > span {
+	flex: 1 1 0;
 	min-width: 0;
-	max-width: 100%;
-	overflow-x: auto;
-	overflow-y: hidden;
-	overscroll-behavior-x: contain;
 }
 
 /* ============================================================
