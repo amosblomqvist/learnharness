@@ -1049,15 +1049,15 @@ export function Chat({
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
 	// The board's last column: the pending question is portalled into it below.
-	const [questionColumn, setQuestionColumn] = useState<HTMLDivElement | null>(null);
+	const [questionCardHost, setQuestionCardHost] = useState<HTMLDivElement | null>(null);
 	// The foot of that column: stats, dictate, model and thinking live there on
 	// the board (owner, 2026-11-29) instead of in the bottom-left corner.
-	const [questionFooter, setQuestionFooter] = useState<HTMLDivElement | null>(null);
+	const [questionFooterHost, setQuestionFooterHost] = useState<HTMLDivElement | null>(null);
 	// The column to the question's right: the plan, as one picture (owner,
 	// 2026-11-29 — "another to the right which will contain the plan as one
 	// picture no scrolling like in vertical layout"). The plan is portalled into
 	// it, and enters the way the vertical marginalia does.
-	const [planColumn, setPlanColumn] = useState<HTMLDivElement | null>(null);
+	const [planLayerHost, setPlanLayerHost] = useState<HTMLDivElement | null>(null);
 	const [planShown, setPlanShown] = useState(false);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
@@ -1334,7 +1334,7 @@ export function Chat({
 	// vertical marginalia's own treatment, copied over (owner, 2026-11-29:
 	// "literally copy paste").
 	useEffect(() => {
-		if (!planColumn) {
+		if (!planLayerHost) {
 			setPlanShown(false);
 			return;
 		}
@@ -1343,7 +1343,7 @@ export function Chat({
 			cancelAnimationFrame(frame);
 			setPlanShown(false);
 		};
-	}, [planColumn]);
+	}, [planLayerHost]);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -1994,8 +1994,8 @@ export function Chat({
 			overBoard={columnsMode}
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
-			boardColumn={columnsMode ? questionColumn : null}
-			boardStats={columnsMode ? questionFooter : null}
+			boardQuestionHost={columnsMode ? questionCardHost : null}
+			boardFooterHost={columnsMode ? questionFooterHost : null}
 			onJumpToEnd={() => {
 				const el = transcriptElement;
 				if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
@@ -2298,14 +2298,14 @@ export function Chat({
 							tail={<BoardTail
 								question={(pending || pendingPlugin) ? (
 									<div data-testid="board-question-column" className="lh-board-question">
-										<div ref={setQuestionColumn} data-testid="board-question-card" />
-										<div ref={setQuestionFooter} data-testid="board-question-footer" />
+										<div ref={setQuestionCardHost} data-testid="board-question-card" />
+										<div ref={setQuestionFooterHost} data-testid="board-question-footer" />
 									</div>
 								) : undefined}
 								plan={hasPlan ? (
 									<>
-										<div ref={setPlanColumn} data-testid="board-plan-layer" />
-										{planColumn ? createPortal(
+										<div ref={setPlanLayerHost} data-testid="board-plan-layer" />
+										{planLayerHost ? createPortal(
 											/* The vertical marginalia's button, class for class:
 											   borderless, meet-fitted, click → the plan popup, and
 											   the same fade + unblur to arrive. */
@@ -2322,7 +2322,7 @@ export function Chat({
 											>
 												<PlanMarginalia messages={messages} />
 											</button>,
-											planColumn,
+											planLayerHost,
 										) : null}
 									</>
 								) : undefined}
@@ -2627,8 +2627,8 @@ export function DockOverlay({
 	onDictate,
 	dictating,
 	onJumpToEnd,
-	boardColumn,
-	boardStats,
+	boardQuestionHost,
+	boardFooterHost,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
@@ -2642,14 +2642,15 @@ export function DockOverlay({
 	/** Board layout: the pill's arrow goes to the end of the board — where the
 	 *  question is — instead of opening the sheet (owner, 2026-11-29). */
 	onJumpToEnd?: () => void;
-	/** Board layout: the DOM node of the board's last column. The question card
-	 *  is portalled into it, so the board shows the question at the end of the
-	 *  document (owner, 2026-11-29) while the dock keeps ONE mounted form. */
-	boardColumn?: HTMLElement | null;
-	/** Board layout: the foot of that column. The stats row — token usage, cost,
-	 *  dictate, model and thinking — is portalled there instead of sitting in
-	 *  the bottom-left corner over the board (owner, 2026-11-29). */
-	boardStats?: HTMLElement | null;
+	/** Board layout: the node inside the board's question column that the
+	 *  question card is portalled into, so the board shows the question at the
+	 *  end of the document (owner, 2026-11-29) while the dock keeps ONE mounted
+	 *  form. */
+	boardQuestionHost?: HTMLElement | null;
+	/** Board layout: the foot of the question column. The stats row — token
+	 *  usage, cost, dictate, model and thinking — is portalled there instead of
+	 *  sitting in the bottom-left corner over the board (owner, 2026-11-29). */
+	boardFooterHost?: HTMLElement | null;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -3111,19 +3112,19 @@ export function DockOverlay({
 		if (b) offer(b.getBoundingClientRect().height);
 	};
 
-	// BOARD ROUND (owner, 2026-11-28): over the columns board a waiting
-	// question is a small pill in the bottom-RIGHT corner — a mic to dictate
-	// while thinking and an arrow that pulls the question up on the left —
-	// instead of a bar riding the whole bottom edge. The shell stays mounted
-	// (invisible) so draft, dictation claim and layout animation survive.
-	const boardHost = overBoard && boardColumn ? boardColumn : null;
+	// BOARD ROUND (owner, 2026-11-28): over the columns board the dock does not
+	// ride the bottom edge — the question is the document's own last blocks and
+	// is portalled into them, and what is left of the dock is one pill on the
+	// middle of the right edge. The shell stays mounted (invisible) so the
+	// draft, the dictation claim and the layout animation survive.
+	const boardHost = overBoard && boardQuestionHost ? boardQuestionHost : null;
 	// The board has no sheet to fold and unfold (owner, 2026-11-29): the
 	// question is a column of the document, so the pill only stands in for the
 	// way BACK to it — a mic, and the jump to the end of the board.
 	const boardPill = !!boardHost;
-	// The pending question, ONE element: inline in the sheet as before, or
-	// portalled into the board's last column (owner, 2026-11-29), so the same
-	// mounted form keeps its draft, claim and state wherever it is shown.
+	// The pending question, ONE element: inline in the dock in vertical mode, or
+	// portalled into the board's question column (owner, 2026-11-29), so the
+	// same mounted form keeps its draft, claim and state wherever it is shown.
 	const boardQuestionCard = pending ? (
 					<QuestionDock
 						viewReader={nativeViewReader}
@@ -3297,7 +3298,7 @@ export function DockOverlay({
 					    morphing shell so it never joins a height animation.
 					    On the board it moves to the foot of the question's column
 					    (owner, 2026-11-29) instead of the bottom-left corner. */}
-					{boardStats ? createPortal(
+					{boardFooterHost ? createPortal(
 						<StatsBar
 							turns={turns}
 							contextTokens={contextTokens}
@@ -3307,7 +3308,7 @@ export function DockOverlay({
 							chatId={chatId}
 							onModelChange={onModelChange}
 						/>,
-						boardStats,
+						boardFooterHost,
 					) : (
 						<StatsBar
 							turns={turns}
