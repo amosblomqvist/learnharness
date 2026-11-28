@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronDownIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -2859,6 +2859,21 @@ export function DockOverlay({
 		return () => root.removeEventListener("wheel", onWheel);
 	}, [scrollRef]);
 
+	// Esc leaves an expanded sheet too (board round): the same way out as the
+	// collapse button. A field keeps its own Esc (dictation cancel), so only
+	// presses outside a typing surface collapse.
+	useEffect(() => {
+		if (!ownsDock || !expanded || mode === "chat") return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			const target = event.target as HTMLElement | null;
+			if (target && (target.tagName === "TEXTAREA" || target.isContentEditable || (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range"))) return;
+			setExpanded(false);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [ownsDock, expanded, mode]);
+
 	// Explicit expand (bar click): the smooth scroll to the bottom takes
 	// hundreds of ms, during which the position is still legitimately inside
 	// the collapse zone — the machine would instantly re-collapse the dock
@@ -3002,7 +3017,7 @@ export function DockOverlay({
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={`relative ${DOCK}`} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
@@ -3034,6 +3049,23 @@ export function DockOverlay({
 							}
 							claim={revealPending}
 						/>
+					)}
+					{/* Explicit way out of an expanded sheet (board round, owner
+					    2026-11-28): in vertical mode scrolling the transcript away
+					    folds the dock back to its bar, but the board has no vertical
+					    transcript to scroll — without this the question sheet could
+					    only be left by answering it. */}
+					{ownsDock && expanded && mode !== "chat" && (
+						<button
+							type="button"
+							data-testid="dock-collapse"
+							aria-label="Collapse to the bottom bar"
+							title="Collapse (Esc)"
+							onClick={() => setExpanded(false)}
+							className="pointer-events-auto absolute right-3 top-3 z-20 flex size-7 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<ChevronDownIcon className="size-4" />
+						</button>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 						{preparationStatus}
