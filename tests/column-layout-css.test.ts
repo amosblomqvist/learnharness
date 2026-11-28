@@ -213,6 +213,31 @@ it("older rows stay painted in column mode: no content-visibility: auto oscillat
 	]);
 });
 
+it("the question is met in a room of its own: blank column, then the plan column", () => {
+	// Owner, 2026-11-29: one empty column between the history and the question,
+	// and the plan as a picture one column to the question's right. Both are a
+	// whole monolithic column — a column-height block that fragments leaves its
+	// last pixel in a column of its own, the trailing blank column of 6291faa6.
+	for (const column of ['board-blank-column', 'board-plan-column']) {
+		const declarations = declarationsFor(`.lh-column-track [data-testid="${column}"]`);
+		assert.ok(declarations.includes("break-before: column"), `${column} starts its own column`);
+		assert.ok(declarations.includes("break-inside: avoid"), `${column} never splits`);
+		assert.equal(declarations.find(d => d.startsWith("height:")), "height: calc(100cqh - 2rem)", `${column} is one column tall`);
+		assert.ok(declarations.includes("overflow: hidden"), `${column} is monolithic`);
+	}
+	// NEITHER paints: the breathing column is gap, the plan is marginalia.
+	for (const column of ['board-blank-column', 'board-plan-column']) {
+		const declarations = declarationsFor(`.lh-column-track [data-testid="${column}"]`).join(" ");
+		assert.ok(!declarations.includes("background"), `${column} has no surface`);
+		assert.ok(!declarations.includes("border"), `${column} has no border`);
+	}
+	// The portal host fills the column, so the diagram meet-fits the column box.
+	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="board-plan-layer"]'), [
+		"width: 100%",
+		"height: 100%",
+	]);
+});
+
 it("vertical mode: .lh-transcript-column keeps its single max-width rule", () => {
 	assert.deepEqual(declarationsFor(".lh-transcript-column"), ["max-width: calc(var(--lh-transcript-max) + 1rem)"]);
 });

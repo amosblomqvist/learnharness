@@ -981,6 +981,35 @@ body {
 	min-width: 0;
 }
 
+/* Breathing room before the question (owner, 2026-11-29): one column of pure
+ * gap, so the question is met in a room of its own instead of continuing the
+ * history. It paints NOTHING — no surface, no border, no text — and it is a
+ * whole monolithic column, because a block of column height that fragments
+ * leaves its last pixel in a column of its own. */
+.lh-column-track [data-testid="board-blank-column"] {
+	break-before: column;
+	break-inside: avoid;
+	height: calc(100cqh - 2rem);
+	overflow: hidden;
+}
+
+/* The plan, one column to the right of the question (owner, 2026-11-29): the
+ * same diagram the vertical layout shows as marginalia ("literally copy
+ * paste"), fill-fitted as one picture and never scrolled inside — the popup is
+ * the study view. Borderless: it is a page of the lesson, not a widget. */
+.lh-column-track [data-testid="board-plan-column"] {
+	break-before: column;
+	break-inside: avoid;
+	height: calc(100cqh - 2rem);
+	overflow: hidden;
+}
+
+/* The portal host (the animated button lands here), as tall as its column. */
+.lh-column-track [data-testid="board-plan-layer"] {
+	width: 100%;
+	height: 100%;
+}
+
 .lh-column-pane {
 	display: block;
 }
