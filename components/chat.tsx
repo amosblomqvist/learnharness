@@ -3223,40 +3223,43 @@ export function DockOverlay({
 				)}
 			</div>
 			{/* The pill that stands in for the collapsed question on the board:
-			    a mic (speech lands in the question's thinking field, which stays
-			    mounted and keep the dictation claim) and an arrow that pulls the
-			    question up on the right. */}
+			    a vertical stack on the middle of the RIGHT edge — mic on top
+			    (speech lands in the question's thinking field, which stays
+			    mounted and keeps the dictation claim), the arrow below to pull
+			    the question up. Fixed to the window, so it stays put wherever
+			    the board is panned. */}
 			{collapsedPill && (
 				<div
 					data-testid="column-dock-pill"
-					className="pointer-events-auto absolute right-6 bottom-full z-20 mb-2 flex items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur"
+					className="pointer-events-auto fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur"
 				>
-					{dictating ? (
-						<div className="w-60 px-2">
+					{dictating && (
+						<div className="absolute top-1/2 right-full mr-2 w-56 -translate-y-1/2 rounded-full border bg-card px-3 py-1 shadow-lg">
 							{dictationSlot}
 						</div>
-					) : (
-						<button
-							type="button"
-							data-testid="column-dock-mic"
-							aria-label="Dictate while you think"
-							title="Dictate — speech lands in your thinking"
-							onClick={onDictate}
-							className="flex size-9 cursor-pointer items-center justify-center rounded-full border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-						>
-							<MicIcon className="size-4" />
-						</button>
 					)}
+					<button
+						type="button"
+						data-testid="column-dock-mic"
+						aria-label={dictating ? "Stop dictation" : "Dictate while you think"}
+						title={dictating ? "Stop dictating" : "Dictate — speech lands in your thinking"}
+						onClick={onDictate}
+						className={cn(
+							"flex size-9 cursor-pointer items-center justify-center rounded-full border transition-colors",
+							dictating ? "border-destructive/50 bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+						)}
+					>
+						{dictating ? <SquareIcon className="size-3.5" /> : <MicIcon className="size-4" />}
+					</button>
 					<button
 						type="button"
 						data-testid="column-dock-open"
 						aria-label="Answer"
-						title="Open the question"
+						title="Pull the question up"
 						onClick={() => setExpanded(true)}
-						className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+						className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
 					>
 						<ArrowUpIcon className="size-4" />
-						Answer
 					</button>
 				</div>
 			)}
