@@ -80,7 +80,7 @@ import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type Pl
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
-import { COLUMN_FIT_SLACK, ColumnTrack, groupMessagesIntoColumns } from "@/components/column-track";
+import { ColumnTrack, boardColumnWidth, boardFits, groupMessagesIntoColumns } from "@/components/column-track";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -141,16 +141,6 @@ import { currentUserThinkingOpen, setAllUserThinkingOpen } from "@/components/th
  */
 const COLUMN = "lh-transcript-column mx-auto w-full px-6";
 
-/** One board column when the transcript width is Full (unset): 68ch, measured
- *  in place so the prose font and its size are honoured. */
-function measureFullTranscriptColumn(host: HTMLElement): number {
-	const probe = host.ownerDocument.createElement("div");
-	probe.style.cssText = "position:absolute;visibility:hidden;width:68ch;height:0;pointer-events:none";
-	host.appendChild(probe);
-	const width = probe.getBoundingClientRect().width;
-	probe.remove();
-	return width;
-}
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 // The DOCK container's fixed width (46rem, questionCardGeometry at the
 // root font size — with its horizontal chrome, px-4 + the shell's 1px
@@ -400,33 +390,23 @@ export function Chat({
 		const measure = () => {
 			const width = Math.round(host.clientWidth);
 			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
-			// The column measure is the learner's Transcript width setting, read
-			// from the setting rather than from a probe: a settings change
-			// repaints without resizing the host, so it must be seen here
-			// (68ch stands in when the width is Full/unset).
-			const measured = appearance.transcriptMaxWidth !== null
-				? (appearance.transcriptMaxWidth - 5) * rem
-				: measureFullTranscriptColumn(host);
+			// The column IS the learner's Transcript width setting, and the
+			// setting is read directly: a settings change repaints without
+			// resizing the host, so it has to be seen here.
+			const columnWidth = boardColumnWidth(appearance.transcriptMaxWidth, rem);
+			const measured = columnWidth ?? 0;
 			// Either input changing re-decides: the setting, or the area.
 			if (width === widthRef.current && Math.round(measured) === columnRef.current) return;
 			widthRef.current = width;
 			columnRef.current = Math.round(measured);
-			const gap = 3 * rem;
 			const padding = 4 * rem;
-			// The column IS the learner's measure — never squeezed to fit. A
-			// measure wider than the session area cannot be a pane at all, so
-			// that window reads vertically instead (owner, 2026-11-28: the board
-			// is the layout, and the transcript width decides which one it is).
-			const columnWidth = measured;
-			// The board is the layout when the learner's measure is a pane that can
-			// be seen whole, and not a sliver: a measure wider than the session area
-			// cannot be read as a column at all, so that window (and a very narrow
-			// one) reads vertically instead (owner, 2026-11-28: one layout, switched
-			// by the transcript width and the screen).
-			const readable = 36 * rem;
-			const next = columnWidth >= readable && width - padding >= columnWidth - COLUMN_FIT_SLACK;
+			// Owner's rule (2026-11-28): Full reads vertically; a measure reads
+			// vertically too until the session area holds 2.5 of its columns, and
+			// reads as a board from there on down — narrower setting, narrower
+			// columns, never under COLUMN_MIN_WIDTH.
+			const next = columnWidth !== null && boardFits(width, columnWidth, padding);
 			fitRef.current = next;
-			setColumnWidthPx(Math.round(columnWidth));
+			setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
 			setTrackFits(next);
 		};
 		measure();

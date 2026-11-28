@@ -14,12 +14,12 @@ import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import {
-	COLUMN_MIN_FIT,
+	COLUMN_MIN_WIDTH,
+	COLUMN_FIT_RATIO,
 	ColumnTrack,
-	switchLayoutDecision,
+	boardColumnWidth,
+	boardFits,
 	columnAtRightEnd,
-	columnsThatFit,
-	trackFitsColumns,
 	columnStickTarget,
 	columnTrackSignature,
 	groupMessagesIntoColumns,
@@ -290,39 +290,32 @@ describe("the board is decided by the measure, not chosen", () => {
 	});
 });
 
-describe("switchLayoutDecision — the board never blinks at the knife edge", () => {
-	// 68ch = 653px, gap 48, padding 64: a board needs 2*653 + 48 + 64 = 1418px.
-	const width = 1418, column = 653, gap = 48, padding = 64;
-	it("switches on the exact requirement when nothing is decided yet", () => {
-		assert.equal(switchLayoutDecision(null, width, column, gap, padding), true);
-		assert.equal(switchLayoutDecision(null, width - 1, column, gap, padding), false);
+describe("the board appears at 2.5 columns of the learner's measure", () => {
+	it("Full has no measure, so it reads vertically", () => {
+		assert.equal(boardColumnWidth(null, 16), null);
 	});
-	it("latches: a board survives a small shrink, and never returns without real room", () => {
-		const shrink = Math.round(width * 0.98); // inside the hysteresis band
-		assert.equal(switchLayoutDecision(true, shrink, column, gap, padding), true, "a board does not blink out over 2%");
-		assert.equal(switchLayoutDecision(false, shrink, column, gap, padding), false, "and a vertical column does not blink in");
-		assert.equal(switchLayoutDecision(true, Math.round(width * 0.9), column, gap, padding), false, "a real shrink still falls back");
-		assert.equal(switchLayoutDecision(false, Math.round(width * 1.1), column, gap, padding), true, "a real growth still comes back");
+	it("the column is the measure minus the transcript's own padding", () => {
+		assert.equal(boardColumnWidth(46, 16), 656); // 41rem
+		assert.equal(boardColumnWidth(18, 16), 208); // 13rem
+		assert.equal(boardColumnWidth(120, 16), 1840);
 	});
-	it("an unmeasurable column never fits", () => {
-		assert.equal(switchLayoutDecision(null, width, 0, gap, padding), false);
+	it("never under 200px, however small the setting", () => {
+		assert.equal(COLUMN_MIN_WIDTH, 200);
+		assert.equal(boardColumnWidth(17, 16), 200);
+		assert.equal(boardColumnWidth(10, 16), 200);
+	});
+	it("needs 2.5 columns of room in the session area", () => {
+		const padding = 64;
+		assert.equal(COLUMN_FIT_RATIO, 2.5);
+		// 2.5 * 656 = 1640: the session area must be that wide, plus the padding.
+		assert.equal(boardFits(1640 + padding, 656, padding), true);
+		assert.equal(boardFits(1639 + padding, 656, padding), false);
+		// Narrower columns come in sooner.
+		assert.equal(boardFits(520 + padding, 208, padding), true);
+		assert.equal(boardFits(519 + padding, 208, padding), false);
+	});
+	it("no measure, no board", () => {
+		assert.equal(boardFits(4000, 0, 64), false);
 	});
 });
 
-describe("trackFits — a single pane of room reads vertically", () => {
-	const gap = 48;
-	it("counts whole panes across the available width, gap included", () => {
-		assert.equal(columnsThatFit(0, 650, gap), 0);
-		assert.equal(columnsThatFit(650, 650, gap), 1);
-		assert.equal(columnsThatFit(1300, 650, gap), 1, "two panes plus the gap need 1348");
-		assert.equal(columnsThatFit(1348, 650, gap), 2);
-		assert.equal(columnsThatFit(2046, 650, gap), 3);
-	});
-
-	it("needs two panes to be a column layout at all", () => {
-		assert.equal(COLUMN_MIN_FIT, 2);
-		assert.equal(trackFitsColumns(1300, 650, gap), false);
-		assert.equal(trackFitsColumns(1348, 650, gap), true);
-		assert.equal(trackFitsColumns(0, 0, gap), false, "an unmeasurable column never fits");
-	});
-});

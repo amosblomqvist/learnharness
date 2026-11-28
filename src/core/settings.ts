@@ -444,9 +444,12 @@ export interface AppearanceSettings {
 	mdRendering?: MdRenderingSettings;
 }
 
-/** Transcript width bounds (rem). The minimum is the default composer
- *  width; the slider's top step before Full is the maximum. */
-export const TRANSCRIPT_WIDTH_MIN_REM = 46;
+/** Transcript width bounds (rem). The minimum is a narrow reading measure: it
+ *  is also the board's narrowest column, so the slider reaches far below the
+ *  default composer width (owner, 2026-11-28 — the board appears at 2.5
+ *  columns and narrows from there, never under 200px); the slider's top step
+ *  before Full is the maximum. */
+export const TRANSCRIPT_WIDTH_MIN_REM = 18;
 export const TRANSCRIPT_WIDTH_MAX_REM = 120;
 export const TRANSCRIPT_WIDTH_STEP_REM = 2;
 

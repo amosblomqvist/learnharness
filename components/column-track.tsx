@@ -120,51 +120,29 @@ export function columnAtRightEnd(track: { scrollLeft: number; scrollWidth: numbe
 	return columnStickTarget(track) - track.scrollLeft <= slack;
 }
 
-/** The horizontal layout needs room for at least two panes to be a layout at
- *  all; below that the transcript falls back to vertical reading. */
-export const COLUMN_MIN_FIT = 2;
+/** The narrowest column the board will draw (owner, 2026-11-28). */
+export const COLUMN_MIN_WIDTH = 200;
 
-/** How many panes of `columnWidth` fit side by side in `availableWidth`, with
- *  `gap` between neighbours. Negative slack clamps to zero. */
-export function columnsThatFit(availableWidth: number, columnWidth: number, gap: number): number {
-	if (!(columnWidth > 0)) return 0;
-	return Math.max(0, Math.floor((availableWidth + gap) / (columnWidth + gap)));
+/** The board appears once the session area holds this many columns of the
+ *  learner's measure: at 2.5 the next column is already on screen, so the
+ *  turns visibly continue to the right instead of sitting in one wide column
+ *  that happens to be panned (owner, 2026-11-28). */
+export const COLUMN_FIT_RATIO = 2.5;
+
+/** The board column for a Transcript-width setting: the measure minus the
+ *  transcript column's own horizontal padding (5rem), floored at
+ *  COLUMN_MIN_WIDTH. null = Full, which has no measure and therefore no
+ *  board — it reads as the plain vertical transcript. */
+export function boardColumnWidth(setting: number | null, rem: number): number | null {
+	if (setting === null) return null;
+	return Math.max(COLUMN_MIN_WIDTH, (setting - 5) * rem);
 }
 
-/** Slack between a pane and the session area that still counts as "the pane
- *  fits": the two layouts measure the area a few pixels apart (the vertical
- *  tree carries its own scrollbar), and that difference must not flip the
- *  decision back and forth. */
-export const COLUMN_FIT_SLACK = 24;
-
-/** How far past the exact two-pane width the session area must move before
- *  the layout switches. The two layouts measure the area differently, so at the
- *  knife edge an unlatched test flips board ↔ vertical column on every observer
- *  callback: a full-screen blink. */
-export const COLUMN_FIT_HYSTERESIS = 0.04;
-
-/** The latched fit decision (pure, exported for tests): the width a board needs
- *  for COLUMN_MIN_FIT panes, widened by the hysteresis in the direction that
- *  keeps the current layout. */
-export function switchLayoutDecision(
-	current: boolean | null,
-	availableWidth: number,
-	columnWidth: number,
-	gap: number,
-	padding: number,
-	minimum = COLUMN_MIN_FIT,
-): boolean {
-	const inner = availableWidth - padding;
-	const needed = minimum * columnWidth + (minimum - 1) * gap;
-	if (!(columnWidth > 0) || !(needed > 0)) return false;
-	if (current === true) return inner >= needed * (1 - COLUMN_FIT_HYSTERESIS);
-	if (current === false) return inner >= needed * (1 + COLUMN_FIT_HYSTERESIS);
-	return inner >= needed;
-}
-
-/** Whether the session area is wide enough to lay turns out as columns. */
-export function trackFitsColumns(availableWidth: number, columnWidth: number, gap: number, minimum = COLUMN_MIN_FIT): boolean {
-	return columnsThatFit(availableWidth, columnWidth, gap) >= minimum;
+/** The board takes over when the session area (minus the track's own padding)
+ *  is at least COLUMN_FIT_RATIO columns wide. */
+export function boardFits(availableWidth: number, columnWidth: number, padding: number): boolean {
+	if (!(columnWidth > 0)) return false;
+	return availableWidth - padding >= COLUMN_FIT_RATIO * columnWidth;
 }
 
 export interface ColumnTrackProps {

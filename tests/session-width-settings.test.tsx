@@ -30,8 +30,8 @@ it("factory: transcript width Full (absent), adaptive question layout ON", () =>
 	}
 });
 
-it("valid widths: even rem steps 46-120; writes round-trip through parse, sanitize and resolve", () => {
-	for (const width of [46, 48, 80, 118, 120]) {
+it("valid widths: even rem steps 18-120; writes round-trip through parse, sanitize and resolve", () => {
+	for (const width of [18, 20, 46, 48, 80, 118, 120]) {
 		assert.equal(isTranscriptMaxWidth(width), true, String(width));
 		const appearance = { transcriptMaxWidth: width, adaptiveQuestions: false };
 		const parsed = parseAppearanceSettingsBody(appearance);
@@ -45,7 +45,7 @@ it("valid widths: even rem steps 46-120; writes round-trip through parse, saniti
 });
 
 it("invalid widths/toggles are rejected on save and dropped on read (= Full / on)", () => {
-	for (const value of [44, 47, 122, 64.5, 0, -46, null, "80", "Full", [], {}, Number.NaN, Infinity]) {
+	for (const value of [16, 17, 47, 122, 64.5, 0, -46, null, "80", "Full", [], {}, Number.NaN, Infinity]) {
 		assert.equal(isTranscriptMaxWidth(value), false, String(value));
 		const parsed = parseAppearanceSettingsBody({ transcriptMaxWidth: value });
 		assert.equal(parsed.ok, false, JSON.stringify(value));
@@ -94,6 +94,7 @@ it("inline code and inline math never wrap on the session page; a span wider tha
 it("labels: px at 16px per rem, or Full", () => {
 	assert.equal(transcriptWidthLabel(null), "Full");
 	assert.equal(transcriptWidthLabel(46), "736px");
+	assert.equal(transcriptWidthLabel(18), "288px", "the narrow end is a narrow reading measure");
 	assert.equal(transcriptWidthLabel(120), "1920px");
 });
 
@@ -128,7 +129,7 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 	const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Adapt question layout"]')!;
 	try {
 		await act(async () => root.render(<InteractionLayersProvider><AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}><Panel /></AppearanceProvider></InteractionLayersProvider>));
-		assert.equal(slider().getAttribute("min"), "46");
+		assert.equal(slider().getAttribute("min"), "18");
 		assert.equal(slider().getAttribute("max"), "122", "one step past 120rem is Full");
 		assert.equal(slider().getAttribute("step"), "2");
 		assert.equal(label(), "Full");
