@@ -872,17 +872,8 @@ body {
  * break and would be clipped by `hidden`; with auto the rare one can still
  * be reached. When every block fits, no vertical scrollbar appears. */
 .lh-column-track {
-	/* Columns are a little taller than the window (owner, 2026-11-28): a
-	 * block that overflows by a small amount stays in its column instead of
-	 * being pushed into a nearly empty one. The extra height is read with the
-	 * viewport's vertical scroll — bounded by the factor, never endless. */
-	--lh-column-stretch: 1.3;
 	position: absolute;
-	top: 0;
-	left: 0;
-	right: 0;
-	bottom: auto;
-	height: calc(100% * var(--lh-column-stretch));
+	inset: 0;
 	display: block;
 	overflow-x: auto;
 	overflow-y: auto;
@@ -891,14 +882,6 @@ body {
 	column-gap: 3rem;
 	column-fill: auto;
 	padding: 1.5rem 2rem;
-}
-
-/* The window the stretched track is read through: it owns the bounded
- * vertical scroll, the track keeps the horizontal one. */
-.lh-column-viewport {
-	overflow-y: auto;
-	overflow-x: hidden;
-	overscroll-behavior-y: contain;
 }
 
 /* Turn wrapper inside the multi-column track: plain block flow so prose
@@ -910,9 +893,6 @@ body {
 /* The active composer / question dock starts in its own rightmost column
  * and never splits across two columns. */
 .lh-column-pane[data-testid="column-dock-pane"] {
-	/* The dock keeps the height of the WINDOW, not of the stretched column, so
-	 * the composer never slides below the fold. */
-	height: calc(100% / var(--lh-column-stretch));
 	break-before: column;
 	break-inside: avoid;
 }
