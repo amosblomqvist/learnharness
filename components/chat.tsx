@@ -1943,6 +1943,7 @@ export function Chat({
 	// passes no plan (plan-block.tsx `compact`).
 	const dockOverlay = (
 		<DockOverlay
+			overBoard={columnsMode}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 			pending={pending}
@@ -2522,7 +2523,12 @@ export function DockOverlay({
 	dictationCancel,
 	setupCta,
 	queuedSteers,
+	overBoard,
 }: {
+	/** The board layout (columns): the dock floats over tiles instead of
+	 *  sitting at the end of a scrolling transcript, so it brings no white
+	 *  apron and no fade band with it — its own card is the only surface. */
+	overBoard?: boolean;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -3024,8 +3030,8 @@ export function DockOverlay({
 
 	return (
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
-			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-			<div ref={blockRef} className="relative bg-background pb-5">
+			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
+			<div ref={blockRef} className={overBoard ? "relative pb-5" : "relative bg-background pb-5"}>
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={`relative ${DOCK}`} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
