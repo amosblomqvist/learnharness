@@ -82,6 +82,7 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { ColumnTrack, boardColumnWidth, boardFits, groupMessagesIntoColumns } from "@/components/column-track";
+import { BoardTail } from "@/components/board-tail";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -1052,6 +1053,12 @@ export function Chat({
 	// The foot of that column: stats, dictate, model and thinking live there on
 	// the board (owner, 2026-11-29) instead of in the bottom-left corner.
 	const [questionFooter, setQuestionFooter] = useState<HTMLDivElement | null>(null);
+	// The column to the question's right: the plan, as one picture (owner,
+	// 2026-11-29 — "another to the right which will contain the plan as one
+	// picture no scrolling like in vertical layout"). The plan is portalled into
+	// it, and enters the way the vertical marginalia does.
+	const [planColumn, setPlanColumn] = useState<HTMLDivElement | null>(null);
+	const [planShown, setPlanShown] = useState(false);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1322,6 +1329,21 @@ export function Chat({
 	// (invisible, clickable) button in the bottom-right whenever a question
 	// was pending with no plan yet (owner report, UI round 2026-10-01).
 	const hasPlan = useMemo(() => planExists(messages), [messages]);
+	// The plan's entrance on the board: the button is mounted hidden and shown
+	// on the next frame, so the fade + unblur has a value to start from — the
+	// vertical marginalia's own treatment, copied over (owner, 2026-11-29:
+	// "literally copy paste").
+	useEffect(() => {
+		if (!planColumn) {
+			setPlanShown(false);
+			return;
+		}
+		const frame = requestAnimationFrame(() => setPlanShown(true));
+		return () => {
+			cancelAnimationFrame(frame);
+			setPlanShown(false);
+		};
+	}, [planColumn]);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -2269,16 +2291,45 @@ export function Chat({
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
 							onTrackElement={setTranscriptElement}
-							/* The question is the document's own last block (owner,
-							   2026-11-29), not a column of its own: it mixes with the
-							   history, so it lands after the newest pane's last line and
-							   only uses another column when the text runs out of room. */
-							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}{(pending || pendingPlugin) ? (
-								<div data-testid="board-question-column" className="lh-board-question">
-									<div ref={setQuestionColumn} data-testid="board-question-card" />
-									<div ref={setQuestionFooter} data-testid="board-question-footer" />
-								</div>
-							) : null}</>}
+							/* The end of the document lives in BoardTail: the question
+							   met in a room of its own, with one empty column before it
+							   and the plan as one picture to its right (owner,
+							   2026-11-29). */
+							tail={<BoardTail
+								question={(pending || pendingPlugin) ? (
+									<div data-testid="board-question-column" className="lh-board-question">
+										<div ref={setQuestionColumn} data-testid="board-question-card" />
+										<div ref={setQuestionFooter} data-testid="board-question-footer" />
+									</div>
+								) : undefined}
+								plan={hasPlan ? (
+									<>
+										<div ref={setPlanColumn} data-testid="board-plan-layer" />
+										{planColumn ? createPortal(
+											/* The vertical marginalia's button, class for class:
+											   borderless, meet-fitted, click → the plan popup, and
+											   the same fade + unblur to arrive. */
+											<button
+												type="button"
+												data-testid="board-plan"
+												aria-label="Open the full plan"
+												title="Open the full plan"
+												onClick={() => setPlanOpen(true)}
+												className={cn(
+													"block h-full w-full cursor-pointer p-4 text-left transition-[filter,opacity] duration-300 ease-out",
+													planShown ? "opacity-100 blur-0" : "pointer-events-none opacity-0 blur-md",
+												)}
+											>
+												<PlanMarginalia messages={messages} />
+											</button>,
+											planColumn,
+										) : null}
+									</>
+								) : undefined}
+							>
+								{messages.length === 0 && !busy && transcriptEmpty}
+								{transcriptTail}
+							</BoardTail>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
 						{/* The finish (owner, 2026-11-28: "bring back some type of
