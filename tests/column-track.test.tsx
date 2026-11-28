@@ -266,18 +266,18 @@ function chatHtml(appearance: AppearanceSettings | undefined): string {
 	);
 }
 
-describe("appearance.layout decides the transcript tree", () => {
-	it("vertical (the default) renders today's transcript column and no track", () => {
-		for (const appearance of [undefined, { layout: "vertical" } as AppearanceSettings]) {
+describe("the board is decided by the measure, not chosen", () => {
+	it("the stored layout field no longer picks the tree: the board renders first", () => {
+		// The decision is a measurement (components/chat.tsx): null = not measured
+		// yet renders the board, so a wide window never flashes the vertical tree.
+		// The old setting is inert — a stored "vertical" cannot override it.
+		for (const appearance of [undefined, { layout: "vertical" } as AppearanceSettings, { layout: "columns" } as AppearanceSettings]) {
 			const html = chatHtml(appearance);
-			assert.match(html, /lh-transcript-column/);
-			assert.match(html, /data-testid="dock-spacer"/);
-			assert.equal(html.includes("lh-column-track"), false);
-			assert.equal(html.includes("column-dock-pane"), false);
+			assert.match(html, /class="lh-column-track[^"]*"/);
 		}
 	});
 
-	it('"columns" renders the track with a floating dock layer over its bottom edge', () => {
+	it("the track carries a floating dock layer over its bottom edge", () => {
 		const html = chatHtml({ layout: "columns" });
 		assert.match(html, /class="lh-column-track[^"]*"/);
 		assert.equal(html.includes("lh-transcript-column"), false, "the vertical transcript column is not rendered");

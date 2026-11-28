@@ -878,14 +878,22 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	/* The column measure is the learner's Transcript width setting
-	 * (--lh-column-width, set by components/settings/appearance.tsx): one
-	 * board column is one transcript column, so the same text measure and the
-	 * same line length apply in both layouts. Unset (Full) keeps 68ch. */
+	padding: 1.5rem 2rem;
+}
+
+/* The fragmented box: exactly ONE column wide, so the used column width is the
+ * learner's measure (-—lh-column-width, set by components/settings/
+ * appearance.tsx; unset = Full keeps 68ch) and every later column is an
+ * overflow column spilling right inside the scrolling track. This width is
+ * load-bearing: the same multicol properties on a box as wide as the whole
+ * track resolve to a SINGLE column of track width, and the turn cards lay out
+ * a full track wide inside it instead of at the measure. */
+.lh-column-board {
+	width: var(--lh-column-width, 68ch);
+	height: 100%;
 	column-width: var(--lh-column-width, 68ch);
 	column-gap: 3rem;
 	column-fill: auto;
-	padding: 1.5rem 2rem;
 }
 
 /* Turn wrapper inside the multi-column track: plain block flow so prose

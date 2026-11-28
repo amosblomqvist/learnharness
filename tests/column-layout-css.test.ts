@@ -66,7 +66,7 @@ function declarationsFor(selector: string): string[] {
 	return matched[0]!.declarations;
 }
 
-it("track: a horizontal multi-column flow at the learner's measure, vertical scroll only as an overflow valve", () => {
+it("track: the horizontal scroller, vertical scroll only as an overflow valve", () => {
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
 		"position: absolute",
 		"inset: 0",
@@ -74,11 +74,19 @@ it("track: a horizontal multi-column flow at the learner's measure, vertical scr
 		"overflow-x: auto",
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
-		// The Transcript width setting (--lh-column-width); unset = 68ch.
+		"padding: 1.5rem 2rem",
+	]);
+});
+
+it("board: one column wide, so the used column width is the learner's measure", () => {
+	// Load-bearing: the same multicol on a box as wide as the track resolves to a
+	// single column of track width, and the cards lay out a track wide inside it.
+	assert.deepEqual(declarationsFor(".lh-column-board"), [
+		"width: var(--lh-column-width, 68ch)",
+		"height: 100%",
 		"column-width: var(--lh-column-width, 68ch)",
 		"column-gap: 3rem",
 		"column-fill: auto",
-		"padding: 1.5rem 2rem",
 	]);
 });
 

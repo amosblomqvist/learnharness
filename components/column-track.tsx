@@ -1,7 +1,9 @@
 "use client";
 /**
- * THE COLUMN TRACK (column-layout wave, T4): appearance.layout = "columns" —
- * the transcript's turns laid left-to-right as panes that pan horizontally.
+ * THE COLUMN TRACK (column-layout wave, T4): the board transcript's turns laid
+ * left-to-right as panes that pan horizontally. The board is not a setting: it
+ * is what the transcript becomes when the learner's measure fits the session
+ * area as a pane (components/chat.tsx decides).
  * The dock (composer / question / practice) is NOT a pane: it floats over the
  * bottom of the board, pinned to the window, so it stays reachable wherever the
  * learner has panned to and never scrolls away with the board.
@@ -319,6 +321,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 				className="lh-column-track"
 				style={columnWidthPx ? ({ "--lh-column-width": `${Math.round(columnWidthPx)}px` } as CSSProperties) : undefined}
 			>
+				{/* The fragmented box is exactly ONE column wide, so the browser's
+				 * used column width IS the learner's measure; every further column
+				 * is an overflow column spilling to the right inside the track. A
+				 * multicol as wide as the whole track would resolve to a single
+				 * column of track width — cards laid out 1350px wide in a 650px
+				 * pane (owner's report, 2026-11-28). */}
+				<div data-testid="column-board" className="lh-column-board">
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
 						{tail}
@@ -336,6 +345,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 						{index === groups.length - 1 ? tail : null}
 					</div>
 				))}
+				</div>
 			</div>
 			{!following && (
 				<button

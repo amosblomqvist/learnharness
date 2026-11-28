@@ -370,22 +370,22 @@ export function Chat({
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
-	// The transcript layout (Appearance, column-layout wave): "vertical" is
-	// today's Conversation + bottom dock; "columns" pans the turns as panes with
-	// the dock as the rightmost one (components/column-track.tsx).
+	// The transcript layout is decided, not chosen (owner, 2026-11-28): the
+	// board (components/column-track.tsx) when the learner's measure fits the
+	// session area as a pane, the vertical column otherwise. There is no
+	// setting for it any more — the Transcript width is the setting.
 	const { appearance } = useAppearance();
-	const layout = appearance.layout;
 	const columnGroups = useMemo(() => groupMessagesIntoColumns(messages), [messages]);
-	// A column layout needs two panes side by side; when the session area
-	// is narrower the transcript reads vertically instead (null = not measured
-	// yet: columns, so a wide window never flashes the vertical tree).
+	// A column is the learner's transcript measure; when that measure is wider
+	// than the session area the transcript reads vertically instead (null = not
+	// measured yet: columns, so a wide window never flashes the vertical tree).
 	const [trackFits, setTrackFits] = useState<boolean | null>(null);
 	// The measure the board uses. The learner's Transcript width defines it
 	// (--lh-column-width), but a column can never be so wide that two of them
 	// no longer fit the session area: past that the measure is clamped down so
 	// the board stays a board. Null = the stylesheet's own value.
 	const [columnWidthPx, setColumnWidthPx] = useState<number | null>(null);
-	const columnsMode = layout === "columns" && trackFits !== false;
+	const columnsMode = trackFits !== false;
 	// The decision latches (switchLayoutDecision): the two layouts measure the
 	// session area differently, so at a knife-edge width the plain test flips
 	// the tree between board and vertical column on every observer callback —
@@ -395,13 +395,6 @@ export function Chat({
 	const widthRef = useRef(0);
 	const columnRef = useRef(0);
 	useLayoutEffect(() => {
-		if (layout !== "columns") {
-			fitRef.current = null;
-			widthRef.current = 0;
-			columnRef.current = 0;
-			setTrackFits(null);
-			return;
-		}
 		const host = sessionFindScopeRef.current;
 		if (!host) return;
 		const measure = () => {
@@ -441,7 +434,7 @@ export function Chat({
 		const observer = new ResizeObserver(measure);
 		observer.observe(host);
 		return () => observer.disconnect();
-	}, [layout, appearance.transcriptMaxWidth]);
+	}, [appearance.transcriptMaxWidth]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -3110,7 +3103,6 @@ export function DockOverlay({
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
 			<div ref={blockRef} className={overBoard ? "relative pb-5" : "relative bg-background pb-5"}>
-				<div className={overBoard ? "fixed top-1/2 right-4 z-20 -translate-y-1/2" : "contents"}>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
@@ -3154,23 +3146,35 @@ export function DockOverlay({
 					    folds the dock back to its bar, but the board has no vertical
 					    transcript to scroll — without this the question sheet could
 					    only be left by answering it. */}
-					{ownsDock && expanded && mode !== "chat" && (
-						<button
-							type="button"
-							data-testid="dock-collapse"
-							aria-label="Collapse to the bottom bar"
-							title="Collapse (Esc)"
-							onClick={() => setExpanded(false)}
-							className="pointer-events-auto absolute right-3 top-3 z-20 flex size-7 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-						>
-							<ChevronRightIcon className="size-4" />
-						</button>
-					)}
+						{/* Over the board the SHEET is the fixed box (not the dock): pinned
+					    to the right edge, vertically centred on the pill, so opening it
+					    feels like pulling the question out of the pill. Only the sheet
+					    leaves the flow — the stats row below the dock keeps its place at
+					    the bottom of the board. */}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
+						boardPill && "fixed top-1/2 right-4 z-20 w-[calc(100vw-5rem)] -translate-y-1/2",
 						collapsedPill && "pointer-events-none opacity-0",
 						boardPill && expanded && "lh-board-sheet-in",
-					)}>
+					)} style={boardPill ? { maxWidth: adaptedW ?? DOCK_W } : undefined}>
+						{/* Explicit way out of an expanded sheet (board round, owner
+						    2026-11-28): in vertical mode scrolling the transcript away
+						    folds the dock back to its bar, but the board has no vertical
+						    transcript to scroll — without this the question sheet could
+						    only be left by answering it. Inside the sheet, so it rides
+						    the card's own corner in both layouts. */}
+						{ownsDock && expanded && mode !== "chat" && (
+							<button
+								type="button"
+								data-testid="dock-collapse"
+								aria-label="Collapse to the bottom bar"
+								title="Collapse (Esc)"
+								onClick={() => setExpanded(false)}
+								className="pointer-events-auto absolute right-3 top-3 z-20 flex size-7 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<ChevronRightIcon className="size-4" />
+							</button>
+						)}
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -3235,7 +3239,6 @@ export function DockOverlay({
 					</div>
 					</div>
 					</div>
-				</div>
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}

@@ -9,7 +9,7 @@ export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "sto
 /** Scroll only the session's own containers (including tall question/code
  * areas), never sidebar/chrome. Inner containers move first, then the main
  * transcript. stopScroll releases the sticky-bottom animation BEFORE jumping.
- * Column mode (appearance.layout = "columns") adds the horizontal half: the
+ * The board (column) layout adds the horizontal half: the
  * passage's pane is centred in the track, so a match found in an older turn is
  * actually visible (`block: "nearest"` leaves the vertical jump above alone). */
 export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElement, context: SessionScrollContext | null): void {
