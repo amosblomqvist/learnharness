@@ -297,11 +297,18 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
 	const paintCard = useCallback((root: HTMLElement, px: number) => {
-		// A composited layer: the card lives inside a multicol fragment, and an
-		// unpromoted transform there repaints the whole board — it flashed white
-		// (owner, 2026-11-29). The hint is dropped with the transform.
-		root.style.willChange = px === 0 ? "" : "transform";
-		root.style.transform = px === 0 ? "" : `translateY(${px}px)`;
+		// A relative offset, not a transform. The card sits inside a multicol
+		// fragment, and a transformed (or layer-promoted) box there makes Chromium
+		// drop the paint of the other fragments: the board went white (owner,
+		// 2026-11-29). A relative offset moves the box on screen without creating
+		// a compositing layer or re-fragmenting the column.
+		if (px === 0) {
+			root.style.top = "";
+			root.style.position = "";
+			return;
+		}
+		root.style.position = "relative";
+		root.style.top = `${px}px`;
 	}, []);
 
 	const stepCard = useCallback(
@@ -326,6 +333,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			while (root.parentElement && root.parentElement !== track && root.parentElement.dataset.testid !== "column-pane" && root.dataset.testid !== "board-question-card") {
 				root = root.parentElement;
 			}
+			// A card is a box the board gave one column. If the walk did not land on
+			// one (an unmarked wrapper, a card that is its own column), there is
+			// nothing coherent to move — moving whatever it found instead pulled a
+			// whole fragment and left the board white (owner, 2026-11-29). Then the
+			// card simply scrolls.
+			const isCardBox = root.dataset.testid === "board-question-card" || (root.parentElement !== null && root.parentElement.dataset.testid === "column-pane");
+			if (!isCardBox) root = card;
 			if (pan.board !== 0 && track && track.scrollWidth > track.clientWidth) track.scrollLeft += pan.board;
 			const strain = strainRef.current;
 			if (strain.el && strain.el !== root) {
