@@ -68,16 +68,27 @@ function declarationsFor(selector: string): string[] {
 
 it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overflow valve", () => {
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
+		"--lh-column-stretch: 1.3",
 		"position: absolute",
-		"inset: 0",
+		"top: 0",
+		"left: 0",
+		"right: 0",
+		"bottom: auto",
+		"height: calc(100% * var(--lh-column-stretch))",
 		"display: block",
 		"overflow-x: auto",
-		"overflow-y: auto",
+		"overflow-y: hidden",
 		"overscroll-behavior-x: contain",
 		"column-width: 68ch",
 		"column-gap: 3rem",
 		"column-fill: auto",
 		"padding: 1.5rem 2rem",
+	]);
+	// The bounded vertical scroll lives on the viewport, not the track.
+	assert.deepEqual(declarationsFor(".lh-column-viewport"), [
+		"overflow-y: auto",
+		"overflow-x: hidden",
+		"overscroll-behavior-y: contain",
 	]);
 });
 
