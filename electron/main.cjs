@@ -389,7 +389,11 @@ function createWindow(url, beforeLoad) {
 		callback(fromOwnOrigin(requestOrigin, permission));
 	});
 	session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => {
-		return fromOwnOrigin(origin, permission);
+		// Electron reports this origin as a URL ("http://127.0.0.1:1234/"), so a
+		// plain string comparison with allowedOrigin() never matched.
+		let checkedOrigin = null;
+		try { checkedOrigin = new URL(origin).origin; } catch { /* no usable origin: deny */ }
+		return fromOwnOrigin(checkedOrigin, permission);
 	});
 
 	win.webContents.on("will-navigate", (event, target) => {
