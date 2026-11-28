@@ -981,13 +981,18 @@ body {
 	break-inside: avoid;
 }
 
-/* A card is never taller than its column (owner, 2026-11-28): a card that
- * outgrows the column's height cannot MOVE whole to another column either —
- * the column is its only room — so the browser slices it. Capping the card's
- * body at 0.8 of the column (owner's line: half was too tight) leaves room
- * for the blocks around it, and the card scrolls instead of being cut.
- * The column height is measured by components/column-track.tsx and set as
- * --lh-column-height on the board.
+/* A card is never taller than 80% of the room there is to display it
+ * (owner's rule, 2026-11-28): the COLUMN height — the session area the board
+ * actually fills — at 0.8. Not the viewport (that includes chrome the board
+ * never uses) and not the whole column (a card at full column height leaves
+ * its neighbours none of the same column).
+ *
+ * The cap exists because a card taller than its column cannot MOVE whole into
+ * another one — the column is all the room there is — so the browser slices
+ * it. The card scrolls in itself instead.
+ *
+ * The column height is measured on the board by components/column-track.tsx
+ * and published as --lh-column-height.
  *
  * The scroll box is the card's OWN CHILD, never the card. `overflow-y: auto`
  * on the card would make it a scroll container, and the adaptive question

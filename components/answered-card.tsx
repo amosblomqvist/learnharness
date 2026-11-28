@@ -168,9 +168,9 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			{/* In the board, a card taller than its column cannot move whole into
 			    another one — the column is all the room there is — so the browser
 			    slices it. This wrapper is the card's ONE scroll box in board mode
-			    (app/globals.css caps it at --lh-column-height): the card itself stays
-			    a plain, measurable box for the adaptive question layout. Vertical
-			    mode renders display: contents, so the DOM and paint are unchanged. */}
+			    (app/globals.css caps it at 0.8 of the column height): the card itself stays a plain,
+			    measurable box for the adaptive question layout. Vertical mode
+			    renders display: contents, so the DOM and paint are unchanged. */}
 			<div data-answered-card-body="" className="lh-answered-card-body">
 			{/* Two columns (Adapt question layout): question left; options,
 			    confidence and the answer right, centered; everything else full

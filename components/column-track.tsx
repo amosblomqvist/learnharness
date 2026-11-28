@@ -237,8 +237,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 		if (typeof ResizeObserver === "undefined") return;
 		const track = trackRef.current;
 		const observer = new ResizeObserver(() => {
-			// The board's content height IS the column height; the CSS caps an
-			// over-tall card at it (app/globals.css, --lh-column-height).
+			// The board's content height IS the column height — the room there
+			// is to display a card. The CSS caps an over-tall card at 0.8 of it
+			// (app/globals.css, --lh-column-height).
 			const board = boardRef.current;
 			if (board) board.style.setProperty("--lh-column-height", `${board.clientHeight}px`);
 			if (followingRef.current) pinToLatest();

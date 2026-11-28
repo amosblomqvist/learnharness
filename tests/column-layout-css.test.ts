@@ -162,7 +162,7 @@ it("a card taller than one column scrolls inside the column instead of being sli
 	const declarations = rulesFor(".lh-column-track [data-answered-card-body]").flatMap(style => style.declarations);
 	assert.ok(
 		declarations.includes("max-height: calc(var(--lh-column-height, 200vh) * 0.8)"),
-		"the card body is capped at 0.8 of the measured column height",
+		"the card body is capped at 80% of the column height",
 	);
 	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
 	// The scroll box is the body, never the card: a clipping card is a scroll
