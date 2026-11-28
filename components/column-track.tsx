@@ -262,8 +262,12 @@ export function stretchShift(over: number, limit: number): number {
 export function cardWheel(scrollTop: number, delta: number, max: number, limit = 200): { scrollTop: number; over: number; board: number } {
 	if (max <= 0) return { scrollTop, over: 0, board: delta };
 	const next = scrollTop + delta;
-	if (next < 0) return { scrollTop: 0, over: Math.max(next, -limit * 4), board: Math.abs(next) > limit ? delta : 0 };
-	if (next > max) return { scrollTop: max, over: Math.min(next - max, limit * 4), board: next - max > limit ? delta : 0 };
+	// The board takes over once the card has yielded twice its stretch: one step
+	// of bounce at the edge, and the next step is the board's (owner, 2026-11-29:
+	// "requires too much energy to move horizontally").
+	const handover = limit * 2;
+	if (next < 0) return { scrollTop: 0, over: Math.max(next, -limit * 6), board: Math.abs(next) > handover ? delta : 0 };
+	if (next > max) return { scrollTop: max, over: Math.min(next - max, limit * 6), board: next - max > handover ? delta : 0 };
 	return { scrollTop: next, over: 0, board: 0 };
 }
 
@@ -303,7 +307,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	const stepCard = useCallback(
 		(card: HTMLElement, delta: number) => {
 			const track = trackRef.current;
-			const limit = Math.max(80, Math.round(card.clientHeight * 0.45));
+			// A short, firm band rather than a long elastic one (owner,
+			// 2026-11-29: "too much stretchiness"): at most 64px of give.
+			const limit = Math.min(64, Math.max(24, Math.round(card.clientHeight * 0.08)));
 			const pan = cardWheel(card.scrollTop, delta, card.scrollHeight - card.clientHeight, limit);
 			card.scrollTop = pan.scrollTop;
 			if (pan.board !== 0 && track && track.scrollWidth > track.clientWidth) track.scrollLeft += pan.board;
