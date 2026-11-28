@@ -977,9 +977,37 @@ body {
 /* An option row is atomic inside a card too, so the card never breaks
  * mid-answer even if it is ever allowed to fragment again. */
 .lh-column-track [data-kbdrow],
-.lh-column-track [data-testid="answered-other"],
-.lh-column-track [data-answered-option] {
+.lh-column-track [data-testid="answered-other"] {
 	break-inside: avoid;
+}
+
+/* A card is never taller than its column (owner, 2026-11-28): a card that
+ * outgrows the column height cannot MOVE whole to another column either —
+ * the column is its only room — so the browser slices it. Capping it at the
+ * column's content height (measured by components/column-track.tsx and set
+ * as --lh-column-height on the board) turns the rare over-tall card into a
+ * one-column scroll box instead: every card visible, none cut. */
+.lh-column-track [data-testid="answered-card"] {
+	max-height: var(--lh-column-height, none);
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+}
+
+/* An equation inside an answer's choice: the choice's label is a
+ * shrink-to-fit flex item, and inside a multi-column flow a percentage
+ * resolves against its auto width — so the equation, which in vertical mode
+ * scrolls inside its own box (the :not(.katex-display) > .katex rule above),
+ * is unconstrained here and spills past the card into the next column.
+ * Cap the label at its row's definite width and make THE LABEL the scroll
+ * box in board mode: the formula scrolls where the reader sees it. */
+.lh-column-track [data-answered-option-label],
+.lh-column-track [data-testid="answered-other"] > span {
+	min-width: 0;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
 }
 
 /* ============================================================

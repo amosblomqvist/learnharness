@@ -199,7 +199,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			<div className={columns ? "flex min-w-0 flex-col justify-center" : "contents"}>
 
 			{((answer.options?.length ?? 0) > 0 || answer.other) && (
-				<div ref={optionsRef} className="space-y-1.5 text-sm">
+				<div ref={optionsRef} className="flex flex-col gap-1.5 text-sm">
 					{answer.options?.map((opt) => {
 						const sel = selectedIdx.has(opt.index);
 						const key = isQuiz && correctIdx.has(opt.index);
@@ -207,9 +207,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						return (
 							<div
 								key={opt.index}
-								data-answered-option=""
 								className={cn(
-									"flex items-center gap-2 rounded-lg border px-3 py-1.5 break-inside-avoid",
+									"flex items-center gap-2 rounded-lg border px-3 py-1.5",
 									sel && key && "border-success/60 bg-success/10",
 									sel && !key && isQuiz && "border-error/60 bg-error/10",
 									sel && !isQuiz && "border-primary bg-accent",
@@ -255,7 +254,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 					{answer.other && (
 						<div
 							data-testid="answered-other"
-							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5 break-inside-avoid"
+							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
 							<span>“<PathText text={answer.other} />”</span>
 						</div>

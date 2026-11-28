@@ -177,6 +177,7 @@ export interface ColumnTrackProps {
 
 export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQuestion, onRetireQuestion, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
+	const boardRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
@@ -236,6 +237,10 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 		if (typeof ResizeObserver === "undefined") return;
 		const track = trackRef.current;
 		const observer = new ResizeObserver(() => {
+			// The board's content height IS the column height; the CSS caps an
+			// over-tall card at it (app/globals.css, --lh-column-height).
+			const board = boardRef.current;
+			if (board) board.style.setProperty("--lh-column-height", `${board.clientHeight}px`);
 			if (followingRef.current) pinToLatest();
 		});
 		if (track) observer.observe(track);
@@ -313,7 +318,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 				 * multicol as wide as the whole track would resolve to a single
 				 * column of track width — cards laid out 1350px wide in a 650px
 				 * pane (owner's report, 2026-11-28). */}
-				<div data-testid="column-board" className="lh-column-board">
+				<div ref={boardRef} data-testid="column-board" className="lh-column-board">
 				{groups.length === 0 && (
 					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
 						{tail}

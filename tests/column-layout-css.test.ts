@@ -126,7 +126,6 @@ it("blocks are atomic: cards, code, tables and math never split across columns",
 		".katex-display",
 		"pre",
 		'[data-kbdrow]',
-		'[data-answered-option]',
 	]) {
 		assert.ok(atomicSelectors.includes(hook), `atomic blocks cover ${hook}`);
 	}
@@ -157,6 +156,31 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 	}
 	// Vertical mode keeps its own boxes untouched — the containment is column-scoped.
 	assert.deepEqual(declarationsFor(".katex-display"), ["overflow-x: auto", "overflow-y: hidden"]);
+});
+
+it("a card taller than one column scrolls inside the column instead of being sliced", () => {
+	const declarations = rulesFor('.lh-column-track [data-testid="answered-card"]').flatMap(style => style.declarations);
+	assert.ok(
+		declarations.includes("max-height: var(--lh-column-height, none)"),
+		"the card is capped at the measured column height",
+	);
+	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
+	// The cap is a board concern; the vertical transcript keeps its own card.
+	assert.equal(rulesFor('[data-testid="answered-card"]').length, 0);
+});
+
+it("a formula inside an answer's choice scrolls in its own label, not across columns", () => {
+	for (const box of [
+		'.lh-column-track [data-answered-option-label]',
+		'.lh-column-track [data-testid="answered-other"] > span',
+	]) {
+		const declarations = rulesFor(box).flatMap(style => style.declarations);
+		assert.ok(declarations.includes("max-width: 100%"), `${box} is capped at its row`);
+		assert.ok(declarations.includes("overflow-x: auto"), `${box} scrolls sideways`);
+		assert.ok(declarations.includes("overscroll-behavior-x: contain"), `${box} keeps the pull gesture`);
+	}
+	// Vertical mode is untouched: no label-scoped box outside the board.
+	assert.equal(rulesFor('[data-answered-option-label]').length, 0);
 });
 
 it("older rows stay painted in column mode: no content-visibility: auto oscillation", () => {
