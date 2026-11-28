@@ -159,14 +159,19 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 });
 
 it("a card taller than one column scrolls inside the column instead of being sliced", () => {
-	const declarations = rulesFor('.lh-column-track [data-testid="answered-card"]').flatMap(style => style.declarations);
+	const declarations = rulesFor(".lh-column-track [data-answered-card-body]").flatMap(style => style.declarations);
 	assert.ok(
-		declarations.includes("max-height: calc(var(--lh-column-height, 200vh) / 2)"),
-		"the card is capped at half the measured column height",
+		declarations.includes("max-height: calc(var(--lh-column-height, 200vh) * 0.8)"),
+		"the card body is capped at 0.8 of the measured column height",
 	);
 	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
-	// The cap is a board concern; the vertical transcript keeps its own card.
-	assert.equal(rulesFor('[data-testid="answered-card"]').length, 0);
+	// The scroll box is the body, never the card: a clipping card is a scroll
+	// container, and the adaptive question layout measures the card's width.
+	const card = rulesFor('.lh-column-track [data-testid="answered-card"]').flatMap(style => style.declarations);
+	assert.ok(!card.some(d => d.startsWith("overflow")), "the card itself never clips or scrolls");
+	assert.ok(!card.some(d => d.startsWith("max-height")), "the cap is on the body, not the card");
+	// Vertical mode adds no box at all: the wrapper is display: contents.
+	assert.deepEqual(rulesFor("[data-session-surface] .lh-answered-card-body").map(style => style.declarations), [["display: contents"]]);
 });
 
 it("a formula inside an answer's choice scrolls in its own label, not across columns", () => {

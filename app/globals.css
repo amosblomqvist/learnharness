@@ -981,15 +981,26 @@ body {
 	break-inside: avoid;
 }
 
-/* A card is never taller than HALF its column (owner, 2026-11-28): a card
- * that outgrows the column's height cannot MOVE whole to another column
- * either — the column is its only room — so the browser slices it. Capping
- * it at half the column means one tall card still shares its column with
- * the blocks around it, and scrolls inside itself instead of being cut.
+/* A card is never taller than its column (owner, 2026-11-28): a card that
+ * outgrows the column's height cannot MOVE whole to another column either —
+ * the column is its only room — so the browser slices it. Capping the card's
+ * body at 0.8 of the column (owner's line: half was too tight) leaves room
+ * for the blocks around it, and the card scrolls instead of being cut.
  * The column height is measured by components/column-track.tsx and set as
- * --lh-column-height on the board. */
-.lh-column-track [data-testid="answered-card"] {
-	max-height: calc(var(--lh-column-height, 200vh) / 2);
+ * --lh-column-height on the board.
+ *
+ * The scroll box is the card's OWN CHILD, never the card. `overflow-y: auto`
+ * on the card would make it a scroll container, and the adaptive question
+ * layout measures the card's clientWidth to decide its two columns — a card
+ * that clips is still measured, but the clip fights the grid it places. The
+ * inner wrapper scrolls, so the card keeps a plain, measurable box. */
+/* Vertical mode: the body adds no box at all — the card is exactly as it
+ * was before the wrapper existed. */
+[data-session-surface] .lh-answered-card-body {
+	display: contents;
+}
+.lh-column-track [data-answered-card-body] {
+	max-height: calc(var(--lh-column-height, 200vh) * 0.8);
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
