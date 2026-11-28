@@ -79,6 +79,21 @@ export function groupMessagesIntoColumns(messages: readonly LhViewMessage[]): Co
 	return groups;
 }
 
+/** The block the learner is reading: the first visible box inside the
+ *  leftmost visible column. Repagination moves every block to a new column, so
+ *  this is the reference the board keeps in place across a content change (a
+ *  click that expands a thinking block, a streamed token, a card that grows). */
+export function columnAnchor(track: HTMLElement): { el: HTMLElement; left: number } | null {
+	const bounds = track.getBoundingClientRect();
+	for (const row of track.querySelectorAll<HTMLElement>(".lh-column-pane > *")) {
+		const rect = row.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) continue;
+		if (rect.right < bounds.left + 8) continue;
+		return { el: row, left: rect.left };
+	}
+	return null;
+}
+
 /** What the stick-to-right controller watches (pure, exported for tests): a
  *  new pane, a new message inside the newest pane, or text arriving in its
  *  last message — streaming appends inside one part, so its length is the
@@ -158,6 +173,7 @@ export interface ColumnTrackProps {
 
 export function ColumnTrack({ groups, renderGroup, tail, onTrackElement }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
+	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
 	followingRef.current = following;
@@ -165,11 +181,33 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement }: Colum
 	// Null on mount: the first run pins the freshly laid-out track to its newest
 	// pane (a session opens on the latest turn, exactly like the vertical column).
 	const lastSignatureRef = useRef<string | null>(null);
+	// The block the learner is reading, and where it sat. Multi-column flow
+	// re-paginates the WHOLE board whenever any block changes height, so a click
+	// in the newest rows silently moves every older block to another column: the
+	// reader stays at the same scrollLeft and their history is gone. This anchor
+	// is scrolled back into place after every render.
+	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
 	const pinToLatest = useCallback(() => {
 		const track = trackRef.current;
 		if (track) track.scrollLeft = columnStickTarget(track);
 	}, []);
+
+	// Keep the anchor where the learner left it. Reading the previous anchor's
+	// new position and correcting scrollLeft by that delta restores the view even
+	// though the fragment moved to a different column (or a different scroll
+	// range entirely). Following the newest pane takes precedence: while the
+	// track sits at its right end the board is meant to move.
+	useIsoLayoutEffect(() => {
+		const track = trackRef.current;
+		if (!track) return;
+		const previous = anchorRef.current;
+		if (previous && previous.el.isConnected && !followingRef.current) {
+			const delta = previous.el.getBoundingClientRect().left - previous.left;
+			if (Math.abs(delta) > 1) track.scrollLeft += delta;
+		}
+		anchorRef.current = columnAnchor(track);
+	});
 
 	const jumpToLatest = useCallback(() => {
 		pinToLatest();
@@ -185,24 +223,32 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement }: Colum
 	}, [signature, pinToLatest]);
 
 	// The transcript keeps growing after the first paint (fonts, KaTeX, diagrams,
-	// a streamed turn) and that growth happens without a signature change. While
-	// the learner follows, keep the track at its real right end.
+	// a streamed turn) and that growth happens without a signature change — a
+	// click that expands a thinking block is the same thing: the newest pane gets
+	// taller and the board has to follow it, or the new content lands off-screen.
+	// The track's own box never changes size in that case, so observe the newest
+	// pane (and the track, for window resizes).
 	useEffect(() => {
+		if (typeof ResizeObserver === "undefined") return;
 		const track = trackRef.current;
-		if (!track || typeof ResizeObserver === "undefined") return;
 		const observer = new ResizeObserver(() => {
 			if (followingRef.current) pinToLatest();
 		});
-		observer.observe(track);
+		if (track) observer.observe(track);
+		const newest = newestPaneRef.current;
+		if (newest) observer.observe(newest);
 		return () => observer.disconnect();
-	}, [pinToLatest]);
+	}, [pinToLatest, signature]);
 
 	// The scroll position IS the follow state: a scroll event that leaves the
 	// right end is the learner (or a reveal) moving into history.
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
-		const onScroll = () => setFollowing(columnAtRightEnd(track));
+		const onScroll = () => {
+			setFollowing(columnAtRightEnd(track));
+			anchorRef.current = columnAnchor(track);
+		};
 		track.addEventListener("scroll", onScroll, { passive: true });
 		return () => track.removeEventListener("scroll", onScroll);
 	}, []);
@@ -244,7 +290,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement }: Colum
 					</div>
 				)}
 				{groups.map((group, index) => (
-					<div key={group.key} data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
+					<div
+						key={group.key}
+						ref={index === groups.length - 1 ? newestPaneRef : undefined}
+						data-testid="column-pane"
+						data-session-find-root=""
+						className="lh-column-pane space-y-4 pb-6"
+					>
 						{renderGroup(group)}
 						{index === groups.length - 1 ? tail : null}
 					</div>
