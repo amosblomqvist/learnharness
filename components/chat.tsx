@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -1047,6 +1048,8 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
+	// The board's last column: the pending question is portalled into it below.
+	const [questionColumn, setQuestionColumn] = useState<HTMLDivElement | null>(null);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1968,6 +1971,7 @@ export function Chat({
 			controlRef={columnsMode ? boardDockControl : undefined}
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
+			boardColumn={columnsMode ? questionColumn : null}
 			onJumpToEnd={() => {
 				const el = transcriptElement;
 				if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
@@ -2267,6 +2271,9 @@ export function Chat({
 							onTrackElement={setTranscriptElement}
 							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
+							lastColumn={(pending || pendingPlugin) ? (
+								<div ref={setQuestionColumn} data-testid="board-question-column" className="lh-board-question" />
+							) : null}
 						/>
 						{/* The finish (owner, 2026-11-28: "bring back some type of
 						    gradient for the finish"): the board gets the same bottom
@@ -2571,6 +2578,7 @@ export function DockOverlay({
 	onDictate,
 	dictating,
 	onJumpToEnd,
+	boardColumn,
 	controlRef,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
@@ -2585,6 +2593,10 @@ export function DockOverlay({
 	/** Board layout: the pill's arrow goes to the end of the board — where the
 	 *  question is — instead of opening the sheet (owner, 2026-11-29). */
 	onJumpToEnd?: () => void;
+	/** Board layout: the DOM node of the board's last column. The question card
+	 *  is portalled into it, so the board shows the question at the end of the
+	 *  document (owner, 2026-11-29) while the dock keeps ONE mounted form. */
+	boardColumn?: HTMLElement | null;
 	/** Board layout: the track's wheel overscroll and the pill drive the sheet
 	 *  through this ref (a native wheel listener cannot use a prop). */
 	controlRef?: { current: BoardDockControl | null };
@@ -3067,6 +3079,34 @@ export function DockOverlay({
 	// (invisible) so draft, dictation claim and layout animation survive.
 	const boardPill = !!overBoard && ownsDock && mode !== "chat";
 	const collapsedPill = boardPill && !expanded;
+	const boardHost = overBoard && boardColumn ? boardColumn : null;
+	// The pending question, ONE element: inline in the sheet as before, or
+	// portalled into the board's last column (owner, 2026-11-29), so the same
+	// mounted form keeps its draft, claim and state wherever it is shown.
+	const boardQuestionCard = pending ? (
+					<QuestionDock
+						viewReader={nativeViewReader}
+						toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
+						toolCallId={pending.toolCallId}
+						input={pending.input as never}
+						expanded={boardHost ? true : expanded}
+						reveal={boardHost ? true : revealPending}
+						phase={phase}
+						onExpand={expandAndReveal}
+						onSubmit={onSubmitAnswer}
+						onPrepareSubmission={onPrepareBuiltin}
+						hasPendingInput={onBuiltinPendingInput}
+						preparing={preparing}
+						initialDraft={initialQuestionDraft}
+						onSaveDraft={onSaveQuestionDraft}
+						workingRef={workingRef}
+						onEscape={dictationCancel}
+						dictationClaim={!revealPending}
+						compactionRunning={compactionRunning}
+						layoutRequest={layoutRequest}
+						onLayout={setQuestionLayout}
+					/>
+	) : null;
 
 	// The question sheet is a column of the board, not an overlay (owner,
 	// 2026-11-28): while it is up, the track stops a strip short of the right
@@ -3175,6 +3215,7 @@ export function DockOverlay({
 					    the bottom of the board. */}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
+						boardHost && "hidden",
 						boardPill && "fixed top-1/2 right-8 z-20 w-[calc(100vw-5rem)] -translate-y-1/2",
 						collapsedPill && "pointer-events-none opacity-0",
 						boardPill && expanded && "lh-board-sheet-in",
@@ -3213,28 +3254,7 @@ export function DockOverlay({
 									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss); }}>Dismiss question</Button></>}
 								</div>
 							) : pending ? (
-								<QuestionDock
-									viewReader={nativeViewReader}
-									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
-									toolCallId={pending.toolCallId}
-									input={pending.input as never}
-									expanded={expanded}
-									reveal={revealPending}
-									phase={phase}
-									onExpand={expandAndReveal}
-									onSubmit={onSubmitAnswer}
-									onPrepareSubmission={onPrepareBuiltin}
-									hasPendingInput={onBuiltinPendingInput}
-									preparing={preparing}
-									initialDraft={initialQuestionDraft}
-									onSaveDraft={onSaveQuestionDraft}
-									workingRef={workingRef}
-									onEscape={dictationCancel}
-									dictationClaim={!revealPending}
-									compactionRunning={compactionRunning}
-									layoutRequest={layoutRequest}
-									onLayout={setQuestionLayout}
-								/>
+								boardHost ? createPortal(boardQuestionCard, boardHost) : boardQuestionCard
 							) : pluginPractice ? (
 								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (

@@ -926,6 +926,26 @@ body {
 
 /* Turn wrapper inside the multi-column track: plain block flow so prose
  * fragments cleanly across columns without clipping or flex barriers. */
+/* The question's column (owner, 2026-11-29): the pending question is shown at
+ * the end of the document, in a column of its own after the last one, instead
+ * of only in a sheet over the board. Atomic: a question card never splits. */
+.lh-column-track [data-testid="board-question-column"] {
+	break-inside: avoid;
+}
+
+/* The portalled card is a column block, not the board's fixed sheet. */
+.lh-column-track [data-testid="board-question-column"] [data-attachment-composer] {
+	position: static;
+	display: block;
+	width: 100%;
+	max-width: none;
+	transform: none;
+	opacity: 1;
+	max-height: none;
+	overflow: visible;
+	box-shadow: none;
+}
+
 .lh-column-pane {
 	display: block;
 }

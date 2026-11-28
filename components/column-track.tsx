@@ -197,6 +197,10 @@ export interface ColumnTrackProps {
 	/** The live tail of the newest turn (placeholder, compaction, errors) —
 	 *  the last pane's, since that is where the newest turn is. */
 	tail?: React.ReactNode;
+	/** A block that is a COLUMN of its own, after the panes and outside them
+	 *  (owner, 2026-11-29): the pending question. Inside a pane its height and
+	 *  its break rules are the pane's, so it could never be one column. */
+	lastColumn?: React.ReactNode;
 	/** Reports the track as the session's transcript scope (citation reveal
 	 *  and the selection toolbar read it). */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
@@ -211,7 +215,7 @@ export interface ColumnTrackProps {
 	onRetireQuestion?: () => void;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQuestion, onRetireQuestion, columnWidthPx }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, lastColumn, onTrackElement, onPullQuestion, onRetireQuestion, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
@@ -382,6 +386,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 						{index === groups.length - 1 ? tail : null}
 					</div>
 				))}
+					{lastColumn}
 				</div>
 			</div>
 			{!following && (
