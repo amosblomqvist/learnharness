@@ -7,7 +7,7 @@ import { useStickToBottomContext } from "use-stick-to-bottom";
 import { estimateTranscriptRow, type TranscriptRow } from "./transcript-rows";
 import { TranscriptRowState } from "./transcript-row-state";
 import { TRANSCRIPT_OVERSCAN, transcriptJumpWindow, transcriptJumpRestoreOffset, transcriptJumpTravel, type TranscriptJumpWindow } from "./transcript-jump";
-import { transcriptReadingAnchor, transcriptWindow } from "./transcript-window";
+import { transcriptInteractionRows, transcriptReadingAnchor, transcriptWindow } from "./transcript-window";
 import { useTranscriptScrollbar } from "./transcript-scrollbar";
 
 const TranscriptRowBody = memo(function TranscriptRowBody({ row, state, render }: {
@@ -258,18 +258,7 @@ export function VirtualTranscript({ rows, handleRef, children }: {
 		if (!scroll) return;
 		const release = () => { cancelJumpRef.current(); setPinned(null); };
 		const retain = () => {
-			const selection = document.getSelection();
-			const indexOf = (element: Element | null | undefined) => {
-				const row = element?.closest<HTMLElement>("[data-transcript-row]");
-				return row && root.current?.contains(row) ? Number(row.dataset.transcriptRow) : null;
-			};
-			const indexes: number[] = [];
-			const focused = indexOf(document.activeElement);
-			if (focused !== null) indexes.push(focused);
-			if (selection && !selection.isCollapsed) {
-				const start = indexOf(selection.anchorNode?.parentElement), end = indexOf(selection.focusNode?.parentElement);
-				if (start !== null && end !== null) for (let index = Math.min(start, end); index <= Math.max(start, end); index++) indexes.push(index);
-			}
+			const indexes = transcriptInteractionRows(root.current, document.activeElement, document.getSelection());
 			setInteractionRows(previous => previous.length === indexes.length && previous.every((index, at) => index === indexes[at]) ? previous : indexes);
 		};
 		scroll.addEventListener("wheel", release, { passive: true });
