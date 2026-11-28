@@ -122,22 +122,26 @@ export interface ScrollbarBox {
 	getBoundingClientRect(): { left: number; top: number };
 }
 
-/** True when the pointer sits ON one of `el`'s scrollbars rather than on its
- *  content. Wheeling there belongs to that element — the browser scrolls the
- *  box the bar belongs to — so the board must not take the gesture (owner,
- *  2026-11-28: "if mouse is on a scrollbar, scrolling scrolls that bar"). */
-export function wheelOverScrollbar(el: ScrollbarBox, clientX: number, clientY: number): boolean {
+/** Which of `el`'s scrollbars the pointer sits ON, if any: "y" for the
+ *  vertical bar, "x" for the horizontal one, null for the content.
+ *
+ *  Wheeling on a bar moves THAT bar, either axis (owner, 2026-11-28: "if mouse
+ *  is on a scrollbar, scrolling scrolls that bar" — "should work for
+ *  horizontal bars as well"). The axis matters because a vertical wheel over a
+ *  horizontal bar does nothing natively, so the handler must translate it. */
+export function scrollbarAxisAt(el: ScrollbarBox, clientX: number, clientY: number): "x" | "y" | null {
 	const rect = el.getBoundingClientRect();
 	const inWidth = clientX >= rect.left && clientX <= rect.left + el.offsetWidth;
 	const inHeight = clientY >= rect.top && clientY <= rect.top + el.offsetHeight;
-	if (!inWidth || !inHeight) return false;
+	if (!inWidth || !inHeight) return null;
 	// A gutter exists only where there is something to scroll.
 	const vGutter = el.offsetWidth - el.clientWidth;
 	if (vGutter > 0 && el.scrollHeight > el.clientHeight + 1
-		&& clientX >= rect.left + el.clientWidth) return true;
+		&& clientX >= rect.left + el.clientWidth) return "y";
 	const hGutter = el.offsetHeight - el.clientHeight;
-	return hGutter > 0 && el.scrollWidth > el.clientWidth + 1
-		&& clientY >= rect.top + el.clientHeight;
+	if (hGutter > 0 && el.scrollWidth > el.clientWidth + 1
+		&& clientY >= rect.top + el.clientHeight) return "x";
+	return null;
 }
 
 /** The scrollLeft that pins the track to its newest (rightmost) pane. */
@@ -309,14 +313,23 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 		const track = trackRef.current;
 		if (!track) return;
 		const onWheel = (event: WheelEvent) => {
-			// A wheel ON a scrollbar is that bar's own gesture, at any depth: the
-			// card's vertical bar, a formula's bar. Leave it to the browser
-			// instead of panning the board under the pointer.
+			const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+			// A wheel ON a scrollbar is that bar's own gesture, at any depth: a
+			// card's vertical bar, a formula's horizontal one. Scroll THAT bar,
+			// on ITS axis, instead of panning the board under the pointer. The
+			// vertical wheel is translated for a horizontal bar, because a
+			// vertical wheel over one does nothing on its own.
 			for (let el = event.target instanceof HTMLElement ? event.target : null; el && el !== track; el = el.parentElement) {
-				if (wheelOverScrollbar(el, event.clientX, event.clientY)) return;
+				const axis = scrollbarAxisAt(el, event.clientX, event.clientY);
+				if (!axis) continue;
+				if (delta !== 0) {
+					if (axis === "y") el.scrollTop += delta;
+					else el.scrollLeft += delta;
+					event.preventDefault();
+				}
+				return;
 			}
 			if (track.scrollWidth <= track.clientWidth) return;
-			const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
 			if (delta === 0) return;
 			const max = track.scrollWidth - track.clientWidth;
 			const atEnd = track.scrollLeft >= max - 1;
