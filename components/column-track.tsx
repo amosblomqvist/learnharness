@@ -224,11 +224,23 @@ export interface VerticalScrollerBox {
 	parentElement: VerticalScrollerBox | null;
 }
 
-export function verticalScrollerAt(target: VerticalScrollerBox | null, track: VerticalScrollerBox, delta: number): VerticalScrollerBox | null {
+export function verticalScrollerAt(
+	target: VerticalScrollerBox | null,
+	track: VerticalScrollerBox,
+	delta: number,
+	overflowYOf: (el: VerticalScrollerBox) => string = el => el.overflowY ?? "",
+): VerticalScrollerBox | null {
 	if (delta === 0) return null;
 	for (let el = target; el && el !== track; el = el.parentElement) {
+		// Only a box that really scrolls owns the wheel. Content that merely
+		// overflows a visible box (a long paragraph, a tall wrapper) reports
+		// scrollHeight over clientHeight and scrollTop pinned at 0: counting it
+		// made the wheel die on the way down and pass on the way up, which is
+		// the asymmetry this rule exists to remove (owner, 2026-11-29:
+		// "weirdly baised towards scrolling up, scrolling down never takes
+		// priority").
+		if (!/auto|scroll/.test(overflowYOf(el))) continue;
 		if (el.scrollHeight <= el.clientHeight + 1) continue;
-		if (el.overflowY && !/auto|scroll/.test(el.overflowY)) continue;
 		const room = delta > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
 		if (room) return el;
 	}
@@ -346,9 +358,24 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				}
 				return;
 			}
-			// A card that scrolls vertically owns the wheel: it scrolls through
-			// itself rather than panning the board under the pointer.
-			if (verticalScrollerAt(event.target instanceof HTMLElement ? event.target : null, track, delta)) return;
+			// One rule, both directions, same speed: while a card under the pointer
+			// can still move vertically, the whole step goes to it; the moment it
+			// cannot, the whole step pans the board. No share of the step is
+			// carved off by how much room the card had left, so a slow gesture and
+			// a fast one behave the same (owner, 2026-11-29: "not sure im a fan of
+			// speed here we are not doing tactile"). The gesture is consumed
+			// either way, so nothing scrolls twice.
+			const nested = verticalScrollerAt(
+				event.target instanceof HTMLElement ? event.target : null,
+				track,
+				delta,
+				el => getComputedStyle(el as unknown as Element).overflowY,
+			);
+			if (nested) {
+				nested.scrollTop += delta;
+				event.preventDefault();
+				return;
+			}
 			if (track.scrollWidth <= track.clientWidth) return;
 			if (delta === 0) return;
 			track.scrollLeft += delta;

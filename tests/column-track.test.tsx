@@ -388,6 +388,21 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		const box = scroller({ scrollTop: 0, scrollHeight: 400, clientHeight: 400, parentElement: track });
 		assert.equal(verticalScrollerAt(box, track, 120), null);
 	});
+	it("overflowing but non-scrollable content is not a scroller", () => {
+		// The regression that made the wheel die on the way down: a wrapper whose
+		// content overflows a visible box reports scrollHeight over clientHeight.
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const wrapper = scroller({ scrollTop: 0, scrollHeight: 2000, clientHeight: 400, overflowY: "visible", parentElement: track });
+		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, parentElement: wrapper });
+		assert.equal(verticalScrollerAt(card, track, 120), card);
+		assert.equal(verticalScrollerAt(wrapper, track, 120), null);
+	});
+	it("the computed overflow is what counts, not a property on the element", () => {
+		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
+		const card = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, overflowY: "visible", parentElement: track });
+		assert.equal(verticalScrollerAt(card, track, 120), null);
+		assert.equal(verticalScrollerAt(card, track, 120, () => "auto"), card);
+	});
 	it("a box whose vertical overflow is hidden is not a scroller", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 500, clientHeight: 400 });
 		const box = scroller({ scrollTop: 0, scrollHeight: 900, clientHeight: 400, overflowY: "hidden", parentElement: track });
