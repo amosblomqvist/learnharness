@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -316,6 +316,7 @@ export function Chat({
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
+	const boardDockControl = useRef<BoardDockControl | null>(null);
 	const pathname = usePathname();
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
 	const { manager: pluginManager } = usePlugins();
@@ -1944,6 +1945,7 @@ export function Chat({
 	const dockOverlay = (
 		<DockOverlay
 			overBoard={columnsMode}
+			controlRef={columnsMode ? boardDockControl : undefined}
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
 			viewReader={inputViewReader}
@@ -2235,6 +2237,8 @@ export function Chat({
 					<>
 						<ColumnTrack
 							groups={columnGroups}
+							onPullQuestion={() => boardDockControl.current?.expand()}
+							onRetireQuestion={() => boardDockControl.current?.collapse()}
 							onTrackElement={setTranscriptElement}
 							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
@@ -2494,6 +2498,13 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 }
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
+/** The board's handle on the dock (columns mode): the track's wheel
+ *  listener and the pill both drive the same two moves. */
+export interface BoardDockControl {
+	expand(): void;
+	collapse(): void;
+}
+
 export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence,
 	pending,
@@ -2528,6 +2539,7 @@ export function DockOverlay({
 	overBoard,
 	onDictate,
 	dictating,
+	controlRef,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
@@ -2538,6 +2550,9 @@ export function DockOverlay({
 	 *  collapsed, so speech lands in its thinking field). */
 	onDictate?: () => void;
 	dictating?: boolean;
+	/** Board layout: the track's wheel overscroll and the pill drive the sheet
+	 *  through this ref (a native wheel listener cannot use a prop). */
+	controlRef?: { current: BoardDockControl | null };
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -2927,6 +2942,17 @@ export function DockOverlay({
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
+	// Published to the board (a no-op outside columns mode: no controlRef).
+	useEffect(() => {
+		if (!controlRef) return;
+		controlRef.current = {
+			expand: () => void expandAndRevealRef.current(),
+			collapse: () => setExpanded(false),
+		};
+		return () => {
+			controlRef.current = null;
+		};
+	}, [controlRef]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
@@ -3102,7 +3128,7 @@ export function DockOverlay({
 							onClick={() => setExpanded(false)}
 							className="pointer-events-auto absolute right-3 top-3 z-20 flex size-7 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
-							<ChevronDownIcon className="size-4" />
+							<ChevronRightIcon className="size-4" />
 						</button>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
