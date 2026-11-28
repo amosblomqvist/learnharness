@@ -863,16 +863,20 @@ body {
 
 /* The horizontal multi-column flow (68ch fixed measure). Content fills
  * column 1 top-to-bottom, then spills automatically into column 2 to the
- * right, with horizontal scrolling only (no vertical scroll).
+ * right, with horizontal scrolling only.
  * Absolutely positioned so its height is DEFINITE: multi-column
  * fragmentation only works against a definite block size, otherwise the
- * browser piles every row into one clipped column. */
+ * browser piles every row into one clipped column.
+ * overflow-y: auto is a safety valve, not a reading mode: a block is
+ * atomic (below), so a single block taller than one column has nowhere to
+ * break and would be clipped by `hidden`; with auto the rare one can still
+ * be reached. When every block fits, no vertical scrollbar appears. */
 .lh-column-track {
 	position: absolute;
 	inset: 0;
 	display: block;
 	overflow-x: auto;
-	overflow-y: hidden;
+	overflow-y: auto;
 	overscroll-behavior-x: contain;
 	column-width: 68ch;
 	column-gap: 3rem;
@@ -890,6 +894,7 @@ body {
  * and never splits across two columns. */
 .lh-column-pane[data-testid="column-dock-pane"] {
 	break-before: column;
+	break-inside: avoid;
 }
 
 /* Wide math, code and tables keep their own horizontal scroll box in
@@ -902,27 +907,23 @@ body {
 	overscroll-behavior-x: contain;
 }
 
-/* Cards fragment BETWEEN their rows so a card's background and border
- * continue into the next column instead of one monolithic list jumping
- * whole. A single option row is atomic: it moves intact to the next
- * column rather than splitting mid-row. */
+/* A BLOCK IS ATOMIC (owner, 2026-11-28): a card cut in two across columns
+ * reads as broken, so every card, code block, table and display equation
+ * moves whole into the next column instead of splitting. Prose still
+ * fragments between blocks — that is what fills a column to its bottom. */
+.lh-column-track [data-testid="answered-card"],
+.lh-column-track [data-testid="column-dock-pane"] > *,
+.lh-column-track [data-testid="plan-block-compact"],
+.lh-column-track [data-testid="md-table"],
+.lh-column-track .katex-display,
+.lh-column-track pre {
+	break-inside: avoid;
+}
+
+/* An option row is atomic inside a card too, so the card never breaks
+ * mid-answer even if it is ever allowed to fragment again. */
 .lh-column-track [data-kbdrow],
 .lh-column-track [data-testid="answered-other"],
 .lh-column-track [data-answered-option] {
 	break-inside: avoid;
-}
-
-/* A card can only fragment when nothing in its chain is a grid or a
- * vertical scroller, so the adaptive two-column arrangements are undone
- * in the horizontal layout: the card renders stacked and its rows flow
- * one by one across columns, backgrounds included. */
-.lh-column-track [data-question-layout] > div,
-.lh-column-track [data-testid="question-columns"] {
-	display: block;
-}
-
-.lh-column-track [data-testid="question-columns"],
-.lh-column-track [data-question-layout] [data-dock-scroll-area] {
-	max-height: none;
-	overflow: visible;
 }

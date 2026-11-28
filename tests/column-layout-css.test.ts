@@ -66,13 +66,13 @@ function declarationsFor(selector: string): string[] {
 	return matched[0]!.declarations;
 }
 
-it("track: a 68ch horizontal multi-column flow with no vertical scroll", () => {
+it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overflow valve", () => {
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
 		"position: absolute",
 		"inset: 0",
 		"display: block",
 		"overflow-x: auto",
-		"overflow-y: hidden",
+		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
 		"column-width: 68ch",
 		"column-gap: 3rem",
@@ -85,24 +85,30 @@ it("pane: plain block flow; dock starts in its own rightmost column", () => {
 	assert.deepEqual(declarationsFor(".lh-column-pane"), ["display: block"]);
 	assert.deepEqual(declarationsFor('.lh-column-pane[data-testid="column-dock-pane"]'), [
 		"break-before: column",
+		"break-inside: avoid",
 	]);
 });
 
-it("cards fragment across columns: atomic option rows, no grid or inner scroller", () => {
+it("blocks are atomic: cards, code, tables and math never split across columns", () => {
 	const atomic = styles.filter(style => style.declarations.includes("break-inside: avoid"));
 	const atomicSelectors = atomic.map(style => style.selector).join(" ");
-	for (const hook of ['[data-kbdrow]', '[data-answered-option]', '[data-testid="answered-other"]']) {
-		assert.ok(atomicSelectors.includes(hook), `atomic rows cover ${hook}`);
+	for (const hook of [
+		'[data-testid="answered-card"]',
+		'[data-testid="column-dock-pane"] > *',
+		'[data-testid="plan-block-compact"]',
+		'[data-testid="md-table"]',
+		".katex-display",
+		"pre",
+		'[data-kbdrow]',
+		'[data-answered-option]',
+	]) {
+		assert.ok(atomicSelectors.includes(hook), `atomic blocks cover ${hook}`);
 	}
-	for (const selector of ['.lh-column-track [data-question-layout] > div', '.lh-column-track [data-testid="question-columns"]']) {
-		const matched = rulesFor(selector).flatMap(style => style.declarations);
-		assert.ok(matched.includes("display: block"), `${selector} stacks the card`);
-	}
-	for (const selector of ['.lh-column-track [data-testid="question-columns"]', '.lh-column-track [data-question-layout] [data-dock-scroll-area]']) {
-		const declarations = rulesFor(selector).flatMap(style => style.declarations);
-		assert.ok(declarations.includes("max-height: none"), `${selector} lifts the cap`);
-		assert.ok(declarations.includes("overflow: visible"), `${selector} stops its own scroll`);
-	}
+	assert.equal(
+		styles.some(style => style.selector.includes("data-question-layout] > div")),
+		false,
+		"the adaptive card layout is no longer forced open",
+	);
 });
 
 it("wide math, code and tables scroll inside their own box under the track", () => {
@@ -113,7 +119,8 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 		".lh-column-track pre",
 	];
 	for (const box of boxes) {
-		assert.ok(declarationsFor(box).includes("overscroll-behavior-x: contain"), box);
+		const declarations = rulesFor(box).flatMap(style => style.declarations);
+		assert.ok(declarations.includes("overscroll-behavior-x: contain"), box);
 	}
 	// Vertical mode keeps its own boxes untouched — the containment is column-scoped.
 	assert.deepEqual(declarationsFor(".katex-display"), ["overflow-x: auto", "overflow-y: hidden"]);
