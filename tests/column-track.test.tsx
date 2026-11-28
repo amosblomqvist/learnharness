@@ -23,6 +23,7 @@ import {
 	columnStickTarget,
 	columnTrackSignature,
 	groupMessagesIntoColumns,
+	canScrollBy,
 	scrollbarAxisAt,
 	type ColumnGroup,
 } from "../components/column-track.tsx";
@@ -364,5 +365,30 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		const math = box({ scrollHeight: 292 });
 		assert.equal(scrollbarAxisAt(math, 100 + 392 + 4, 50 + 100), null);
 		assert.equal(scrollbarAxisAt(math, 100 + 100, 50 + 292 + 4), "x");
+	});
+});
+
+describe("a block that scrolls itself keeps the wheel", () => {
+	const box = (over: Partial<Record<string, number>> = {}) => ({
+		scrollTop: 0, scrollHeight: 900, clientHeight: 292,
+		scrollLeft: 0, scrollWidth: 392, clientWidth: 392,
+		...over,
+	});
+
+	it("mid-way, a downward wheel is the block's", () => {
+		assert.equal(canScrollBy(box({ scrollTop: 100 }), 0, 120), true);
+	});
+	it("at its end, the board may pan", () => {
+		assert.equal(canScrollBy(box({ scrollTop: 608 }), 0, 120), false);
+	});
+	it("at its start, an upward wheel is not the block's", () => {
+		assert.equal(canScrollBy(box({ scrollTop: 0 }), 0, -120), false);
+	});
+	it("sideways works the same way", () => {
+		assert.equal(canScrollBy(box({ scrollWidth: 1200, scrollLeft: 10 }), 120, 0), true);
+		assert.equal(canScrollBy(box({ scrollWidth: 1200, scrollLeft: 0 }), -120, 0), false);
+	});
+	it("a block with nothing to scroll never takes the gesture", () => {
+		assert.equal(canScrollBy(box({ scrollHeight: 292 }), 0, 120), false);
 	});
 });

@@ -161,17 +161,10 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		    the bottom rhythm when a row ends the card. */}
 		<div
 			ref={cardRef}
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0 [&_.lh-answered-card-body>*:last-child]:mb-0"
+			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>
-			{/* In the board, a card taller than its column cannot move whole into
-			    another one — the column is all the room there is — so the browser
-			    slices it. This wrapper is the card's ONE scroll box in board mode
-			    (app/globals.css caps it at 0.8 of the column height): the card itself stays a plain,
-			    measurable box for the adaptive question layout. Vertical mode
-			    renders display: contents, so the DOM and paint are unchanged. */}
-			<div data-answered-card-body="" className="lh-answered-card-body">
 			{/* Two columns (Adapt question layout): question left; options,
 			    confidence and the answer right, centered; everything else full
 			    width below. Stacked, the wrappers are display: contents — the
@@ -344,7 +337,6 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
 			)}
-			</div>
 		</div>
 		</>
 	);

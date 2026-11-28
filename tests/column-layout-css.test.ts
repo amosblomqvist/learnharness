@@ -75,8 +75,6 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
 		"padding: 1.5rem 2rem",
-		// The card cap is a fraction of THIS box's height (80cqh).
-		"container-type: size",
 	]);
 });
 
@@ -158,25 +156,6 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 	}
 	// Vertical mode keeps its own boxes untouched — the containment is column-scoped.
 	assert.deepEqual(declarationsFor(".katex-display"), ["overflow-x: auto", "overflow-y: hidden"]);
-});
-
-it("a card taller than one column scrolls inside the column instead of being sliced", () => {
-	const declarations = rulesFor(".lh-column-track [data-answered-card-body]").flatMap(style => style.declarations);
-	assert.ok(
-		declarations.includes("max-height: 80cqh"),
-		"the card body is capped at 80% of the track height (the room to display it)",
-	);
-	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
-	// The vertical rule is display: contents and matches in the board too; a
-	// box that generates no box has nothing to cap or scroll.
-	assert.ok(declarations.includes("display: block"), "the board card body IS a box");
-	// The scroll box is the body, never the card: a clipping card is a scroll
-	// container, and the adaptive question layout measures the card's width.
-	const card = rulesFor('.lh-column-track [data-testid="answered-card"]').flatMap(style => style.declarations);
-	assert.ok(!card.some(d => d.startsWith("overflow")), "the card itself never clips or scrolls");
-	assert.ok(!card.some(d => d.startsWith("max-height")), "the cap is on the body, not the card");
-	// Vertical mode adds no box at all: the wrapper is display: contents.
-	assert.deepEqual(rulesFor("[data-session-surface] .lh-answered-card-body").map(style => style.declarations), [["display: contents"]]);
 });
 
 it("an answer's choice gives its formula a definite width, and the formula keeps the scroll box", () => {
