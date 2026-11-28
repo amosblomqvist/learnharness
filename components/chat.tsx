@@ -80,7 +80,7 @@ import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type Pl
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
-import { COLUMN_MIN_FIT, ColumnTrack, switchLayoutDecision, groupMessagesIntoColumns } from "@/components/column-track";
+import { COLUMN_FIT_SLACK, ColumnTrack, groupMessagesIntoColumns } from "@/components/column-track";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -140,6 +140,17 @@ import { currentUserThinkingOpen, setAllUserThinkingOpen } from "@/components/th
  * Full (unset) is exactly the full-bleed column above.
  */
 const COLUMN = "lh-transcript-column mx-auto w-full px-6";
+
+/** One board column when the transcript width is Full (unset): 68ch, measured
+ *  in place so the prose font and its size are honoured. */
+function measureFullTranscriptColumn(host: HTMLElement): number {
+	const probe = host.ownerDocument.createElement("div");
+	probe.style.cssText = "position:absolute;visibility:hidden;width:68ch;height:0;pointer-events:none";
+	host.appendChild(probe);
+	const width = probe.getBoundingClientRect().width;
+	probe.remove();
+	return width;
+}
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 // The DOCK container's fixed width (46rem, questionCardGeometry at the
 // root font size — with its horizontal chrome, px-4 + the shell's 1px
@@ -382,10 +393,12 @@ export function Chat({
 	// frame. A latched decision needs a real width change to reverse.
 	const fitRef = useRef<boolean | null>(null);
 	const widthRef = useRef(0);
+	const columnRef = useRef(0);
 	useLayoutEffect(() => {
 		if (layout !== "columns") {
 			fitRef.current = null;
 			widthRef.current = 0;
+			columnRef.current = 0;
 			setTrackFits(null);
 			return;
 		}
@@ -393,29 +406,32 @@ export function Chat({
 		if (!host) return;
 		const measure = () => {
 			const width = Math.round(host.clientWidth);
-			if (width === widthRef.current) return;
-			widthRef.current = width;
-			// The track's own column width (--lh-column-width: the learner's
-			// transcript measure, 68ch when unset); measuring the live value
-			// keeps the decision honest when the setting, the prose font or its
-			// size changes.
-			const probe = host.ownerDocument.createElement("div");
-			probe.style.cssText = "position:absolute;visibility:hidden;width:var(--lh-column-width, 68ch);height:0;pointer-events:none";
-			host.appendChild(probe);
-			const measured = probe.getBoundingClientRect().width;
-			probe.remove();
 			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
+			// The column measure is the learner's Transcript width setting, read
+			// from the setting rather than from a probe: a settings change
+			// repaints without resizing the host, so it must be seen here
+			// (68ch stands in when the width is Full/unset).
+			const measured = appearance.transcriptMaxWidth !== null
+				? (appearance.transcriptMaxWidth - 5) * rem
+				: measureFullTranscriptColumn(host);
+			// Either input changing re-decides: the setting, or the area.
+			if (width === widthRef.current && Math.round(measured) === columnRef.current) return;
+			widthRef.current = width;
+			columnRef.current = Math.round(measured);
 			const gap = 3 * rem;
 			const padding = 4 * rem;
-			// Two panes of `room` fit by construction; a wider setting is clamped
-			// to it, a narrower one keeps the learner's measure exactly.
-			const room = (width - padding - gap) / COLUMN_MIN_FIT;
-			const columnWidth = Math.min(measured, room);
-			// A pane narrower than ~36rem (45ch) is not a column worth panning to:
-			// that window wants the vertical transcript instead.
+			// The column IS the learner's measure — never squeezed to fit. A
+			// measure wider than the session area cannot be a pane at all, so
+			// that window reads vertically instead (owner, 2026-11-28: the board
+			// is the layout, and the transcript width decides which one it is).
+			const columnWidth = measured;
+			// The board is the layout when the learner's measure is a pane that can
+			// be seen whole, and not a sliver: a measure wider than the session area
+			// cannot be read as a column at all, so that window (and a very narrow
+			// one) reads vertically instead (owner, 2026-11-28: one layout, switched
+			// by the transcript width and the screen).
 			const readable = 36 * rem;
-			const next = columnWidth >= readable
-				&& switchLayoutDecision(fitRef.current, width, columnWidth, gap, padding);
+			const next = columnWidth >= readable && width - padding >= columnWidth - COLUMN_FIT_SLACK;
 			fitRef.current = next;
 			setColumnWidthPx(Math.round(columnWidth));
 			setTrackFits(next);
@@ -425,7 +441,7 @@ export function Chat({
 		const observer = new ResizeObserver(measure);
 		observer.observe(host);
 		return () => observer.disconnect();
-	}, [layout]);
+	}, [layout, appearance.transcriptMaxWidth]);
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());

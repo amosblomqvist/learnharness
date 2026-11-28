@@ -129,6 +129,12 @@ export function columnsThatFit(availableWidth: number, columnWidth: number, gap:
 	return Math.max(0, Math.floor((availableWidth + gap) / (columnWidth + gap)));
 }
 
+/** Slack between a pane and the session area that still counts as "the pane
+ *  fits": the two layouts measure the area a few pixels apart (the vertical
+ *  tree carries its own scrollbar), and that difference must not flip the
+ *  decision back and forth. */
+export const COLUMN_FIT_SLACK = 24;
+
 /** How far past the exact two-pane width the session area must move before
  *  the layout switches. The two layouts measure the area differently, so at the
  *  knife edge an unlatched test flips board ↔ vertical column on every observer
@@ -144,9 +150,10 @@ export function switchLayoutDecision(
 	columnWidth: number,
 	gap: number,
 	padding: number,
+	minimum = COLUMN_MIN_FIT,
 ): boolean {
 	const inner = availableWidth - padding;
-	const needed = COLUMN_MIN_FIT * columnWidth + (COLUMN_MIN_FIT - 1) * gap;
+	const needed = minimum * columnWidth + (minimum - 1) * gap;
 	if (!(columnWidth > 0) || !(needed > 0)) return false;
 	if (current === true) return inner >= needed * (1 - COLUMN_FIT_HYSTERESIS);
 	if (current === false) return inner >= needed * (1 + COLUMN_FIT_HYSTERESIS);
