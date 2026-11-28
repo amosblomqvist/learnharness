@@ -75,7 +75,11 @@ export function SessionFind({ scopeRef, scrollContextRef, rows = EMPTY_ROWS, vir
 	const identityRef = useRef<string | null>(null);
 	const lastQueryRef = useRef<string | null>(null);
 	const searchCache = useRef<TranscriptSearchCache>(new Map());
-	const searchIndex = useMemo(() => open ? transcriptSearchIndex(rows, searchCache.current) : [], [open, rows]);
+	const searching = open && query.length > 0;
+	const searchIndex = useMemo(() => {
+		const document = scopeRef.current?.ownerDocument;
+		return searching && document ? transcriptSearchIndex(rows, document, searchCache.current) : [];
+	}, [rows, scopeRef, searching]);
 	const matches = useMemo(() => findTranscriptMatches(searchIndex, query), [searchIndex, query]);
 	type Match = TranscriptSearchMatch | { key: string; range: Range };
 	const matchesRef = useRef<readonly Match[]>([]);
