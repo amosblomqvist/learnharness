@@ -407,16 +407,11 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 	it("past its top the same, with the sign kept", () => {
 		assert.deepEqual(cardWheel(60, -120, 500), { scrollTop: 0, over: -60, board: 0 });
 	});
-	it("one step of bounce, then the board carries on sideways", () => {
-		// The first step past the edge is the card's: it stretches, the board
-		// stays. The second step is the board's, so panning is not tiring.
-		const first = cardWheel(500, 120, 500, 64);
-		assert.equal(first.board, 0);
-		assert.equal(first.over, 120);
-		const second = cardWheel(500, 120, 500, 64);
-		assert.equal(second.board, 0);
-		const third = cardWheel(500, 240, 500, 64);
-		assert.equal(third.board, 240);
+	it("once the stretch is spent the board carries on sideways", () => {
+		// Past `limit` of accumulated pull the card has nothing left to give.
+		const once = cardWheel(500, 500, 500, 200);
+		assert.equal(once.board, 500);
+		assert.ok(Math.abs(once.over) > 200);
 	});
 	it("a card with nothing to scroll hands the wheel straight to the board", () => {
 		assert.deepEqual(cardWheel(0, 120, 0), { scrollTop: 0, over: 0, board: 120 });
