@@ -929,10 +929,12 @@ body {
  * the board's own last block, so it flows with the history instead of owning a
  * column of its own. */
 
-/* Atomic: the card mixes with the history and starts a new column only when it
- * does not fit whole. Split across two columns its background paints on the
- * first fragment only, which reads as a blank column (owner, 2026-11-29). */
+/* Its own column, never mixed into the history (owner, 2026-11-29): the card
+ * always starts a fresh column, and it is atomic so its background, border and
+ * padding can never be split over two columns — a split fragment paints white
+ * and reads as an empty column. */
 .lh-column-track [data-testid="board-question-column"] {
+	break-before: column;
 	break-inside: avoid;
 }
 
