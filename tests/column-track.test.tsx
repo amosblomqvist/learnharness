@@ -278,16 +278,30 @@ describe("the board is decided by the measure, not chosen", () => {
 		}
 	});
 
-	it("the track carries a floating dock layer over its bottom edge", () => {
+	it("the board is a plain track: no floating dock layer, no dock reserve", () => {
 		const html = chatHtml({ layout: "columns" });
 		assert.match(html, /class="lh-column-track[^"]*"/);
 		assert.equal(html.includes("lh-transcript-column"), false, "the vertical transcript column is not rendered");
 		assert.equal(html.includes("dock-spacer"), false, "column mode needs no dock reserve");
-		// The dock is not a pane: it floats over the board in its own inert layer,
-		// so it stays put wherever the learner pans.
-		assert.equal(html.includes("column-dock-pane"), false, "the dock is no longer a column");
-		const layer = html.slice(html.indexOf('data-testid="column-dock-layer"'));
-		assert.match(layer, /data-attachment-composer/, "the composer lives in the floating layer");
+		// The question is the track's own last block now (owner, 2026-11-28), so
+		// with nothing pending the track carries no composer at all — the dock is
+		// not mounted over the board any more.
+		assert.equal(html.includes("column-dock-layer"), false, "no floating dock layer over the board");
+		assert.equal(html.includes("board-question-column"), false, "no question column without a pending question");
+	});
+
+	it("the track's tail is the board's last column: inside the track, after the panes", () => {
+		const html = renderToString(
+			<ColumnTrack
+				groups={groupMessagesIntoColumns([user("u1"), assistant("a1")])}
+				renderGroup={(group) => group.messages.map((m) => <div key={m.id} data-row={m.id} />)}
+				tail={<div data-testid="question-column" />}
+			/>,
+		);
+		const trackAt = html.indexOf('data-testid="column-track"');
+		const paneAt = html.indexOf("lh-column-pane");
+		const tailAt = html.indexOf('data-testid="question-column"');
+		assert.ok(trackAt >= 0 && paneAt > trackAt && tailAt > paneAt, "the tail follows the panes inside the track");
 	});
 });
 

@@ -317,7 +317,6 @@ export function Chat({
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
-	const boardDockControl = useRef<BoardDockControl | null>(null);
 	const pathname = usePathname();
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
 	const { manager: pluginManager } = usePlugins();
@@ -1047,6 +1046,38 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
+	// The pending question is the board's LAST COLUMN (owner, 2026-11-28), so it
+	// can be panned out of view like any column. The pill is only a way back to
+	// it: it appears while that column is off screen and disappears the moment
+	// it is back — no sheet, nothing to open or collapse.
+	const questionColumnRef = useRef<HTMLDivElement | null>(null);
+	const [questionOffscreen, setQuestionOffscreen] = useState(false);
+	useEffect(() => {
+		if (!columnsMode || typeof IntersectionObserver === "undefined") return;
+		const target = questionColumnRef.current;
+		if (!target) return;
+		const observer = new IntersectionObserver(entries => {
+			const entry = entries.at(-1);
+			if (entry) setQuestionOffscreen(!entry.isIntersecting);
+		}, { root: transcriptElement ?? null, threshold: 0 });
+		observer.observe(target);
+		return () => observer.disconnect();
+	}, [columnsMode, transcriptElement, pending, pendingPlugin]);
+	const jumpToQuestion = useCallback(() => {
+		const el = transcriptElement;
+		if (!el) return;
+		el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
+	}, [transcriptElement]);
+	// The question column is NEW content at the board's end, so the board goes
+	// to it — the track's own stick-to-latest watches the panes, not this block,
+	// and without this the new column landed half past the window edge.
+	useEffect(() => {
+		if (!columnsMode || !(pending || pendingPlugin)) return;
+		const el = transcriptElement;
+		if (!el) return;
+		const frame = requestAnimationFrame(() => el.scrollTo({ left: el.scrollWidth, behavior: "auto" }));
+		return () => cancelAnimationFrame(frame);
+	}, [columnsMode, transcriptElement, pending, pendingPlugin]);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1965,9 +1996,6 @@ export function Chat({
 	const dockOverlay = (
 		<DockOverlay
 			overBoard={columnsMode}
-			controlRef={columnsMode ? boardDockControl : undefined}
-			onDictate={dictation.toggle}
-			dictating={dictation.active}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 			pending={pending}
@@ -2085,17 +2113,20 @@ export function Chat({
 		/>
 	);
 
-	// Column mode's dock: a StickToBottom provider, because the dock's own height
-	// budget measures a column to fit the question, and because its fold machine
-	// has no transcript to leave here — the dock never folds on the board. It is
-	// NOT a pane of the track: the layer below pins it over the board's bottom
-	// edge, so it stays put wherever the learner pans and the question sheet
-	// opens upward over the tiles instead of scrolling away to the right.
+	// Column mode's dock: a StickToBottom provider (the dock's height budget and
+	// its layout solving read the context), sized to its content because on the
+	// board the dock IS a column — the track's last block, in the flow, never an
+	// overlay over another column.
 	const columnDock = (
-		<Conversation className="h-full w-full" role="region" aria-label="Composer" initial="instant">
+		<Conversation className="relative h-full w-full" role="region" aria-label="Composer" initial="instant">
 			{(context) => (
 				<>
-					<div ref={context.scrollRef} aria-hidden="true" className="h-full w-full overflow-y-auto" />
+					{/* The dock's height budget measures THIS element as its column
+					    (dock-height.ts reads column.clientHeight). On the board that
+					    column is the question column itself — it fills the column, takes
+					    no flow space — so the dock clamps to one column exactly as it
+					    clamps to the window vertically. */}
+					<div ref={context.scrollRef} aria-hidden="true" className="absolute inset-0 w-full overflow-hidden" />
 					{dockOverlay}
 				</>
 			)}
@@ -2258,10 +2289,19 @@ export function Chat({
 						<ColumnTrack
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
-							onPullQuestion={() => boardDockControl.current?.expand()}
-							onRetireQuestion={() => boardDockControl.current?.collapse()}
 							onTrackElement={setTranscriptElement}
 							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
+							/* The question is the LAST COLUMN of the board (owner, 2026-11-28):
+							   the same mounted shell the vertical dock uses, so its draft, its
+							   dictation claim and its form state survive — laid out as a column
+							   after the history, never over it. Outside the panes on purpose: a
+							   block inside a pane inherits the pane's fragmentation, and this
+							   one has to be a single column. */
+							lastColumn={columnsMode && (pending || pendingPlugin) ? (
+								<div ref={questionColumnRef} data-testid="board-question-column" className="lh-board-question">
+									{columnDock}
+								</div>
+							) : null}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
 						{/* The finish (owner, 2026-11-28: "bring back some type of
@@ -2270,12 +2310,44 @@ export function Chat({
 						    run out of the edge instead of being sliced by it. Under the
 						    dock layer, over the board, and never in the way. */}
 						<div aria-hidden="true" data-testid="board-fade" className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-						{/* The floating dock layer: inert everywhere except on the dock
-						    itself (DockOverlay is pointer-events-none at its root), so
-						    the board still pans and its cards still take clicks. */}
-						<div data-testid="column-dock-layer" className="pointer-events-none absolute inset-0 z-10">
-							{columnDock}
-						</div>
+						{/* The way back to the question when its column is panned out of
+						    view (owner, 2026-11-28): mic on top (speech lands in the
+						    question's own thinking field), arrow below to go to it. It
+						    lives OUTSIDE the track on purpose — the track's size
+						    containment would anchor a fixed child to the board instead
+						    of to the window. */}
+						{questionOffscreen && (pending || pendingPlugin) && (
+							<div data-testid="column-dock-pill" className="pointer-events-auto fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur">
+								{dictation.active && (
+									<div className="absolute top-1/2 right-full mr-2 w-56 -translate-y-1/2 rounded-full border bg-card px-3 py-1 shadow-lg">
+										<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />
+									</div>
+								)}
+								<button
+									type="button"
+									data-testid="column-dock-mic"
+									aria-label={dictation.active ? "Stop dictation" : "Dictate while you think"}
+									title={dictation.active ? "Stop dictating" : "Dictate — speech lands in your thinking"}
+									onClick={dictation.toggle}
+									className={cn(
+										"flex size-9 cursor-pointer items-center justify-center rounded-full border transition-colors",
+										dictation.active ? "border-destructive/50 bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+									)}
+								>
+									{dictation.active ? <SquareIcon className="size-3.5" /> : <MicIcon className="size-4" />}
+								</button>
+								<button
+									type="button"
+									data-testid="column-dock-open"
+									aria-label="Go to the question"
+									title="Go to the question"
+									onClick={jumpToQuestion}
+									className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
+								>
+									<ArrowLeftIcon className="size-4" />
+								</button>
+							</div>
+						)}
 					</>
 				) : (
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
@@ -2527,11 +2599,6 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 /** Host-only composition/test seam; never part of the plugin SDK. */
 /** The board's handle on the dock (columns mode): the track's wheel
  *  listener and the pill both drive the same two moves. */
-export interface BoardDockControl {
-	expand(): void;
-	collapse(): void;
-}
-
 export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence,
 	pending,
@@ -2564,22 +2631,11 @@ export function DockOverlay({
 	setupCta,
 	queuedSteers,
 	overBoard,
-	onDictate,
-	dictating,
-	controlRef,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
 	 *  apron and no fade band with it — its own card is the only surface. */
 	overBoard?: boolean;
-	/** Board layout: dictate from the pill at the bottom-left corner, without
-	 *  opening the sheet (the question keeps its dictation claim while
-	 *  collapsed, so speech lands in its thinking field). */
-	onDictate?: () => void;
-	dictating?: boolean;
-	/** Board layout: the track's wheel overscroll and the pill drive the sheet
-	 *  through this ref (a native wheel listener cannot use a prop). */
-	controlRef?: { current: BoardDockControl | null };
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -2969,17 +3025,6 @@ export function DockOverlay({
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
-	// Published to the board (a no-op outside columns mode: no controlRef).
-	useEffect(() => {
-		if (!controlRef) return;
-		controlRef.current = {
-			expand: () => void expandAndRevealRef.current(),
-			collapse: () => setExpanded(false),
-		};
-		return () => {
-			controlRef.current = null;
-		};
-	}, [controlRef]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
@@ -3014,7 +3059,7 @@ export function DockOverlay({
 
 	useEffect(() => {
 		const el = scrollRef.current;
-		if (!el) return;
+		if (!el || overBoard) return;
 		const onScroll = () => {
 			if (!pendingRef.current) return;
 			// Resize mute (owner, resize round): a geometry change re-clamps
@@ -3057,23 +3102,19 @@ export function DockOverlay({
 	// while thinking and an arrow that pulls the question up on the left —
 	// instead of a bar riding the whole bottom edge. The shell stays mounted
 	// (invisible) so draft, dictation claim and layout animation survive.
-	const boardPill = !!overBoard && ownsDock && mode !== "chat";
-	const collapsedPill = boardPill && !expanded;
-
-	// The question sheet is a column of the board, not an overlay (owner,
-	// 2026-11-28): while it is up, the track stops a strip short of the right
-	// edge — the sheet's own width plus the 3rem gutter and the track's 2rem
-	// padding — so the question occupies a blank column of its own instead of
-	// covering the newest one. Written on the root because the track is a
-	// sibling, not a child, of this shell.
-	useIsoLayoutEffect(() => {
-		const root = document.documentElement;
-		if (boardPill && expanded) root.style.setProperty("--lh-board-dock-column", `calc(${Math.round(dockW)}px + 5rem)`);
-		else root.style.removeProperty("--lh-board-dock-column");
-		return () => {
-			root.style.removeProperty("--lh-board-dock-column");
-		};
-	}, [boardPill, expanded, dockW]);
+	// On the board the question is the transcript's LAST COLUMN, in the flow,
+	// never a sheet over other columns (owner, 2026-11-28: "it is static ... it
+	// isn't actually collapsed"). It is therefore always open while it waits:
+	// the collapse machine — pill, sheet, pull gesture, fold — belongs to the
+	// vertical dock only.
+	useEffect(() => {
+		if (!overBoard) return;
+		// Revealed as well as open: a teach-phase check that is merely "open" is
+		// still behind its invitation, and on the board the question is simply
+		// there — the column IS the question.
+		if (!revealed) setRevealed(true);
+		if (!expanded) setExpanded(true);
+	}, [overBoard, expanded, revealed]);
 
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
@@ -3100,7 +3141,9 @@ export function DockOverlay({
 	// never animates; the fold/unfold morphs like teaching always has.
 	useIsoLayoutEffect(() => {
 		const el = shellRef.current;
-		if (!el) return;
+		// In flow on the board, a morphing height re-fragments the columns every
+		// frame: the block simply takes its place at its natural size.
+		if (!el || overBoard) return;
 		// The private controller owns only this shell's height animation. Late
 		// child layout can retarget an opening over its remaining original time;
 		// closing and ordinary typing retain their existing behavior.
@@ -3110,18 +3153,18 @@ export function DockOverlay({
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
+		if (el && !overBoard) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
 	});
 
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
+		<div className={overBoard ? "relative flex h-full w-full flex-col justify-end" : "pointer-events-none absolute inset-x-0 bottom-0"} style={overBoard ? undefined : { right: sbInset }}>
 			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
 			<div ref={blockRef} className={overBoard ? "relative pb-5" : "relative bg-background pb-5"}>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
-					className={cn("relative", overBoard ? "w-[calc(100vw-5rem)] px-0" : DOCK)}
-					style={overBoard ? { maxWidth: adaptedW ?? DOCK_W } : adaptedW ? { maxWidth: adaptedW } : undefined}
+					className={cn("relative", overBoard ? "w-full px-0" : DOCK)}
+					style={!overBoard && adaptedW ? { maxWidth: adaptedW } : undefined}
 				>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
@@ -3167,17 +3210,15 @@ export function DockOverlay({
 					    the bottom of the board. */}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
-						boardPill && "fixed top-1/2 right-8 z-20 w-[calc(100vw-5rem)] -translate-y-1/2",
-						collapsedPill && "pointer-events-none opacity-0",
-						boardPill && expanded && "lh-board-sheet-in",
-					)} style={boardPill ? { maxWidth: adaptedW ?? DOCK_W } : undefined}>
+						overBoard && "w-full",
+					)}>
 						{/* Explicit way out of an expanded sheet (board round, owner
 						    2026-11-28): in vertical mode scrolling the transcript away
 						    folds the dock back to its bar, but the board has no vertical
 						    transcript to scroll — without this the question sheet could
 						    only be left by answering it. Inside the sheet, so it rides
 						    the card's own corner in both layouts. */}
-						{ownsDock && expanded && mode !== "chat" && (
+						{!overBoard && ownsDock && expanded && mode !== "chat" && (
 							<button
 								type="button"
 								data-testid="dock-collapse"
@@ -3306,47 +3347,6 @@ export function DockOverlay({
 </Hint>
 				)}
 			</div>
-			{/* The pill that stands in for the collapsed question on the board:
-			    a vertical stack on the middle of the RIGHT edge — mic on top
-			    (speech lands in the question's thinking field, which stays
-			    mounted and keeps the dictation claim), the arrow below to pull
-			    the question up. Fixed to the window, so it stays put wherever
-			    the board is panned. */}
-			{collapsedPill && (
-				<div
-					data-testid="column-dock-pill"
-					className="pointer-events-auto fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur"
-				>
-					{dictating && (
-						<div className="absolute top-1/2 right-full mr-2 w-56 -translate-y-1/2 rounded-full border bg-card px-3 py-1 shadow-lg">
-							{dictationSlot}
-						</div>
-					)}
-					<button
-						type="button"
-						data-testid="column-dock-mic"
-						aria-label={dictating ? "Stop dictation" : "Dictate while you think"}
-						title={dictating ? "Stop dictating" : "Dictate — speech lands in your thinking"}
-						onClick={onDictate}
-						className={cn(
-							"flex size-9 cursor-pointer items-center justify-center rounded-full border transition-colors",
-							dictating ? "border-destructive/50 bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-						)}
-					>
-						{dictating ? <SquareIcon className="size-3.5" /> : <MicIcon className="size-4" />}
-					</button>
-					<button
-						type="button"
-						data-testid="column-dock-open"
-						aria-label="Answer"
-						title="Pull the question in"
-						onClick={() => setExpanded(true)}
-						className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-					>
-						<ArrowLeftIcon className="size-4" />
-					</button>
-				</div>
-			)}
 		</div>
 	);
 }

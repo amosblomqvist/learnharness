@@ -891,12 +891,6 @@ body {
 .lh-column-track {
 	position: absolute;
 	inset: 0;
-	/* The question sheet is a COLUMN, not an overlay (owner, 2026-11-28: "it
-	 * overlaps with the latest column when displayed, it should create a new
-	 * blank column on the far right to display on top of"). The dock writes the
-	 * strip it needs here — its own width plus the gutter and this track's
-	 * right padding — and the board simply stops one strip earlier. */
-	right: var(--lh-board-dock-column, 0px);
 	display: block;
 	overflow-x: auto;
 	overflow-y: auto;
@@ -1054,6 +1048,18 @@ body {
  * formula has room to spare. With a definite width, the mechanism is exactly
  * the vertical layout's: the formula scrolls only when it is genuinely too
  * wide. */
+/* The question's own column (owner, 2026-11-28): the dock's card is the last
+ * block of the board and an environment of its own — exactly one column tall,
+ * atomic, and scrolling inside itself. Without the height the dock's natural
+ * 1500px just overflowed the column it started in. */
+.lh-column-track [data-testid="board-question-column"] {
+	break-inside: avoid;
+	position: relative;
+	height: 100%;
+	max-height: 100%;
+	overflow: hidden;
+}
+
 .lh-column-track [data-answered-option-label],
 .lh-column-track [data-testid="answered-other"] > span {
 	flex: 1 1 0;

@@ -70,9 +70,6 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 	assert.deepEqual(declarationsFor(".lh-column-track"), [
 		"position: absolute",
 		"inset: 0",
-		// The question sheet reserves a column on the right while it is up
-		// (owner, 2026-11-28): the board stops a strip short of the edge.
-		"right: var(--lh-board-dock-column, 0px)",
 		"display: block",
 		"overflow-x: auto",
 		"overflow-y: auto",
@@ -126,6 +123,7 @@ it("blocks are atomic: cards, code, tables and math never split across columns",
 	const atomicSelectors = atomic.map(style => style.selector).join(" ");
 	for (const hook of [
 		'[data-testid="answered-card"]',
+		'[data-testid="board-question-column"]',
 		'[data-testid="plan-block-compact"]',
 		'[data-testid="md-table"]',
 		".katex-display",
