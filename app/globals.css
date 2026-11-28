@@ -896,7 +896,6 @@ body {
 	 * blank column on the far right to display on top of"). The dock writes the
 	 * strip it needs here — its own width plus the gutter and this track's
 	 * right padding — and the board simply stops one strip earlier. */
-	right: var(--lh-board-dock-column, 0px);
 	display: block;
 	overflow-x: auto;
 	overflow-y: auto;
@@ -926,12 +925,9 @@ body {
 
 /* Turn wrapper inside the multi-column track: plain block flow so prose
  * fragments cleanly across columns without clipping or flex barriers. */
-/* The question's column (owner, 2026-11-29): the pending question is shown at
- * the end of the document, in a column of its own after the last one, instead
- * of only in a sheet over the board. Atomic: a question card never splits. */
-.lh-column-track [data-testid="board-question-column"] {
-	break-inside: avoid;
-}
+/* The pending question at the end of the document (owner, 2026-11-29): it is
+ * the board's own last block, so it flows with the history instead of owning a
+ * column of its own. */
 
 /* The portalled card is a column block, not the board's fixed sheet. */
 .lh-column-track [data-testid="board-question-column"] [data-attachment-composer] {

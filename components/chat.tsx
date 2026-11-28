@@ -318,7 +318,6 @@ export function Chat({
 
 	const controller = useOptionalInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
-	const boardDockControl = useRef<BoardDockControl | null>(null);
 	const pathname = usePathname();
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === `/chat/${encodeURIComponent(chatId)}`, viewKey: chatId, bodyRef: sessionFindScopeRef });
 	const { manager: pluginManager } = usePlugins();
@@ -1968,7 +1967,6 @@ export function Chat({
 	const dockOverlay = (
 		<DockOverlay
 			overBoard={columnsMode}
-			controlRef={columnsMode ? boardDockControl : undefined}
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
 			boardColumn={columnsMode ? questionColumn : null}
@@ -2266,14 +2264,15 @@ export function Chat({
 						<ColumnTrack
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
-							onPullQuestion={() => boardDockControl.current?.expand()}
-							onRetireQuestion={() => boardDockControl.current?.collapse()}
 							onTrackElement={setTranscriptElement}
-							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}</>}
-							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
-							lastColumn={(pending || pendingPlugin) ? (
+							/* The question is the document's own last block (owner,
+							   2026-11-29), not a column of its own: it mixes with the
+							   history, so it lands after the newest pane's last line and
+							   only uses another column when the text runs out of room. */
+							tail={<>{messages.length === 0 && !busy && transcriptEmpty}{transcriptTail}{(pending || pendingPlugin) ? (
 								<div ref={setQuestionColumn} data-testid="board-question-column" className="lh-board-question" />
-							) : null}
+							) : null}</>}
+							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
 						{/* The finish (owner, 2026-11-28: "bring back some type of
 						    gradient for the finish"): the board gets the same bottom
@@ -2535,14 +2534,6 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 	return null;
 }
 
-/** Host-only composition/test seam; never part of the plugin SDK. */
-/** The board's handle on the dock (columns mode): the track's wheel
- *  listener and the pill both drive the same two moves. */
-export interface BoardDockControl {
-	expand(): void;
-	collapse(): void;
-}
-
 export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence,
 	pending,
@@ -2579,7 +2570,6 @@ export function DockOverlay({
 	dictating,
 	onJumpToEnd,
 	boardColumn,
-	controlRef,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
@@ -2597,9 +2587,6 @@ export function DockOverlay({
 	 *  is portalled into it, so the board shows the question at the end of the
 	 *  document (owner, 2026-11-29) while the dock keeps ONE mounted form. */
 	boardColumn?: HTMLElement | null;
-	/** Board layout: the track's wheel overscroll and the pill drive the sheet
-	 *  through this ref (a native wheel listener cannot use a prop). */
-	controlRef?: { current: BoardDockControl | null };
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -2989,17 +2976,6 @@ export function DockOverlay({
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
-	// Published to the board (a no-op outside columns mode: no controlRef).
-	useEffect(() => {
-		if (!controlRef) return;
-		controlRef.current = {
-			expand: () => void expandAndRevealRef.current(),
-			collapse: () => setExpanded(false),
-		};
-		return () => {
-			controlRef.current = null;
-		};
-	}, [controlRef]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
@@ -3077,9 +3053,11 @@ export function DockOverlay({
 	// while thinking and an arrow that pulls the question up on the left —
 	// instead of a bar riding the whole bottom edge. The shell stays mounted
 	// (invisible) so draft, dictation claim and layout animation survive.
-	const boardPill = !!overBoard && ownsDock && mode !== "chat";
-	const collapsedPill = boardPill && !expanded;
 	const boardHost = overBoard && boardColumn ? boardColumn : null;
+	// The board has no sheet to fold and unfold (owner, 2026-11-29): the
+	// question is a column of the document, so the pill only stands in for the
+	// way BACK to it — a mic, and the jump to the end of the board.
+	const boardPill = !!boardHost;
 	// The pending question, ONE element: inline in the sheet as before, or
 	// portalled into the board's last column (owner, 2026-11-29), so the same
 	// mounted form keeps its draft, claim and state wherever it is shown.
@@ -3107,21 +3085,6 @@ export function DockOverlay({
 						onLayout={setQuestionLayout}
 					/>
 	) : null;
-
-	// The question sheet is a column of the board, not an overlay (owner,
-	// 2026-11-28): while it is up, the track stops a strip short of the right
-	// edge — the sheet's own width plus the 3rem gutter and the track's 2rem
-	// padding — so the question occupies a blank column of its own instead of
-	// covering the newest one. Written on the root because the track is a
-	// sibling, not a child, of this shell.
-	useIsoLayoutEffect(() => {
-		const root = document.documentElement;
-		if (boardPill && expanded) root.style.setProperty("--lh-board-dock-column", `calc(${Math.round(dockW)}px + 5rem)`);
-		else root.style.removeProperty("--lh-board-dock-column");
-		return () => {
-			root.style.removeProperty("--lh-board-dock-column");
-		};
-	}, [boardPill, expanded, dockW]);
 
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
@@ -3216,28 +3179,13 @@ export function DockOverlay({
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
 						boardHost && "hidden",
-						boardPill && "fixed top-1/2 right-8 z-20 w-[calc(100vw-5rem)] -translate-y-1/2",
-						collapsedPill && "pointer-events-none opacity-0",
-						boardPill && expanded && "lh-board-sheet-in",
-					)} style={boardPill ? { maxWidth: adaptedW ?? DOCK_W } : undefined}>
+					)}>
 						{/* Explicit way out of an expanded sheet (board round, owner
 						    2026-11-28): in vertical mode scrolling the transcript away
 						    folds the dock back to its bar, but the board has no vertical
 						    transcript to scroll — without this the question sheet could
 						    only be left by answering it. Inside the sheet, so it rides
 						    the card's own corner in both layouts. */}
-						{ownsDock && expanded && mode !== "chat" && (
-							<button
-								type="button"
-								data-testid="dock-collapse"
-								aria-label="Collapse to the bottom bar"
-								title="Collapse (Esc)"
-								onClick={() => setExpanded(false)}
-								className="pointer-events-auto absolute right-3 top-3 z-20 flex size-7 cursor-pointer items-center justify-center rounded-full border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-							>
-								<ChevronRightIcon className="size-4" />
-							</button>
-						)}
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -3334,13 +3282,13 @@ export function DockOverlay({
 </Hint>
 				)}
 			</div>
-			{/* The pill that stands in for the collapsed question on the board:
-			    a vertical stack on the middle of the RIGHT edge — mic on top
-			    (speech lands in the question's thinking field, which stays
-			    mounted and keeps the dictation claim), the arrow below to pull
-			    the question up. Fixed to the window, so it stays put wherever
-			    the board is panned. */}
-			{collapsedPill && (
+			{/* The board pill (owner, 2026-11-29): a vertical stack on the middle
+			    of the RIGHT edge — mic on top (speech lands in the question's
+			    thinking field, which stays mounted and keeps the dictation
+			    claim), the arrow below to jump to the question at the end of the
+			    board. Fixed to the window, so it stays put wherever the board is
+			    panned. */}
+			{boardPill && (
 				<div
 					data-testid="column-dock-pill"
 					className="pointer-events-auto fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur"

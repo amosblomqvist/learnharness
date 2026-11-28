@@ -197,10 +197,6 @@ export interface ColumnTrackProps {
 	/** The live tail of the newest turn (placeholder, compaction, errors) —
 	 *  the last pane's, since that is where the newest turn is. */
 	tail?: React.ReactNode;
-	/** A block that is a COLUMN of its own, after the panes and outside them
-	 *  (owner, 2026-11-29): the pending question. Inside a pane its height and
-	 *  its break rules are the pane's, so it could never be one column. */
-	lastColumn?: React.ReactNode;
 	/** Reports the track as the session's transcript scope (citation reveal
 	 *  and the selection toolbar read it). */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
@@ -210,12 +206,10 @@ export interface ColumnTrackProps {
 	columnWidthPx?: number;
 	/** Wheel past the right end of the transcript: the learner is asking for
 	 *  the waiting question, so the dock pulls it up. */
-	onPullQuestion?: () => void;
 	/** Wheel back from the right end: they are done with the question. */
-	onRetireQuestion?: () => void;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, lastColumn, onTrackElement, onPullQuestion, onRetireQuestion, columnWidthPx }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
@@ -306,13 +300,6 @@ export function ColumnTrack({ groups, renderGroup, tail, lastColumn, onTrackElem
 	// scroll of its own). Native listener: React's onWheel is passive and could
 	// not prevent the page from scrolling instead.
 	//
-	// The ends of the board are the dock's wheel gestures (owner, 2026-11-28):
-	// past the newest pane a wheel FORWARD pulls the waiting question up, and a
-	// wheel BACK from that end puts it away again.
-	const pullRef = useRef(onPullQuestion);
-	pullRef.current = onPullQuestion;
-	const retireRef = useRef(onRetireQuestion);
-	retireRef.current = onRetireQuestion;
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
@@ -335,16 +322,6 @@ export function ColumnTrack({ groups, renderGroup, tail, lastColumn, onTrackElem
 			}
 			if (track.scrollWidth <= track.clientWidth) return;
 			if (delta === 0) return;
-			const max = track.scrollWidth - track.clientWidth;
-			const atEnd = track.scrollLeft >= max - 1;
-			// Overscroll at the newest pane: the gesture belongs to the dock, not
-			// the board, so it never pans (and never rubber-bands) past the end.
-			if (atEnd && delta > 0) {
-				pullRef.current?.();
-				event.preventDefault();
-				return;
-			}
-			if (atEnd && delta < 0) retireRef.current?.();
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
@@ -386,7 +363,6 @@ export function ColumnTrack({ groups, renderGroup, tail, lastColumn, onTrackElem
 						{index === groups.length - 1 ? tail : null}
 					</div>
 				))}
-					{lastColumn}
 				</div>
 			</div>
 			{!following && (

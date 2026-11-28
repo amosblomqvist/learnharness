@@ -72,7 +72,6 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"inset: 0",
 		// The question sheet reserves a column on the right while it is up
 		// (owner, 2026-11-28): the board stops a strip short of the edge.
-		"right: var(--lh-board-dock-column, 0px)",
 		"display: block",
 		"overflow-x: auto",
 		"overflow-y: auto",
