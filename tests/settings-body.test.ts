@@ -18,6 +18,7 @@ import {
 	parseGraphSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
+import { PROSE_FONT_MAX, PROSE_FONT_MIN } from "../src/core/settings.ts";
 
 describe("parseGeneralSettingsBody", () => {
 	it("parses {} and {autoUpdate} replace-whole", () => {
@@ -150,7 +151,8 @@ describe("parseAppearanceSettingsBody", () => {
 			{ background: 42 },
 			{ fontFamily: "" },
 			{ fontFamily: 12 },
-			{ proseFontSize: 30 },
+			{ proseFontSize: PROSE_FONT_MAX + 1 },
+			{ proseFontSize: PROSE_FONT_MIN - 1 },
 			{ proseFontSize: 64.5 },
 			{ sessionNameSerif: 1 },
 			{ mdRendering: { headingWeight: 1000 } },
@@ -159,9 +161,9 @@ describe("parseAppearanceSettingsBody", () => {
 		for (const body of cases) {
 			assert.equal(parseAppearanceSettingsBody(body).ok, false, JSON.stringify(body));
 		}
-		// boundary values that MUST pass: 12 and 24, 100 and 900, #fff
-		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 12 }));
-		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 24 }));
+		// boundary values that MUST pass: the prose font bounds, 100 and 900, #fff
+		assert.ok(parseAppearanceSettingsBody({ proseFontSize: PROSE_FONT_MIN }).ok);
+		assert.ok(parseAppearanceSettingsBody({ proseFontSize: PROSE_FONT_MAX }).ok);
 		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 100 } }));
 		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 900 } }));
 		assert.ok(parseAppearanceSettingsBody({ background: "#abc" }));

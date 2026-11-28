@@ -425,7 +425,7 @@ export interface AppearanceSettings {
 	/** The main reading font (everything that is Source Sans 3 today), by
 	 *  name — user-chosen from installed fonts. null = Source Sans 3. */
 	fontFamily?: string | null;
-	/** Reading font size in px (12–24, default 16). Headings render as
+	/** Reading font size in px (PROSE_FONT_MIN–PROSE_FONT_MAX, default 16). Headings render as
 	 *  multiples of this, so one knob scales the document coherently. */
 	proseFontSize?: number;
 	/** Permit normal font ligatures in code (including inline code and code editors). Default false; prose is unaffected. */
@@ -615,8 +615,13 @@ export const EXTRACTION_CHUNK_TOKENS_FLOOR = 500;
 
 // ─── Sanitizer ─────────────────────────────────────────────────────────────
 
-const PROSE_FONT_MIN = 12;
-const PROSE_FONT_MAX = 24;
+/** Reading font size bounds (px) — the ONE place to change the range.
+ *  The sanitizer, the PUT parser, the Appearance field (its min/max and
+ *  its "12–24" hint) and the tests all follow these, so widening the range
+ *  later is an edit here only. Shown in the UI so the clamp is never
+ *  silent (#977). */
+export const PROSE_FONT_MIN = 12;
+export const PROSE_FONT_MAX = 24;
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
 

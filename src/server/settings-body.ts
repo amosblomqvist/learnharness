@@ -29,7 +29,7 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, PROSE_FONT_MAX, PROSE_FONT_MIN, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
@@ -280,10 +280,10 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		if (
 			typeof raw.proseFontSize !== "number" ||
 			!Number.isInteger(raw.proseFontSize) ||
-			raw.proseFontSize < 12 ||
-			raw.proseFontSize > 24
+			raw.proseFontSize < PROSE_FONT_MIN ||
+			raw.proseFontSize > PROSE_FONT_MAX
 		) {
-			return { ok: false, error: "proseFontSize must be an integer between 12 and 24" };
+			return { ok: false, error: `proseFontSize must be an integer between ${PROSE_FONT_MIN} and ${PROSE_FONT_MAX}` };
 		}
 		settings.proseFontSize = raw.proseFontSize;
 	}
