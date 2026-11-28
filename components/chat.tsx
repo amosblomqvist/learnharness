@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, ChevronDownIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ArrowUpIcon, ChevronDownIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -1944,6 +1944,8 @@ export function Chat({
 	const dockOverlay = (
 		<DockOverlay
 			overBoard={columnsMode}
+			onDictate={dictation.toggle}
+			dictating={dictation.active}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 			pending={pending}
@@ -2524,11 +2526,18 @@ export function DockOverlay({
 	setupCta,
 	queuedSteers,
 	overBoard,
+	onDictate,
+	dictating,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
 	 *  apron and no fade band with it — its own card is the only surface. */
 	overBoard?: boolean;
+	/** Board layout: dictate from the pill at the bottom-left corner, without
+	 *  opening the sheet (the question keeps its dictation claim while
+	 *  collapsed, so speech lands in its thinking field). */
+	onDictate?: () => void;
+	dictating?: boolean;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -2990,6 +2999,14 @@ export function DockOverlay({
 		if (b) offer(b.getBoundingClientRect().height);
 	};
 
+	// BOARD ROUND (owner, 2026-11-28): over the columns board a waiting
+	// question is a small pill in the bottom-RIGHT corner — a mic to dictate
+	// while thinking and an arrow that pulls the question up on the left —
+	// instead of a bar riding the whole bottom edge. The shell stays mounted
+	// (invisible) so draft, dictation claim and layout animation survive.
+	const boardPill = !!overBoard && ownsDock && mode !== "chat";
+	const collapsedPill = boardPill && !expanded;
+
 	// The opening variant of a session appears instantly — the fade/rise is
 	// reserved for mid-session transitions.
 	const initialModeRef = useRef(mode);
@@ -3032,7 +3049,12 @@ export function DockOverlay({
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
 			<div ref={blockRef} className={overBoard ? "relative pb-5" : "relative bg-background pb-5"}>
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={`relative ${DOCK}`} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div
+					ref={dockRef}
+					data-dock-width={adaptedW ?? undefined}
+					className={cn("relative", overBoard ? "mr-6 ml-auto w-[calc(100%-3rem)] px-0" : DOCK)}
+					style={overBoard ? { maxWidth: adaptedW ?? DOCK_W } : adaptedW ? { maxWidth: adaptedW } : undefined}
+				>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
@@ -3082,7 +3104,7 @@ export function DockOverlay({
 							<ChevronDownIcon className="size-4" />
 						</button>
 					)}
-					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+					<div ref={shellRef} data-attachment-composer="" className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", collapsedPill && "invisible")}>
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -3200,6 +3222,44 @@ export function DockOverlay({
 </Hint>
 				)}
 			</div>
+			{/* The pill that stands in for the collapsed question on the board:
+			    a mic (speech lands in the question's thinking field, which stays
+			    mounted and keep the dictation claim) and an arrow that pulls the
+			    question up on the right. */}
+			{collapsedPill && (
+				<div
+					data-testid="column-dock-pill"
+					className="pointer-events-auto absolute right-6 bottom-full z-20 mb-2 flex items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur"
+				>
+					{dictating ? (
+						<div className="w-60 px-2">
+							{dictationSlot}
+						</div>
+					) : (
+						<button
+							type="button"
+							data-testid="column-dock-mic"
+							aria-label="Dictate while you think"
+							title="Dictate — speech lands in your thinking"
+							onClick={onDictate}
+							className="flex size-9 cursor-pointer items-center justify-center rounded-full border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<MicIcon className="size-4" />
+						</button>
+					)}
+					<button
+						type="button"
+						data-testid="column-dock-open"
+						aria-label="Answer"
+						title="Open the question"
+						onClick={() => setExpanded(true)}
+						className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+					>
+						<ArrowUpIcon className="size-4" />
+						Answer
+					</button>
+				</div>
+			)}
 		</div>
 	);
 }
