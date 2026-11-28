@@ -90,6 +90,25 @@ it("board: one column wide, so the used column width is the learner's measure", 
 	]);
 });
 
+it("board: display math and code keep their own scroll box inside the column", () => {
+	// Load-bearing (owner, 2026-11-28): the wrapper reset outranks the bare
+	// `.katex-display` rule, so a wide equation painted across the next column
+	// instead of scrolling in its own. The board-scoped rule restores the box.
+	for (const selector of [
+		".lh-column-track .is-assistant > .katex-display",
+		".lh-column-track .is-user > .katex-display",
+		".lh-column-track .is-assistant > pre",
+		".lh-column-track .is-assistant > [data-testid=\"md-table\"]",
+	]) {
+		assert.deepEqual(declarationsFor(selector), [
+			"max-width: 100%",
+			"overflow-x: auto",
+			"overflow-y: hidden",
+			"overscroll-behavior-x: contain",
+		]);
+	}
+});
+
 it("pane: plain block flow; the dock is no longer a column", () => {
 	assert.deepEqual(declarationsFor(".lh-column-pane"), ["display: block"]);
 	// The dock floats over the board's bottom edge (a layer in chat.tsx), so it

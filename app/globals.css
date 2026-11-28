@@ -943,6 +943,25 @@ body {
 	margin-top: 0.5rem;
 }
 
+/* The wrapper reset above outranks a bare `.katex-display` (0,2,0 over
+ * 0,1,0), so a display equation that is a direct child of the message
+ * wrapper lost the horizontal scroll box the vertical rules give it, and a
+ * formula wider than the column painted over the next one. Give the box back
+ * at 0,3,0 for the blocks that carry their own overflow in vertical mode
+ * (owner, 2026-11-28: an equation scrolls inside its column, never across
+ * columns). */
+.lh-column-track .is-assistant > .katex-display,
+.lh-column-track .is-user > .katex-display,
+.lh-column-track .is-assistant > pre,
+.lh-column-track .is-user > pre,
+.lh-column-track .is-assistant > [data-testid="md-table"],
+.lh-column-track .is-user > [data-testid="md-table"] {
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	overscroll-behavior-x: contain;
+}
+
 /* A BLOCK IS ATOMIC (owner, 2026-11-28): a card cut in two across columns
  * reads as broken, so every card, code block, table and display equation
  * moves whole into the next column instead of splitting. Prose still
