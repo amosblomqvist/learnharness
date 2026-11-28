@@ -4,24 +4,29 @@
  * left-to-right as panes that pan horizontally. The board is not a setting: it
  * is what the transcript becomes when the learner's measure fits the session
  * area as a pane (components/chat.tsx decides).
- * The dock (composer / question / practice) is NOT a pane: it floats over the
- * bottom of the board, pinned to the window, so it stays reachable wherever the
- * learner has panned to and never scrolls away with the board.
+ * The dock is NOT a pane: the composer and the practice dock float over the
+ * bottom of the board, pinned to the window, so they stay reachable wherever
+ * the learner has panned to and never scroll away with the board. A waiting
+ * question is the exception — it is the document's own last blocks (BoardTail),
+ * portalled in by components/chat.tsx.
  *
  * The grouping IS the layout's grammar (groupMessagesIntoColumns): one pane
  * per learner exchange — a learner message and the teacher's reply to it —
  * and a pane of its own for scaffolding that is not an exchange (a sub-agent
  * steer delivery, the probe→teach handoff). New turns append on the right and
- * older ones move left; a pane's own content scrolls vertically inside it
- * (globals.css .lh-column-pane).
+ * older ones move left; the TRACK is the vertical scroller as well as the
+ * horizontal one (globals.css .lh-column-track), because a two-axis multicol
+ * cannot scroll one column on its own.
  *
  * The track follows the newest pane: while it sits at its right end, every new
  * turn and every streamed token pins it there again. A learner who pans back
  * into history stops the follow — the pane being read must not slide away
  * under them — and the "Jump to latest →" pill resumes it.
  *
- * Mouse-wheel vertical-to-horizontal remapping is deliberately NOT here: it is
- * deferred (plan §Rejected alternatives).
+ * A vertical wheel pans the board. Two things come first: a wheel ON a
+ * scrollbar moves that bar (the mechanism is scrollbarAxisAt), and a card under
+ * the pointer that can still move vertically takes the whole step
+ * (verticalScrollerAt). Only when neither applies does the step pan the board.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
@@ -204,9 +209,6 @@ export interface ColumnTrackProps {
 	 *  transcript width has to be clamped to keep two panes on screen. Unset
 	 *  = the stylesheet's --lh-column-width. */
 	columnWidthPx?: number;
-	/** Wheel past the right end of the transcript: the learner is asking for
-	 *  the waiting question, so the dock pulls it up. */
-	/** Wheel back from the right end: they are done with the question. */
 }
 
 /** The box a vertical wheel should scroll instead of the board: the nearest
@@ -285,6 +287,22 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		anchorRef.current = columnAnchor(track);
 	});
 
+	// One pane, whichever shape it takes: the empty-session pane (which holds
+	// nothing but the live tail) and a group's pane share every attribute, so
+	// they are built here rather than twice in the markup.
+	const pane = (key: string, rows: React.ReactNode, newest: boolean) => (
+		<div
+			key={key}
+			ref={newest ? newestPaneRef : undefined}
+			data-testid="column-pane"
+			data-session-find-root=""
+			className="lh-column-pane space-y-4 pb-6"
+		>
+			{rows}
+			{newest ? tail : null}
+		</div>
+	);
+
 	const jumpToLatest = useCallback(() => {
 		pinToLatest();
 		setFollowing(true);
@@ -334,10 +352,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		return () => onTrackElement?.(null);
 	}, [onTrackElement]);
 
-	// Vertical wheel moves the track horizontally (this layout has no vertical
-	// scroll of its own). Native listener: React's onWheel is passive and could
-	// not prevent the page from scrolling instead.
-	//
+	// A vertical wheel pans the board horizontally. Native listener: React's
+	// onWheel is passive and could not prevent the page from scrolling instead.
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
@@ -376,8 +392,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				event.preventDefault();
 				return;
 			}
-			if (track.scrollWidth <= track.clientWidth) return;
-			if (delta === 0) return;
+			if (delta === 0 || track.scrollWidth <= track.clientWidth) return;
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
@@ -402,23 +417,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				 * column of track width — cards laid out 1350px wide in a 650px
 				 * pane (owner's report, 2026-11-28). */}
 				<div data-testid="column-board" className="lh-column-board">
-				{groups.length === 0 && (
-					<div data-testid="column-pane" data-session-find-root="" className="lh-column-pane space-y-4 pb-6">
-						{tail}
-					</div>
-				)}
-				{groups.map((group, index) => (
-					<div
-						key={group.key}
-						ref={index === groups.length - 1 ? newestPaneRef : undefined}
-						data-testid="column-pane"
-						data-session-find-root=""
-						className="lh-column-pane space-y-4 pb-6"
-					>
-						{renderGroup(group)}
-						{index === groups.length - 1 ? tail : null}
-					</div>
-				))}
+					{groups.length === 0
+						? pane("empty", null, true)
+						: groups.map((group, index) => pane(group.key, renderGroup(group), index === groups.length - 1))}
 				</div>
 			</div>
 			{!following && (
