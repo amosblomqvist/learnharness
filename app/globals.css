@@ -929,6 +929,13 @@ body {
  * the board's own last block, so it flows with the history instead of owning a
  * column of its own. */
 
+/* Atomic: the card mixes with the history and starts a new column only when it
+ * does not fit whole. Split across two columns its background paints on the
+ * first fragment only, which reads as a blank column (owner, 2026-11-29). */
+.lh-column-track [data-testid="board-question-column"] {
+	break-inside: avoid;
+}
+
 /* The portalled card is a column block, not the board's fixed sheet. */
 .lh-column-track [data-testid="board-question-column"] [data-attachment-composer] {
 	position: static;
