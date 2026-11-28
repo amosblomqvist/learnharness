@@ -1000,14 +1000,32 @@ body {
 .lh-column-track [data-testid="board-plan-column"] {
 	break-before: column;
 	break-inside: avoid;
+	/* A margin in COLUMN space, not in diagram space: the diagram meet-fits its
+	   box, so its own 24-unit pad shrinks with the scale and stops being a margin
+	   on a short window — the picture then runs into the column's edges and reads
+	   as cut off (owner, 2026-11-29). The padding is always 24px, whatever the
+	   plan's size, so the picture is always smaller than its column. */
+	padding: 1.5rem;
 	height: calc(100cqh - 2rem);
 	overflow: hidden;
 }
 
-/* The portal host (the animated button lands here), as tall as its column. */
+/* The portal host: the animated button lands here, centred in the column. */
 .lh-column-track [data-testid="board-plan-layer"] {
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	width: 100%;
 	height: 100%;
+}
+
+/* The picture is never as large as its column (owner, 2026-11-29: "scaled such
+ * that it never gets cut off (gets displayed smaller)"): it keeps the column's
+ * padding around it AND stops at 88% of the column's height, so the diagram is
+ * letterboxed inside the frame the way the vertical layout's marginalia is
+ * letterboxed inside the dock band's flank. */
+.lh-column-track [data-testid="board-plan"] {
+	max-height: 88%;
 }
 
 .lh-column-pane {
