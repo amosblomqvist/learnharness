@@ -31,6 +31,7 @@ const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
+const { repointDesktopEntries } = require("./desktop-entry.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
@@ -574,6 +575,16 @@ function setupAutoUpdater() {
 	autoUpdater.on("error", (err) => {
 		log(`updater error: ${err?.message ?? err}`);
 		reportUpdateStatus("error");
+	});
+	autoUpdater.on("appimage-filename-updated", (newPath) => {
+		try {
+			const dataHome = process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share");
+			const dir = path.join(dataHome, "applications");
+			const rewritten = repointDesktopEntries({ dir, oldPath: process.env.APPIMAGE, newPath });
+			log(`auto-update: AppImage renamed to ${newPath}; menu entries repointed: ${rewritten.join(", ") || "none"}`);
+		} catch (err) {
+			log(`auto-update: menu entry repoint failed (${err?.message ?? err})`);
+		}
 	});
 }
 

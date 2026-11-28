@@ -2,8 +2,9 @@
  * profile, network, timer or updater download/install operation is run. */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
@@ -327,5 +328,31 @@ describe("startup, timer, trusted IPC and menu wiring", () => {
 		const f = fixture(); f.setSettings({ general: { autoUpdate: false } }); await f.run("main()");
 		f.windows[0]!.webContents.fails = true; f.windows[0]!.webContents.loading = false;
 		f.menuCheck(); assert.equal(f.updater.checks, 1);
+	});
+});
+
+describe("AppImage rename keeps the menu entry launching", () => {
+	const oldPath = "/home/u/.local/bin/LearnHarness-0.6.1-x86_64.AppImage";
+	const newPath = "/home/u/.local/bin/LearnHarness-0.7.0-x86_64.AppImage";
+
+	it("repoints the user's menu entry under XDG_DATA_HOME when the updater renames the AppImage", () => {
+		const dataHome = mkdtempSync(path.join(tmpdir(), "lh-xdg-"));
+		mkdirSync(path.join(dataHome, "applications"));
+		const entry = path.join(dataHome, "applications", "learnharness.desktop");
+		writeFileSync(entry, `[Desktop Entry]\nExec="${oldPath}" %U\nTryExec=${oldPath}\n`);
+		const f = fixture();
+		f.run(`process.env.APPIMAGE = ${JSON.stringify(oldPath)}; process.env.XDG_DATA_HOME = ${JSON.stringify(dataHome)}`);
+		f.run("setupAutoUpdater()");
+		f.updater.emit("appimage-filename-updated", newPath);
+		assert.equal(readFileSync(entry, "utf8"), `[Desktop Entry]\nExec="${newPath}" %U\nTryExec=${newPath}\n`);
+	});
+
+	it("an unreadable applications directory never interrupts the install", () => {
+		const dataHome = mkdtempSync(path.join(tmpdir(), "lh-xdg-"));
+		writeFileSync(path.join(dataHome, "applications"), "not a directory");
+		const f = fixture();
+		f.run(`process.env.APPIMAGE = ${JSON.stringify(oldPath)}; process.env.XDG_DATA_HOME = ${JSON.stringify(dataHome)}`);
+		f.run("setupAutoUpdater()");
+		assert.doesNotThrow(() => f.updater.emit("appimage-filename-updated", newPath));
 	});
 });
