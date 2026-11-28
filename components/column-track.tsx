@@ -122,31 +122,6 @@ export interface ScrollbarBox {
 	getBoundingClientRect(): { left: number; top: number };
 }
 
-/** True when `el` can still move in the direction the wheel asks for. A wheel
- *  over a block that scrolls itself belongs to that block — the board pans
- *  only when nothing under the pointer can take the gesture (owner,
- *  2026-11-28: scrolling the left card must not move the column beside it). */
-export interface ScrollableBox {
-	scrollTop: number;
-	scrollHeight: number;
-	clientHeight: number;
-	scrollLeft: number;
-	scrollWidth: number;
-	clientWidth: number;
-}
-
-export function canScrollBy(el: ScrollableBox, deltaX: number, deltaY: number): boolean {
-	if (deltaY !== 0 && el.scrollHeight > el.clientHeight + 1) {
-		const max = el.scrollHeight - el.clientHeight;
-		if (deltaY > 0 ? el.scrollTop < max - 1 : el.scrollTop > 1) return true;
-	}
-	if (deltaX !== 0 && el.scrollWidth > el.clientWidth + 1) {
-		const max = el.scrollWidth - el.clientWidth;
-		if (deltaX > 0 ? el.scrollLeft < max - 1 : el.scrollLeft > 1) return true;
-	}
-	return false;
-}
-
 /** Which of `el`'s scrollbars the pointer sits ON, if any: "y" for the
  *  vertical bar, "x" for the horizontal one, null for the content.
  *
@@ -346,17 +321,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, onPullQ
 			// vertical wheel over one does nothing on its own.
 			for (let el = event.target instanceof HTMLElement ? event.target : null; el && el !== track; el = el.parentElement) {
 				const axis = scrollbarAxisAt(el, event.clientX, event.clientY);
-				if (axis) {
-					if (delta !== 0) {
-						if (axis === "y") el.scrollTop += delta;
-						else el.scrollLeft += delta;
-						event.preventDefault();
-					}
-					return;
+				if (!axis) continue;
+				if (delta !== 0) {
+					if (axis === "y") el.scrollTop += delta;
+					else el.scrollLeft += delta;
+					event.preventDefault();
 				}
-				// Not on a bar, but this block scrolls itself and is not at its
-				// end: the gesture is its own. The board must not pan.
-				if (canScrollBy(el, event.deltaX, event.deltaY)) return;
+				return;
 			}
 			if (track.scrollWidth <= track.clientWidth) return;
 			if (delta === 0) return;

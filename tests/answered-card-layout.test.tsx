@@ -82,7 +82,9 @@ test("answered card: stacked until it nears the screen, then the question card's
 		assert.equal(measurements, 0, "nothing is measured off screen");
 		await comeNear();
 		assert.equal(card.getAttribute("data-question-layout"), "columns");
-		const grid = card.querySelector<HTMLElement>(":scope > .grid")!;
+		// The card's body wrapper carries the cap in the board; the grid sits
+		// inside it, unchanged in every other respect.
+		const grid = card.querySelector<HTMLElement>("[data-answered-card-body] > .grid")!;
 		// Answer column = the question card's (incl. its 28px padding) less
 		// that padding; the question takes the rest, 1.5rem (24px) apart.
 		assert.match(grid.getAttribute("style") ?? "", /grid-template-columns:\s*minmax\(0(px)?, 1fr\) calc\(\d+px - 1\.75rem\)/);

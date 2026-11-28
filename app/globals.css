@@ -879,6 +879,11 @@ body {
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
 	padding: 1.5rem 2rem;
+	/* The room there is to display a block: this box's own height. A size
+	 * query container makes it readable from inside as 100cqh, so a cap can
+	 * be a fraction of the space that actually exists instead of a number
+	 * measured in JavaScript and left stale by the next resize. */
+	container-type: size;
 }
 
 /* The fragmented box: exactly ONE column wide, so the used column width is the
@@ -979,6 +984,38 @@ body {
 .lh-column-track [data-kbdrow],
 .lh-column-track [data-testid="answered-other"] {
 	break-inside: avoid;
+}
+
+/* A card is never taller than 80% of the room there is to display it
+ * (owner's rule, 2026-11-28): 80cqh, where the query container is
+ * .lh-column-track and 100cqh is the height it actually has. Not the viewport
+ * (it counts chrome the board never uses — a 1140px window is not 1140px of
+ * column, which is why 80vh put the card past the bottom of the column) and
+ * not the whole column (a card at full height leaves its neighbours none).
+ *
+ * The cap exists because a card taller than its column cannot MOVE whole into
+ * another one — the column is all the room there is — so the browser slices
+ * it. The card scrolls in itself instead.
+ *
+ * The scroll box is the card's OWN CHILD, never the card. `overflow-y: auto`
+ * on the card would make it a scroll container, and the adaptive question
+ * layout measures the card's clientWidth to decide its two columns — a card
+ * that clips is still measured, but the clip fights the grid it places. The
+ * inner wrapper scrolls, so the card keeps a plain, measurable box. */
+/* Vertical mode: the body adds no box at all — the card is exactly as it
+ * was before the wrapper existed. */
+[data-session-surface] .lh-answered-card-body {
+	display: contents;
+}
+.lh-column-track [data-answered-card-body] {
+	/* A BOX, explicitly: the vertical rule above is display: contents and
+	 * matches here too, and an element that generates no box has no height
+	 * to cap and nothing to scroll — the cards silently stopped scrolling. */
+	display: block;
+	max-height: 80cqh;
+	overflow-x: hidden;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
 }
 
 /* An equation inside an answer's choice: the choice's label is a flex item
