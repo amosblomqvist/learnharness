@@ -70,7 +70,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, ArrowUpIcon, ChevronDownIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChevronDownIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -3049,10 +3049,11 @@ export function DockOverlay({
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
 			<div ref={blockRef} className={overBoard ? "relative pb-5" : "relative bg-background pb-5"}>
+				<div className={overBoard ? "fixed top-1/2 right-4 z-20 -translate-y-1/2" : "contents"}>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
-					className={cn("relative", overBoard ? "mr-6 ml-auto w-[calc(100%-3rem)] px-0" : DOCK)}
+					className={cn("relative", overBoard ? "w-[calc(100vw-5rem)] px-0" : DOCK)}
 					style={overBoard ? { maxWidth: adaptedW ?? DOCK_W } : adaptedW ? { maxWidth: adaptedW } : undefined}
 				>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
@@ -3104,7 +3105,11 @@ export function DockOverlay({
 							<ChevronDownIcon className="size-4" />
 						</button>
 					)}
-					<div ref={shellRef} data-attachment-composer="" className={cn("pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg", collapsedPill && "invisible")}>
+					<div ref={shellRef} data-attachment-composer="" className={cn(
+						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
+						collapsedPill && "pointer-events-none opacity-0",
+						boardPill && expanded && "lh-board-sheet-in",
+					)}>
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -3169,6 +3174,7 @@ export function DockOverlay({
 					</div>
 					</div>
 					</div>
+				</div>
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
@@ -3255,11 +3261,11 @@ export function DockOverlay({
 						type="button"
 						data-testid="column-dock-open"
 						aria-label="Answer"
-						title="Pull the question up"
+						title="Pull the question in"
 						onClick={() => setExpanded(true)}
 						className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
 					>
-						<ArrowUpIcon className="size-4" />
+						<ArrowLeftIcon className="size-4" />
 					</button>
 				</div>
 			)}
