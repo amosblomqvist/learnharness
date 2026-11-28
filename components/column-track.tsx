@@ -296,8 +296,12 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	// is scrolled back into place after every render.
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
-	const paintCard = useCallback((root: HTMLElement, px: number) => {
-		root.style.transform = px === 0 ? "" : `translateY(${px}px)`;
+	const paintCard = useCallback((card: HTMLElement, px: number) => {
+		// The card's children are the content inside its clip box: moving them is
+		// what shows a stretch, since the box itself cannot move.
+		for (const node of Array.from(card.children)) {
+			(node as HTMLElement).style.transform = px === 0 ? "" : `translateY(${px}px)`;
+		}
 	}, []);
 
 	const stepCard = useCallback(
@@ -308,25 +312,16 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			const limit = Math.min(64, Math.max(24, Math.round(card.clientHeight * 0.08)));
 			const pan = cardWheel(card.scrollTop, delta, card.scrollHeight - card.clientHeight, limit);
 			card.scrollTop = pan.scrollTop;
-			// The whole card moves, not just the box that happens to scroll in it:
-			// its surface, its header, its scroll bar and its content are one thing
-			// under the pointer (owner, 2026-11-29: "the only part of the card
-			// rendering as stretchy is the scroll bar and your thinking ... the rest
-			// of the card is static"). The card is the outermost box the board gave
-			// this pane, and its own children are often `display: contents`, where a
-			// transform paints nothing at all.
-			let root = card;
-			while (root.parentElement && root.parentElement !== track && root.parentElement.dataset.testid !== "column-pane") root = root.parentElement;
 			if (pan.board !== 0 && track && track.scrollWidth > track.clientWidth) track.scrollLeft += pan.board;
 			const strain = strainRef.current;
-			if (strain.el && strain.el !== root) {
+			if (strain.el && strain.el !== card) {
 				paintCard(strain.el, 0);
 				if (strain.frame !== null) cancelAnimationFrame(strain.frame);
 				if (strain.timer !== null) window.clearTimeout(strain.timer);
 				strain.frame = null;
 				strain.timer = null;
 			}
-			strain.el = root;
+			strain.el = card;
 			strain.side = pan.over > 0 ? "end" : pan.over < 0 ? "start" : null;
 			if (strain.frame !== null) {
 				cancelAnimationFrame(strain.frame);
@@ -334,11 +329,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			}
 			if (strain.timer !== null) window.clearTimeout(strain.timer);
 			if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-				paintCard(root, 0);
+				paintCard(card, 0);
 				return;
 			}
 			const from = Math.round(stretchShift(pan.over, limit));
-			paintCard(root, from);
+			paintCard(card, from);
 			strain.timer = window.setTimeout(() => {
 				strain.timer = null;
 				if (from === 0) return;
@@ -347,7 +342,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				const spring = (now: number) => {
 					const t = Math.min(1, (now - started) / 380);
 					const eased = 1 - Math.pow(1 - t, 3);
-					paintCard(root, Math.round(from * (1 - eased)));
+					paintCard(card, Math.round(from * (1 - eased)));
 					if (t < 1) {
 						// Stretched content is shorter content, so the card's scroll range
 						// shrinks with the pull and the browser drags scrollTop in behind
@@ -358,7 +353,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 						return;
 					}
 					strain.frame = null;
-					paintCard(root, 0);
+					paintCard(card, 0);
 					if (side === "end") card.scrollTop = card.scrollHeight - card.clientHeight;
 					else if (side === "start") card.scrollTop = 0;
 				};
