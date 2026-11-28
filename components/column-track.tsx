@@ -160,6 +160,19 @@ export function ColumnTrack({ groups, renderGroup, tail, dock, onTrackElement }:
 		if (followingRef.current) pinToLatest();
 	}, [signature, pinToLatest]);
 
+	// The transcript keeps growing after the first paint (fonts, KaTeX, diagrams,
+	// a streamed turn) and that growth happens without a signature change. While
+	// the learner follows, keep the track at its real right end.
+	useEffect(() => {
+		const track = trackRef.current;
+		if (!track || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(() => {
+			if (followingRef.current) pinToLatest();
+		});
+		observer.observe(track);
+		return () => observer.disconnect();
+	}, [pinToLatest]);
+
 	// The scroll position IS the follow state: a scroll event that leaves the
 	// right end is the learner (or a reveal) moving into history.
 	useEffect(() => {

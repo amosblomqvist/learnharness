@@ -893,6 +893,10 @@ body {
 /* The active composer / question dock starts in its own rightmost column
  * and never splits across two columns. */
 .lh-column-pane[data-testid="column-dock-pane"] {
+	/* The dock's own height is zero (its content is an overlay), which pushed
+	 * the composer above the window in column mode. It now fills its column, so
+	 * the composer sits at the bottom of the board's last column. */
+	height: 100%;
 	break-before: column;
 	break-inside: avoid;
 }

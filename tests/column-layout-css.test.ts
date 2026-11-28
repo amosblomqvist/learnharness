@@ -83,7 +83,10 @@ it("track: a 68ch horizontal multi-column flow, vertical scroll only as an overf
 
 it("pane: plain block flow; dock starts in its own rightmost column", () => {
 	assert.deepEqual(declarationsFor(".lh-column-pane"), ["display: block"]);
+	// The dock's content is an overlay, so the pane needs a real height or the
+	// composer is pushed above the window.
 	assert.deepEqual(declarationsFor('.lh-column-pane[data-testid="column-dock-pane"]'), [
+		"height: 100%",
 		"break-before: column",
 		"break-inside: avoid",
 	]);
