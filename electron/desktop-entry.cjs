@@ -8,30 +8,41 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * launching and KDE hides them once TryExec fails. Synchronous on purpose:
  * the updater emits the rename mid-install and launches the new file right
  * after. Symlinked entries are skipped; an atomic rename would replace the
- * link. */
+ * link. One unreadable entry must not stop the rest from being repointed. */
 function repointDesktopEntries({ dir, oldPath, newPath }) {
-	if (!oldPath || !newPath || oldPath === newPath) return [];
-	let entries;
+	const result = { rewritten: [], failed: [] };
+	if (!oldPath || !newPath || oldPath === newPath) return result;
+	let names;
 	try {
-		entries = fs.readdirSync(dir, { withFileTypes: true });
+		names = fs.readdirSync(dir);
 	} catch (err) {
-		if (err?.code === "ENOENT") return [];
+		if (err?.code === "ENOENT") return result;
 		throw err;
 	}
 	const target = new RegExp(`${escapeRegExp(oldPath)}(?=["'\\s]|$)`, "g");
-	const rewritten = [];
-	for (const entry of entries) {
-		if (!entry.isFile() || !entry.name.endsWith(".desktop")) continue;
-		const file = path.join(dir, entry.name);
-		const text = fs.readFileSync(file, "utf8");
-		const next = text.replace(/^(?:Try)?Exec=.*$/gm, (line) => line.replace(target, () => newPath));
-		if (next === text) continue;
+	for (const name of names) {
+		if (!name.endsWith(".desktop")) continue;
+		const file = path.join(dir, name);
 		const temp = `${file}.${process.pid}.tmp`;
-		fs.writeFileSync(temp, next, { mode: fs.statSync(file).mode & 0o777 });
-		fs.renameSync(temp, file);
-		rewritten.push(file);
+		try {
+			const stat = fs.lstatSync(file);
+			if (!stat.isFile()) continue;
+			const text = fs.readFileSync(file, "utf8");
+			const next = text.replace(/^(?:Try)?Exec[ \t]*=.*$/gm, (line) => line.replace(target, () => newPath));
+			if (next === text) continue;
+			try {
+				fs.writeFileSync(temp, next, { mode: stat.mode & 0o777 });
+				fs.renameSync(temp, file);
+			} catch (err) {
+				fs.rmSync(temp, { force: true });
+				throw err;
+			}
+			result.rewritten.push(file);
+		} catch (err) {
+			result.failed.push(`${file} (${err?.code ?? err?.message ?? err})`);
+		}
 	}
-	return rewritten;
+	return result;
 }
 
 module.exports = { repointDesktopEntries };

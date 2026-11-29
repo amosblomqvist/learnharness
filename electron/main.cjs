@@ -578,10 +578,12 @@ function setupAutoUpdater() {
 	});
 	autoUpdater.on("appimage-filename-updated", (newPath) => {
 		try {
-			const dataHome = process.env.XDG_DATA_HOME || path.join(app.getPath("home"), ".local", "share");
+			const xdgDataHome = process.env.XDG_DATA_HOME;
+			const dataHome = xdgDataHome && path.isAbsolute(xdgDataHome) ? xdgDataHome : path.join(app.getPath("home"), ".local", "share");
 			const dir = path.join(dataHome, "applications");
-			const rewritten = repointDesktopEntries({ dir, oldPath: process.env.APPIMAGE, newPath });
+			const { rewritten, failed } = repointDesktopEntries({ dir, oldPath: process.env.APPIMAGE, newPath });
 			log(`auto-update: AppImage renamed to ${newPath}; menu entries repointed: ${rewritten.join(", ") || "none"}`);
+			if (failed.length) log(`auto-update: menu entries skipped: ${failed.join(", ")}`);
 		} catch (err) {
 			log(`auto-update: menu entry repoint failed (${err?.message ?? err})`);
 		}

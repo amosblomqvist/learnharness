@@ -2,13 +2,13 @@
  * profile, network, timer or updater download/install operation is run. */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 
 const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url));
 const mainSource = readFileSync(mainFile, "utf8");
@@ -334,25 +334,42 @@ describe("startup, timer, trusted IPC and menu wiring", () => {
 describe("AppImage rename keeps the menu entry launching", () => {
 	const oldPath = "/home/u/.local/bin/LearnHarness-0.6.1-x86_64.AppImage";
 	const newPath = "/home/u/.local/bin/LearnHarness-0.7.0-x86_64.AppImage";
+	const roots: string[] = [];
+	after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
 
-	it("repoints the user's menu entry under XDG_DATA_HOME when the updater renames the AppImage", () => {
+	function dataHomeWithEntry() {
 		const dataHome = mkdtempSync(path.join(tmpdir(), "lh-xdg-"));
+		roots.push(dataHome);
 		mkdirSync(path.join(dataHome, "applications"));
 		const entry = path.join(dataHome, "applications", "learnharness.desktop");
 		writeFileSync(entry, `[Desktop Entry]\nExec="${oldPath}" %U\nTryExec=${oldPath}\n`);
+		return { dataHome, entry };
+	}
+
+	function emitRename(xdgDataHome: string) {
 		const f = fixture();
-		f.run(`process.env.APPIMAGE = ${JSON.stringify(oldPath)}; process.env.XDG_DATA_HOME = ${JSON.stringify(dataHome)}`);
+		f.run(`process.env.APPIMAGE = ${JSON.stringify(oldPath)}; process.env.XDG_DATA_HOME = ${JSON.stringify(xdgDataHome)}`);
 		f.run("setupAutoUpdater()");
 		f.updater.emit("appimage-filename-updated", newPath);
+	}
+
+	it("repoints the user's menu entry under XDG_DATA_HOME when the updater renames the AppImage", () => {
+		const { dataHome, entry } = dataHomeWithEntry();
+		emitRename(dataHome);
 		assert.equal(readFileSync(entry, "utf8"), `[Desktop Entry]\nExec="${newPath}" %U\nTryExec=${newPath}\n`);
+	});
+
+	it("ignores a relative XDG_DATA_HOME, as the XDG spec requires", () => {
+		const { dataHome, entry } = dataHomeWithEntry();
+		const before = readFileSync(entry, "utf8");
+		emitRename(path.relative(process.cwd(), dataHome));
+		assert.equal(readFileSync(entry, "utf8"), before);
 	});
 
 	it("an unreadable applications directory never interrupts the install", () => {
 		const dataHome = mkdtempSync(path.join(tmpdir(), "lh-xdg-"));
+		roots.push(dataHome);
 		writeFileSync(path.join(dataHome, "applications"), "not a directory");
-		const f = fixture();
-		f.run(`process.env.APPIMAGE = ${JSON.stringify(oldPath)}; process.env.XDG_DATA_HOME = ${JSON.stringify(dataHome)}`);
-		f.run("setupAutoUpdater()");
-		assert.doesNotThrow(() => f.updater.emit("appimage-filename-updated", newPath));
+		assert.doesNotThrow(() => emitRename(dataHome));
 	});
 });
