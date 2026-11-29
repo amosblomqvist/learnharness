@@ -434,20 +434,26 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			    text column dissolve into the page instead of being cut by the edge.
 			    The width is the end column's kept third plus a generous tail, and it
 			    passes pointer events straight through so the scrollbar still works. */}
-			<div
-				aria-hidden="true"
-				className="pointer-events-none absolute inset-y-0 right-0"
-				style={{
-					/* The box is the whole fade, gentle enough to read as air, but half
-					   of it hangs past the board's edge (owner, 2026-11-29: "move grad
-					   to right instead of dividing it"): only the tail is on screen, so
-					   the page whitens at the very edge instead of half way across the
-					   last column. */
-					width: "calc(var(--lh-column-width, 68ch) * 0.45 + 10rem)",
-					transform: "translateX(50%)",
-					background: "linear-gradient(to left, var(--background) 45%, transparent)",
-				}}
-			/>
+			<div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+				{/* Clipped by the wrapper above: half of the gradient hangs past the
+				    board's edge, and a transform outside a box counts in the page's own
+				    scrollable overflow — it put a horizontal scrollbar on the window
+				    (owner, 2026-11-29: "I now have two horizontal scroll bars and a
+				    vertical one for the entire board"). */}
+				<div
+					className="absolute inset-y-0 right-0"
+					style={{
+						/* The box is the whole fade, gentle enough to read as air, but half
+						   of it hangs past the board's edge (owner, 2026-11-29: "move grad
+						   to right instead of dividing it"): only the tail is on screen, so
+						   the page whitens at the very edge instead of half way across the
+						   last column. */
+						width: "calc(var(--lh-column-width, 68ch) * 0.45 + 10rem)",
+						transform: "translateX(50%)",
+						background: "linear-gradient(to left, var(--background) 45%, transparent)",
+					}}
+				/>
+			</div>
 			{/* No "Jump to latest" pill at the bottom of the screen (owner,
 			    2026-11-29: "remove jump to latest at bottom of screen please"): the
 			    board's way back is the disc at the middle of the right edge, in the

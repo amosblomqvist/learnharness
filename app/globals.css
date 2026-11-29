@@ -185,6 +185,13 @@ body {
 	background: var(--color-background);
 	color: var(--color-foreground);
 	font-family: var(--font-ui);
+	/* The page itself is never a scroller (owner, 2026-11-29: "master window should
+	 * be always at max left and scrolling should be disabled inside it"). Anything
+	 * that reaches past the board's edge — a transform, a glow, a cover — is clipped
+	 * here instead of giving the window a second scrollbar of its own. `clip`, not
+	 * `hidden`: it never becomes a scroll container, so the board inside keeps its
+	 * own scroll and nothing is silently scrolled by script. */
+	overflow-x: clip;
 }
 
 /* Teaching prose (the markdown renderer's container gets .lh-prose):
