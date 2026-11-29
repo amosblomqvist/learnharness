@@ -922,7 +922,12 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	padding: 1.5rem 2rem;
+	/* Shorter columns (owner, 2026-11-29: "make columns shorter"): 6rem of foot
+	 * below every column. Every cap that fills a column reads the same
+	 * --lh-column-fill, so cards and pictures end where the column ends. */
+	--lh-column-foot: 6rem;
+	--lh-column-fill: calc(100cqh - 1.5rem - var(--lh-column-foot));
+	padding: 1.5rem 2rem var(--lh-column-foot);
 
 	/* The room there is to display a block: this box's own height. A size
 	 * query container makes it readable from inside as 100cqh, so a cap can
@@ -1084,13 +1089,13 @@ body {
 .lh-column-track svg,
 .lh-column-track video {
 	max-width: 100%;
-	max-height: calc(100cqh - 2rem);
+	max-height: var(--lh-column-fill, calc(100cqh - 2rem));
 	object-fit: contain;
 	break-inside: avoid;
 }
 
 .lh-column-track .katex-display {
-	max-height: calc(100cqh - 2rem);
+	max-height: var(--lh-column-fill, calc(100cqh - 2rem));
 	overflow-y: auto;
 }
 
@@ -1134,7 +1139,7 @@ body {
 	 * matches here too, and an element that generates no box has no height
 	 * to cap and nothing to scroll — the cards silently stopped scrolling. */
 	display: block;
-	max-height: calc(100cqh - 6rem);
+	max-height: calc(var(--lh-column-fill, 100cqh) - 6rem);
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
