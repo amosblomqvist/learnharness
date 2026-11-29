@@ -567,7 +567,7 @@ export function GraphSection({
 			    switch below arrived: off ≠ no graph, off = the graph stops
 			    growing. The testid keeps the old name's shape (row-enabled) so
 			    this stays one rename, not a test re-pin. */}
-			<SettingsRow label="Extraction" hint="Off = the graph stops growing" testid="graph-row-enabled">
+			<SettingsRow label="Build the graph from lessons" hint="When off, lessons stop adding claims" testid="graph-row-enabled">
 				<Toggle
 					checked={graph?.enabled ?? true}
 					label="extraction enabled"
@@ -579,20 +579,9 @@ export function GraphSection({
 					}
 				/>
 			</SettingsRow>
-			{/* GRAPH RENDERING (owner, 2026-10-06 — the release graph-controls
-			    round): display-only. Off = the home shows the chains view
-			    instead of the canvas. The ledgers, the pipeline, everything
-			    data keeps working — that is the extraction switch above. */}
-			<SettingsRow label="Graph rendering" hint="Off = home shows the chains view" testid="graph-row-rendering">
-				<Toggle
-					checked={graph?.rendering ?? true}
-					label="graph rendering enabled"
-					onChange={(on) => onSectionChange({ ...graph, rendering: on })}
-				/>
-			</SettingsRow>
 			<SettingsRow
-				label="Extraction chunk budget"
-				hint={`${resolved.extractionChunkTokens} tok`}
+				label="Extract after"
+				hint={`Every ${resolved.extractionChunkTokens} tokens of new conversation`}
 				testid="graph-row-chunk-tokens"
 			>
 				<CommitInput

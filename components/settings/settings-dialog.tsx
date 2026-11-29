@@ -43,7 +43,7 @@ import {
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
-import { SettingsSection } from "./controls.tsx";
+import { SettingsGroup, SettingsSection } from "./controls.tsx";
 import { UsagePage } from "./usage-page.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
@@ -51,6 +51,7 @@ import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
+import { GraphSourcesGroups } from "./graph-sources";
 import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
@@ -519,7 +520,10 @@ export function SettingsDialogBody({
 							)}
 							{active === "graph" && (
 								<SettingsSection title="Knowledge graph" testid="section-graph">
-									<GraphSection graph={record.graph} onSectionChange={(next: GraphSettings) => write("graph", next)} />
+									<SettingsGroup label="Extraction" testid="group-graph-extraction">
+										<GraphSection graph={record.graph} onSectionChange={(next: GraphSettings) => write("graph", next)} />
+									</SettingsGroup>
+									<GraphSourcesGroups />
 								</SettingsSection>
 							)}
 							{active === "prompts" && (

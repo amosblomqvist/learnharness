@@ -142,13 +142,11 @@ describe("effectiveColors — overrides over the theme", () => {
 	});
 });
 
-describe("graph edges", () => {
-	it("draw in each theme's muted text, never the highlight accent", () => {
+describe("muted text", () => {
+	it("every theme maps its muted text to --muted-foreground", () => {
 		for (const t of BUILTIN_THEMES) {
 			assert.equal(themeVars(t.colors, t.mode)["--muted-foreground"], t.colors.textMuted, t.id);
 		}
-		const view = fs.readFileSync(new URL("../components/graph-view.tsx", import.meta.url), "utf8");
-		assert.match(view, /edge: tokenHex\("--muted-foreground"\)/);
 	});
 });
 

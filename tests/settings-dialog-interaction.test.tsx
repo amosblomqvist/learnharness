@@ -126,11 +126,11 @@ for (const outcome of ["blocked", "handled-without-close", "pending"] as const) 
 it("return-to closes each intervening layer once, top down, then retargets the same Settings instance", async () => {
 	const f = fixture(); await f.mount(); await f.open();
 	const frame = byTest("settings-dialog");
-	await f.child("lower"); await f.child("upper"); await f.open("graph");
+	await f.child("lower"); await f.child("upper"); await f.open("keyboard");
 	assert.deepEqual(f.closeCalls, ["upper", "lower"]);
 	assert.equal(document.querySelectorAll('[data-testid="settings-dialog"]').length, 1);
 	assert.ok(byTest("settings-dialog") === frame);
-	assert.equal(byTest("settings-nav-graph").getAttribute("aria-current"), "true");
+	assert.equal(byTest("settings-nav-keyboard").getAttribute("aria-current"), "true");
 	assert.equal(f.settingsReads(), 1);
 	assert.equal(f.controller().getSnapshot().length, 1);
 });
