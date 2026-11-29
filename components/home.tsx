@@ -20,6 +20,7 @@ import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
 import { seedPractice } from "@/components/practice/practice-seed";
+import { FirstRunTour } from "@/components/first-run-tour";
 
 /**
  * Home (Just Learn Things, option C): "What do you want to understand?",
@@ -252,6 +253,7 @@ export function Home({
 				<SurfaceRegion target={surfaceTarget} />
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />
+			<FirstRunTour ready={configured && !zeroKeys && !setupOpen} />
 			<SetupDialog
 				open={setupOpen}
 				onClose={() => setSetupOpen(false)}

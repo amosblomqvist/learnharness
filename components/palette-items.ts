@@ -40,6 +40,7 @@ export function paletteItems(input: {
 		...(inSession
 			? [{ id: "export-session", group: "Actions" as const, label: "Export this session as Markdown", effect: { kind: "download" as const, href: `/api/chats/${chatId}/markdown` } }]
 			: []),
+		{ id: "show-tour", group: "Actions", label: "Show the tour", effect: { kind: "navigate", href: "/?tour=1" } },
 		{ id: "toggle-sidebar", group: "Actions", label: "Toggle sidebar", keys: input.keys?.sidebar, effect: { kind: "event", name: "lh:kbd-toggle-sidebar" } },
 		{ id: "go-home", group: "Go to", label: "Home", effect: { kind: "navigate", href: "/" } },
 		{ id: "go-graph", group: "Go to", label: "Knowledge graph", keys: input.keys?.graph, effect: { kind: "navigate", href: "/graph" } },

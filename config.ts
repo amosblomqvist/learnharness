@@ -38,6 +38,9 @@ export const PATHS = {
  *  plus uploads/ for files staged before a set claims them. */
 export const PRACTICE_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "practice");
 
+/** First-run state (Just Learn Things): whether the welcome tour was seen. */
+export const ONBOARDING_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "onboarding.json");
+
 // ─── Models ────────────────────────────────────────────────────────────────
 // BYOK ALL THE WAY DOWN (owner, 2026-09-22): there are NO factory default
 // models. Every engine resolves from the user's model slots (settings.json
