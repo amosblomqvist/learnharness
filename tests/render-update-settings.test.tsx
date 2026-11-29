@@ -234,34 +234,15 @@ describe("General update rows", () => {
 });
 
 describe("Settings integration", () => {
-	it("the toggle sends the complete General section and follows stored server truth", async () => {
-		bridge();
-		// A synthetic future sibling exercises the caller's section-preserving
-		// contract without introducing a new product setting or changing its API.
-		const record = { version: 1, general: { autoUpdate: true, futureSibling: "keep" } };
-		const puts: unknown[] = [];
-		globalThis.fetch = async (input, init) => {
-			assert.equal(String(input), init?.method === "PUT" ? "/api/settings/general" : "/api/settings");
-			if (init?.method === "PUT") {
-				const body = JSON.parse(String(init.body)); puts.push(body);
-				return Response.json({ settings: { ...record, general: body } });
-			}
-			return Response.json({ settings: record });
-		};
-		const host = await mount(<SettingsDialogBody initialSection="general" onClose={() => {}} />);
-		await click(q(host, "toggle-auto-update"));
-		assert.deepEqual(puts, [{ autoUpdate: false, futureSibling: "keep" }]);
-		assert.equal(q(host, "toggle-auto-update")!.getAttribute("aria-checked"), "false");
-	});
-
-	it("the shell's navigation request opens General, but opening alone never checks", async () => {
+	it("the shell's navigation request opens Settings (General is gone, so Models), and opening never checks", async () => {
 		const b = bridge();
 		globalThis.fetch = async () => Response.json({ settings: { version: 1 } });
 		const host = await mount(<SettingsDialogProvider><span>app</span></SettingsDialogProvider>);
 		assert.equal(q(document, "settings-dialog"), null);
 		await b.open();
-		assert.equal(q(document, "settings-nav-general")!.getAttribute("aria-current"), "true");
-		assert.ok(q(document, "row-version")); assert.equal(b.calls.check, 0);
+		assert.equal(q(document, "settings-nav-models")!.getAttribute("aria-current"), "true");
+		assert.equal(q(document, "settings-nav-general"), null);
+		assert.equal(b.calls.check, 0);
 		assert.ok(host.textContent!.includes("app"));
 	});
 });

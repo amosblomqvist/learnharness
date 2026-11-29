@@ -229,28 +229,13 @@ test("native typing, token insertion/deletion and undo/redo share one history", 
 	assert.equal(f.value, "ab");
 });
 
-test("the focused composer offers Mod+Y to chat and keeps redo available", async () => {
+test("Mod+Y is editor redo in the composer (the Why toggle is unbound)", async () => {
 	const f = await fixture("");
 	await f.nativeText("draft");
 	await f.event("keydown", { key: "z", ctrlKey: true });
-	let toggles = 0;
-	const claimWhy = (event: Event) => { toggles++; event.preventDefault(); };
-	window.addEventListener("lh:kbd-toggle-why", claimWhy);
-	try {
-		for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
-			const key = await f.event("keydown", { key: "y", ...mod });
-			assert.equal(key.defaultPrevented, true);
-			assert.equal(f.value, "");
-		}
-		assert.equal(toggles, 2);
-		await f.event("keydown", { key: "Z", ctrlKey: true, shiftKey: true });
-		assert.equal(f.value, "draft");
-	} finally {
-		window.removeEventListener("lh:kbd-toggle-why", claimWhy);
-	}
-	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "");
 	await f.event("keydown", { key: "y", ctrlKey: true });
-	assert.equal(f.value, "draft", "outside an active chat Mod+Y keeps editor redo");
+	assert.equal(f.value, "draft");
 });
 
 test("Cmd+Backspace delegates line extent to beforeinput instead of deleting just the final chip", async () => {

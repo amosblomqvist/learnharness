@@ -69,10 +69,9 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 });
 
 describe("the shared settings dropdown trigger", () => {
-	it("Agent, Appearance and dictation use the same compact dark mono trigger", () => {
+	it("Models and dictation use the same compact trigger with no caret", () => {
 		const surfaces = [
 			[renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />), "slot-model-strong"],
-			[renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => true} />), "font-trigger"],
 			[renderToStaticMarkup(<DictationLanguageSetting />), "dictation-language"],
 		] as const;
 		for (const [html, id] of surfaces) {
@@ -81,7 +80,7 @@ describe("the shared settings dropdown trigger", () => {
 			for (const token of ["h-7", "rounded-sm", "border", "border-border", "bg-background", "px-1.5", "font-ui", "text-xs", "hover:border-muted-foreground/50"]) {
 				assert.ok(classes.includes(token), `${id}: ${token}`);
 			}
-			assert.ok(html.includes("▾"), `${id}: shared dropdown indicator`);
+			assert.ok(!html.includes("▾"), `${id}: no caret`);
 		}
 	});
 
@@ -96,9 +95,9 @@ describe("the shared settings dropdown trigger", () => {
 });
 
 describe("Providers settings-label typography", () => {
-	it("Language uses the standard sans SettingsRow label without changing its mono trigger", () => {
+	it("Language uses the standard Inter SettingsRow label without changing its trigger", () => {
 		const html = renderToStaticMarkup(<DictationLanguageSetting />);
-		assert.ok(html.includes('<span class="block font-prose text-(length:--lh-prose-size)">Language</span>'));
+		assert.ok(html.includes('<span class="block font-ui text-sm text-foreground">Language</span>'));
 		assert.ok(tagOf(html, "dictation-language").includes("font-ui text-xs"));
 	});
 

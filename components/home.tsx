@@ -215,7 +215,7 @@ export function Home({
 							/>
 							<div className="flex items-center gap-2">
 								<AttachFilesButton editorRef={topicInputRef} />
-								<DictationBar dictation={dictation} />
+								<div className="w-32 min-w-0"><DictationBar dictation={dictation} /></div>
 								<button
 									type="submit"
 									aria-label="Start"

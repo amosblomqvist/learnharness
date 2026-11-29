@@ -42,7 +42,7 @@ async function fixture(run: (f: {
 		active = dom.document.body;
 		this.dispatchEvent(new dom.window.Event("focusout", { bubbles: true }));
 	} });
-	let fetcher: typeof fetch = async (url) => {
+	const base: typeof fetch = async (url) => {
 		const path = String(url);
 		if (path === "/api/settings") return Response.json({ settings: { version: 1 } });
 		if (path === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
@@ -51,13 +51,19 @@ async function fixture(run: (f: {
 		if (path === "/api/keys") return Response.json({ keys: [] });
 		assert.fail(`unexpected fetch: ${path}`);
 	};
+	let fetcher: typeof fetch = base;
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document,
 		HTMLElement: dom.window.HTMLElement, HTMLInputElement: dom.window.HTMLInputElement,
 		Element: dom.window.Element, Node: dom.window.Node, CustomEvent: dom.window.CustomEvent,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }),
-		fetch: ((...args) => String(args[0]) === "/api/themes" ? Promise.resolve(Response.json({ themes: BUILTIN_THEMES })) : fetcher(...args)) as typeof fetch,
+		fetch: ((...args) => {
+			const path = String(args[0]);
+			if (path === "/api/themes") return Promise.resolve(Response.json({ themes: BUILTIN_THEMES }));
+			// Overrides own the settings record; page catalogs keep the defaults.
+			return path.startsWith("/api/settings") && path !== "/api/settings/prompts" ? fetcher(...args) : base(...args);
+		}) as typeof fetch,
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
@@ -267,40 +273,49 @@ it("worker/compaction adapters acknowledge invalid, accepted and unset outcomes"
 	await f.type(input, ""); await f.blur(input); assert.equal(compaction.at(-1)?.thresholdTokens, undefined);
 }));
 
+const WORKER = '[data-testid="input-worker-request-concurrency"]';
+const agentRecord = (workerRequestConcurrency?: number): UserSettings => ({ version: 1, agent: { workerRequestConcurrency } });
+function workerInput(f: { input: (selector?: string) => HTMLInputElement }) {
+	const input = f.input(WORKER);
+	// linkedom has no native ValidityState.
+	Object.defineProperty(input, "validity", { configurable: true, value: { badInput: false } });
+	return input;
+}
+
 for (const failure of ["http", "network", "missing", "malformed"] as const) {
 	it(`Settings writer keeps draft after ${failure} failure, reports inline, and retries through canonical ACK`, async () => fixture(async f => {
-		const initial: UserSettings = { version: 1, appearance: { background: "#141414" } };
+		const initial = agentRecord(4);
 		let accept = false, writes = 0, closed = 0;
 		f.setFetch(async (_url, init) => {
 			if (init?.method !== "PUT") return Response.json({ settings: initial });
 			writes++;
-			if (accept) return Response.json({ settings: { ...initial, appearance: { background: "#abcdef" } } });
-			if (failure === "http") return Response.json({ error: "Invalid color" }, { status: 400 });
+			if (accept) return Response.json({ settings: agentRecord(7) });
+			if (failure === "http") return Response.json({ error: "Invalid value" }, { status: 400 });
 			if (failure === "network") throw new Error("Network unavailable");
 			if (failure === "malformed") return new Response("not json");
 			return Response.json({});
 		});
-		await f.render(<SettingsDialogBody initialSection="appearance" onClose={() => { closed++; }} />);
-		const input = f.input('[data-testid="input-background"]');
-		await f.type(input, "#ABCDEF"); await f.key(input, "Escape");
-		assert.equal(closed, 0); assert.equal(input.value, "#ABCDEF"); assert.equal(writes, 1);
+		await f.render(<SettingsDialogBody initialSection="models" onClose={() => { closed++; }} />);
+		const input = workerInput(f);
+		await f.type(input, "7"); await f.key(input, "Escape");
+		assert.equal(closed, 0); assert.equal(input.value, "7"); assert.equal(writes, 1);
 		const text = document.querySelector('[data-testid="settings-dialog"]')?.textContent;
-		assert.ok(text?.includes(failure === "http" ? "appearance: Invalid color" : failure === "network" ? "appearance: Network unavailable" : "appearance: Could not confirm saved settings. Your input has been kept."));
+		assert.ok(text?.includes(failure === "http" ? "agent: Invalid value" : failure === "network" ? "agent: Network unavailable" : "agent: Could not confirm saved settings. Your input has been kept."), text ?? "");
 		accept = true; input.focus(); await f.blur(input);
-		assert.equal(writes, 2); assert.equal(input.value, "#abcdef");
+		assert.equal(writes, 2); assert.equal(input.value, "7");
 		await f.key(document.body, "Escape"); assert.equal(closed, 1);
 	}));
 }
 
 it("Settings PUT keeps an unfocused draft until server acknowledgement and does not disable built-in controls", async () => fixture(async f => {
 	const saved = deferred<Response>();
-	f.setFetch(async (_url, init) => init?.method === "PUT" ? saved.promise : Response.json({ settings: { version: 1, appearance: { proseFontSize: 12 } } }));
-	await f.render(<SettingsDialogBody initialSection="appearance" onClose={() => {}} />);
-	const input = f.input('[data-testid="input-prose-size"]');
-	await f.type(input, "-5"); await f.key(input, "Escape");
-	assert.equal(input.value, "-5"); assert.equal(input.disabled, false);
-	await act(async () => { saved.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 12 } } })); });
-	assert.equal(input.value, "12");
+	f.setFetch(async (_url, init) => init?.method === "PUT" ? saved.promise : Response.json({ settings: agentRecord(4) }));
+	await f.render(<SettingsDialogBody initialSection="models" onClose={() => {}} />);
+	const input = workerInput(f);
+	await f.type(input, "9"); await f.key(input, "Escape");
+	assert.equal(input.value, "9"); assert.equal(input.disabled, false);
+	await act(async () => { saved.resolve(Response.json({ settings: agentRecord(4) })); });
+	assert.equal(input.value, "4");
 }));
 
 it("plugin validation and callback failures retain drafts; successful callbacks use controlled schema values", async () => fixture(async f => {
@@ -345,144 +360,89 @@ it("a late older Settings record cannot roll back a newer acknowledged field", a
 	const first = deferred<Response>(), second = deferred<Response>();
 	let writes = 0;
 	f.setFetch(async (_url, init) => {
-		if (init?.method !== "PUT") return Response.json({ settings: { version: 1, appearance: { proseFontSize: 12 } } });
+		if (init?.method !== "PUT") return Response.json({ settings: agentRecord(4) });
 		return ++writes === 1 ? first.promise : second.promise;
 	});
-	await f.render(<SettingsDialogBody initialSection="appearance" onClose={() => {}} />);
-	const input = f.input('[data-testid="input-prose-size"]');
-	await f.type(input, "16"); await f.key(input, "Escape");
-	await f.type(input, "20"); await f.key(input, "Escape");
+	await f.render(<SettingsDialogBody initialSection="models" onClose={() => {}} />);
+	const input = workerInput(f);
+	await f.type(input, "6"); await f.key(input, "Escape");
+	await f.type(input, "8"); await f.key(input, "Escape");
 	assert.equal(writes, 2);
-	await act(async () => second.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 20 } } })));
-	assert.equal(input.value, "20");
-	await act(async () => first.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 16 } } })));
-	assert.equal(input.value, "20", "older acknowledged controlled props must not replace a clean newer field");
+	await act(async () => second.resolve(Response.json({ settings: agentRecord(8) })));
+	assert.equal(input.value, "8");
+	await act(async () => first.resolve(Response.json({ settings: agentRecord(6) })));
+	assert.equal(input.value, "8", "older acknowledged controlled props must not replace a clean newer field");
 }));
 
 it("an older Settings failure cannot add a stale error after a newer accepted save", async () => fixture(async f => {
 	const first = deferred<Response>(), second = deferred<Response>();
 	let writes = 0;
 	f.setFetch(async (_url, init) => {
-		if (init?.method !== "PUT") return Response.json({ settings: { version: 1, appearance: { proseFontSize: 12 } } });
+		if (init?.method !== "PUT") return Response.json({ settings: agentRecord(4) });
 		return ++writes === 1 ? first.promise : second.promise;
 	});
-	await f.render(<SettingsDialogBody initialSection="appearance" onClose={() => {}} />);
-	const input = f.input('[data-testid="input-prose-size"]');
-	await f.type(input, "16"); await f.key(input, "Escape");
-	await f.type(input, "20"); await f.key(input, "Escape");
-	await act(async () => second.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 20 } } })));
+	await f.render(<SettingsDialogBody initialSection="models" onClose={() => {}} />);
+	const input = workerInput(f);
+	await f.type(input, "6"); await f.key(input, "Escape");
+	await f.type(input, "8"); await f.key(input, "Escape");
+	await act(async () => second.resolve(Response.json({ settings: agentRecord(8) })));
 	await act(async () => first.resolve(Response.json({ error: "Old save failed" }, { status: 400 })));
-	assert.equal(input.value, "20");
+	assert.equal(input.value, "8");
 	assert.equal(document.querySelector('[data-testid="settings-error"]'), null);
 }));
 
-it("Settings ACK authority survives close/reopen and protects the live appearance", async () => fixture(async f => {
+it("Settings ACK authority survives close/reopen", async () => fixture(async f => {
 	const { SettingsDialogProvider, useSettingsDialog } = await import("../components/settings/settings-dialog.tsx");
-	const { AppearanceProvider, useAppearance } = await import("../components/settings/appearance.tsx");
 	const first = deferred<Response>(), second = deferred<Response>();
-	let settings!: ReturnType<typeof useSettingsDialog>, liveSize = 0, writes = 0;
-	let stored: UserSettings = { version: 1, appearance: { proseFontSize: 12 } };
+	let settings!: ReturnType<typeof useSettingsDialog>, writes = 0;
+	let stored: UserSettings = agentRecord(4);
 	f.setFetch(async (_url, init) => {
 		if (init?.method !== "PUT") return Response.json({ settings: stored });
-		stored = { version: 1, appearance: JSON.parse(String(init.body)) };
+		stored = { version: 1, agent: JSON.parse(String(init.body)) };
 		return ++writes === 1 ? first.promise : second.promise;
 	});
-	function Probe() { settings = useSettingsDialog(); liveSize = useAppearance().appearance.proseFontSize; return null; }
-	await f.render(<AppearanceProvider initialAppearance={stored.appearance} initialTheme={DEFAULT_THEME}><SettingsDialogProvider><Probe /></SettingsDialogProvider></AppearanceProvider>);
-	await act(async () => settings.open("appearance"));
-	let input = f.input('[data-testid="input-prose-size"]');
-	await f.type(input, "16"); await f.key(input, "Escape");
+	function Probe() { settings = useSettingsDialog(); return null; }
+	await f.render(<SettingsDialogProvider><Probe /></SettingsDialogProvider>);
+	await act(async () => settings.open("models"));
+	let input = workerInput(f);
+	await f.type(input, "6"); await f.key(input, "Escape");
 	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="settings-close"]')!.click());
-	await act(async () => settings.open("appearance"));
-	input = f.input('[data-testid="input-prose-size"]'); assert.equal(input.value, "16");
-	await f.type(input, "20"); await f.key(input, "Escape");
+	await act(async () => settings.open("models"));
+	input = workerInput(f); assert.equal(input.value, "6");
+	await f.type(input, "8"); await f.key(input, "Escape");
 	await act(async () => second.resolve(Response.json({ settings: stored })));
-	assert.equal(input.value, "20"); assert.equal(liveSize, 20);
-	await act(async () => first.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 16 } } })));
-	assert.equal(input.value, "20"); assert.equal(liveSize, 20);
-}));
-
-it("a newer nonappearance acknowledgement applies its full canonical live appearance", async () => fixture(async f => {
-	const { SettingsDialogProvider, useSettingsDialog } = await import("../components/settings/settings-dialog.tsx");
-	const { AppearanceProvider, useAppearance } = await import("../components/settings/appearance.tsx");
-	const appearanceSave = deferred<Response>(), generalSave = deferred<Response>();
-	let settings!: ReturnType<typeof useSettingsDialog>, liveSize = 0;
-	let stored: UserSettings = { version: 1, appearance: { proseFontSize: 12 } };
-	Object.defineProperty(window, "lh", { configurable: true, value: {
-		getUpdateState: async () => ({ status: "idle", version: null, revision: 1 }), onUpdateStatus: () => () => {},
-	} });
-	f.setFetch(async (url, init) => {
-		if (init?.method !== "PUT") return Response.json({ settings: stored });
-		const section = String(url).split("/").at(-1)!;
-		stored = { ...stored, [section]: JSON.parse(String(init.body)) };
-		return section === "appearance" ? appearanceSave.promise : generalSave.promise;
-	});
-	function Probe() { settings = useSettingsDialog(); liveSize = useAppearance().appearance.proseFontSize; return null; }
-	await f.render(<AppearanceProvider initialAppearance={stored.appearance} initialTheme={DEFAULT_THEME}><SettingsDialogProvider><Probe /></SettingsDialogProvider></AppearanceProvider>);
-	await act(async () => settings.open("appearance"));
-	const input = f.input('[data-testid="input-prose-size"]');
-	await f.type(input, "16"); await f.key(input, "Escape");
-	await act(async () => settings.open("general"));
-	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="toggle-auto-update"]')!.click());
-	await act(async () => generalSave.resolve(Response.json({ settings: stored })));
-	assert.equal(liveSize, 16, "the authoritative full snapshot includes the earlier saved appearance");
-	await act(async () => appearanceSave.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 16 } } })));
-	await act(async () => settings.open("appearance"));
-	assert.equal(f.input('[data-testid="input-prose-size"]').value, "16");
-	assert.equal(liveSize, 16);
+	assert.equal(input.value, "8");
+	await act(async () => first.resolve(Response.json({ settings: agentRecord(6) })));
+	assert.equal(input.value, "8");
 }));
 
 for (const arrival of ["before", "after", "failure-after"] as const) {
 	it(`reopened Settings receives a previous instance's ACK when its GET arrives ${arrival}`, async () => fixture(async f => {
 		const { SettingsDialogProvider, useSettingsDialog } = await import("../components/settings/settings-dialog.tsx");
-		const { AppearanceProvider, useAppearance } = await import("../components/settings/appearance.tsx");
 		const save = deferred<Response>(), reopenedRead = deferred<Response>();
-		let settings!: ReturnType<typeof useSettingsDialog>, liveSize = 0, reads = 0;
-		const old: UserSettings = { version: 1, appearance: { proseFontSize: 12 } };
+		let settings!: ReturnType<typeof useSettingsDialog>, reads = 0;
+		const old = agentRecord(4);
 		f.setFetch(async (url, init) => {
 			if (init?.method === "PUT") return save.promise;
 			assert.equal(String(url), "/api/settings");
 			return ++reads === 2 ? reopenedRead.promise : Response.json({ settings: old });
 		});
-		function Probe() { settings = useSettingsDialog(); liveSize = useAppearance().appearance.proseFontSize; return null; }
-		await f.render(<AppearanceProvider initialAppearance={old.appearance} initialTheme={DEFAULT_THEME}><SettingsDialogProvider><Probe /></SettingsDialogProvider></AppearanceProvider>);
-		await act(async () => settings.open("appearance"));
-		const input = f.input('[data-testid="input-prose-size"]');
-		await f.type(input, "20"); await f.key(input, "Escape");
+		function Probe() { settings = useSettingsDialog(); return null; }
+		await f.render(<SettingsDialogProvider><Probe /></SettingsDialogProvider>);
+		await act(async () => settings.open("models"));
+		const input = workerInput(f);
+		await f.type(input, "8"); await f.key(input, "Escape");
 		await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="settings-close"]')!.click());
-		await act(async () => settings.open("appearance"));
-		assert.equal(reads, 2, "provider is seeded by SSR, only the dialogs read settings");
+		await act(async () => settings.open("models"));
+		assert.equal(reads, 2, "only the dialogs read settings");
 		if (arrival === "before") {
 			await act(async () => reopenedRead.resolve(Response.json({ settings: old })));
-			assert.equal(f.input('[data-testid="input-prose-size"]').value, "12");
+			assert.equal(f.input(WORKER).value, "4");
 		}
-		await act(async () => save.resolve(Response.json({ settings: { version: 1, appearance: { proseFontSize: 20 } } })));
-		assert.equal(f.input('[data-testid="input-prose-size"]').value, "20", "the active instance receives an older instance's newly accepted save");
-		assert.equal(liveSize, 20);
+		await act(async () => save.resolve(Response.json({ settings: agentRecord(8) })));
+		assert.equal(f.input(WORKER).value, "8", "the active instance receives an older instance's newly accepted save");
 		if (arrival !== "before") await act(async () => reopenedRead.resolve(arrival === "failure-after"
 			? Response.json({ error: "Old load failed" }, { status: 500 }) : Response.json({ settings: old })));
-		assert.equal(f.input('[data-testid="input-prose-size"]').value, "20");
-		assert.equal(liveSize, 20);
+		assert.equal(f.input(WORKER).value, "8");
 	}));
 }
-
-it("server appearance refresh cannot undo a newer canonical live save", async () => fixture(async f => {
-	const { SettingsDialogProvider, useSettingsDialog } = await import("../components/settings/settings-dialog.tsx");
-	const { AppearanceProvider, useAppearance } = await import("../components/settings/appearance.tsx");
-	let settings!: ReturnType<typeof useSettingsDialog>, liveSize = 0, reads = 0;
-	f.setFetch(async (url, init) => {
-		if (init?.method === "PUT") return Response.json({ settings: { version: 1, appearance: { proseFontSize: 20 } } });
-		assert.equal(String(url), "/api/settings");
-		reads++;
-		return Response.json({ settings: { version: 1, appearance: { proseFontSize: 12 } } });
-	});
-	function Probe() { settings = useSettingsDialog(); liveSize = useAppearance().appearance.proseFontSize; return null; }
-	await f.render(<AppearanceProvider initialAppearance={{ proseFontSize: 12 }} initialTheme={DEFAULT_THEME}><SettingsDialogProvider><Probe /></SettingsDialogProvider></AppearanceProvider>);
-	assert.equal(reads, 0, "no startup settings GET can race a canonical save");
-	await act(async () => settings.open("appearance"));
-	const input = f.input('[data-testid="input-prose-size"]');
-	await f.type(input, "20"); await f.key(input, "Escape");
-	assert.equal(input.value, "20"); assert.equal(liveSize, 20);
-	await f.render(<AppearanceProvider initialAppearance={{ proseFontSize: 12 }} initialTheme={DEFAULT_THEME}><SettingsDialogProvider><Probe /></SettingsDialogProvider></AppearanceProvider>);
-	assert.equal(input.value, "20"); assert.equal(liveSize, 20);
-}));

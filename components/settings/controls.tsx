@@ -26,10 +26,10 @@ export function SettingsSection({
 	testid?: string;
 }) {
 	return (
-		<section data-testid={testid} className="px-6 py-5">
-			<h2 className="text-sm uppercase tracking-widest text-foreground">{title}</h2>
-			{hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
-			<div className="mt-4 flex flex-col gap-3">{children}</div>
+		<section data-testid={testid} className="px-8 py-6"><div className="max-w-[640px]">
+			<h2 className="font-ui text-[22px] font-normal tracking-[-0.4px] text-foreground">{title}</h2>
+			{hint && <p className="mt-1 text-[13px] text-jlt-mute">{hint}</p>}
+			<div className="mt-5 flex flex-col gap-3">{children}</div></div>
 		</section>
 	);
 }
@@ -46,8 +46,8 @@ export function SettingsGroup({
 	testid?: string;
 }) {
 	return (
-		<div data-testid={testid} className="mt-5 border-t border-border/60 pt-4 first:mt-0 first:border-t-0 first:pt-0">
-			<p className="mb-2 text-xs uppercase tracking-widest text-muted-foreground">{label}</p>
+		<div data-testid={testid} className="mt-6 first:mt-0">
+			<p className="mb-1.5 text-[13px] text-jlt-mute">{label}</p>
 			<div className="flex flex-col gap-2">{children}</div>
 		</div>
 	);
@@ -71,10 +71,10 @@ export function SettingsRow({
 	dimmed?: boolean;
 }) {
 	return (
-		<div data-testid={testid} className={cn("flex items-center justify-between gap-4 py-1", dimmed && "opacity-40")}>
+		<div data-testid={testid} className={cn("flex items-center justify-between gap-4 border-b border-border py-2.5", dimmed && "opacity-40")}>
 			<span className="min-w-0">
-				<span className="block font-prose text-(length:--lh-prose-size)">{label}</span>
-				{hint && <span className="block text-xs text-muted-foreground/70">{hint}</span>}
+				<span className="block font-ui text-sm text-foreground">{label}</span>
+				{hint && <span className="block text-[12.5px] text-jlt-mute">{hint}</span>}
 			</span>
 			{children}
 		</div>
@@ -101,7 +101,6 @@ export function SettingsMenuTrigger({
 		)}
 	>
 		<span className="min-w-0 flex-1 truncate">{value}</span>
-		<span aria-hidden className="text-muted-foreground">▾</span>
 	</button>;
 }
 
