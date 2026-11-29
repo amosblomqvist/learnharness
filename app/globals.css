@@ -932,6 +932,11 @@ body {
 	--lh-column-edge: 1.5rem;
 	--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge));
 	padding: var(--lh-column-edge) 2rem;
+	/* Paint containment (oracle, 2026-11-29): the board's paint work — a cull
+	 * strip thousands of pixels wide on a Retina screen — stays inside this box
+	 * instead of participating in the rest of the document's paint. It already
+	 * clips (overflow auto); this says so to the engine. */
+	contain: paint;
 
 	/* The room there is to display a block: this box's own height. A size
 	 * query container makes it readable from inside as 100cqh, so a cap can

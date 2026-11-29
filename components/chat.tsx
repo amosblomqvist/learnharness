@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -449,20 +450,43 @@ export function Chat({
 	   cheap is to not be looking at it, so the two halves are short. */
 	const [layoutPhase, setLayoutPhase] = useState<"idle" | "out" | "in">("idle");
 	const layoutBeatRef = useRef<{ out?: number; done?: number }>({});
+	/* A flip is DEFERRED while the window edge is moving (owner + oracle,
+	   2026-11-29). Blink commits the whole document's layer tree at once, so
+	   mounting the board's ~7000px multicol surface mid-drag — fragmentation plus
+	   rasterising the cull strip — holds the new tree until the GPU is done, and
+	   the compositor keeps presenting the PREVIOUS frame pinned at the old window
+	   width. That is what froze the top bar's chips: not their geometry (which was
+	   always the window's, hence every measurement agreeing) but the pixels of a
+	   whole stale frame. So while the edge moves, the current layout stays and
+	   only its measure follows; the flip lands once the drag has settled. */
+	const pendingFlipRef = useRef<{ next: boolean; columnWidth: number | null } | null>(null);
+	/* Is a flip already paid for and waiting/drawing? While it is, the applied
+	   state deliberately lags the latched decision, so a later measurement must
+	   not "helpfully" switch the tree — that is what cancelled the fade in one
+	   direction (owner, 2026-11-29: "works for column -> vertical but not the other
+	   way around"). */
+	const beatInFlightRef = useRef(false);
+	const resizingRef = useRef(false);
+	const resizeIdleRef = useRef<number | undefined>(undefined);
 	const startLayoutBeat = useCallback((apply: () => void) => {
 		const beat = layoutBeatRef.current;
+		beatInFlightRef.current = true;
 		window.clearTimeout(beat.out);
 		window.clearTimeout(beat.done);
 		setLayoutPhase("out");
 		beat.out = window.setTimeout(() => {
 			apply();
 			setLayoutPhase("in");
-			beat.done = window.setTimeout(() => setLayoutPhase("idle"), 900);
+			beat.done = window.setTimeout(() => {
+				beatInFlightRef.current = false;
+				setLayoutPhase("idle");
+			}, 900);
 		}, FADE_OUT_MS);
 	}, []);
 	useEffect(() => () => {
 		window.clearTimeout(layoutBeatRef.current.out);
 		window.clearTimeout(layoutBeatRef.current.done);
+		window.clearTimeout(resizeIdleRef.current);
 	}, []);
 	const widthRef = useRef(0);
 	const columnRef = useRef(0);
@@ -502,23 +526,76 @@ export function Chat({
 			// that has to land immediately, with no white screen and no waves.
 			const flips = previous !== null && previous !== next;
 			if (firstFitRef.current || !flips) {
+				const first = firstFitRef.current;
 				firstFitRef.current = false;
-				setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
-				setTrackFits(next);
+				// A flip is in flight: the measure may follow the window, the tree may
+				// not. Switching here would land the new layout before the fade has
+				// finished, which read as "no animation".
+				if (!first && (beatInFlightRef.current || pendingFlipRef.current)) {
+					startTransition(() => setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth)));
+					return;
+				}
+				startTransition(() => {
+					setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
+					setTrackFits(next);
+				});
 				return;
 			}
-			startLayoutBeat(() => {
-				setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
-				setTrackFits(next);
-			});
+			// The swap is the beat's midpoint, so it must land exactly there: a
+			// transition would defer it past the fade in and the new layout would
+			// appear with no animation of its own (owner, 2026-11-29: "we lost fade
+			// in/out though"). flushSync commits it inside the beat's timer.
+			const apply = () => {
+				flushSync(() => {
+					setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
+					setTrackFits(next);
+				});
+			};
+			// Mid-drag: remember the decision and let the current layout stand. The
+			// idle timer below applies it once the edge stops moving.
+			if (resizingRef.current) {
+				pendingFlipRef.current = { next, columnWidth: columnWidth === null ? null : Math.round(columnWidth) };
+				return;
+			}
+			startLayoutBeat(apply);
 		};
 		measure();
 		// A panel opening resizes the host and a window resize does too; measure()
 		// returns early when the window width and the setting are unchanged.
-		const onResize = () => measure();
+		/* ONE settle path (owner, 2026-11-29: "still not animating"). The window's
+		   resize event and the observer's callback both mean "the edge is moving",
+		   and each used to schedule its own timer — the observer's only cleared the
+		   flag, so it overwrote the timer that was meant to apply the deferred flip
+		   and the flip never happened at all. Both now call the same pair. */
+		const settle = () => {
+			resizingRef.current = false;
+			const pending = pendingFlipRef.current;
+			if (!pending) return;
+			pendingFlipRef.current = null;
+			// The edge has stopped: now the switch can be paid for and seen.
+			startLayoutBeat(() => {
+				flushSync(() => {
+					setColumnWidthPx(pending.columnWidth);
+					setTrackFits(pending.next);
+				});
+			});
+		};
+		const noteResize = () => {
+			resizingRef.current = true;
+			window.clearTimeout(resizeIdleRef.current);
+			resizeIdleRef.current = window.setTimeout(settle, 140);
+		};
+		const onResize = () => {
+			noteResize();
+			measure();
+		};
 		window.addEventListener("resize", onResize);
 		if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", onResize);
-		const observer = new ResizeObserver(measure);
+		const observer = new ResizeObserver((entries) => {
+			// contentBoxSize, not a forced layout read: the observer already measured.
+			if (entries.some(entry => entry.contentRect.width > 0)) noteResize();
+			measure();
+		});
 		observer.observe(host);
 		return () => {
 			observer.disconnect();

@@ -81,6 +81,8 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"--lh-column-edge: 1.5rem",
 		"--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge))",
 		"padding: var(--lh-column-edge) 2rem",
+		// Paint containment: the board's own paint work stays inside this box.
+		"contain: paint",
 		// The card cap is THIS box's height minus the card's own chrome.
 		"container-type: size",
 	]);
