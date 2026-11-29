@@ -25,22 +25,13 @@ export function askOpening(kind: PracticeSet["kind"], problem: PracticeProblem, 
 	return parts.join("\n\n");
 }
 
-/** Your work, cropped from its page image to where the grader found it. */
-function WorkCrop({ setId, where }: { setId: string; where: WorkLocation }) {
-	const [ratio, setRatio] = useState<number | null>(null); // page height / width
-	const pad = 0.015;
-	const box = where.box ?? { x: 0, y: 0, width: 1, height: 1 };
-	const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
-	const w = Math.min(1 - x, box.width + 2 * pad), h = Math.min(1 - y, box.height + 2 * pad);
-	const src = `/api/practice/${setId}/pages/${where.file}/${where.page}`;
+/** Your work, cropped on the server to where the grader found it. */
+function WorkCrop({ setId, n, where }: { setId: string; n: number; where: WorkLocation }) {
 	return (
 		<figure className="jlt-work-scan overflow-hidden rounded-[2px]" data-testid="work-crop">
-			<div className="relative w-full overflow-hidden" style={ratio ? { aspectRatio: `${w} / ${h * ratio}` } : { height: 0 }}>
-				{/* eslint-disable-next-line @next/next/no-img-element -- a local page render, cropped with CSS */}
-				<img src={src} alt={`Your work, page ${where.page}`} draggable={false}
-					onLoad={(e) => setRatio(e.currentTarget.naturalHeight / e.currentTarget.naturalWidth)}
-					style={{ position: "absolute", maxWidth: "none", width: `${100 / w}%`, left: `${(-x / w) * 100}%`, top: `${ratio ? ((-y * ratio) / w) * 100 : 0}%` }} />
-			</div>
+			{/* Rendered at about 200 dpi: shown at half its pixel size, never wider than the column. */}
+			{/* eslint-disable-next-line @next/next/no-img-element -- a local page render */}
+			<img srcSet={`/api/practice/${setId}/work/${n} 2x`} alt={`Your work for question ${n}`} draggable={false} className="m-3 block h-auto max-w-[calc(100%-1.5rem)]" />
 			<figcaption className="px-3 py-1 text-right font-ui text-[10.5px] text-[#8a8279]">{`Page ${where.page}, from your upload`}</figcaption>
 		</figure>
 	);
@@ -111,7 +102,7 @@ export function ResultsView({ set, onRework }: { set: PracticeSet; onRework: () 
 					)}
 
 					<h4 className={sec}>Your work</h4>
-					{result?.where ? <WorkCrop setId={set.id} where={result.where} />
+					{result?.where ? <WorkCrop setId={set.id} n={problem.n} where={result.where} />
 						: result?.work ? <MathText text={result.work} className="jlt-work-scan rounded-[2px] px-4 py-3 font-prose text-[16px]" />
 						: <p className="font-ui text-sm text-jlt-faint">No work found.</p>}
 

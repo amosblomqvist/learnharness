@@ -64,9 +64,9 @@ export const practiceActions = {
 const busy = (set: PracticeSet | null) => set?.status === "generating" || set?.status === "grading";
 
 /** A set, polled every 1.5 s while it is generating or grading. */
-export function usePracticeSet(id: string) {
-	const [data, setData] = useState<SetResponse | null>(null);
-	const [missing, setMissing] = useState(false);
+export function usePracticeSet(id: string, initial?: SetResponse | null) {
+	const [data, setData] = useState<SetResponse | null>(initial ?? null);
+	const [missing, setMissing] = useState(initial === null);
 	const [error, setError] = useState<string | null>(null);
 	const seq = useRef(0);
 	const load = useCallback(async () => {

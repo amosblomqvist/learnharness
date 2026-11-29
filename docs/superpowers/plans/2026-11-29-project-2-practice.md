@@ -42,3 +42,7 @@
 - A restart mid-generation: the set shows "Interrupted" with **Try again**, not a forever spinner.
 - No Vision model, or a Vision model without image input: Grade my work explains which slot to set; in-app answering still works.
 - Huge uploads: the scope text cap keeps the writer prompt bounded; pages beyond 30 are refused with a message.
+
+## Result
+
+Built as planned on branch `practice`. Verified live with Claude Code (Opus writing and grading, Sonnet reading pages): a four-problem quiz on Bayes' rule with one of each question type and correct keys, typeset to PDF; typed answers graded 2/4 with specific feedback and missed steps; a one-page PDF of written answers read, located and graded 4/4, with each answer cropped from the page in results. Decisions 58–73.

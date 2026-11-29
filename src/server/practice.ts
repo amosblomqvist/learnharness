@@ -33,6 +33,13 @@ export const MAX_WORK_PAGES = 30;
 export const MAX_LINKED_CLAIMS = 200;
 
 type Role = "teacher" | "pdfReader";
+type Box = { x: number; y: number; width: number; height: number };
+
+/** A work box with a little margin, kept on the page. Pure, for tests. */
+export function paddedBox(box: Box, pad = 0.015): Box {
+	const x = Math.max(0, box.x - pad), y = Math.max(0, box.y - pad);
+	return { x, y, width: Math.min(1 - x, box.width + 2 * pad), height: Math.min(1 - y, box.height + 2 * pad) };
+}
 
 /** Seams (tests swap them). */
 export const practiceDeps = {
@@ -45,10 +52,21 @@ export const practiceDeps = {
 	readPage,
 	grade: gradeWork,
 	compile: compileTex,
-	renderPage: async (pdfPath: string, page: number): Promise<Buffer> => {
-		const [out] = await getHeadless().renderPdfPages(pdfPath, [page], { dpi: 200, fitLongSide: 1700 });
+	renderPage: async (pdfPath: string, page: number, crop?: Box): Promise<Buffer> => {
+		const [out] = await getHeadless().renderPdfPages(pdfPath, [page], crop ? { dpi: 200, crop } : { dpi: 200, fitLongSide: 1700 });
 		if (!out) throw new Error(`Couldn't render page ${page}.`);
 		return out.png;
+	},
+	/** Part of a photo, as PNG. */
+	cropImage: async (bytes: Buffer, crop: Box): Promise<Buffer> => {
+		const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+		const img = await loadImage(bytes);
+		const sx = Math.round(crop.x * img.width), sy = Math.round(crop.y * img.height);
+		const sw = Math.max(1, Math.round(crop.width * img.width)), sh = Math.max(1, Math.round(crop.height * img.height));
+		const scale = Math.min(1, 2400 / Math.max(sw, sh));
+		const canvas = createCanvas(Math.max(1, Math.round(sw * scale)), Math.max(1, Math.round(sh * scale)));
+		canvas.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+		return canvas.toBuffer("image/png");
 	},
 	pdfPageCount: async (bytes: Uint8Array): Promise<number> => {
 		const { doc, task } = await openPdfBytes(new Uint8Array(bytes));
@@ -294,6 +312,19 @@ const PAGE_CACHE = "pages";
 
 /** A page of the learner's work as an image: PDFs are rendered (and cached), photos served as they are. */
 export async function practicePageImage(id: string, fileIndex: number, page: number): Promise<{ bytes: Buffer; mimeType: string } | null> {
+	return pageImage(id, fileIndex, page);
+}
+
+/** Where the grader found a problem's work, cropped from its page. */
+export async function practiceWorkImage(id: string, n: number): Promise<{ bytes: Buffer; mimeType: string } | null> {
+	const where = read(id)?.results?.questions.find((q) => q.n === n)?.where;
+	if (!where) return null;
+	// The key carries the box, so a regrade that moves it never serves a stale crop.
+	const box = where.box ? paddedBox(where.box) : undefined;
+	return pageImage(id, where.file, where.page, box, box ? `q${n}-${[box.x, box.y, box.width, box.height].map((v) => Math.round(v * 1000)).join("-")}` : undefined);
+}
+
+async function pageImage(id: string, fileIndex: number, page: number, crop?: Box, cropKey?: string): Promise<{ bytes: Buffer; mimeType: string } | null> {
 	const set = read(id);
 	const sub = set?.submission;
 	if (!set || !sub || !("files" in sub)) return null;
@@ -301,14 +332,18 @@ export async function practicePageImage(id: string, fileIndex: number, page: num
 	if (!file || page < 1 || page > file.pages) return null;
 	const source = practiceFilePath(file, id, root());
 	if (!source) return null;
+	const cached = path.join(practiceDir(id, root()), PAGE_CACHE, `${fileIndex}-${page}${cropKey ? `-${cropKey}` : ""}.png`);
+	if (fs.existsSync(cached)) return { bytes: fs.readFileSync(cached), mimeType: "image/png" };
 	if (file.kind === "image") {
 		const bytes = fs.readFileSync(source);
-		return { bytes, mimeType: bytes[0] === 0x89 ? "image/png" : "image/jpeg" };
+		if (!crop) return { bytes, mimeType: bytes[0] === 0x89 ? "image/png" : "image/jpeg" };
+		const png = await practiceDeps.cropImage(bytes, crop);
+		fs.mkdirSync(path.dirname(cached), { recursive: true });
+		fs.writeFileSync(cached, png);
+		return { bytes: png, mimeType: "image/png" };
 	}
 	if (file.kind !== "pdf") return null;
-	const cached = path.join(practiceDir(id, root()), PAGE_CACHE, `${fileIndex}-${page}.png`);
-	if (fs.existsSync(cached)) return { bytes: fs.readFileSync(cached), mimeType: "image/png" };
-	const png = await practiceDeps.renderPage(source, page);
+	const png = await practiceDeps.renderPage(source, page, crop);
 	fs.mkdirSync(path.dirname(cached), { recursive: true });
 	fs.writeFileSync(cached, png);
 	return { bytes: png, mimeType: "image/png" };
@@ -336,7 +371,7 @@ async function grade(id: string): Promise<void> {
 			const pages = sub.files.flatMap((f, file) => (f.kind === "pdf" || f.kind === "image" ? Array.from({ length: f.pages }, (_, i) => ({ file, page: i + 1 })) : []));
 			for (const [i, at] of pages.entries()) {
 				if (!update(id, (s) => ({ ...s, progress: `Reading page ${i + 1} of ${pages.length}` }))) return;
-				const image = await practicePageImage(id, at.file, at.page);
+				const image = await pageImage(id, at.file, at.page);
 				if (!image) continue;
 				const items: PageItem[] = await practiceDeps.readPage({
 					problems: set.problems, image: { data: image.bytes.toString("base64"), mimeType: image.mimeType },

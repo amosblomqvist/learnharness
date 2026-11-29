@@ -167,3 +167,11 @@ test("retake: same settings with the old titles to avoid; deleting mid-run never
 	assert.equal(getPractice(next.id), null);
 	assert.equal(fs.existsSync(path.join(root, next.id)), false);
 });
+
+test("work boxes get a small margin and stay on the page", async () => {
+	const { paddedBox } = await import("../src/server/practice.ts");
+	assert.deepEqual(paddedBox({ x: 0.5, y: 0.5, width: 0.2, height: 0.1 }, 0.01), { x: 0.49, y: 0.49, width: 0.22, height: 0.12000000000000001 });
+	const edge = paddedBox({ x: 0, y: 0.95, width: 1, height: 0.05 });
+	assert.equal(edge.x, 0);
+	assert.ok(edge.y + edge.height <= 1 && edge.x + edge.width <= 1);
+});

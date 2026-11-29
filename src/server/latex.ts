@@ -41,7 +41,7 @@ export async function compileTex(dir: string, base = "set"): Promise<CompileResu
 	const pdf = path.join(dir, `${base}.pdf`);
 	fs.rmSync(pdf, { force: true }); // never mistake an old PDF for this run's
 	await new Promise<void>((resolve) => {
-		execFile(latexmk, ["-pdf", "-interaction=nonstopmode", "-halt-on-error", `${base}.tex`], {
+		execFile(/* turbopackIgnore: true */ latexmk, ["-pdf", "-interaction=nonstopmode", "-halt-on-error", `${base}.tex`], {
 			cwd: dir,
 			timeout: latexDeps.timeoutMs,
 			env: { ...process.env, PATH: `${texbin}${path.delimiter}${process.env.PATH ?? ""}` },

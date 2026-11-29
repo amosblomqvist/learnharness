@@ -1018,8 +1018,9 @@ body {
 	line-height: 25px;
 }
 .jlt-paper .jlt-paper-sub { color: #5a534c; }
-.jlt-paper .katex { color: #1f1b18; }
+.jlt-paper .katex { color: #1f1b18; font-size: 1.06em; }
 .jlt-math-text > p + p { margin-top: 0.6em; }
+.jlt-math-text .katex, .jlt-practice-inline .katex { font-size: 1.06em; }
 .jlt-math-text .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; }
 .jlt-work-scan {
 	background: #eeebe4;

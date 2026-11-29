@@ -40,7 +40,7 @@ function NumberField({ label: name, value, onChange, min, max, suffix, allowEmpt
 		onChange(Math.min(max, Math.max(min, n)));
 	};
 	return (
-		<label className="flex min-w-0 flex-1 flex-col">
+		<label className="flex w-36 min-w-0 flex-col">
 			<span className="mb-2 font-ui text-[13px] text-jlt-strong">{name}</span>
 			<span className="flex items-center rounded-sm border border-border bg-jlt-sunk px-2.5 focus-within:border-jlt-faint">
 				<input data-testid={testid} inputMode="numeric" value={draft} placeholder={allowEmpty ? "None" : undefined}
@@ -144,7 +144,7 @@ export function PracticeCreate() {
 							const on = config.types.includes(t);
 							return (
 								<button key={t} type="button" role="checkbox" aria-checked={on} data-testid={`practice-type-${t}`} onClick={() => toggleType(t)}
-									className={`flex items-center gap-2 rounded-md border px-3 py-2 font-ui text-sm transition-colors ${on ? "border-jlt-mute bg-background text-foreground" : "border-border bg-jlt-sunk text-jlt-strong hover:border-jlt-faint"}`}>
+									className={`flex items-center gap-2 rounded-md border px-2.5 py-2 font-ui text-[13px] transition-colors ${on ? "border-jlt-mute bg-background text-foreground" : "border-border bg-jlt-sunk text-jlt-strong hover:border-jlt-faint"}`}>
 									<span aria-hidden="true" className={`relative size-[15px] shrink-0 rounded-[3px] border-[1.5px] ${on ? "border-foreground bg-foreground" : "border-jlt-faint"}`}>
 										{on && <span className="absolute top-[1px] left-[4px] h-2 w-1 rotate-45 border-r-[1.5px] border-b-[1.5px] border-background" />}
 									</span>

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/top-bar";
 import { formatClock, timeLeftMs, type PracticeSet } from "@/src/core";
-import { practiceActions, usePracticeSet } from "./practice-api";
+import { practiceActions, usePracticeSet, type SetResponse } from "./practice-api";
 import { WorkView } from "./work-view";
 import { ResultsView } from "./results-view";
 
@@ -42,9 +42,9 @@ function ExamTimer({ set }: { set: PracticeSet }) {
 
 const shortModel = (model: string | undefined) => model?.split(":").slice(1).join(":") || null;
 
-export function PracticeScreen({ id }: { id: string }) {
+export function PracticeScreen({ id, initial }: { id: string; initial?: SetResponse | null }) {
 	const router = useRouter();
-	const { data, setData, missing, error, reload } = usePracticeSet(id);
+	const { data, setData, missing, error, reload } = usePracticeSet(id, initial);
 	const set = data?.set ?? null;
 	const [retaking, setRetaking] = useState(false);
 	const [rework, setRework] = useState(false);
