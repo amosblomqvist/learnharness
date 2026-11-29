@@ -40,7 +40,7 @@ export async function runFieldBackfill(): Promise<number> {
 			picks = await fieldBackfillDeps.classify(batch, fieldPromptList(tree));
 		} catch (error) {
 			console.warn(`[fields] backfill batch failed: ${error instanceof Error ? error.message : String(error)}`);
-			lastFailureAt = Date.now();
+			B.lastFailureAt = Date.now();
 			break; // try again on a later kick, after the cooldown
 		}
 		const entries: Record<string, string[]> = {};
@@ -54,28 +54,30 @@ export async function runFieldBackfill(): Promise<number> {
 	return tagged;
 }
 
-let running: Promise<number> | null = null;
-let again = false;
-let lastFailureAt = 0;
+// Single-flight state on globalThis: Next dev gives each route its own
+// module instances, and two backfills would classify the same claims twice.
+type BackfillGlobal = { running: Promise<number> | null; again: boolean; lastFailureAt: number };
+const bg = globalThis as typeof globalThis & { __jltFieldBackfill?: BackfillGlobal };
+const B = (bg.__jltFieldBackfill ??= { running: null, again: false, lastFailureAt: 0 });
 /** After a failed call (no key, provider error), wait before trying again. */
 export const FIELD_BACKFILL_COOLDOWN_MS = 60_000;
 
 /** Start a backfill if none is running; otherwise queue one more pass. */
 export function kickFieldBackfill(): Promise<number> {
-	if (!running && Date.now() - lastFailureAt < FIELD_BACKFILL_COOLDOWN_MS) return Promise.resolve(0);
-	if (running) {
-		again = true;
-		return running;
+	if (!B.running && Date.now() - B.lastFailureAt < FIELD_BACKFILL_COOLDOWN_MS) return Promise.resolve(0);
+	if (B.running) {
+		B.again = true;
+		return B.running;
 	}
-	running = (async () => {
+	B.running = (async () => {
 		let total = 0;
 		do {
-			again = false;
+			B.again = false;
 			total += await runFieldBackfill();
-		} while (again);
+		} while (B.again);
 		return total;
-	})().finally(() => { running = null; });
-	return running;
+	})().finally(() => { B.running = null; });
+	return B.running;
 }
 
 // The extractor tags new claims in the same call that extracts them; the

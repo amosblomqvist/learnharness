@@ -53,6 +53,7 @@ import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { GraphSourcesGroups } from "./graph-sources";
 import { FieldListGroup } from "./field-list";
+import { DictationPage } from "./dictation-page";
 import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
@@ -511,7 +512,7 @@ export function SettingsDialogBody({
 							)}
 							{active === "dictation" && (
 								<SettingsSection title="Dictation" testid="section-dictation">
-									<KeysSection part="dictation" initialRow={initialRow ?? undefined} />
+									<DictationPage />
 								</SettingsSection>
 							)}
 							{active === "usage" && (

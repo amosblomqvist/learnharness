@@ -1,6 +1,7 @@
-/** Nova-3 monolingual language codes, including documented locale aliases.
- * Source: https://developers.deepgram.com/docs/models-languages-overview
- * Multilingual is a separate mode; its supported language set differs.
+/** Dictation languages, with locale aliases kept so saved choices stay
+ * valid. Whisper uses the base code ("en-GB" → "en"); "multi" lets it
+ * detect the language. (The list began as Deepgram Nova-3's; every entry
+ * is a language Whisper understands.)
  */
 const NOVA_3_LANGUAGES = [
 	["Afrikaans", ["af", "af-ZA"]],
@@ -71,7 +72,7 @@ const NOVA_3_LANGUAGES = [
 export type DictationLanguage = "multi" | (typeof NOVA_3_LANGUAGES)[number][1][number];
 
 export const DICTATION_LANGUAGES: readonly { code: DictationLanguage; label: string }[] = [
-	{ code: "multi", label: "Multilingual" },
+	{ code: "multi", label: "Detect automatically" },
 	...NOVA_3_LANGUAGES.flatMap(([name, codes]) =>
 		codes.map((code, i) => ({ code, label: i === 0 ? name : `${name} (${code})` })),
 	).sort((a, b) => a.label.localeCompare(b.label, "en")),
@@ -79,12 +80,4 @@ export const DICTATION_LANGUAGES: readonly { code: DictationLanguage; label: str
 
 export function isDictationLanguage(value: unknown): value is DictationLanguage {
 	return DICTATION_LANGUAGES.some(({ code }) => code === value);
-}
-
-/** Only language varies. Keep the owner's tuned streaming parameters. */
-export function deepgramListenUrl(language: DictationLanguage): string {
-	return "wss://api.deepgram.com/v1/listen" +
-		"?model=nova-3&encoding=linear16&sample_rate=16000&channels=1" +
-		"&smart_format=true&punctuate=true&endpointing=300" +
-		`&language=${encodeURIComponent(language)}`;
 }

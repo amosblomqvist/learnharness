@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { DICTATION_LANGUAGES, deepgramListenUrl, isDictationLanguage } from "../src/core/dictation.ts";
+import { DICTATION_LANGUAGES, isDictationLanguage } from "../src/core/dictation.ts";
 import { sanitizeUserSettings } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 import { parseDictationSettingsBody } from "../src/server/settings-body.ts";
 
-describe("Nova-3 dictation language contract", () => {
+describe("dictation language contract", () => {
 	it("offers monolingual languages/locales and a distinct multilingual mode", () => {
 		assert.equal(DICTATION_LANGUAGES[0]?.code, "multi");
 		assert.equal(new Set(DICTATION_LANGUAGES.map((item) => item.code)).size, DICTATION_LANGUAGES.length);
@@ -21,17 +21,6 @@ describe("Nova-3 dictation language contract", () => {
 		}
 		const labels = DICTATION_LANGUAGES.slice(1).map((item) => item.label);
 		assert.deepEqual(labels, [...labels].sort((a, b) => a.localeCompare(b, "en")));
-	});
-
-	it("only language varies in the streaming URL; all tuned parameters survive", () => {
-		for (const { code: language } of DICTATION_LANGUAGES) {
-			const url = new URL(deepgramListenUrl(language));
-			assert.equal(url.origin + url.pathname, "wss://api.deepgram.com/v1/listen");
-			assert.deepEqual(Object.fromEntries(url.searchParams), {
-				model: "nova-3", encoding: "linear16", sample_rate: "16000", channels: "1",
-				smart_format: "true", punctuate: "true", endpointing: "300", language,
-			});
-		}
 	});
 
 	it("old records default to English and explicit preferences resolve without a migration", () => {

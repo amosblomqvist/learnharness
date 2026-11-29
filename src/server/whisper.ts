@@ -52,36 +52,39 @@ export const whisperDeps = {
 		}),
 };
 
-let worker: ChildProcessWithoutNullStreams | null = null;
-let ready: Promise<void> | null = null;
-let state: WhisperState = { state: "idle" };
-const pending = new Map<string, Pending>();
+// One worker per server process. State lives on globalThis because Next dev
+// gives each route its own module instances (the jobs.ts lesson); a
+// module-level variable would start a second worker and load the model twice.
+type WhisperGlobal = { worker: ChildProcessWithoutNullStreams | null; ready: Promise<void> | null; state: WhisperState; pending: Map<string, Pending> };
+const g = globalThis as typeof globalThis & { __jltWhisper?: WhisperGlobal };
+const W = (g.__jltWhisper ??= { worker: null, ready: null, state: { state: "idle" }, pending: new Map() });
+const pending = W.pending;
 
 export function whisperState(): WhisperState {
 	if (whisperDeps.platform() !== "darwin-arm64") return { state: "unsupported", message: "On-device dictation needs a Mac with Apple silicon." };
-	if (state.state === "idle" && !whisperDeps.findUv()) return { state: "missing-uv", message: "On-device dictation needs uv (brew install uv)." };
-	return state;
+	if (W.state.state === "idle" && !whisperDeps.findUv()) return { state: "missing-uv", message: "On-device dictation needs uv (brew install uv)." };
+	return W.state;
 }
 
 function fail(message: string) {
-	state = { state: "failed", message };
+	W.state = { state: "failed", message };
 	for (const p of pending.values()) p.reject(new Error(message));
 	pending.clear();
-	worker = null;
-	ready = null;
+	W.worker = null;
+	W.ready = null;
 }
 
 /** Start the worker (and load the model) if it is not running. */
 export function warmWhisper(): Promise<void> {
 	const current = whisperState();
 	if (current.state === "unsupported" || current.state === "missing-uv") return Promise.reject(new Error(current.message));
-	if (ready) return ready;
+	if (W.ready) return W.ready;
 	const uv = whisperDeps.findUv()!;
-	state = { state: "starting" };
+	W.state = { state: "starting" };
 	const child = whisperDeps.spawnWorker(uv, whisperDeps.modelPath() ?? WHISPER_MODEL);
-	worker = child;
+	W.worker = child;
 	let stderr = "";
-	ready = new Promise<void>((resolve, reject) => {
+	W.ready = new Promise<void>((resolve, reject) => {
 		let buffered = "";
 		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (chunk: string) => {
@@ -93,7 +96,7 @@ export function warmWhisper(): Promise<void> {
 				if (!line) continue;
 				let msg: { ready?: boolean; id?: string; text?: string; error?: string };
 				try { msg = JSON.parse(line); } catch { continue; }
-				if (msg.ready) { state = { state: "ready" }; resolve(); continue; }
+				if (msg.ready) { W.state = { state: "ready" }; resolve(); continue; }
 				const waiter = msg.id ? pending.get(msg.id) : undefined;
 				if (!waiter) continue;
 				pending.delete(msg.id!);
@@ -105,15 +108,15 @@ export function warmWhisper(): Promise<void> {
 		child.stderr.on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
 		child.on("error", (error) => { fail(`Couldn't start the dictation worker: ${error.message}`); reject(error); });
 		child.on("exit", (code) => {
-			if (worker !== child) return;
+			if (W.worker !== child) return;
 			const last = stderr.trim().split("\n").at(-1) ?? "";
 			const message = `The dictation worker stopped (${code ?? "signal"})${last ? `: ${last}` : ""}`;
 			fail(message);
 			reject(new Error(message));
 		});
 	});
-	ready.catch(() => {});
-	return ready;
+	W.ready.catch(() => {});
+	return W.ready;
 }
 
 /** 16 kHz mono 16-bit PCM → a WAV file's bytes. */
@@ -144,7 +147,7 @@ export function whisperLanguage(language: string | null | undefined): string | n
 export async function transcribePcm(pcm: Buffer, language?: string | null): Promise<string> {
 	if (pcm.length < 3200) return ""; // under 0.1s: nothing to hear
 	await warmWhisper();
-	const child = worker;
+	const child = W.worker;
 	if (!child) throw new Error("The dictation worker is not running.");
 	const id = randomUUID();
 	const file = path.join(os.tmpdir(), `jlt-dictation-${id}.wav`);
@@ -161,9 +164,9 @@ export async function transcribePcm(pcm: Buffer, language?: string | null): Prom
 
 /** Tests only: forget the worker. */
 export function resetWhisperForTests() {
-	worker?.kill();
-	worker = null;
-	ready = null;
-	state = { state: "idle" };
+	W.worker?.kill();
+	W.worker = null;
+	W.ready = null;
+	W.state = { state: "idle" };
 	pending.clear();
 }

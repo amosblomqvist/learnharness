@@ -124,7 +124,7 @@ test("the real picker searches by language, chooses with Arrow/Enter, and restor
 	await click(trigger());
 	assert.match(input().className, /lh-input/);
 	assert.equal(document.activeElement, input());
-	assert.equal(document.querySelector('[data-testid="dictation-language-list"] button')!.textContent, "Multilingual");
+	assert.equal(document.querySelector('[data-testid="dictation-language-list"] button')!.textContent, "Detect automatically");
 	await search("Polish");
 	assert.equal(document.querySelectorAll('[data-testid="dictation-language-list"] button').length, 1);
 	await key(input(), "ArrowDown");
@@ -155,7 +155,7 @@ test("Enter on a focused option preserves native button activation", async () =>
 	assert.equal(prevented, false, "focused option Enter must retain its native click");
 	assert.deepEqual(f.state.writes, ["multi"]);
 	assert.equal(menu(), null);
-	assert.match(trigger().textContent!, /Multilingual/);
+	assert.match(trigger().textContent!, /Detect automatically/);
 });
 
 test("empty results cannot save; Escape and outside click close the menu without closing settings", async () => {
@@ -206,7 +206,7 @@ test("a remounted picker stays disabled throughout an outstanding save", async (
 	f.state.record.dictation = { language: "multi" };
 	await act(async () => { complete(Response.json({ settings: f.state.record })); });
 	assert.equal(trigger().disabled, false);
-	assert.match(trigger().textContent!, /Multilingual/);
+	assert.match(trigger().textContent!, /Detect automatically/);
 	assert.deepEqual(f.state.writes, ["multi"]);
 });
 
@@ -221,38 +221,6 @@ test("capture locks the row and dismisses an open language menu until capture en
 	assert.equal(trigger().disabled, false);
 	await click(trigger());
 	assert(menu());
-});
-
-for (const source of ["none", "file", "env"] as const) test(`Language is below the full key row for ${source}-owned keys, including editing`, async () => {
-	const f = await fixture();
-	f.state.keys = [{
-		id: "DEEPGRAM_API_KEY", info: AUTH_KEYS.find((key) => key.id === "DEEPGRAM_API_KEY")!,
-		present: source !== "none", masked: source === "none" ? null : "…test (32 chars)",
-		source, shadowedByEnv: false,
-	}];
-	const { KeysSection } = await import("../components/settings/keys-section.tsx");
-	await f.render(<KeysSection />);
-	const group = byTest("group-dictation");
-	const rows = group.lastElementChild!.children;
-	assert.equal(rows[0]!.getAttribute("data-testid"), "key-deepgram_api_key");
-	assert.equal(rows[1]!.getAttribute("data-testid"), "row-dictation-language");
-	assert.equal(rows[2]!.getAttribute("data-testid"), "dictation-setup-hint");
-	assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
-	assert.match(byTest("dictation-setup-hint").className, /text-muted-foreground/);
-	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
-	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
-	assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
-	assert.match(rows[1]!.querySelector(".font-ui")!.className, /text-sm/);
-	assert.equal(trigger().disabled, false, "language is independent of key ownership");
-	await click(byTest("key-deepgram_api_key-row"));
-	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));
-	assert.ok(byTest("dictation-setup-hint"), "guidance remains visible while the key is edited");
-	await click(trigger());
-	assert(menu());
-	await key(input(), "Escape");
-	assert.equal(menu(), null);
-	assert.equal(f.state.outerEscapes, 0);
-	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"), "first Escape closes only the menu");
 });
 
 test("the shared model menu preserves ranking, provider identity, keyboard clamping, and row content", async () => {
@@ -294,7 +262,7 @@ test("the shared model menu preserves ranking, provider identity, keyboard clamp
 	assert.match(document.body.textContent!, /No models match/);
 });
 
-test("clearing each search restores the complete catalog order with Multilingual first", async () => {
+test("clearing each search restores the complete catalog order with Detect automatically first", async () => {
 	await fixture();
 	await click(trigger());
 	const order = () => [...document.querySelectorAll('[data-testid="dictation-language-list"] button')].map((item) => item.getAttribute("data-testid")!.replace("dictation-language-", ""));
