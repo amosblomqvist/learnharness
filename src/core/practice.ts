@@ -387,8 +387,8 @@ export function mathTextToTex(s: string): string {
 
 const ANSWER_SPACE: Record<QuestionType, string> = { mc: "1.5em", multi: "1.5em", short: "6em", free: "16em" };
 
-/** The whole document. Concrete with Euler math when installed (the app's
- *  reading face), Latin Modern otherwise. */
+/** The whole document, in Latin Modern: text and math one family, matching
+ *  the paper view in the app (KaTeX's Computer Modern). */
 export function practiceTex(set: Pick<PracticeSet, "title" | "kind" | "problems" | "config">): string {
 	const lines = [
 		"\\documentclass[11pt]{article}",
@@ -396,7 +396,7 @@ export function practiceTex(set: Pick<PracticeSet, "title" | "kind" | "problems"
 		"\\usepackage[T1]{fontenc}",
 		"\\usepackage[margin=1in]{geometry}",
 		"\\usepackage{amsmath,amssymb,amsthm,mathtools,bm}",
-		"\\IfFileExists{ccfonts.sty}{\\usepackage{ccfonts}\\IfFileExists{eulervm.sty}{\\usepackage[euler-digits]{eulervm}}{}}{\\usepackage{lmodern}}",
+		"\\usepackage{lmodern}",
 		"\\usepackage{enumitem}",
 		"\\setlength{\\parindent}{0pt}",
 		"\\setlength{\\parskip}{0.5em}",

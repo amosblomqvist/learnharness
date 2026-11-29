@@ -1008,17 +1008,19 @@ body {
 }
 
 /* Practice (project 2). The paper is a printed page in every theme: ink on
-   off-white, the reading face, no shadow (a hairline edge instead). */
+   off-white, no shadow (a hairline edge instead). Text is set in KaTeX's own
+   Computer Modern so words and math are one family, like the PDF (Latin
+   Modern). Concrete next to Computer Modern math read as two fonts. */
 .jlt-paper {
 	background: #f7f5f0;
 	color: #1f1b18;
 	box-shadow: 0 0 0 1px var(--color-border);
-	font-family: var(--font-prose);
-	font-size: 16px;
-	line-height: 25px;
+	font-family: KaTeX_Main, "Latin Modern Roman", "Times New Roman", serif;
+	font-size: 17px;
+	line-height: 27px;
 }
 .jlt-paper .jlt-paper-sub { color: #5a534c; }
-.jlt-paper .katex { color: #1f1b18; font-size: 1.06em; }
+.jlt-paper .katex { color: #1f1b18; font-size: 1em; }
 .jlt-math-text > p + p { margin-top: 0.6em; }
 .jlt-math-text .katex, .jlt-practice-inline .katex { font-size: 1.06em; }
 .jlt-math-text .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; }
