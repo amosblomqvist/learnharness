@@ -53,22 +53,23 @@ jobs:
                   and repo.get("visibility") == "public"
               )
 
-          def text(value, limit):
-              # Discord counts UTF-16 units. Never split an emoji/code point;
-              # remove controls (including bidi overrides and lone surrogates).
+          def link(label, url):
+              # Bound the visible label in UTF-16 units, remove controls, and
+              # escape metadata so it cannot change the link destination or layout.
               clean = " ".join("".join(
                   c if not unicodedata.category(c).startswith("C") else " "
-                  for c in value
+                  for c in label
               ).split())
               result = []
               units = 0
               for c in clean:
-                  size = 2 if ord(c) > 0xFFFF else 1
-                  if units + size > limit - 1:
-                      return "".join(result) + "…"
+                  units += 2 if ord(c) > 0xFFFF else 1
+                  if units > 255:
+                      result.append("…")
+                      break
                   result.append(c)
-                  units += size
-              return "".join(result)
+              escaped = re.sub(r"([\\\[\]()*_~`|<>])", r"\\\1", "".join(result))
+              return f"[{escaped}]({url})"
 
           def notification(event_name, event):
               if not isinstance(event, dict) or not official(event.get("repository")):
@@ -96,11 +97,8 @@ jobs:
                       or not isinstance(login, str)
                       or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?", login)):
                       return None
-                  embed = {
-                      "title": text(f"Merged #{number}: {title}", 256),
-                      "url": f"{GITHUB}/pull/{number}",
-                      "description": f"Author: `{login}` · Merged into `main`, not a release.",
-                  }
+                  pull = link(f"#{number} {title}", f"{GITHUB}/pull/{number}")
+                  description = f"Merged: {pull}\nBy {login}"
               elif event_name == "release" and event.get("action") == "published":
                   release = event.get("release")
                   if (not isinstance(release, dict) or release.get("draft") is not False
@@ -117,16 +115,12 @@ jobs:
                   if len(url) > 2048:
                       return None
                   label = "Prerelease" if release["prerelease"] else "Released"
-                  embed = {
-                      "title": text(f"{label}: LearnHarness {tag}", 256),
-                      "url": url,
-                      "description": "[Downloads](https://learnharness.ai/download/)",
-                  }
+                  version = link(f"LearnHarness {tag}", url)
+                  description = f"{label}: {version}\n[Download](https://learnharness.ai/download/)"
               else:
                   return None
-              # Titles are plain embed titles, never Markdown descriptions.
-              # No bodies/notes, attachments, identity mapping, or automatic reactions.
-              return {"embeds": [embed], "allowed_mentions": {"parse": []}}
+              # Only the inline labels are links; prefixes stay plain text.
+              return {"embeds": [{"description": description}], "allowed_mentions": {"parse": []}}
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, req, fp, code, msg, headers, newurl):

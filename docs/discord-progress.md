@@ -6,12 +6,12 @@ Maintainer reference for [`.github/workflows/discord-progress.yml`](../.github/w
 
 Only events from the exact public, non-fork `amosblomqvist/learnharness` repository:
 
-- `pull_request_target: closed`, **actually merged into `main`**: one **Merged #N** embed, PR title/link and credit to the PR author (not the merger). Public fork contributions are included; private head repositories are excluded. **Merged does not mean released/shipped.** Local-only integrations have no public merge event and are not announced.
-- `release: published`, non-draft with a publication timestamp: one **Released** or explicitly **Prerelease** embed, tag/release link and [Downloads](https://learnharness.ai/download/).
+- `pull_request_target: closed`, **actually merged into `main`**: `Merged:` followed by the linked PR number and title, then `By` and the PR author's GitHub login (not the merger). Public fork contributions are included; private head repositories are excluded. **Merged does not mean released/shipped.** Local-only integrations have no public merge event and are not announced.
+- `release: published`, non-draft with a publication timestamp: `Released:` or `Prerelease:` followed by the linked `LearnHarness <tag>` and a separate [Download](https://learnharness.ai/download/) link. Prefixes are plain text, outside the links.
 
 Other branches/repositories, private repositories, unmerged closures, PR opens/updates, issues, pushes, tag creation alone, draft/unpublished releases, and CI events are ignored. The sender rechecks the event/action, repository identity/public visibility and event-specific conditions from `GITHUB_EVENT_PATH`, beyond the workflow filters.
 
-No PR bodies, release-note bodies, comments, attachments, private advisory details, or automatic reactions are sent. Titles are bounded to 256 UTF-16 units without splitting code points; control characters are removed. Titles/tags remain data, not shell/program source. Links use fixed official GitHub shapes, not event-supplied URLs. All messages explicitly disable mentions using `allowed_mentions: {parse: []}`; there is no Discord identity mapping. Members can react normally according to the channel's existing permissions; this workflow does not change them.
+No PR bodies, release notes, comments, attachments, private advisory details, or automatic reactions are sent. Link labels are bounded to 256 UTF-16 units, stripped of controls, and escaped for Markdown. Link destinations use fixed official GitHub shapes, not event-supplied URLs. Mentions are disabled. Messages use the webhook's Discord name and avatar; no bot or channel permission change is needed.
 
 ## Release publication audit and trigger caveat
 
@@ -42,17 +42,9 @@ There are **no automatic retries**, including HTTP 429. A timeout or server erro
 
 Notification failure is a separate Actions failure, not a reversal of an already-completed merge or publication. Do not configure it as a required merge check or a release prerequisite. A notification's success confirms HTTP acceptance, not installation availability, website deployment, or the correctness of the merged feature.
 
-## Verification
+## Manual validation — only after separate explicit approval
 
-Offline, credential-free fixtures execute the exact inline sender with denied sockets and mocked HTTP:
-
-```sh
-NODE_ENV=test node --import tsx --test tests/discord-progress.test.ts
-```
-
-The tests parse the YAML, check trigger/isolation configuration, and cover eligible/ignored events, public fork authors, stable/prerelease labels, hostile/long/Unicode metadata, absent/invalid secrets, redirects, sanitized failures, and no-retry/duplicate behavior. They require Python 3 (also available on the Ubuntu Actions runner). They make no Discord or GitHub requests. Offline checks do not prove live delivery or actual publication credentials.
-
-### Manual validation — only after separate explicit approval
+Offline checks can verify the payload and filters, not Discord rendering, live delivery, or actual publication credentials.
 
 1. Complete independent review and obtain owner approval for rollout; the coordinator owns integration/push. Secret configuration and any real webhook test/post also require that approval. No change to Discord channel permissions is needed by this implementation.
 2. The owner configures the named secret privately as above. Do not probe the webhook, post a seed message, or create a release/PR just to exercise it without permission.
