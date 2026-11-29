@@ -145,6 +145,11 @@ export function KeyboardShortcuts() {
 					e.preventDefault();
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;
+				case "toggle-fields-panel":
+					// The graph screen listens; claim the chord either way.
+					e.preventDefault();
+					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
+					break;
 				case "command-palette":
 					// Claim ⌘K so no browser search bar opens too.
 					e.preventDefault();

@@ -25,7 +25,7 @@ export type KeyAction =
 	| "open-model-picker"
 	| "cycle-thinking"
 	| "toggle-sidebar"
-	
+	| "toggle-fields-panel"
 	| "jump-graph"
 	| "new-session"
 	| "rename-session"
@@ -39,7 +39,6 @@ export type KeyAction =
 	| "open-settings"
 	| "toggle-user-thinking"
 	| "toggle-why"
-	
 	| "toggle-agent-thinking"
 	| "toggle-question-thread";
 
@@ -72,7 +71,8 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
 	// walk the filtered list, Enter opens (first match when nothing
 	// walked) — see sidebar.tsx's search input.)
-	{ id: "jump-graph", label: "Graph view", scope: "global", binding: "mod+g" },
+	{ id: "jump-graph", label: "Knowledge graph", scope: "global", binding: "mod+g" },
+	{ id: "toggle-fields-panel", label: "Toggle fields panel", scope: "graph", binding: "mod+shift+f" },
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },

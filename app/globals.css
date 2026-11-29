@@ -944,3 +944,71 @@ body {
 		animation: none;
 	}
 }
+
+/* Knowledge graph label layer: HTML over the canvas, constant screen size. */
+.jlt-graph-label,
+.jlt-graph-group {
+	position: absolute;
+	left: 0;
+	top: 0;
+	white-space: nowrap;
+	border-radius: 3px;
+	background: rgb(43 38 34 / 0.9);
+	will-change: transform;
+}
+.jlt-graph-label {
+	max-width: 320px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	padding: 0 5px;
+	font: 400 12px/20px var(--font-inter), system-ui, sans-serif;
+	color: var(--jlt-body);
+	transition: opacity 220ms ease;
+}
+.jlt-graph-label .katex {
+	font-size: 1.05em;
+}
+.jlt-graph-label-focus {
+	background: var(--card);
+	box-shadow: inset 0 0 0 1px var(--border);
+	color: var(--foreground);
+	font-weight: 500;
+	font-size: 13px;
+}
+.jlt-graph-group {
+	padding: 0 6px;
+	font: 500 13px/20px var(--font-inter), system-ui, sans-serif;
+	color: var(--jlt-strong);
+	cursor: pointer;
+	transition: opacity 250ms ease, color 150ms ease;
+}
+.jlt-graph-group-top {
+	font-size: 24px;
+	line-height: 32px;
+	font-weight: 400;
+	letter-spacing: -0.5px;
+	color: var(--foreground);
+}
+.jlt-graph-group:hover {
+	color: #fff;
+}
+
+/* Left panels slide in from the left edge. */
+@keyframes jlt-slide-in-left {
+	from {
+		opacity: 0;
+		transform: translateX(-12px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.jlt-slide-in-left {
+	animation: jlt-slide-in-left 260ms var(--jlt-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+	.jlt-slide-in-left {
+		animation: none;
+	}
+}

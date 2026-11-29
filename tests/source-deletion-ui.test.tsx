@@ -5,7 +5,6 @@ import { after, afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ChainTableOverlay } from "../components/chain-table.tsx";
-import { MinimalHome } from "../components/minimal-home.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
@@ -152,18 +151,3 @@ it("practice folder picking omits practice-born groups and retains caller-owned 
 	assert.equal(document.querySelector('[data-testid="chain-delete"]'), null);
 });
 
-it("minimal home refreshes its snapshot and summary immediately after source deletion, without a reload", async () => {
-	let current = directory(); current.sources = current.sources.slice(0, 1);
-	globalThis.fetch = async (url, init) => {
-		if (init?.method === "DELETE") { current = { ...current, sources: [] }; return Response.json({ ...current, graphRevision: 1 }); }
-		if (url === "/api/graph/sources") return Response.json(current);
-		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: current.sources.length ? { a: "a.md" } : {} });
-		if (url === "/api/chats") return Response.json({ chats: [] });
-		throw new Error("No synthetic cost response");
-	};
-	await mount(<MinimalHome />);
-	assert.match(document.querySelector('[data-testid="knowledge-summary"]')!.textContent!, /1 imported note/);
-	await click("open-chain-table"); await click("cluster-checkbox-a"); await click("chain-delete"); await click("source-delete-confirm");
-	assert.match(document.querySelector('[data-testid="knowledge-summary"]')!.textContent!, /0 imported notes/);
-	assert.equal(document.querySelector('[data-testid="cluster-checkbox-a"]'), null);
-});

@@ -20,7 +20,7 @@ const draft = <DraftShell busy={false} text="Preserved draft" onChange={() => {}
 type Page = { name: string; path: string; node: ReactNode; floating: boolean; content: string };
 const pages: Page[] = [
 	{ name: "Home", path: "/", node: <Home initialConfigured />, floating: false, content: '[data-testid="home-start"]' },
-	{ name: "Graph chains", path: "/graph", node: <GraphScreen rendering={false} />, floating: true, content: '[data-testid="open-chain-table"]' },
+	{ name: "Knowledge graph", path: "/graph", node: <GraphScreen />, floating: false, content: '[data-testid="graph-main"]' },
 	{ name: "New draft", path: "/chat/new", node: draft, floating: true, content: '[data-testid="composer"]' },
 	{ name: "Plugin view", path: "/plugins/fixture/overview", node: <PluginViewScreen pluginId="fixture" viewId="overview" />, floating: false, content: '[data-page-plugin-input]' },
 	{ name: "Unavailable plugin view", path: "/plugins/fixture/missing", node: <PluginViewScreen pluginId="fixture" viewId="missing" />, floating: false, content: 'a[href="/"]' },
@@ -107,9 +107,9 @@ for (const page of pages) it(`${page.name}: covers page content but not native c
 		assert.match(body.textContent ?? "", /What do you want to understand\?/);
 		assert.equal(body.querySelector('[data-testid="home-mode-switch"]'), null, "no Practice switch until quizzes and exams land");
 		assert.doesNotMatch(body.textContent ?? "", /No sessions/, "no empty-state filler");
-	} else if (page.name.startsWith("Graph")) {
-		assert.equal(body.className, "absolute inset-0");
-		assert.ok(body.querySelector('main.absolute.inset-0'));
+	} else if (page.name === "Knowledge graph") {
+		assert.equal(body.className, "relative flex min-h-0 flex-1");
+		assert.ok(body.querySelector('[data-testid="graph-main"]'), "the canvas area is page content");
 	} else if (page.floating) assert.equal(body.className, "relative flex min-h-0 flex-1");
 	else {
 		assert.equal(body.className, "relative flex min-h-0 min-w-0 flex-1 flex-col");
