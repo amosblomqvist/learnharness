@@ -149,9 +149,9 @@ async function transcribeSegment(pcm: Int16Array, language: DictationLanguage): 
 
 /** Start the worker and load the model; resolves to a reason dictation
  *  cannot run on this machine, or null. */
-async function warmDictation(): Promise<string | null> {
+async function warmDictation(language: DictationLanguage): Promise<string | null> {
 	try {
-		const res = await fetch("/api/dictation/status", { method: "POST" });
+		const res = await fetch(`/api/dictation/status?language=${encodeURIComponent(language)}`, { method: "POST" });
 		const data = (await res.json()) as { state?: string; message?: string };
 		return data.state === "unsupported" || data.state === "missing-uv" ? data.message ?? "On-device dictation is unavailable." : null;
 	} catch {
@@ -466,7 +466,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 
 		// The worker warms (model load) while the mic opens; a machine that
 		// cannot run on-device dictation says so before anything records.
-		const blocker = await warmDictation();
+		const blocker = await warmDictation(language);
 		if (gen !== genRef.current) return;
 		if (blocker) {
 			setError(blocker);

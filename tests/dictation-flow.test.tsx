@@ -1,4 +1,5 @@
 import React, { act } from "react";
+import { FakeRun, FakeWorklet, dictationFetch } from "./helpers/fake-dictation.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
@@ -14,32 +15,12 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-class Socket extends EventTarget {
-	static CONNECTING = 0;
-	static OPEN = 1;
-	static all: Socket[] = [];
-	readyState = Socket.CONNECTING;
-	sent: unknown[] = [];
-	constructor(readonly url: string, readonly protocols: string[]) { super(); Socket.all.push(this); }
-	get language() { return new URL(this.url).searchParams.get("language"); }
-	send(data: unknown) { this.sent.push(data); }
-	close() { this.readyState = 3; }
-	open() { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")); }
-	end(code = 1000) { this.close(); this.dispatchEvent(Object.assign(new Event("close"), { code })); }
-	final(text: string) {
-		this.dispatchEvent(Object.assign(new Event("message"), {
-			data: JSON.stringify({ type: "Results", is_final: true, channel: { alternatives: [{ transcript: text }] } }),
-		}));
-	}
-}
-
 class AudioGraph {
 	state = "running";
 	destination = {};
 	audioWorklet = { addModule: async () => {} };
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
-class Worklet { port = {}; connect() {} disconnect() {} }
 
 const globals = globalThis as Record<string, unknown>;
 let restore: (() => void) | undefined;
@@ -60,7 +41,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
 	};
-	Socket.all = [];
+	FakeRun.all = [];
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
 		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent,
@@ -69,10 +50,10 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 			if (state.nextMic) return state.nextMic;
 			return { getTracks: () => [{ stop() { state.stops++; } }] };
 		} } },
-		WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
+		AudioContext: AudioGraph, AudioWorkletNode: FakeWorklet,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
-			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+			const handled = dictationFetch(url); if (handled) return handled;
 			if (url === "/api/settings") {
 				state.reads++;
 				if (state.nextRead) { const response = state.nextRead; state.nextRead = undefined; return response; }
@@ -137,7 +118,7 @@ test("side recording has a fixed destination, and main finish never waits for or
 	const f = await fixture(); await f.mount();
 	const side: string[] = []; const other: string[] = [];
 	await act(async () => { f.dictation.toggleFor({ id: "side:first", append: (text) => { side.push(text); } }); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("Side words"); });
 	assert.equal(f.dictation.destinationId, "side:first");
 	await act(async () => { await finishDictation(); await f.dictation.finishFor("side:another"); });
@@ -153,7 +134,7 @@ test("side recording has a fixed destination, and main finish never waits for or
 test("side finish waits for final speech and flushes once into its original saved draft", async () => {
 	const f = await fixture(); await f.mount(); const side: string[] = [];
 	await act(async () => { f.dictation.toggleFor({ id: "side:thread", append: (text) => { side.push(text); } }); });
-	const socket = Socket.all[0]!; await act(async () => { socket.open(); socket.final("Closing"); });
+	const socket = FakeRun.all[0]!; await act(async () => { socket.open(); socket.final("Closing"); });
 	let finished = false; let done!: Promise<void>;
 	await act(async () => { done = f.dictation.finishFor("side:thread").then(() => { finished = true; }); });
 	assert.equal(finished, false); assert.deepEqual(side, []);
@@ -171,20 +152,20 @@ test("closing side recording during microphone setup cannot leave a late live ca
 	await act(async () => { await f.dictation.finishFor("side:connecting"); });
 	assert.equal(f.dictation.phase, "idle");
 	await act(async () => { mic.resolve({ getTracks: () => [{ stop() { f.state.stops++; } }] }); });
-	assert.equal(f.state.stops, 1); assert.equal(Socket.all.length, 0); assert.deepEqual(f.state.appends, []);
+	assert.equal(f.state.stops, 1); assert.equal(FakeRun.all.length, 0); assert.deepEqual(f.state.appends, []);
 });
 
 test("main recording retains its starting question field when later focus/claims change", async () => {
 	const f = await fixture(); const first: string[] = []; const later: string[] = [];
 	f.state.claimed = (text) => first.push(text); await f.mount();
-	await act(async () => { f.dictation.toggle(); }); const socket = Socket.all[0]!;
+	await act(async () => { f.dictation.toggle(); }); const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("Main reasoning"); });
 	f.state.claimed = (text) => later.push(text); await f.mount();
-	await act(async () => { socket.end(); });
+	await act(async () => { f.dictation.stop(); socket.end(); });
 	assert.deepEqual(first, ["Main reasoning"]); assert.deepEqual(later, []); assert.deepEqual(f.state.appends, []);
 });
 
-test("waits for the saved language; reconnect preserves it and finals still flush exactly once", async () => {
+test("waits for the saved language, which holds for the whole run; finals flush exactly once", async () => {
 	const read = deferred<Response>();
 	const f = await fixture("pl", read.promise);
 	await f.mount();
@@ -192,30 +173,26 @@ test("waits for the saved language; reconnect preserves it and finals still flus
 	assert.equal(f.dictation.phase, "connecting");
 	assert.equal(f.state.active, true, "the settings row locks while connecting");
 	assert.equal(f.state.captures, 0);
-	assert.equal(Socket.all.length, 0, "must not open a default-English socket before settings arrive");
+	assert.equal(FakeRun.all.length, 0, "must not capture in a default language before settings arrive");
 	await act(async () => { read.resolve(Response.json({ settings: f.state.record })); });
-	const first = Socket.all[0]!;
-	assert.equal(first.language, "pl");
-	await act(async () => { first.open(); first.final("Cześć"); });
+	const run = FakeRun.all[0]!;
+	assert.equal(run.language, "pl");
+	await act(async () => { run.final("Cześć"); });
 	assert.deepEqual(f.state.appends, []);
 	// A preference refresh during capture affects the next run only.
 	f.state.record.dictation = { language: "multi" };
 	await act(async () => { notifySettingsSaved("dictation"); });
-	await act(async () => { first.end(1006); });
-	const second = Socket.all[1]!;
-	assert.equal(second.language, "pl");
-	assert.deepEqual(second.protocols, ["bearer", "test-token"]);
-	await act(async () => { second.open(); second.final("świecie"); });
+	await act(async () => { run.final("świecie"); });
 	await act(async () => { f.dictation.stop(); });
 	assert.equal(f.dictation.phase, "stopping");
 	assert.equal(f.state.active, true, "the settings row remains locked while stopping");
-	assert.equal(second.sent.at(-1), JSON.stringify({ type: "CloseStream" }));
-	await act(async () => { second.end(); });
+	await act(async () => { run.end(); });
 	assert.deepEqual(f.state.appends, ["Cześć świecie"]);
+	assert.deepEqual(run.languages, ["pl"], "the run transcribes in the language it started with");
 	assert.equal(f.dictation.phase, "idle");
 	assert.equal(f.state.active, false);
 	await act(async () => { f.dictation.toggle(); });
-	assert.equal(Socket.all[2]!.language, "multi");
+	assert.equal(FakeRun.all[1]!.language, "multi");
 });
 
 test("a failed save keeps the previous language, including a shortcut pressed while saving", async () => {
@@ -232,7 +209,7 @@ test("a failed save keeps the previous language, including a shortcut pressed wh
 	assert.equal(await saved, false);
 	assert.equal(f.setting.language, "pl");
 	assert.match(f.setting.error!, /Could not save/);
-	assert.equal(Socket.all[0]!.language, "pl");
+	assert.equal(FakeRun.all[0]!.language, "pl");
 });
 
 test("confirmed choices stay cached across navigation; failed explicit refreshes block capture", async () => {
@@ -248,10 +225,10 @@ test("confirmed choices stay cached across navigation; failed explicit refreshes
 	await act(async () => { f.dictation.toggle(); });
 	assert.match(f.dictation.error!, /Could not load/);
 	assert.equal(f.state.captures, 0);
-	assert.equal(Socket.all.length, 0);
+	assert.equal(FakeRun.all.length, 0);
 	f.state.readFails = false;
 	await act(async () => { f.dictation.toggle(); });
-	assert.equal(Socket.all[0]!.language, "multi");
+	assert.equal(FakeRun.all[0]!.language, "multi");
 });
 
 test("a shortcut waits for a language save made by the separate settings control", async () => {
@@ -265,7 +242,7 @@ test("a shortcut waits for a language save made by the separate settings control
 	assert.equal(f.state.captures, 0);
 	f.state.record.dictation = { language: "multi" };
 	await act(async () => { write.resolve(Response.json({ settings: f.state.record })); await saved; });
-	assert.equal(Socket.all[0]!.language, "multi");
+	assert.equal(FakeRun.all[0]!.language, "multi");
 });
 
 test("a saved-language refresh gates capture even when an older choice is cached", async () => {
@@ -277,9 +254,9 @@ test("a saved-language refresh gates capture even when an older choice is cached
 	await act(async () => { notifySettingsSaved("dictation"); });
 	await act(async () => { f.dictation.toggle(); });
 	assert.equal(f.state.captures, 0);
-	assert.equal(Socket.all.length, 0);
+	assert.equal(FakeRun.all.length, 0);
 	await act(async () => { read.resolve(Response.json({ settings: f.state.record })); });
-	assert.equal(Socket.all[0]!.language, "multi");
+	assert.equal(FakeRun.all[0]!.language, "multi");
 });
 
 test("a stale settings refresh cannot overwrite a newer confirmed choice", async () => {
@@ -292,7 +269,7 @@ test("a stale settings refresh cannot overwrite a newer confirmed choice", async
 	await act(async () => { read.resolve(Response.json({ settings: { version: 1, dictation: { language: "pl" } } })); });
 	assert.equal(f.setting.language, "multi");
 	await act(async () => { f.dictation.toggle(); });
-	assert.equal(Socket.all[0]!.language, "multi");
+	assert.equal(FakeRun.all[0]!.language, "multi");
 });
 
 test("cancel while settings load does not open a microphone or socket later", async () => {
@@ -304,7 +281,7 @@ test("cancel while settings load does not open a microphone or socket later", as
 	await act(async () => { read.resolve(Response.json({ settings: f.state.record })); });
 	assert.equal(f.dictation.phase, "idle");
 	assert.equal(f.state.captures, 0);
-	assert.equal(Socket.all.length, 0);
+	assert.equal(FakeRun.all.length, 0);
 });
 
 test("reopening settings during a save shares its busy state and rejects a competing selection", async () => {
@@ -330,7 +307,7 @@ test("a confirmed save applies to capture even when subsequent settings GET requ
 	await act(async () => { assert.equal(await f.setting.save("multi"), true); });
 	assert.equal(f.state.record.dictation?.language, "multi");
 	await act(async () => { f.dictation.toggle(); });
-	assert.equal(Socket.all[0]!.language, "multi");
+	assert.equal(FakeRun.all[0]!.language, "multi");
 });
 
 test("unmount during a pending language read prevents orphaned capture", async () => {
@@ -341,7 +318,7 @@ test("unmount during a pending language read prevents orphaned capture", async (
 	await f.unmount();
 	await act(async () => { read.resolve(Response.json({ settings: f.state.record })); });
 	assert.equal(f.state.captures, 0);
-	assert.equal(Socket.all.length, 0);
+	assert.equal(FakeRun.all.length, 0);
 	assert.equal(isDictationActive(), false);
 });
 
@@ -349,15 +326,14 @@ test("unmount during recording stops resources and discards the departing page's
 	const f = await fixture();
 	await f.mount();
 	await act(async () => { f.dictation.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("do not append into another page"); });
 	await f.unmount();
 	assert.equal(f.state.stops, 1);
-	assert.equal(socket.readyState, 3);
 	assert.equal(isDictationActive(), false);
 	assert.deepEqual(f.state.appends, []);
-	await act(async () => { socket.final("late event"); socket.end(1006); });
-	assert.equal(Socket.all.length, 1);
+	await act(async () => { socket.final("late event"); socket.end(); });
+	assert.equal(FakeRun.all.length, 1);
 	assert.deepEqual(f.state.appends, []);
 });
 
@@ -371,6 +347,6 @@ test("microphone permission resolving after unmount immediately stops the late s
 	await f.unmount();
 	await act(async () => { mic.resolve({ getTracks: () => [{ stop() { f.state.stops++; } }] }); });
 	assert.equal(f.state.stops, 1);
-	assert.equal(Socket.all.length, 0);
+	assert.equal(FakeRun.all.length, 0);
 	assert.equal(isDictationActive(), false);
 });

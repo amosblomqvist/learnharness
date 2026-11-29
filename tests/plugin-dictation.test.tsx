@@ -1,4 +1,5 @@
 import React, { act } from "react";
+import { FakeRun, FakeWorklet, dictationFetch } from "./helpers/fake-dictation.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
@@ -14,28 +15,12 @@ function deferred<T>() {
 	const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
 	return { promise, resolve, reject };
 }
-class Socket extends EventTarget {
-	static CONNECTING = 0;
-	static OPEN = 1;
-	static all: Socket[] = [];
-	readyState = Socket.CONNECTING;
-	sent: unknown[] = [];
-	constructor(readonly url: string, readonly protocols: string[]) { super(); Socket.all.push(this); }
-	send(data: unknown) { this.sent.push(data); }
-	close() { this.readyState = 3; }
-	open() { this.readyState = Socket.OPEN; this.dispatchEvent(new Event("open")); }
-	end() { this.close(); this.dispatchEvent(Object.assign(new Event("close"), { code: 1000 })); }
-	final(text: string) { this.dispatchEvent(Object.assign(new Event("message"), {
-		data: JSON.stringify({ type: "Results", is_final: true, channel: { alternatives: [{ transcript: text }] } }),
-	})); }
-}
 class AudioGraph {
 	state = "running";
 	destination = {};
 	audioWorklet = { addModule: async () => {} };
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
 }
-class Worklet { port = {}; connect() {} disconnect() {} }
 let dispose: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
 let releaseFocus: (() => void)[] = [];
@@ -51,7 +36,7 @@ async function fixture() {
 		append: undefined as ((text: string) => void | Promise<void>) | undefined,
 		mic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
 	};
-	Socket.all = [];
+	FakeRun.all = [];
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
 		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent,
@@ -59,10 +44,10 @@ async function fixture() {
 			state.captures++;
 			return state.mic ?? { getTracks: () => [{ stop() { state.stops++; } }] };
 		} } },
-		WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
+		AudioContext: AudioGraph, AudioWorkletNode: FakeWorklet,
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string) => {
-			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+			const handled = dictationFetch(url); if (handled) return handled;
 			assert.equal(url, "/api/settings");
 			return Response.json({ settings: { version: 1, dictation: { language: "en" } } });
 		},
@@ -124,7 +109,7 @@ test("mounted plugins never replace core insertion, question priority, or core f
 	await f.render();
 	appendToPrimaryInput("question file");
 	await act(async () => { f.core.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("spoken answer"); });
 	let finished = false;
 	let finish!: Promise<void>;
@@ -143,10 +128,10 @@ test("explicit plugin capture never appends into core/question and cannot steal 
 	await f.render();
 	await act(async () => { f.plugin.toggle(); f.other.toggle(); f.core.toggle(); });
 	assert.equal(f.state.captures, 1);
-	assert.equal(Socket.all.length, 1);
+	assert.equal(FakeRun.all.length, 1);
 	assert.equal(f.other.error, DICTATION_ACTIVE_ELSEWHERE);
 	assert.equal(f.core.error, DICTATION_ACTIVE_ELSEWHERE);
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("plugin only"); });
 	await finishDictation();
 	assert.equal(f.plugin.phase, "recording", "a mounted plugin cannot replace the core finisher");
@@ -164,17 +149,17 @@ test("one shortcut activation goes to focused plugin; otherwise core fallback an
 	f.registerFocus();
 	f.focus("plugin-input");
 	await f.event("toggle-dictation");
-	assert.equal(f.plugin.phase, "connecting");
+	assert.equal(f.plugin.phase, "recording");
 	assert.equal(f.core.phase, "idle");
 	assert.equal(f.state.captures, 1);
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("discard me"); });
 	f.focus("core");
 	await f.event("cancel-dictation");
 	assert.equal(f.plugin.phase, "idle");
 	assert.deepEqual(f.state.plugin, []);
 	await f.event("toggle-dictation");
-	assert.equal(f.core.phase, "connecting");
+	assert.equal(f.core.phase, "recording");
 	assert.equal(f.state.captures, 2);
 	await f.event("cancel-dictation");
 	assert.equal(isDictationActive(), false);
@@ -208,7 +193,7 @@ test("disposal cancels only its own capture and ignores late transcript/mic even
 	assert.equal(isDictationActive(), false);
 	await act(async () => { mic.resolve({ getTracks: () => [{ stop() { f.state.stops++; } }] }); });
 	assert.equal(f.state.stops, 1);
-	assert.equal(Socket.all.length, 0);
+	assert.equal(FakeRun.all.length, 0);
 	f.state.mic = undefined;
 	await act(async () => { f.core.toggle(); });
 	assert.equal(isDictationActive(), true);
@@ -228,9 +213,9 @@ test("a standalone plugin can own shortcuts without a core composer or primary t
 	f.focus("plugin-input");
 	assert.equal(appendToPrimaryInput("must not reach plugin"), false);
 	await f.event("toggle-dictation");
-	assert.equal(f.plugin.phase, "connecting");
+	assert.equal(f.plugin.phase, "recording");
 	assert.equal(f.state.captures, 1);
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("standalone words"); });
 	let finish!: Promise<void>;
 	await act(async () => { finish = f.plugin.finish(); socket.end(); await finish; });
@@ -240,7 +225,7 @@ test("a standalone plugin can own shortcuts without a core composer or primary t
 test("disposing a recorded plugin discards buffered text and stale socket events", async () => {
 	const f = await fixture();
 	await act(async () => { f.plugin.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("leaving page"); });
 	f.state.showPlugin = false;
 	await f.render();
@@ -248,7 +233,7 @@ test("disposing a recorded plugin discards buffered text and stale socket events
 	assert.deepEqual(f.state.plugin, []);
 	assert.equal(isDictationActive(), false);
 	assert.equal(f.state.stops, 1);
-	assert.equal(Socket.all.length, 1);
+	assert.equal(FakeRun.all.length, 1);
 });
 
 test("disabled prevents new capture but an active control still stops and keeps text", async () => {
@@ -260,7 +245,7 @@ test("disabled prevents new capture but an active control still stops and keeps 
 	f.state.disabled = false;
 	await f.render();
 	await act(async () => { f.plugin.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("keep this"); });
 	f.state.disabled = true;
 	await f.render();
@@ -274,7 +259,7 @@ test("finish awaits an async transcript callback before a sender reads controlle
 	let controlled = "";
 	f.state.append = async (text) => { await delivered.promise; controlled = text; };
 	await act(async () => { f.plugin.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("last words"); });
 	let sent: string | undefined;
 	let finish!: Promise<void>;
@@ -291,7 +276,7 @@ test("async transcript failure rejects finish, displays the error, and does not 
 	const delivered = deferred<void>();
 	f.state.append = () => delivered.promise;
 	await act(async () => { f.plugin.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("not delivered"); });
 	let failure!: Promise<unknown>;
 	await act(async () => { failure = f.plugin.finish().then(() => assert.fail("must not send"), (error) => error); socket.end(); });
@@ -310,7 +295,7 @@ for (const action of ["cancel", "dispose"] as const) {
 			let controlled = "old draft";
 			f.state.append = async (text) => { await delivered.promise; controlled = text; };
 			await act(async () => { f.plugin.toggle(); });
-			const socket = Socket.all[0]!;
+			const socket = FakeRun.all[0]!;
 			await act(async () => { socket.open(); socket.final("new transcript"); });
 			let sent: string | undefined;
 			let finish!: Promise<unknown>;
@@ -341,7 +326,7 @@ for (const action of ["cancel", "dispose"] as const) {
 test("core cancel before transcript delivery still resolves finish and discards buffered speech", async () => {
 	const f = await fixture();
 	await act(async () => { f.core.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("discard me"); });
 	let finished = false;
 	await act(async () => {
@@ -358,7 +343,7 @@ test("stop without a finish waiter safely consumes async transcript rejection", 
 	const f = await fixture();
 	f.state.append = async () => { throw new Error("delivery failed"); };
 	await act(async () => { f.plugin.toggle(); });
-	const socket = Socket.all[0]!;
+	const socket = FakeRun.all[0]!;
 	await act(async () => { socket.open(); socket.final("text"); f.plugin.stop(); socket.end(); });
 	assert.equal(f.plugin.error, "delivery failed");
 	assert.equal(isDictationActive(), false);
