@@ -301,9 +301,17 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		// Hiding the spacer for the read removes it from the number entirely: it is
 		// out of flow, so the columns do not move while it is hidden.
 		const inline = air.style.display;
+		// Hiding the spacer shrinks the scroll range for the duration of the read,
+		// so if the learner is scrolled into the air Chromium clamps scrollLeft
+		// backwards on the forced layout — a visible snap on every update. Save it
+		// and put it back (oracle review, 2026-11-29).
+		const scrollLeft = track.scrollLeft;
 		air.style.display = "none";
-		const contentRight = track.scrollWidth - (Number.parseFloat(getComputedStyle(track).paddingRight) || 0);
+		// padding-inline-end, not -right: the air is after the last column, which is
+		// the inline end in either direction.
+		const contentRight = track.scrollWidth - (Number.parseFloat(getComputedStyle(track).paddingInlineEnd) || 0);
 		air.style.display = inline;
+		if (track.scrollLeft !== scrollLeft) track.scrollLeft = scrollLeft;
 		const next = Math.max(0, Math.round(contentRight));
 		if ((Number.parseFloat(air.style.left) || 0) !== next) air.style.left = `${next}px`;
 	}, []);

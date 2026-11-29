@@ -414,7 +414,7 @@ export function Chat({
 		const newest = fresh[fresh.length - 1];
 		if (!newest) return;
 		setSettlingAnswer(newest);
-		// Longer than the animation itself (app/globals.css: 620ms). Dropping the
+		// Longer than the animation itself (app/globals.css: 500ms). Dropping the
 		// class early would cut the fade off in the middle and snap the card to
 		// full opacity — the animation only has to be present while it runs.
 		const done = setTimeout(() => setSettlingAnswer(current => (current === newest ? null : current)), 700);
