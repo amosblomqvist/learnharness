@@ -196,7 +196,7 @@ export function Composer({
 				}}
 				placeholder={placeholder}
 				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-[9.5rem] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-1 font-ui text-[15px] outline-none placeholder:text-jlt-faint"
+				className="field-sizing-content lh-input jlt-ui-input max-h-[9.5rem] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-1 outline-none placeholder:text-jlt-faint"
 			/>
 			
 			{/* The button follows the text (owner report 2026-10-03): while

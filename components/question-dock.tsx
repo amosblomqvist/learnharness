@@ -1115,7 +1115,7 @@ function QuestionDockForm({
 								}
 							}}
 							placeholder="Why? (optional)"
-							className="field-sizing-content lh-input max-h-48 min-h-9 w-full resize-none bg-transparent px-2.5 py-1.5 font-ui text-sm outline-none placeholder:text-jlt-faint"
+							className="field-sizing-content lh-input jlt-ui-input max-h-48 min-h-9 w-full resize-none bg-transparent px-2.5 py-1.5 outline-none placeholder:text-jlt-faint"
 						/>
 					)}
 					</div>

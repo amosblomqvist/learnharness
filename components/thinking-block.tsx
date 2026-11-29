@@ -38,7 +38,7 @@ import { PathText } from "@/components/file-path-chip";
  *  every row through the disclosure store. */
 
 export function ThinkingBlock({
-	label = "YOUR THINKING",
+	label = "Your thinking",
 	text,
 	images,
 	testId,
@@ -86,7 +86,7 @@ export function ThinkingBlock({
 					blurAfterPointerClick(e);
 				}}
 				aria-expanded={open}
-				className="flex w-full items-center gap-2 font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:text-foreground"
+				className="flex w-full items-center gap-2 font-medium text-jlt-mute transition-colors hover:text-foreground"
 			>
 				{label}
 				<ChevronDownIcon className={cn("size-4 shrink-0 transition-transform", open ? "rotate-180" : "rotate-0")} />

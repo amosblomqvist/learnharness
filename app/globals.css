@@ -302,6 +302,12 @@ body {
 	font-size: var(--lh-prose-size);
 	line-height: 1.25;
 }
+/* Interface inputs (the message box, the Why field) type in Inter. */
+.lh-input.jlt-ui-input {
+	font-family: var(--font-ui);
+	font-size: 15px;
+	line-height: 1.45;
+}
 
 /* Thin dark native scrollbar (app-wide): dark thumb, transparent track. */
 * {
