@@ -74,10 +74,7 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"overflow-x: auto",
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
-		// Shorter columns: 6rem of foot below every column.
-		"--lh-column-foot: 6rem",
-		"--lh-column-fill: calc(100cqh - 1.5rem - var(--lh-column-foot))",
-		"padding: 1.5rem 2rem var(--lh-column-foot)",
+		"padding: 1.5rem 2rem",
 		// The card cap is THIS box's height minus the card's own chrome.
 		"container-type: size",
 	]);
@@ -112,16 +109,6 @@ it("board: display math and code keep their own scroll box inside the column", (
 			"overscroll-behavior-x: contain",
 		]);
 	}
-});
-
-it("an expression the column edge cuts starts the next column", () => {
-	// Owner, 2026-11-29: "when an expression gets split, make it jump to next column
-	// instead". column-track.tsx marks the cut boxes; this is what a mark does.
-	assert.deepEqual(declarationsFor('.lh-column-track [data-column-jump]'), ["break-before: column"]);
-	// A marked inline formula has to become a block before break-before binds, and it
-	// must not be sliced by the edge it has just moved away from.
-	const inline = declarationsFor('.lh-column-track .katex[data-column-jump]');
-	assert.deepEqual(inline, ["display: block", "width: max-content", "max-width: 100%", "break-inside: avoid"]);
 });
 
 it("pane: plain block flow; the dock is no longer a column", () => {
@@ -176,7 +163,7 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 it("a card taller than one column scrolls inside the column instead of being sliced", () => {
 	const declarations = rulesFor(".lh-column-track [data-answered-card-body]").flatMap(style => style.declarations);
 	assert.ok(
-		declarations.includes("max-height: calc(var(--lh-column-fill, 100cqh) - 6rem)"),
+		declarations.includes("max-height: calc(100cqh - 6rem)"),
 		"the card body is capped at 80% of the track height (the room to display it)",
 	);
 	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");

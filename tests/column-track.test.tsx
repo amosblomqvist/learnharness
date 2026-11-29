@@ -17,12 +17,9 @@ import {
 	COLUMN_MIN_WIDTH,
 	COLUMN_FIT_RATIO,
 	ColumnTrack,
-	COLUMN_JUMP_SELECTOR,
 	boardColumnWidth,
 	boardFits,
 	columnAtRightEnd,
-	crossesColumnBottom,
-	jumpTarget,
 	columnStickTarget,
 	columnTrackSignature,
 	groupMessagesIntoColumns,
@@ -421,43 +418,5 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		const math = box({ scrollHeight: 292 });
 		assert.equal(scrollbarAxisAt(math, 100 + 392 + 4, 50 + 100), null);
 		assert.equal(scrollbarAxisAt(math, 100 + 100, 50 + 292 + 4), "x");
-	});
-});
-
-describe("an expression jumps to the next column instead of being cut", () => {
-	// Owner, 2026-11-29: "when an expression gets split, make it jump to next column
-	// instead. ... add this and test it". The pass marks what the column edge cuts;
-	// these are its two halves: which boxes count, and when a box is cut.
-	it("counts formulas, pictures, code and tables as expressions", () => {
-		for (const part of [".katex", ".katex-display", "img", "svg", "pre", '[data-testid="md-table"]']) {
-			assert.ok(COLUMN_JUMP_SELECTOR.includes(part), `the jump pass covers ${part}`);
-		}
-	});
-
-	it("the mark climbs from an inline formula to the paragraph that can carry the break", () => {
-		// Measured in the running app: a mark on the formula alone did nothing, because
-		// a formula inside a paragraph is an anonymous block in that paragraph's flow.
-		// The mark on the paragraph moved it whole to the next column.
-		const formula = parseHTML(
-			'<div class="lh-column-track"><div class="pane"><p id="para">so <strong><span class="katex" id="k">M</span></strong> is</p></div></div>',
-		).document;
-		const k = formula.getElementById("k")!;
-		assert.equal(jumpTarget(k)?.id, "para");
-		// A block target is its own jump target.
-		const block = parseHTML('<div><p id="p">text</p></div>').document.getElementById("p")!;
-		assert.equal(jumpTarget(block)?.id, "p");
-	});
-
-	it("a box straddling the column's bottom edge is cut; one above or below it is not", () => {
-		const edge = 1000;
-		// Straddles: top above the edge, bottom below it.
-		assert.equal(crossesColumnBottom({ top: 950, bottom: 1040 }, edge), true);
-		// Entirely above the edge: it sits in this column whole.
-		assert.equal(crossesColumnBottom({ top: 900, bottom: 990 }, edge), false);
-		// Entirely below the edge: it already landed in the next column.
-		assert.equal(crossesColumnBottom({ top: 1010, bottom: 1090 }, edge), false);
-		// Touching the edge by a pixel is not a cut.
-		assert.equal(crossesColumnBottom({ top: 950, bottom: 1000 }, edge), false);
-		assert.equal(crossesColumnBottom({ top: 1000, bottom: 1050 }, edge), false);
 	});
 });

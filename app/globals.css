@@ -922,13 +922,7 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	/* Shorter columns (owner, 2026-11-29: "make columns shorter"): 6rem of foot at
-	   the bottom of every column, on top of the 1.5rem at the top. Everything that
-	   fills a column reads the same 16rem back as --lh-column-fill, so the cards, the
-	   pictures and the jump pass all agree on where the column ends. */
-	--lh-column-foot: 6rem;
-	--lh-column-fill: calc(100cqh - 1.5rem - var(--lh-column-foot));
-	padding: 1.5rem 2rem var(--lh-column-foot);
+	padding: 1.5rem 2rem;
 
 	/* The room there is to display a block: this box's own height. A size
 	 * query container makes it readable from inside as 100cqh, so a cap can
@@ -1090,39 +1084,14 @@ body {
 .lh-column-track svg,
 .lh-column-track video {
 	max-width: 100%;
-	max-height: var(--lh-column-fill, calc(100cqh - 2rem));
+	max-height: calc(100cqh - 2rem);
 	object-fit: contain;
 	break-inside: avoid;
 }
 
 .lh-column-track .katex-display {
-	max-height: var(--lh-column-fill, calc(100cqh - 2rem));
+	max-height: calc(100cqh - 2rem);
 	overflow-y: auto;
-}
-
-/* AN EXPRESSION JUMPS, IT IS NEVER CUT (owner, 2026-11-29: "when an expression
- * gets split, make it jump to next column instead"). `break-inside: avoid` asks the
- * browser to keep a box whole, but a monolithic box — and display math is one, its
- * own horizontal scroller — is placed where it falls and clipped by the column edge.
- * components/column-track.tsx measures the boxes the edge actually cuts and marks
- * them with data-column-jump; a marked box starts the next column. */
-.lh-column-track [data-column-jump] {
-	break-before: column;
-}
-
-/* An INLINE formula cannot take `break-before` at all, and it is the case that
- * actually happens: prose flows down the column, the edge lands inside a formula,
- * and the formula is clipped in half (owner, 2026-11-29: "find one instance of normal
- * text flowing from one column to the next with math cutout ... until it jumps as a
- * whole to the next column"). The mark makes it a block, so it can start the next
- * column; the line it was on simply ends where the column ends. */
-.lh-column-track .katex[data-column-jump] {
-	display: block;
-	width: max-content;
-	max-width: 100%;
-	/* A block with `break-inside: auto` is exactly what gets sliced: the browser
-	   keeps the box flowing and cuts through the glyphs. Whole-or-next is the point. */
-	break-inside: avoid;
 }
 
 /* An option row is atomic inside a card too, so the card never breaks
@@ -1165,7 +1134,7 @@ body {
 	 * matches here too, and an element that generates no box has no height
 	 * to cap and nothing to scroll — the cards silently stopped scrolling. */
 	display: block;
-	max-height: calc(var(--lh-column-fill, 100cqh) - 6rem);
+	max-height: calc(100cqh - 6rem);
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
