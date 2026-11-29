@@ -928,22 +928,15 @@ body {
  * always starts a fresh column, and it is atomic so its background, border and
  * padding can never be split over two columns — a split fragment paints white
  * and reads as an empty column. */
-.lh-column-track [data-testid="board-question-column"] {
+/* Breathing room after the history (owner, 2026-11-29): one column of pure gap,
+ * so the dock met at the end of the board stands in a room of its own instead
+ * of sitting on the last column of text. It paints NOTHING — no surface, no
+ * border, no text — and it is a whole monolithic column, because a block of
+ * column height that fragments leaves its last pixel in a column of its own. */
+.lh-column-track [data-testid="board-blank-column"] {
 	break-before: column;
 	break-inside: avoid;
-	/* It paints NOTHING (owner, 2026-11-29: "paint from question is still
-	   there ... should be white"): the column is empty now, so a card surface
-	   on it would be a grey rectangle with nothing in it. */
-	--dock-max-h: calc(80cqh - 3rem);
-	display: flex;
-	flex-direction: column;
-	/* Centred on the column, which is the window's own height (owner,
-	   2026-11-29): the card's middle sits on the middle of the window instead
-	   of hanging from the top of the board. */
 	height: calc(100cqh - 2rem);
-	justify-content: center;
-	/* Monolithic: with overflow visible a column-height block fragments, and
-	   the last pixel of it lands in a trailing column of its own. */
 	overflow: hidden;
 }
 
@@ -954,18 +947,6 @@ body {
 	padding-bottom: 0;
 }
 
-/* Breathing room before the question (owner, 2026-11-29): one column of pure
- * gap, so the question is met in a room of its own instead of continuing the
- * history. It paints NOTHING — no surface, no border, no text — and it is a
- * whole monolithic column, because a block of column height that fragments
- * leaves its last pixel in a column of its own. */
-.lh-column-track [data-testid="board-blank-column"] {
-	break-before: column;
-	break-inside: avoid;
-	height: calc(100cqh - 2rem);
-	overflow: hidden;
-}
-
 /* The plan, one column to the right of the question (owner, 2026-11-29): the
  * same diagram the vertical layout shows as marginalia ("literally copy
  * paste"), fill-fitted as one picture and never scrolled inside — the popup is
@@ -973,6 +954,8 @@ body {
 .lh-column-track [data-testid="board-plan-column"] {
 	break-before: column;
 	break-inside: avoid;
+	display: flex;
+	align-items: center;
 	/* A margin in COLUMN space, not in diagram space: the diagram meet-fits its
 	   box, so its own 24-unit pad shrinks with the scale and stops being a margin
 	   on a short window — the picture then runs into the column's edges and reads
@@ -981,6 +964,42 @@ body {
 	padding: 1.5rem;
 	height: calc(100cqh - 2rem);
 	overflow: hidden;
+}
+
+/* The dock's fold and the pill's swap are driven by WAAPI in
+ * components/chat.tsx: the pill is the fold's own end box, not a second element
+ * fading in behind it. */
+
+/* The picture fills the column's box and takes the click (owner, 2026-11-29:
+ * "now plan to the right of shell"): the marginalia meet-fits whatever box it
+ * is given, so it is drawn as large as the column allows and never scrolls. */
+/* The frame is the dock's height, centred in the column, so the picture stands
+ * level with the question card rather than filling the column from the top. */
+.lh-column-track [data-testid="board-plan-frame"] {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+}
+
+.lh-column-track [data-testid="board-plan"] {
+	display: block;
+	width: 100%;
+	height: 100%;
+	cursor: pointer;
+}
+
+/* No lone line over a column break (owner, 2026-11-29: "when render is big
+ * enough, a single line from last column goes into a new column being mostly
+ * white which looked like an extra spacer"). A paragraph that would leave a
+ * single line at the top or the bottom of a column takes two lines with it
+ * instead, so the board never ends in a nearly-blank column of one line. */
+.lh-column-track p,
+.lh-column-track li,
+.lh-column-track blockquote,
+.lh-column-track [data-testid="answered-card"] {
+	orphans: 2;
+	widows: 2;
 }
 
 .lh-column-pane {

@@ -212,10 +212,10 @@ it("older rows stay painted in column mode: no content-visibility: auto oscillat
 });
 
 it("the question is met in a room of its own: blank column, then the plan column", () => {
-	// Owner, 2026-11-29: one empty column between the history and the question,
-	// and the plan as a picture one column to the question's right. Both are a
-	// whole monolithic column — a column-height block that fragments leaves its
-	// last pixel in a column of its own, the trailing blank column of 6291faa6.
+	// Owner, 2026-11-29: one column of breathing room after the history, and the
+	// plan as a picture one column to its right. Both are a whole monolithic
+	// column — a column-height block that fragments leaves its last pixel in a
+	// column of its own.
 	for (const column of ['board-blank-column', 'board-plan-column']) {
 		const declarations = declarationsFor(`.lh-column-track [data-testid="${column}"]`);
 		assert.ok(declarations.includes("break-before: column"), `${column} starts its own column`);
@@ -223,7 +223,7 @@ it("the question is met in a room of its own: blank column, then the plan column
 		assert.equal(declarations.find(d => d.startsWith("height:")), "height: calc(100cqh - 2rem)", `${column} is one column tall`);
 		assert.ok(declarations.includes("overflow: hidden"), `${column} is monolithic`);
 	}
-	// NEITHER paints: the breathing column is gap, the plan is marginalia.
+	// NEITHER paints: the first is gap, the plan is marginalia.
 	for (const column of ['board-blank-column', 'board-plan-column']) {
 		const declarations = declarationsFor(`.lh-column-track [data-testid="${column}"]`).join(" ");
 		assert.ok(!declarations.includes("background"), `${column} has no surface`);
@@ -232,7 +232,7 @@ it("the question is met in a room of its own: blank column, then the plan column
 	// Nothing is portalled into the board any more, so the rules that dressed
 	// those portal hosts are gone rather than left behind (owner, 2026-11-29:
 	// "i dont want artefacts like this left in the code").
-	for (const gone of ['board-question-card', 'board-question-footer', 'board-plan-layer']) {
+	for (const gone of ['board-question-card', 'board-question-footer', 'board-plan-layer', 'board-question-column']) {
 		const selector = `.lh-column-track [data-testid="${gone}"]`;
 		assert.ok(!styles.some(rule => selectorList(rule.selector).includes(selector)), `${gone} has no rule left`);
 	}

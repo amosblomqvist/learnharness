@@ -158,6 +158,10 @@ const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
 // The dock overlay's gradient band (h-24) — part of the reserved tail.
 const GRADIENT_H = 96;
+/* The dock's fold is three fast steps with a hold between them (owner,
+ * 2026-11-29: "start by expanding horizontally then vertically then translate"):
+ * this is the one dial for those holds, in ms. */
+const BOARD_FOLD_PAUSE_MS = 90;
 // Fold thresholds (owner, scroll round 1, tuned round 3): pixel distance
 // from the bottom — position, not velocity. Leave the bottom → the box
 // folds (visual only); reach it again → it re-opens. 96 (was 64, owner
@@ -2279,15 +2283,38 @@ export function Chat({
 								   behave like the ones we used for displaying plan and question,
 								   independent from history never mixing"). Each is its own block
 								   with its own column break, so the count is the same at every
-								   render size: one of breathing room, one for the question, one
-								   for the plan. This one is empty and paints nothing. */
+								   render size: one of breathing room, one for the plan. This
+								   one is empty and paints nothing — the dock floats over it,
+								   pinned to the window, so no element is needed in it that a
+								   surface could be painted on. */
 								question={(pending || pendingPlugin) ? (
-									<div data-testid="board-question-column" aria-hidden="true" />
+									<div data-testid="board-blank-column" aria-hidden="true">
+										<div data-testid="board-end-column" aria-hidden="true" style={{ height: "calc(100cqh - 2rem)" }} />
+									</div>
 								) : undefined}
-								/* The last column carries one block of column height so it always
-								   takes a column of its own (owner, 2026-11-29). */
+								/* The plan, one picture, in the column to the dock's right
+								   (owner, 2026-11-29: "now plan to the right of shell"): the
+								   same marginalia the vertical layout shows in the dock's
+								   flank, click → the plan popup. The column itself carries the
+								   column height, so the picture needs no filler block. */
 								plan={hasPlan ? (
-									<div data-testid="board-end-column" aria-hidden="true" style={{ height: "calc(100cqh - 2rem)" }} />
+									/* The diagram is letterboxed to the dock's own height, so it
+									   stands level with the question card instead of running the
+									   full column and reading as a corner block (owner,
+									   2026-11-29: "not centered in middle (showing up at top
+									   right screen)"). dockReserve is the dock block plus its
+									   fade band; the band is not part of the picture's box. */
+									<div data-testid="board-plan-frame" style={{ height: Math.max(0, dockReserve - GRADIENT_H) }}>
+										<button
+											type="button"
+											data-testid="board-plan"
+											aria-label="Open the full plan"
+											title="Open the full plan"
+											onClick={() => setPlanOpen(true)}
+										>
+											<PlanMarginalia messages={messages} />
+										</button>
+									</div>
 								) : undefined}
 							>
 								{messages.length === 0 && !busy && transcriptEmpty}
@@ -3078,9 +3105,140 @@ export function DockOverlay({
 	// Over the board, out in the history, nothing floats: the pill on the right
 	// edge is all there is, and the dock arrives when the board reaches its end.
 	const boardAway = !!overBoard && !atEnd;
-	// The pill stands in for the dock out in the history: a mic, and the jump to
-	// the end of the board.
-	const boardPill = boardAway;
+	// The dock leaves and arrives with ONE imperative animation per change of
+	// awayness (owner, 2026-11-29: "instead of sliding window just stays there
+	// blinks then vanishes"). A CSS class was restarted by every flicker of the
+	// end test while the wheel was clamping, so the fold never got to play. Here a
+	// change of state starts exactly one animation, a repeated report of the same
+	// state is ignored, and the element is taken out of the paint only when the
+	// fold has finished.
+	const boardSeat = 16 + (boardColumnWidth ?? DOCK_W);
+	const [dockPainted, setDockPainted] = useState(!boardAway);
+	// The pill IS the dock, collapsed — the same thing at a smaller size. It is
+	// mounted while the dock is painted too, so the fold has a real box to shrink
+	// into, and it is painted only once the dock is gone (owner, 2026-11-29:
+	// "cant we make the mic + arrow pill = the shell resized too ?").
+	const boardPill = !!overBoard && !dockPainted;
+	// The fold's other end: the pill's own box, expressed as a transform of the
+	// dock block. Everything is anchored on the block's RIGHT-CENTRE, which is the
+	// pill's right edge, so the card grows and shrinks towards that edge and its
+	// vertical middle stays on the pill's.
+	const pillGeom = () => {
+		const pill = document.querySelector('[data-testid="column-dock-pill"]');
+		const el = blockRef.current;
+		if (!pill || !el) return null;
+		const pr = pill.getBoundingClientRect();
+		const sr = el.getBoundingClientRect();
+		if (!sr.width || !sr.height || !pr.width || !pr.height) return null;
+		return {
+			dx: pr.right - sr.right,
+			dy: (pr.top + pr.height / 2) - (sr.top + sr.height / 2),
+			sx: pr.width / sr.width,
+			sy: pr.height / sr.height,
+		};
+	};
+	const foldRef = useRef<Animation | null>(null);
+	const awayRef = useRef<boolean | null>(null);
+	const boardDockMotion = useCallback(() => {
+		const el = blockRef.current;
+		if (!el) return;
+		if (awayRef.current === boardAway) return;
+		const still = typeof window !== "undefined"
+			&& typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		const hidden = el.style.display === "none";
+		const cs = hidden ? null : getComputedStyle(el);
+		const from = hidden || !cs
+			? { opacity: 0, transform: `translateX(${boardSeat}px)` }
+			: { opacity: Number(cs.opacity), transform: cs.transform === "none" ? "none" : cs.transform };
+		const first = awayRef.current === null;
+		awayRef.current = boardAway;
+		foldRef.current?.cancel();
+		foldRef.current = null;
+		el.style.display = "block";
+		setDockPainted(true);
+		if (first || still) {
+			el.style.display = boardAway ? "none" : "block";
+			setDockPainted(!boardAway);
+			return;
+		}
+		// Three steps, as the owner asked (2026-11-29): the card changes HEIGHT
+		// first, then WIDTH, and only then does it travel to its seat — and the
+		// collapse plays the same three steps backwards. Anchored on the right
+		// centre, so the height step grows around the pill's middle and the width
+		// step grows out of the pill's edge.
+		const g = pillGeom();
+		el.style.transformOrigin = "right center";
+		const at = (scaleX: number, scaleY: number, travel: boolean) =>
+			`translate(${travel ? g?.dx ?? boardSeat : 0}px, ${travel ? g?.dy ?? 0 : 0}px) scale(${scaleX}, ${scaleY})`;
+		const px = g?.sx ?? 0.08;
+		const py = g?.sy ?? 0.13;
+		// Each step is quick and holds before the next one (owner, 2026-11-29:
+		// "so faster but with a little break between each steps. grows tall fast,
+		// pause, grows large, pause, translates"). No fade in either direction —
+		// the card keeps its paint and is simply the pill at the end of it.
+		const pause = BOARD_FOLD_PAUSE_MS;
+		const step = boardAway ? 150 : 190;
+		const total = step * 3 + pause * 2;
+		const cut = (ms: number) => ms / total;
+		const ease = "cubic-bezier(0.2, 0.9, 0.15, 1)";
+		const hold = "linear";
+		const anim = el.animate(
+			boardAway
+				? [
+					{ opacity: 1, transform: from.transform, offset: 0, easing: ease },
+					// out to the pill's edge, full size
+					{ opacity: 1, transform: at(1, 1, true), offset: cut(step), easing: hold },
+					{ opacity: 1, transform: at(1, 1, true), offset: cut(step + pause), easing: ease },
+					// the height gives way
+					{ opacity: 1, transform: at(1, py, true), offset: cut(step * 2 + pause), easing: hold },
+					{ opacity: 1, transform: at(1, py, true), offset: cut(step * 2 + pause * 2), easing: ease },
+					// then the width
+					{ opacity: 1, transform: at(px, py, true), offset: 1 },
+				]
+				: [
+					{ opacity: 1, transform: at(px, py, true), offset: 0, easing: ease },
+					// the pill grows as wide as the card
+					{ opacity: 1, transform: at(1, py, true), offset: cut(step), easing: hold },
+					{ opacity: 1, transform: at(1, py, true), offset: cut(step + pause), easing: ease },
+					// then as tall as it
+					{ opacity: 1, transform: at(1, 1, true), offset: cut(step * 2 + pause), easing: hold },
+					{ opacity: 1, transform: at(1, 1, true), offset: cut(step * 2 + pause * 2), easing: ease },
+					// lastly it travels to its seat
+					{ opacity: 1, transform: "none", offset: 1 },
+				],
+			{ duration: total, fill: "forwards" },
+		);
+		foldRef.current = anim;
+		if (boardAway) {
+			anim.onfinish = () => {
+				if (foldRef.current !== anim) return;
+				el.style.display = "none";
+				setDockPainted(false);
+			};
+		} else {
+			anim.onfinish = () => {
+				if (foldRef.current !== anim) return;
+				el.style.transformOrigin = "";
+			};
+		}
+	}, [boardAway, boardSeat]);
+	useEffect(() => {
+		const el = blockRef.current;
+		if (!el) return;
+		if (!overBoard) {
+			foldRef.current?.cancel();
+			foldRef.current = null;
+			awayRef.current = null;
+			el.style.display = "";
+			setDockPainted(true);
+			return;
+		}
+		boardDockMotion();
+	}, [overBoard, boardDockMotion]);
+	useEffect(() => () => {
+		foldRef.current?.cancel();
+	}, []);
 	// The pending question, one mounted form, so its draft, dictation claim and
 	// state survive wherever the dock is shown.
 	const boardQuestionCard = pending ? (
@@ -3154,12 +3312,20 @@ export function DockOverlay({
 		<>
 		<div
 			className={overBoard ? "pointer-events-none fixed top-1/2 right-4 z-20 -translate-y-1/2" : "pointer-events-none absolute inset-x-0 bottom-0"}
-			style={overBoard
-				? { right: 16 + (boardColumnWidth ?? DOCK_W) }
-				: { right: sbInset }}
+			/* The seat is measured from the window's right edge; the fold starts and
+			   ends exactly on that edge (owner, 2026-11-29: "from edge to screen to
+			   its position, there should be a sliding animation"). */
+			style={overBoard ? { right: boardSeat } : { right: sbInset }}
 		>
 			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
-			<div ref={blockRef} className={overBoard ? cn("relative pb-5", boardAway && "hidden") : "relative bg-background pb-5"}>
+			<div
+				ref={blockRef}
+				/* Out in the history the dock is not painted at all; the motion
+				   between the two states is the imperative fold above. */
+				className={overBoard
+					? cn("relative pb-5", !dockPainted && "hidden")
+					: "relative bg-background pb-5"}
+			>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
@@ -3323,10 +3489,17 @@ export function DockOverlay({
 			    claim), the arrow below to jump to the question at the end of the
 			    board. Fixed to the window, so it stays put wherever the board is
 			    panned. */}
-			{boardPill && (
+			{!!overBoard && (
 				<div
 					data-testid="column-dock-pill"
-					className="pointer-events-auto fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur"
+					/* Mounted while the dock is painted too — it is the box the fold
+					   shrinks into — and painted only once the dock is gone, exactly
+					   where the card vanished, so no fade is needed between them. */
+					aria-hidden={!boardPill}
+					className={cn(
+						"fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur",
+						boardPill ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
+					)}
 				>
 					{dictating && (
 						<div className="absolute top-1/2 right-full mr-2 w-56 -translate-y-1/2 rounded-full border bg-card px-3 py-1 shadow-lg">
