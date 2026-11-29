@@ -154,9 +154,37 @@ export function scrollbarAxisAt(el: ScrollbarBox, clientX: number, clientY: numb
  *  one picture and are ruined by a cut. Display math and pictures are the owner's
  *  list; a code block and a table are the same kind of object.
  *
- *  Inline formulas are deliberately absent: `break-before` only applies to
- *  block-level boxes, so marking an inline formula would do nothing. */
-export const COLUMN_JUMP_SELECTOR = '.katex-display, img, svg, pre, [data-testid="md-table"]';
+ *  Inline formulas are in the list too (owner, 2026-11-29: "find one instance of
+ *  normal text flowing from one column to the next with math cutout ... try changing
+ *  things until it jumps as a whole to the next column"). They are the case that
+ *  actually happens: prose flows, the column edge lands in the middle of a formula
+ *  that is inline-block, and the browser clips it. `break-before` only applies to
+ *  block-level boxes, so marking one is not enough — the mark also turns it into a
+ *  block, which is what lets it start the next column. */
+export const COLUMN_JUMP_SELECTOR = '.katex, .katex-display, img, svg, pre, [data-testid="md-table"]';
+
+/** The box that actually gets moved when an expression is cut.
+ *
+ *  `break-before` is a block-level property: put it on a formula inside a paragraph
+ *  and the browser ignores it, because that formula is an anonymous block within the
+ *  paragraph's flow (measured: a marked formula kept its place until its own
+ *  paragraph was marked, then the paragraph started the next column). So the mark
+ *  climbs out of the inline run — spans, `<strong>`, KaTeX's own tags — to the first
+ *  block that can carry the break, which is the paragraph or list item the prose
+ *  around the formula is flowing in. */
+const INLINE_TAGS = new Set([
+	"span", "strong", "em", "b", "i", "a", "code", "sub", "sup", "mark", "small", "u", "s",
+	"del", "ins", "kbd", "var", "time", "cite", "q", "abbr", "label", "bdi", "bdo", "ruby",
+	"math", "semantics", "mtext", "mrow", "mi", "mn", "mo", "msup", "msub", "msubsup",
+	"mfrac", "msqrt", "mroot", "mtable", "mtr", "mtd", "mpadded", "mphantom", "menclose",
+	"mstyle", "mspace", "merror", "none", "mprescripts",
+]);
+
+export function jumpTarget(el: Element): HTMLElement | null {
+	let node: Element | null = el;
+	while (node && INLINE_TAGS.has(node.tagName.toLowerCase())) node = node.parentElement;
+	return (node as HTMLElement | null) ?? null;
+}
 
 /** Does this box get cut in two by the bottom edge of a column? Owner, 2026-11-29:
  *  "when an expression gets split, make it jump to next column instead". A box whose
@@ -390,17 +418,21 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			frame = 0;
 			const style = getComputedStyle(track);
 			const box = track.getBoundingClientRect();
-			// The column's own bottom edge: the box's top plus everything the box has
-			// below its content (its bottom padding, and the bar of its own scroller,
-			// which clientHeight already leaves out and offsetHeight keeps).
-			const columnBottom = box.top + track.offsetHeight - (parseFloat(style.paddingBottom) || 0);
+			// The column's own bottom edge: the client box (which already leaves out the
+			// board's own horizontal scrollbar) less the track's bottom padding.
+			// Measured with offsetHeight first, this sat exactly one scrollbar too low —
+			// 8px at the current bar width — so every cut up to 8px went unseen.
+			const columnBottom = box.top + track.clientHeight - (parseFloat(style.paddingBottom) || 0);
 			let marked = false;
 			for (const el of track.querySelectorAll<HTMLElement>(COLUMN_JUMP_SELECTOR)) {
-				if (el.hasAttribute("data-column-jump")) continue;
 				const rect = el.getBoundingClientRect();
 				if (!rect.height || !rect.width) continue;
 				if (!crossesColumnBottom(rect, columnBottom)) continue;
-				el.setAttribute("data-column-jump", "");
+				// The paragraph around an inline formula is what can actually jump.
+				const target = jumpTarget(el) ?? el;
+				if (target === track || target.classList.contains("lh-column-board")) continue;
+				if (target.hasAttribute("data-column-jump")) continue;
+				target.setAttribute("data-column-jump", "");
 				marked = true;
 			}
 			// Marking one box re-paginates the board, so the next sweep sees the new
@@ -423,7 +455,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			observer?.disconnect();
 			if (frame) cancelAnimationFrame(frame);
 		};
-	}, [signature]);
+		// No dependency list: a mark lives on a DOM node, and React replaces nodes
+		// whenever it re-renders that part of the transcript — the marks went with
+		// them. Sweeping on every render keeps the board marked; setting an attribute
+		// does not re-render anything, so this cannot loop.
+	});
 
 	// A vertical wheel pans the board horizontally. Native listener: React's
 	// onWheel is passive and could not prevent the page from scrolling instead.

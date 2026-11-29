@@ -115,6 +115,10 @@ it("an expression the column edge cuts starts the next column", () => {
 	// Owner, 2026-11-29: "when an expression gets split, make it jump to next column
 	// instead". column-track.tsx marks the cut boxes; this is what a mark does.
 	assert.deepEqual(declarationsFor('.lh-column-track [data-column-jump]'), ["break-before: column"]);
+	// A marked inline formula has to become a block before break-before binds, and it
+	// must not be sliced by the edge it has just moved away from.
+	const inline = declarationsFor('.lh-column-track .katex[data-column-jump]');
+	assert.deepEqual(inline, ["display: block", "width: max-content", "max-width: 100%", "break-inside: avoid"]);
 });
 
 it("pane: plain block flow; the dock is no longer a column", () => {
