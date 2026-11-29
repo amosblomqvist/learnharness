@@ -18,8 +18,10 @@ export function toolsRoot(): string {
 const SECRET = /KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE|CREDENTIAL/i;
 
 /** The parent environment minus anything secret or app-internal. */
-export function scrubbedEnv(env: NodeJS.ProcessEnv, tmpDir: string): NodeJS.ProcessEnv {
-	const out: NodeJS.ProcessEnv = {};
+export type Env = Record<string, string | undefined>;
+
+export function scrubbedEnv(env: Env, tmpDir: string): Env {
+	const out: Env = {};
 	for (const [k, v] of Object.entries(env)) {
 		if (v === undefined || SECRET.test(k) || k.startsWith("LH_") || k.startsWith("npm_")) continue;
 		out[k] = v;
@@ -87,7 +89,7 @@ export function runSandboxed(args: string[], o: { cwd: string; videoDir: string;
 	const tmpDir = fs.mkdtempSync(path.join(o.videoDir, ".run-"));
 	const profile = sandboxProfile({ writable: [fs.realpathSync(o.videoDir), o.videoDir], readable: [...sandboxReadable(), ...(o.readable ?? [])] });
 	return new Promise((resolve) => {
-		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir), stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
 		o.onChild?.(child);
 		let stdout = "";
 		let stderr = "";
