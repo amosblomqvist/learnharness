@@ -974,7 +974,16 @@ body {
  * column: a column is always the full measure, so an empty one adds a whole
  * column of scroll range that JavaScript then has to trim — and a scrollbar drag
  * gives no signal for when it ended, so the trim fought the drag and the fling. */
-.lh-column-track [data-testid="column-pane"]:last-child {
+/* The air is the BOARD's, not the pane's (owner, 2026-11-29: "the card is
+ * narrower than the column"). As padding on the last pane it shrank the box
+ * every block in the newest turn lays out inside — the last pane is exactly
+ * where the user row, the thinking row and the question card live — so the
+ * newest turn painted at 0.55 of the measure (measured 387px inside a 704px
+ * column) while the prose above stayed full width. Padding on the multicol
+ * container adds the same breathing room after the last column without
+ * touching the width any block is laid out in. */
+.lh-column-board {
+	box-sizing: content-box;
 	padding-right: calc(var(--lh-column-width, 68ch) * 0.45);
 }
 

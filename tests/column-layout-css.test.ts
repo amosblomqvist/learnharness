@@ -92,6 +92,13 @@ it("board: one column wide, so the used column width is the learner's measure", 
 		"column-width: var(--lh-column-width, 68ch)",
 		"column-gap: 3rem",
 		"column-fill: auto",
+		// The air after the last column is the board's own padding, and it is
+		// added OUTSIDE the measure (content-box): as border-box padding it
+		// would shrink the used column width, and as padding on the last pane it
+		// shrank every block of the newest turn to 0.55 of the column (owner,
+		// 2026-11-29: "the card is narrower than the column").
+		"box-sizing: content-box",
+		"padding-right: calc(var(--lh-column-width, 68ch) * 0.45)",
 	]);
 });
 
@@ -220,10 +227,16 @@ it("the history ends on air that is padding, not a column", () => {
 	// trimming that a spacer column forced: "holding the scroll bard at end still
 	// causes it to freak out". A column is always the full measure, so an empty one
 	// buys scroll range that only JavaScript can take back, and a bar drag gives no
-	// signal for when it ended. Padding inside the last column gives the same air
-	// and no range.
+	// signal for when it ended. The air is the BOARD's padding, outside the
+	// measure, so it gives the same room and no range — and, unlike padding on the
+	// last pane, it never narrows the newest turn (owner, 2026-11-29: "the card is
+	// narrower than the column").
 	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="column-pane"]:last-child'),
-		["padding-right: calc(var(--lh-column-width, 68ch) * 0.45)", "padding-bottom: 0"]);
+		["padding-bottom: 0"]);
+	assert.ok(
+		declarationsFor(".lh-column-board").includes("padding-right: calc(var(--lh-column-width, 68ch) * 0.45)"),
+		"the air is the board's padding, outside the measure",
+	);
 	assert.ok(
 		!styles.some(rule => selectorList(rule.selector).includes('.lh-column-track [data-testid="board-end-column"]')),
 		"no spacer column is left to add scroll range",
