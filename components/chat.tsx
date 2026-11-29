@@ -160,6 +160,11 @@ const GRADIENT_H = 96;
  * 2026-11-29: "top of background stop abruptly just add a grad there", then "extend
  * grad reach"): the fade is the top of the white, not a line across it. */
 const TOP_FADE = "8rem";
+/* The white does not begin at the dock's own top edge: it begins one fade higher up
+ * the page, and only then does it dissolve (owner, 2026-11-29: "move opaque frontier
+ * up"). The frontier is therefore TOP_FADE above the block, with TOP_FADE of gradient
+ * above that. */
+const OPAQUE_LIFT = TOP_FADE;
 /* The dock's fold is three fast steps with a hold between them (owner,
  * 2026-11-29: "start by expanding horizontally then vertically then translate"):
  * this is the one dial for those holds, in ms. */
@@ -3289,8 +3294,22 @@ export function DockOverlay({
 				   background starts transparent and reaches the page colour within the
 				   first 4rem, so it rises out of the history instead of starting on a
 				   line. The content is untouched — only the background is a gradient. */
-				style={overBoard && expanded ? { background: `linear-gradient(to bottom, transparent, var(--background) ${TOP_FADE})` } : undefined}
+				style={overBoard && expanded ? { background: "var(--background)" } : undefined}
 			>
+				{/* The fade lives ABOVE the block so the opaque frontier sits OPAQUE_LIFT
+				   higher up the page than the block's own top edge ("move opaque frontier
+				   up"). Its lower half is solid over the block's solid top: one surface. */}
+				{overBoard && expanded && (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-x-0 mx-auto w-full"
+						style={{
+							top: `calc(-1 * (${OPAQUE_LIFT} + ${TOP_FADE}))`,
+							height: `calc(${OPAQUE_LIFT} + ${TOP_FADE})`,
+							background: `linear-gradient(to bottom, transparent, var(--background) ${TOP_FADE})`,
+						}}
+					/>
+				)}
 				{/* The dock's own plate (owner, 2026-11-29: "opaque background should be
 				   exactly the size of the entire shell / dock (compacted), then radiate
 				   outwards with gradient"): the opaque rectangle is the dock's exact
@@ -3444,7 +3463,7 @@ export function DockOverlay({
 							   "top of plan is seethrough I can see text of history overlaping in
 							   plan"), and faded in at the top the same way the dock is, so the
 							   two flanks meet the page alike. */
-							background: `linear-gradient(to bottom, transparent, var(--background) ${TOP_FADE})`,
+							background: "var(--background)",
 						}}
 						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
 							expanded && flankW >= MARGIN_MIN_W
@@ -3455,6 +3474,23 @@ export function DockOverlay({
 						{plan}
 					</button>
 </Hint>
+				)}
+				{/* The same lifted fade over the plan flank, so its white also begins higher
+				   than its own top edge (owner, 2026-11-29: "move opaque frontier up"). It
+				   fades with the flank, so at rest it disappears with it. */}
+				{(pending || pluginQuestion) && plan && (
+					<div
+						aria-hidden="true"
+						className={`pointer-events-none absolute right-4 transition-opacity duration-300 ease-out ${
+							expanded && flankW >= MARGIN_MIN_W ? "opacity-100" : "opacity-0"
+						}`}
+						style={{
+							left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)`,
+							top: `calc(-1 * (${OPAQUE_LIFT} + ${TOP_FADE}))`,
+							height: `calc(${OPAQUE_LIFT} + ${TOP_FADE})`,
+							background: `linear-gradient(to bottom, transparent, var(--background) ${TOP_FADE})`,
+						}}
+					/>
 				)}
 			</div>
 		</div>
