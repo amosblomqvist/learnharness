@@ -438,10 +438,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				aria-hidden="true"
 				className="pointer-events-none absolute inset-y-0 right-0"
 				style={{
-					/* The revealed end column plus a tail that reaches back over the
-					   last of the text: the fade has to start where text still is, or
-					   it falls on empty column and shows nothing. */
-					width: "calc(var(--lh-column-width, 68ch) * 0.225 + 5rem)",
+					/* The box is the whole fade, gentle enough to read as air, but half
+					   of it hangs past the board's edge (owner, 2026-11-29: "move grad
+					   to right instead of dividing it"): only the tail is on screen, so
+					   the page whitens at the very edge instead of half way across the
+					   last column. */
+					width: "calc(var(--lh-column-width, 68ch) * 0.45 + 10rem)",
+					transform: "translateX(50%)",
 					background: "linear-gradient(to left, var(--background) 45%, transparent)",
 				}}
 			/>
