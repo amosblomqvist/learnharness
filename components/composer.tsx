@@ -218,7 +218,7 @@ export function Composer({
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label="Next problem"
-						className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-foreground px-3 font-ui text-sm font-medium text-background transition-colors duration-100 hover:bg-white"
+						className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-foreground px-3 font-ui text-sm font-medium text-background transition-colors duration-100 hover:bg-foreground/90"
 					>
 						Next problem
 						<ArrowRightIcon className="size-4" />
@@ -241,7 +241,7 @@ export function Composer({
 							disabled={!busy && !canSend}
 							className={cn(
 								"flex size-8 shrink-0 items-center justify-center rounded-sm transition-colors duration-100",
-								canSend ? "bg-foreground text-background hover:bg-white" : "bg-jlt-active text-jlt-faint",
+								canSend ? "bg-foreground text-background hover:bg-foreground/90" : "bg-jlt-active text-jlt-faint",
 							)}
 						>
 							<CornerDownLeftIcon className="size-4" />

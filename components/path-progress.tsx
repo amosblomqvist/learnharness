@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { CheckIcon } from "lucide-react";
 import { derivePlanStatuses } from "@/src/core";
 import { latestTree, type PopupMessage } from "@/components/plan-block";
@@ -15,25 +16,10 @@ export function PathProgress({ messages }: { messages: readonly PopupMessage[] }
 	const steps = useMemo(() => (tree ? planSteps(tree, derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1])) : []), [tree, messages]);
 	const [open, setOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
-
-	useEffect(() => {
-		if (!open) return;
-		const onDown = (e: PointerEvent) => {
-			if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-		};
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				e.stopPropagation();
-				setOpen(false);
-			}
-		};
-		document.addEventListener("pointerdown", onDown);
-		document.addEventListener("keydown", onKey, true);
-		return () => {
-			document.removeEventListener("pointerdown", onDown);
-			document.removeEventListener("keydown", onKey, true);
-		};
-	}, [open]);
+	const listRef = useRef<HTMLDivElement>(null);
+	const close = useCallback(() => setOpen(false), []);
+	// A popup layer: Esc and outside clicks close it in the app's layer order.
+	usePopoverDismiss(rootRef, open, close, { layerRootRef: listRef });
 
 	if (steps.length === 0) return null;
 	const currentIndex = steps.find((s) => s.status === "current")?.index ?? 0;
@@ -66,6 +52,7 @@ export function PathProgress({ messages }: { messages: readonly PopupMessage[] }
 			</button>
 			{open && (
 				<div
+					ref={listRef}
 					role="list"
 					data-testid="path-list"
 					className="lh-pop absolute right-0 top-full z-50 mt-1.5 w-80 origin-top-right rounded-lg border bg-card p-1.5"

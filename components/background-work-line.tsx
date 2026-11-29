@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useActivity, type ActivityFeed } from "@/components/activity-dock";
 import { workLabel, type WorkKind } from "@/components/work-label";
 
@@ -22,10 +23,14 @@ export function BackgroundWorkLine({ feed: feedProp }: { feed?: ActivityFeed }) 
 	const live = useActivity();
 	const work = runningWork(feedProp ?? live.feed);
 	const [open, setOpen] = useState(false);
+	const rootRef = useRef<HTMLSpanElement>(null);
+	const listRef = useRef<HTMLSpanElement>(null);
+	const close = useCallback(() => setOpen(false), []);
+	usePopoverDismiss(rootRef, open && work.length > 0, close, { layerRootRef: listRef });
 	if (work.length === 0) return null;
 	const first = work[0]!;
 	return (
-		<span className="relative mr-auto">
+		<span ref={rootRef} className="relative mr-auto">
 			<button
 				type="button"
 				data-testid="background-work-line"
@@ -37,6 +42,7 @@ export function BackgroundWorkLine({ feed: feedProp }: { feed?: ActivityFeed }) 
 			</button>
 			{open && (
 				<span
+					ref={listRef}
 					role="list"
 					className="lh-pop absolute bottom-full left-0 mb-2 flex w-64 flex-col gap-0.5 rounded-lg border bg-card p-1.5"
 				>

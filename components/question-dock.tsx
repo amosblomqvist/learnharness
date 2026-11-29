@@ -62,26 +62,23 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
 // measure a stand-in of the question card, so both solve the same layout).
-const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
 const QC_QUESTION = "mb-3 font-prose text-[18px] leading-[1.55] text-foreground";
 const QC_CONTEXT = "mb-3 font-prose text-[15px] text-jlt-body";
 const QC_OPTION_LIST = "flex flex-col gap-1.5 pb-2";
 const QC_OPTION_ROW = "flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2 text-left font-prose text-[16.5px] leading-snug text-jlt-strong outline-none transition-colors duration-100";
 const QC_OPTION_MARK = "flex size-[22px] shrink-0 items-center justify-center rounded-sm border font-mono text-xs transition-colors duration-100";
-const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 // The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,
 // question-layout.ts) centers the slider between the last option (whose
 // list ends in 8px) and whatever follows — 8+6 above, 14 below (owner).
-const QC_CONFIDENCE_ROW = "flex items-center gap-3";
-const QC_CONFIDENCE_LABEL = "shrink-0 text-xs font-medium uppercase tracking-wide";
-const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0 flex-1";
+const QC_MULTI_HINT = "-mt-1.5 mb-3 font-ui text-xs text-jlt-mute";
+const QC_CONFIDENCE_GROUP = "inline-flex rounded-sm border border-border bg-jlt-sunk p-0.5";
+const QC_CONFIDENCE_BUTTON = "rounded-[2px] px-2.5 py-1 font-ui text-xs";
 // Balanced gaps (owner): the rail is inset 8px in its track on both ends,
 // so label→rail is the 12px flex gap + 8px. The slot fits "100%" exactly,
 // so rail→"100%" is that same 12px + 8px; shorter values sit CENTERED in
 // it, splitting their spare width across both sides.
-const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
 export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
@@ -120,33 +117,26 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 		return node;
 	};
 	const contents = (live: HTMLElement) => [...live.childNodes].map((n) => (n instanceof HTMLElement ? cloneWithImageSizes(n) : n.cloneNode(true)));
-	const question = el("div", "",
-		el("div", QC_LABEL, c.label + (c.multiSelect ? " · select all that apply" : "")),
-		el("div", QC_QUESTION, ...contents(c.question)),
-	);
+	const question = el("div", "", el("div", QC_QUESTION, ...contents(c.question)));
+	if (c.multiSelect) question.append(el("div", QC_MULTI_HINT, "Select all that apply"));
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
-	const mark = (round: boolean) => el("span", cn(QC_OPTION_MARK, round ? "rounded-full" : "rounded-sm", "border-muted-foreground/40"));
+	const mark = (n: string) => el("span", cn(QC_OPTION_MARK, "border-jlt-faint bg-jlt-active"), n);
 	const list = el("div", QC_OPTION_LIST);
 	for (const [i, option] of c.options.entries()) {
-		const icon = mark(!c.multiSelect);
-		const letter = c.optionLetters?.[i];
-		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
-		list.append(el("button", QC_OPTION_ROW, icon, el("span", "", ...contents(option))));
+		list.append(el("button", QC_OPTION_ROW, mark(String(i + 1)), el("span", "", ...contents(option))));
 	}
-	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
+	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed font-ui text-sm"), mark(""), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
 		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
-		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
+		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(""), input));
 	}
 	const options = el("div", "", list);
 	const confidence = c.kind === "quiz"
 		? el("div", CONFIDENCE_ROW_PAD,
-			el("div", QC_CONFIDENCE_ROW,
-				el("span", QC_CONFIDENCE_LABEL, "Confidence"),
-				el("div", QC_CONFIDENCE_TRACK),
-				el("span", QC_CONFIDENCE_VALUE, "50%")))
+			el("div", QC_CONFIDENCE_GROUP,
+				...CONFIDENCE_CHOICES.map((choice) => el("span", QC_CONFIDENCE_BUTTON, CONFIDENCE_LABEL[choice]))))
 		: null;
 	return { question, options, confidence };
 }
@@ -822,7 +812,7 @@ function QuestionDockForm({
 					role="group"
 					aria-label="How sure are you?"
 					data-testid="confidence-choice"
-					className={cn("inline-flex rounded-sm border border-border bg-jlt-sunk p-0.5", sel.dontKnow && "pointer-events-none opacity-40")}
+					className={cn(QC_CONFIDENCE_GROUP, sel.dontKnow && "pointer-events-none opacity-40")}
 				>
 					{CONFIDENCE_CHOICES.map((choice, i) => (
 						<button
@@ -833,7 +823,7 @@ function QuestionDockForm({
 							disabled={sel.dontKnow}
 							onClick={() => setConfIdx(i)}
 							className={cn(
-								"rounded-[2px] px-2.5 py-1 font-ui text-xs transition-colors duration-100",
+								QC_CONFIDENCE_BUTTON, "transition-colors duration-100",
 								confIdx === i ? "bg-jlt-active text-foreground" : "text-jlt-mute hover:text-foreground",
 							)}
 						>
@@ -851,7 +841,7 @@ function QuestionDockForm({
 			<div className={QC_QUESTION}>
 					<ToolContentResponse>{qd.question}</ToolContentResponse>
 				</div>
-				{qd.mode === "multi-select" && <div className="-mt-1.5 mb-3 font-ui text-xs text-jlt-mute">Select all that apply</div>}
+				{qd.mode === "multi-select" && <div className={QC_MULTI_HINT}>Select all that apply</div>}
 			{qd.context && (
 				<div className={QC_CONTEXT}>
 					<ToolContentResponse>{qd.context}</ToolContentResponse>
