@@ -108,6 +108,18 @@ No external-file/source-registry installation, automatic/background sync or mult
 
 ## Offline checks
 
+### Upstream refresh (0.7.0)
+
+Merged upstream `main` at `2112f61f`. The chat hook retains both the new usage-only `readStats`
+refresh and the imported-input pause; a regression check confirms stats cannot release that pause.
+Settings navigation coverage includes Export/import between General and the plugin sections.
+The lockfile follows upstream's renderer changes while retaining transfer dependencies; regeneration
+in a clean directory restored optional dependency records, and `npm ci` passed.
+
+TypeScript, scoped ESLint and **248 focused transfer/LAN/session/Settings/Markdown tests passed**.
+No full-suite, production build, Android/emulator or manual browser/Electron acceptance was rerun;
+older cross-client evidence below is historical. No live provider requests were made.
+
 ### Upstream integration (2026-11-17)
 
 Merged upstream `main` at `cb25c8e` (0.6.1), preserving its atomic chat writer, plugin/session
