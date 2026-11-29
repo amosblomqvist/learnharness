@@ -28,7 +28,7 @@ import { externalCliEnv } from "../../core/auth-env.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
-import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
+import { parseCliLine, type CliBlock, type CliEvent, type CliStopDetails, type CliUsage } from "./cli-events.ts";
 import { ClaudeCodeError } from "./constants.ts";
 import { ContextWindowProbe } from "./context-window.ts";
 import { addLiveProcess, getLiveProcess, removeLiveProcess, type LiveProcess } from "./live-processes.ts";
@@ -145,6 +145,13 @@ function getAssistantErrorMessage(error: string, text: string): string {
 	return error === NOT_SIGNED_IN_ERROR ? ClaudeCodeError.NotSignedIn : text || error;
 }
 
+function formatRefusalMessage(details?: CliStopDetails): string {
+	const category = details?.category?.trim();
+	const explanation = details?.explanation?.trim();
+	const label = category ? `${REFUSAL_MESSAGE} (${category})` : REFUSAL_MESSAGE;
+	return explanation ? `${label}: ${explanation}` : label;
+}
+
 class ClaudeTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private readonly contentIndexes = new Map<number, number>();
@@ -153,6 +160,7 @@ class ClaudeTurn {
 	private readonly intents: ToolCall[] = [];
 	/** Where the current CLI message began, so an abandoned attempt can be rolled back. */
 	private messageStart: { content: number; intents: number; stopReason: StopReason } = { content: 0, intents: 0, stopReason: "pending" };
+	private refusalDetails: CliStopDetails | undefined;
 	/** The current message called a harness tool by its bare name; the CLI rejects that call itself. */
 	skippedBareCall = false;
 	/** The CLI abandoned the last message and has not started its retry yet. */
@@ -175,6 +183,7 @@ class ClaudeTurn {
 			case "messageStart":
 				this.skippedBareCall = false;
 				this.awaitingRetry = false;
+				this.refusalDetails = undefined;
 				this.messageStart = { content: this.output.content.length, intents: this.intents.length, stopReason: this.output.stopReason };
 				this.updateUsage(event.usage);
 				this.start();
@@ -227,6 +236,7 @@ class ClaudeTurn {
 
 			case "messageDelta":
 				this.updateUsage(event.usage);
+				if (event.stopDetails) this.refusalDetails = event.stopDetails;
 				if (event.stopReason) this.setStopReason(event.stopReason);
 				return;
 
@@ -242,6 +252,11 @@ class ClaudeTurn {
 
 			case "assistantError":
 				this.fail(getAssistantErrorMessage(event.error, event.text), "error");
+				return;
+
+			case "assistantRefusal":
+				if (event.stopDetails) this.refusalDetails = event.stopDetails;
+				this.fail(formatRefusalMessage(this.refusalDetails), "error");
 				return;
 
 			case "resultError":
@@ -294,6 +309,7 @@ class ClaudeTurn {
 		this.intents.splice(this.messageStart.intents);
 		this.output.stopReason = this.messageStart.stopReason;
 		delete this.output.errorMessage;
+		this.refusalDetails = undefined;
 		this.contentIndexes.clear();
 		this.partialJson.clear();
 		this.toolBlocks.clear();
@@ -396,7 +412,7 @@ class ClaudeTurn {
 		const { stopReason } = this.output;
 
 		if (stopReason === "error") {
-			this.fail(this.output.errorMessage ?? REFUSAL_MESSAGE, "error");
+			this.fail(this.output.errorMessage ?? formatRefusalMessage(this.refusalDetails), "error");
 			return;
 		}
 
