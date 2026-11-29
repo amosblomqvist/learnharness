@@ -41,12 +41,12 @@ describe("stats bar", () => {
 		// no turns, no settings, catalog not loaded → both control labels
 		// "—" (the thinking button shows just the level, like the model
 		// button shows just the model name — no prefix, no dot separator)
-		assert.match(html, /data-testid="stats-model"[^>]*>\s*<span[^>]*>—<\/span>/);
-		assert.match(html, /data-testid="stats-thinking"[^>]*>\s*<span[^>]*>—<\/span>/);
+		assert.match(html, /data-testid="stats-model"[^>]*>—<\/button>/);
+		assert.match(html, /data-testid="stats-thinking"[^>]*>—<\/button>/);
 		assert.ok(!html.includes("aria-hidden>·"), "no dot between the controls");
 		// the control reads as a button: pill border + dropdown chevron
-		assert.match(html, /data-testid="stats-model"[^>]*rounded-full[^>]*>/);
-		assert.match(html, /▾/);
+		assert.match(html, /data-testid="stats-model"[^>]*rounded-sm[^>]*>/);
+		assert.doesNotMatch(html, /▾/, "no dropdown carets in the status bar");
 	});
 
 	it("folds context + cost from the turns log (core/prices, no local math)", () => {
@@ -64,7 +64,7 @@ describe("stats bar", () => {
 		// model button label: SSR (record fetch not run yet) reads "—" —
 		// the strong slot arrives client-side via GET /api/settings; the
 		// turn log below still folds the ACTUAL models billed
-		assert.match(html, /data-testid="stats-model"[^>]*>\s*<span[^>]*>—<\/span>/);
+		assert.match(html, /data-testid="stats-model"[^>]*>—<\/button>/);
 	});
 
 	it("shows — for cost when every turn is unpriceable, never a fake $0", () => {
@@ -79,9 +79,9 @@ describe("stats bar", () => {
 	});
 
 	it("unknown context is explicit; changing the selected limit preserves the measurement", () => {
-		assert.equal(formatContextMeasurement(null, 100_000), "? / 100k");
-		assert.equal(formatContextMeasurement(83_000, 100_000), "83k / 100k");
-		assert.equal(formatContextMeasurement(83_000, 200_000), "83k / 200k");
+		assert.equal(formatContextMeasurement(null, 100_000), "? of 100k");
+		assert.equal(formatContextMeasurement(83_000, 100_000), "83k of 100k");
+		assert.equal(formatContextMeasurement(83_000, 200_000), "83k of 200k");
 		assert.equal(formatContextMeasurement(83_000, null), "83k");
 		const html = renderToStaticMarkup(<StatsBar chatId="fixture" turns={[turn()]} contextTokens={null} />);
 		assert.match(html, /data-testid="stats-context">\?</);

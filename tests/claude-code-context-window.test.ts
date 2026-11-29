@@ -80,7 +80,7 @@ test("per-session metadata survives JSON persistence, never borrows older report
 	assert.equal(contextLimitForModel("claude-code:opus", catalog, null), null, "no placeholder fallback");
 	assert.equal(contextLimitForModel("anthropic:fixture", catalog, window), 100000);
 	assert.equal(contextLimitForModel(undefined, catalog, window), null);
-	assert.equal(formatContextMeasurement(42000, 200000), "42k / 200k");
+	assert.equal(formatContextMeasurement(42000, 200000), "42k of 200k");
 	assert.equal(formatContextMeasurement(42000, null), "42k");
 	const unreported = assistant("opus"); delete unreported.cliContextWindow;
 	assert.equal(cliContextWindowOf([first, unreported]), null);

@@ -33,15 +33,15 @@ test("meter keeps its measured numerator across selected-model/catalog changes, 
 	try {
 		await act(async () => root.render(<StatsBar chatId="fixture" turns={[turn]} contextTokens={83_000} pricing={pricing} />));
 		const context = () => host.querySelector('[data-testid="stats-context"]')?.textContent;
-		assert.equal(context(), "83k / 100k", "summarizer's 4.3k money log is not the meter source");
+		assert.equal(context(), "83k of 100k", "summarizer's 4.3k money log is not the meter source");
 		selected = "b";
 		await act(async () => notifySettingsSaved("models"));
-		assert.equal(context(), "83k / 200k", "only denominator changes");
+		assert.equal(context(), "83k of 200k", "only denominator changes");
 		await act(async () => root.render(<StatsBar chatId="fixture" turns={[turn]} contextTokens={null} pricing={pricing} />));
-		assert.equal(context(), "? / 200k");
+		assert.equal(context(), "? of 200k");
 		assert.equal(host.querySelector('[data-testid="stats-cost"]')?.textContent, "$0.0030", "summary spending is still visible");
 		await act(async () => root.render(<StatsBar chatId="fixture" turns={[turn]} contextTokens={72_000} pricing={pricing} />));
-		assert.equal(context(), "72k / 200k");
+		assert.equal(context(), "72k of 200k");
 	} finally {
 		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
 	}

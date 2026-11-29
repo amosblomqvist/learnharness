@@ -2,11 +2,11 @@
 
 import type { ComponentProps } from "react";
 
-/** The core and controlled plugin pickers share the very same trigger renderer. */
+/** The core and controlled plugin pickers share the very same trigger renderer:
+ *  quiet status-bar text that lights up on hover. */
 export function ModelPickerPill({ children, ...props }: ComponentProps<"button">) {
 	return <button type="button" {...props}
-		className="flex items-center gap-1.5 rounded-full border bg-card/85 px-2.5 py-1 font-ui text-xs shadow-lg backdrop-blur transition-colors hover:border-border hover:bg-muted">
-		<span className="text-card-foreground">{children}</span>
-		<span aria-hidden className="text-xs text-muted-foreground">▾</span>
+		className="flex items-center rounded-sm px-1.5 py-0.5 font-mono text-[11px] text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground aria-expanded:bg-jlt-hover aria-expanded:text-foreground">
+		{children}
 	</button>;
 }
