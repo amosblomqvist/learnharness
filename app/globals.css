@@ -499,6 +499,12 @@ body {
  * inline-block + baseline-source:first keeps the text on the line's
  * baseline; a scroller's baseline would otherwise drop to its bottom edge.
  * (KaTeX's glyph room: below.) */
+/* (Just Learn Things) The scrolling spans below need baseline-source to
+ * sit on the line: an inline-block that scrolls otherwise takes its bottom
+ * edge as its baseline, and math rises by its depth (Safari). Where the
+ * property is missing, spans stay plain inline: a too-wide formula
+ * overflows instead of scrolling, but every line reads right. */
+@supports (baseline-source: first) {
 [data-session-surface] [data-streamdown="inline-code"],
 [data-session-surface] :not(.katex-display) > .katex {
 	display: inline-block;
@@ -509,12 +515,7 @@ body {
 	vertical-align: baseline;
 	baseline-source: first;
 }
-/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
- * (the padding above) may reach past the last row by a fraction of a pixel,
- * which would otherwise make the wrapper scroll vertically. */
-[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
-	overflow-y: hidden;
-}
+
 
 /* Punctuation touching a span stays on its line (components/md-nobreak.ts):
  * a line may otherwise break between an inline-block and a comma. The glued
@@ -551,6 +552,20 @@ body {
 [data-session-surface] .lh-nobreak .katex {
 	padding: 0;
 	margin: 0;
+}
+}
+/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
+ * (the padding above) may reach past the last row by a fraction of a pixel,
+ * which would otherwise make the wrapper scroll vertically. */
+[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
+	overflow-y: hidden;
+}
+
+/* Concrete and KaTeX's Computer Modern are one family: math at the text's
+ * own size (KaTeX's 1.21em suits sans-serif text, not this). */
+[data-session-surface] .katex,
+.jlt-math-text .katex {
+	font-size: 1em;
 }
 
 /* ============================================================
@@ -1023,7 +1038,7 @@ body {
 .jlt-paper .jlt-paper-sub { color: #5a534c; }
 .jlt-paper .katex { color: #1f1b18; font-size: 1em; }
 .jlt-math-text > p + p { margin-top: 0.6em; }
-.jlt-math-text .katex, .jlt-practice-inline .katex { font-size: 1.06em; }
+.jlt-practice-inline .katex { font-size: 1em; }
 .jlt-math-text .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; }
 .jlt-work-scan {
 	background: #eeebe4;
