@@ -1,5 +1,6 @@
 import { fieldPromptList } from "../core/fields.ts";
 import { classifyClaims, type ClaimToClassify } from "../agent/subagents/field-classifier.ts";
+import { fieldTagging } from "../agent/subagents/extraction.ts";
 import { currentTaxonomy, fieldPathForId, tagClaims } from "./fields.ts";
 import { readFieldTags } from "../store/field-tags.ts";
 import { stores } from "./stores.ts";
@@ -71,3 +72,17 @@ export function kickFieldBackfill(): Promise<number> {
 	})().finally(() => { running = null; });
 	return running;
 }
+
+// The extractor tags new claims in the same call that extracts them; the
+// backfill picks up anything it left untagged.
+fieldTagging.list = () => fieldPromptList(currentTaxonomy().tree);
+fieldTagging.tag = (byNode) => {
+	const tree = currentTaxonomy().tree;
+	const entries: Record<string, string[]> = {};
+	for (const [id, n] of Object.entries(byNode)) {
+		const path = fieldPathForId(n, tree);
+		if (path) entries[id] = path;
+	}
+	tagClaims(entries);
+	void kickFieldBackfill();
+};

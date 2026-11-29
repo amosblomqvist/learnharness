@@ -75,3 +75,33 @@ it("GET kicks the backfill once when claims are untagged", async () => {
 	await kickFieldBackfill();
 	assert.ok(calls >= 1);
 });
+
+it("merged propositions with a field number are tagged; numbers off the list are not", async () => {
+	const { fieldTagging } = await import("../src/agent/subagents/extraction.ts");
+	const { mergeFindings } = await import("../src/core/graph.ts");
+	fieldBackfillDeps.classify = async () => ({});
+	const linearId = String(entries.find((e) => e.path.at(-1) === "Linear algebra")!.id);
+	assert.match(fieldTagging.list() ?? "", /Linear algebra/, "the server installs the list");
+	const seen: ReadonlyMap<string, string>[] = [];
+	mergeFindings("chat_x", {
+		propositions: [
+			{ id: "p1", name: "Rank", statement: "Rank is the dimension of the column space", aliases: [], field: linearId },
+			{ id: "p2", name: "Odd", statement: "An odd one", aliases: [], field: "99999" },
+		],
+		chains: [],
+	}, { links: [] }, { chatStore: stores.chatStore, graphStore: stores.graphStore }, {
+		foldedAt: new Date().toISOString(),
+		onResolved: (mapping) => {
+			seen.push(mapping);
+			const byNode: Record<string, string> = {};
+			byNode[mapping.get("p1")!] = linearId;
+			byNode[mapping.get("p2")!] = "99999";
+			fieldTagging.tag(byNode);
+		},
+	});
+	assert.equal(seen.length, 1);
+	const tags = fieldsView().tags;
+	assert.deepEqual(tags[seen[0]!.get("p1")!], math);
+	assert.equal(tags[seen[0]!.get("p2")!], undefined);
+	await kickFieldBackfill();
+});

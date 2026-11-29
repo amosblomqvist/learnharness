@@ -141,6 +141,40 @@ function proseView(
 	return head + lines.join("\n\n");
 }
 
+// ─── field tagging seams (Just Learn Things, plan 4) ───────────────────────
+//
+// The server installs these (src/server/field-backfill.ts): `list` is the
+// numbered field list appended to the extractor's system prompt (a stable,
+// cacheable suffix), and `tag` receives node id → list number after each
+// merge. Unset (tests, scripts) = no field list and no tagging.
+export const fieldTagging: {
+	list: () => string | null;
+	tag: (byNode: Record<string, string>) => void;
+} = { list: () => null, tag: () => {} };
+
+export const FIELD_LIST_RULE =
+	"Give every NEW idea a field: the number of the DEEPEST entry in THE FIELD LIST below that it belongs to. " +
+	"When a topic appears in more than one place, choose its single best home. Choose only numbers from the list.";
+
+function withFieldList(instructions: string): string {
+	const list = fieldTagging.list();
+	return list ? `${instructions}\n\n${FIELD_LIST_RULE}\n\nTHE FIELD LIST\n${list}` : instructions;
+}
+
+/** Tag the merged propositions that carry a field number. */
+function tagResolved(findings: SessionFindings): (mapping: ReadonlyMap<string, string>) => void {
+	return (mapping) => {
+		const byNode: Record<string, string> = {};
+		for (const p of findings.propositions) {
+			const nodeId = mapping.get(p.id);
+			if (nodeId && p.field && byNode[nodeId] === undefined) byNode[nodeId] = p.field;
+		}
+		try { fieldTagging.tag(byNode); } catch (error) {
+			console.warn(`[fields] tagging after merge failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	};
+}
+
 // ─── the extractor ──────────────────────────────────────────────────────────
 
 const propositionProps = {
@@ -160,6 +194,11 @@ const propositionProps = {
 	aliases: Type.Optional(
 		Type.Array(Type.String(), {
 			description: "Verbatim phrasings the source used for the same proposition, if any.",
+		}),
+	),
+	field: Type.Optional(
+		Type.String({
+			description: "The number of the deepest entry in THE FIELD LIST that this idea belongs to.",
 		}),
 	),
 };
@@ -409,7 +448,8 @@ how its conclusion follows from what is more established — do not submit conne
 derivation.`,
 	knowledge: `The graph holds TRUE ideas about the world, nothing else — never anything about the learner, the
 teacher, or this reading: not "the learner understands X" but X. A misconception enters as its TRUE
-correction. Each statement is one self-contained idea at full precision.`,
+correction. Each statement is one self-contained idea at full precision. Write any mathematics in names
+and statements as LaTeX between single dollar signs, e.g. $\\nabla f(x)$.`,
 	standalone: `Every idea must stand
 alone for a reader who never saw this source: names and statements may not lean on the source's own
 scaffolding (claim numbering, axiom tags, arc labels); a claim that only matters as part of how this
@@ -512,7 +552,7 @@ function runExtractor(
 		parameters: sessionFindingsSchema,
 		fill: fillFindings,
 		validate: (value) => validateSessionAnchors(value, batchIds) ?? validateFindingsChains(value, existingIds),
-		systemPrompt: EXTRACTOR_INSTRUCTIONS,
+		systemPrompt: withFieldList(EXTRACTOR_INSTRUCTIONS),
 		prompt,
 		engine,
 		signal,
@@ -543,7 +583,7 @@ function runNotesExtractor(
 		parameters: findingsSchema,
 		fill: fillNotesFindings,
 		validate: (value) => validateFindingsChains(value, existingIds),
-		systemPrompt: NOTES_EXTRACTOR_INSTRUCTIONS,
+		systemPrompt: withFieldList(NOTES_EXTRACTOR_INSTRUCTIONS),
 		prompt,
 		engine,
 		signal,
@@ -1185,6 +1225,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								const foldedAt = new Date().toISOString();
 								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
 									foldedAt,
+									onResolved: tagResolved(findings),
 									coverage: batch
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
@@ -1349,7 +1390,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									findings,
 									auditResult,
 									{ chatStore, graphStore },
-									{ foldedAt: input.importedAt },
+									{ foldedAt: input.importedAt, onResolved: tagResolved(findings) },
 								);
 								// Capture the committed merge BEFORE layout/usage can fail.
 								mergedStats.nodes += merged.nodes;

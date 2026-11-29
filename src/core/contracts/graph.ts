@@ -226,6 +226,11 @@ export interface ExtractedProposition {
 	 *  undefined → messageId "" (chat-level), so NO persisted shape or
 	 *  format version changes (GraphNode / ProvenancePoint untouched). */
 	messageId?: string;
+	/** OPTIONAL (Just Learn Things, plan 4): the number of the deepest
+	 *  entry in the field list the extractor was shown. The merger reports
+	 *  resolved node ids; the server turns the number into a field path and
+	 *  writes it to the field-tag sidecar. Never persisted in the graph. */
+	field?: string;
 }
 
 /** One proposed argument (extractor redesign, 2026-09-30). Endpoints are

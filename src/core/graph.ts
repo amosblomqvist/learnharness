@@ -110,6 +110,9 @@ export interface MergeSource {
 	 *  extracted batch — undefined (notes path / coverage-less callers) →
 	 *  the legacy whole-chat checkpoint is written instead. */
 	coverage?: CoverageEntry[];
+	/** Called once proposition ids resolve to node ids (new and linked),
+	 *  before chains are written. Field tagging hangs off this. */
+	onResolved?: (mapping: ReadonlyMap<string, string>) => void;
 }
 
 /** The run's provenance point. Chat-level by default (submit-schema slim,
@@ -210,6 +213,8 @@ export function mergeFindings(
 		}
 		mapping.set(p.id, graphNodeId);
 	}
+
+	source.onResolved?.(mapping);
 
 	// 2. Chains — the extractor's alone since the digest-aware redesign
 	//    (owner, 2026-09-30 evening: the extractor continues its own
