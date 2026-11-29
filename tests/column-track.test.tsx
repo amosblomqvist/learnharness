@@ -16,10 +16,7 @@ import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.share
 import {
 	COLUMN_MIN_WIDTH,
 	COLUMN_FIT_RATIO,
-	COLUMN_JUMP_SELECTOR,
 	ColumnTrack,
-	crossesColumnBottom,
-	jumpTarget,
 	boardColumnWidth,
 	boardFits,
 	columnAtRightEnd,
@@ -421,29 +418,5 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 		const math = box({ scrollHeight: 292 });
 		assert.equal(scrollbarAxisAt(math, 100 + 392 + 4, 50 + 100), null);
 		assert.equal(scrollbarAxisAt(math, 100 + 100, 50 + 292 + 4), "x");
-	});
-});
-
-describe("the column edge does not cut a line: the block that owns it moves", () => {
-	it("counts formulas, pictures, code and tables as boxes the edge must not cut", () => {
-		for (const part of [".katex", ".katex-display", "img", "svg", "pre", '[data-testid="md-table"]']) {
-			assert.ok(COLUMN_JUMP_SELECTOR.includes(part), part);
-		}
-	});
-	it("a box that crosses the column bottom is cut; touching it is a fit", () => {
-		assert.equal(crossesColumnBottom({ top: 900, bottom: 1010 }, 1000), true);
-		assert.equal(crossesColumnBottom({ top: 800, bottom: 960 }, 1000), false, "above the edge");
-		assert.equal(crossesColumnBottom({ top: 1010, bottom: 1060 }, 1000), false, "in the next column");
-		assert.equal(crossesColumnBottom({ top: 940, bottom: 1000 }, 1000), false, "exactly on the edge");
-	});
-	it("the mark climbs from an inline formula to the paragraph that can carry the break", () => {
-		const dom = parseHTML('<!doctype html><html><body><div data-testid="column-board"><div><p id="p">text <span class="katex"><span id="k">M12</span></span></p></div></div></body></html>');
-		const doc = dom.document;
-		const k = doc.getElementById("k")!;
-		const p = doc.getElementById("p")!;
-		assert.equal(jumpTarget(k as unknown as HTMLElement), p, "the paragraph takes the break, not the span");
-		assert.equal(jumpTarget(p as unknown as HTMLElement), p, "a block is its own target");
-		// The board and the track are structure, never a break target.
-		assert.equal(jumpTarget(doc.querySelector('[data-testid="column-board"]') as unknown as HTMLElement), null);
 	});
 });

@@ -1074,18 +1074,6 @@ body {
 	break-inside: avoid;
 }
 
-/* THE EDGE DOES NOT CUT A LINE (owner, 2026-11-29: "text moves to next column
- * with holes where inline math should be and inline math is displayed at bottom
- * of previous column"). Blink will not push a line down when the atomic inline
- * in it (a formula, an image) is taller than the room left in the column: it
- * breaks the line AROUND the box, so the words continue in the next column and
- * the formula stays behind. break-inside: avoid is no help — the long line is
- * already allowed to break there. Only a forced break moves the whole line, so
- * column-track.tsx marks the block that owns a cut box and this moves it. */
-.lh-column-track [data-column-jump] {
-	break-before: column;
-}
-
 /* NOTHING IS TALLER THAN A COLUMN (owner, 2026-11-29: "expressions (images
  * really) can get cut off at the end of a column (splitted) this shouldnt
  * happen ... happens at certain magnification"). A box that is atomic can still

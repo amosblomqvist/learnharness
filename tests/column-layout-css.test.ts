@@ -202,13 +202,6 @@ it("an answer's choice gives its formula a definite width, and the formula keeps
 	assert.equal(rulesFor('[data-answered-option-label]').length, 0);
 });
 
-it("a cut line is moved by a forced break, which is the only thing Blink obeys", () => {
-	// break-inside: avoid does not stop Blink from breaking the LINE around a
-	// tall atomic inline; break-before: column does (owner, 2026-11-29: inline
-	// math left behind at the previous column's bottom).
-	assert.deepEqual(declarationsFor(".lh-column-track [data-column-jump]"), ["break-before: column"]);
-});
-
 it("older rows stay painted in column mode: no content-visibility: auto oscillation", () => {
 	assert.deepEqual(declarationsFor(".lh-column-track [data-older-transcript-row]"), [
 		"content-visibility: visible",
