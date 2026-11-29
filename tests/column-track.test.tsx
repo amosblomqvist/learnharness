@@ -197,7 +197,7 @@ describe("ColumnTrack — panes, reserve and the horizontal follow", () => {
 		}
 	});
 
-	it("pins to the right end on new content, pauses when scrolled into history, and resumes on Jump to latest", async () => {
+	it("pins to the right end on new content and pauses when scrolled into history", async () => {
 		const dom = installDom();
 		try {
 			const { createRoot } = await import("react-dom/client");
@@ -209,7 +209,8 @@ describe("ColumnTrack — panes, reserve and the horizontal follow", () => {
 				await render(groupMessagesIntoColumns([user("u1"), assistant("a1")]));
 				const track = dom.document.querySelector('[data-testid="column-track"]')!;
 				const metrics = setTrackMetrics(track, 1200, 800);
-				assert.equal(dom.document.querySelector('[data-testid="column-jump-latest"]'), null, "at rest the track follows");
+				assert.equal(dom.document.querySelector('[data-testid="column-jump-latest"]'), null, "no pill: the way back lives at the right edge");
+				assert.equal(dom.document.querySelector('button'), null, "the track adds no button of its own");
 
 				// A new turn (and any streamed text in it) pins the track to its right end.
 				await render(groupMessagesIntoColumns([user("u1"), assistant("a1"), user("u2"), assistant("a2")]));
@@ -220,18 +221,18 @@ describe("ColumnTrack — panes, reserve and the horizontal follow", () => {
 				// The learner pans back into history: the follow stops...
 				metrics.scrollLeft = 0;
 				await act(async () => { track.dispatchEvent(new dom.window.Event("scroll", { bubbles: true })); });
-				const jump = dom.document.querySelector<HTMLElement>('[data-testid="column-jump-latest"]')!;
-				assert.ok(jump, "a paused track offers the way back");
-				assert.match(jump.textContent!, /Jump to latest/);
+				assert.equal(dom.document.querySelector('[data-testid="column-jump-latest"]'), null, "a paused track still offers no pill");
 
 				// ...and the pane being read stays put when tokens keep arriving.
 				await render(groupMessagesIntoColumns([user("u1"), assistant("a1"), user("u2"), assistant("a2", "streamed even further")]));
 				assert.equal(metrics.scrollLeft, 0);
 
-				// Jump to latest pins to the newest pane and retires the pill.
-				await act(async () => jump.click());
+				// The way back is the track's own scroll (the right-edge disc asks
+				// for the same target): reaching the end by hand resumes the follow.
+				metrics.scrollLeft = 400;
+				await act(async () => { track.dispatchEvent(new dom.window.Event("scroll", { bubbles: true })); });
+				await render(groupMessagesIntoColumns([user("u1"), assistant("u2"), assistant("a2", "streamed on")]));
 				assert.equal(metrics.scrollLeft, 400);
-				assert.equal(dom.document.querySelector('[data-testid="column-jump-latest"]'), null);
 			} finally {
 				await act(async () => root.unmount());
 			}

@@ -211,28 +211,24 @@ it("older rows stay painted in column mode: no content-visibility: auto oscillat
 	]);
 });
 
-it("the question is met in a room of its own: blank column, then the plan column", () => {
-	// Owner, 2026-11-29: one column of breathing room after the history, and the
-	// plan as a picture one column to its right. Both are a whole monolithic
-	// column — a column-height block that fragments leaves its last pixel in a
-	// column of its own.
-	for (const column of ['board-blank-column', 'board-plan-column']) {
-		const declarations = declarationsFor(`.lh-column-track [data-testid="${column}"]`);
-		assert.ok(declarations.includes("break-before: column"), `${column} starts its own column`);
-		assert.ok(declarations.includes("break-inside: avoid"), `${column} never splits`);
-		assert.equal(declarations.find(d => d.startsWith("height:")), "height: calc(100cqh - 2rem)", `${column} is one column tall`);
-		assert.ok(declarations.includes("overflow: hidden"), `${column} is monolithic`);
-	}
-	// NEITHER paints: the first is gap, the plan is marginalia.
-	for (const column of ['board-blank-column', 'board-plan-column']) {
-		const declarations = declarationsFor(`.lh-column-track [data-testid="${column}"]`).join(" ");
-		assert.ok(!declarations.includes("background"), `${column} has no surface`);
-		assert.ok(!declarations.includes("border"), `${column} has no border`);
-	}
-	// Nothing is portalled into the board any more, so the rules that dressed
-	// those portal hosts are gone rather than left behind (owner, 2026-11-29:
-	// "i dont want artefacts like this left in the code").
-	for (const gone of ['board-question-card', 'board-question-footer', 'board-plan-layer', 'board-question-column']) {
+it("the history ends on one empty column of breathing room", () => {
+	// Owner, 2026-11-29: "add a single column spacer at end of history for
+	// breathing room" — and later "we lost spacer column", so it is a column of
+	// its own. Its width is the column's (a multicol column cannot be narrowed)
+	// and how much of it is revealed is the scroll limit, COLUMN_END_KEEP.
+	const declarations = declarationsFor('.lh-column-track [data-testid="board-end-column"]');
+	assert.ok(declarations.includes("break-before: column"), "the spacer starts its own column");
+	assert.ok(declarations.includes("break-inside: avoid"), "the spacer never splits");
+	assert.equal(declarations.find(d => d.startsWith("height:")), "height: calc(100cqh - 2rem)", "the spacer is one column tall");
+});
+
+it("the board reserves no column for the dock or the plan", () => {
+	// Owner, 2026-11-29: "drop custom pill, spacing columns and custom
+	// animations", then "remove plan column" — the dock lies over the board with
+	// the vertical layout's geometry and the document is history and nothing
+	// else, so the rules that dressed those columns are gone rather than left
+	// behind ("i dont want artefacts like this left in the code").
+	for (const gone of ['board-question-card', 'board-question-footer', 'board-plan-layer', 'board-question-column', 'board-blank-column', 'board-plan-frame', 'board-plan-column', 'board-plan']) {
 		const selector = `.lh-column-track [data-testid="${gone}"]`;
 		assert.ok(!styles.some(rule => selectorList(rule.selector).includes(selector)), `${gone} has no rule left`);
 	}

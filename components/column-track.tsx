@@ -7,7 +7,7 @@
  * The dock is NOT a pane: the composer and the practice dock float over the
  * bottom of the board, pinned to the window, so they stay reachable wherever
  * the learner has panned to and never scroll away with the board. A waiting
- * question is the exception — it is the document's own last blocks (BoardTail),
+ * question is the exception — it is the document's own last blocks,
  * portalled in by components/chat.tsx.
  *
  * The grouping IS the layout's grammar (groupMessagesIntoColumns): one pane
@@ -157,9 +157,51 @@ export function columnStickTarget(track: { scrollWidth: number; clientWidth: num
 /** Following = the track sits at its right end. Scrolling left into history
  *  (or a reveal that centred an older pane) stops the follow; reaching the
  *  right end again — by hand or through Jump to latest — resumes it. */
-export function columnAtRightEnd(track: { scrollLeft: number; scrollWidth: number; clientWidth: number }, slack = COLUMN_STICK_SLACK): boolean {
-	return columnStickTarget(track) - track.scrollLeft <= slack;
+export function columnAtRightEnd(
+	track: { scrollLeft: number; scrollWidth: number; clientWidth: number },
+	slack = COLUMN_STICK_SLACK,
+	limit = columnStickTarget(track),
+): boolean {
+	return limit - track.scrollLeft <= slack;
 }
+
+/** How much of the end column is revealed at the right end (owner, 2026-11-29:
+ *  "maybe we could control how far we can scroll right ... so we dont see the
+ *  entire spacer column ?", then "reveal a little of spacer", "little more"). */
+export const COLUMN_END_KEEP = 0.45;
+
+/** The scrollLeft the board stops at: the end column is revealed by no more than
+ *  COLUMN_END_KEEP of its width. Without an end column this is the maximum. */
+export function columnEndLimit(track: HTMLElement): number {
+	// The board's own elastic shift is taken off arithmetically, never by clearing
+	// the transform: a shifted board counts itself in the track's scrollable
+	// overflow (measured: +300px of shift grows scrollWidth by exactly 300).
+	const max = Math.max(0, track.scrollWidth - track.clientWidth - boardShift(track));
+	const tail = track.querySelector<HTMLElement>('[data-testid="board-end-column"]');
+	const width = tail ? tail.offsetWidth : 0;
+	return Math.max(0, Math.round(max - width * (1 - COLUMN_END_KEEP)));
+}
+
+/** The horizontal shift the board is carrying, from its own transform. */
+function boardShift(track: HTMLElement): number {
+	// Guarded: the track is measured in tests without a browser's style engine.
+	if (typeof getComputedStyle !== "function") return 0;
+	const board = track.querySelector<HTMLElement>('[data-testid="column-board"]');
+	if (!board) return 0;
+	const transform = getComputedStyle(board).transform;
+	if (!transform || transform === "none") return 0;
+	const matrix = /matrix\(([^)]+)\)/.exec(transform);
+	if (!matrix) return 0;
+	const x = Number(matrix[1]!.split(",")[4]);
+	return Number.isFinite(x) ? x : 0;
+}
+
+/** How far past the end the board may be stretched before it springs back
+ *  (owner, 2026-11-29: "that works elastic overscroll ? that snaps to this
+ *  point?"). The pull is a transform on the fragmented box, never a scrollLeft:
+ *  the scroll is already clamped at the limit, so the give comes from the box
+ *  and the snap can be a spring. */
+export const COLUMN_PULL_MAX = 160;
 
 /** The narrowest column the board will draw (owner, 2026-11-28). */
 export const COLUMN_MIN_WIDTH = 200;
@@ -205,9 +247,6 @@ export interface ColumnTrackProps {
 	/** Reports the track as the session's transcript scope (citation reveal
 	 *  and the selection toolbar read it). */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
-	/** Reports whether the track sits at its right end — over the board that is
-	 *  where the dock opens and the pill stands down (owner, 2026-11-29). */
-	onAtEnd?: (atEnd: boolean) => void;
 	/** The measure the board actually uses, in px, when the learner's
 	 *  transcript width has to be clamped to keep two panes on screen. Unset
 	 *  = the stylesheet's --lh-column-width. */
@@ -252,15 +291,10 @@ export function verticalScrollerAt(
 	return null;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx, onAtEnd }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
-	// The board's dock opens at the track's right end and stands down anywhere
-	// else (owner, 2026-11-29).
-	useEffect(() => {
-		onAtEnd?.(following);
-	}, [following, onAtEnd]);
 	const followingRef = useRef(following);
 	followingRef.current = following;
 	const signature = columnTrackSignature(groups);
@@ -274,9 +308,55 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	// is scrolled back into place after every render.
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
+	// The elastic give at the right end (owner, 2026-11-29: "that works elastic
+	// overscroll ? that snaps to this point?"): the wheel at the end stretches the
+	// fragmented box left and it springs home. Never a scrollLeft — writing the
+	// scroll position from a scroll handler is what made the bar shake while it was
+	// held at the end ("holding the scroll bar to the end makes it freak out").
+	const boardRef = useRef<HTMLDivElement | null>(null);
+	const giveRef = useRef(0);
+	const shiftAnimRef = useRef<Animation | null>(null);
+	const giveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const applyShift = useCallback(() => {
+		const board = boardRef.current;
+		if (!board) return;
+		const x = -giveRef.current;
+		board.style.transform = x ? `translateX(${x}px)` : "";
+	}, []);
+	const settleGive = useCallback(() => {
+		const board = boardRef.current;
+		const give = giveRef.current;
+		giveRef.current = 0;
+		shiftAnimRef.current?.cancel();
+		if (!board || give < 1) {
+			applyShift();
+			return;
+		}
+		const anim = board.animate(
+			[{ transform: `translateX(${-give}px)` }, { transform: "translateX(0px)" }],
+			{ duration: 340, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+		);
+		shiftAnimRef.current = anim;
+		anim.onfinish = () => {
+			if (shiftAnimRef.current === anim) {
+				shiftAnimRef.current = null;
+				applyShift();
+			}
+		};
+	}, [applyShift]);
+	const pull = useCallback((amount: number) => {
+		if (!boardRef.current) return;
+		giveRef.current = Math.max(0, Math.min(amount, COLUMN_PULL_MAX));
+		shiftAnimRef.current?.cancel();
+		shiftAnimRef.current = null;
+		applyShift();
+		clearTimeout(giveTimerRef.current);
+		giveTimerRef.current = setTimeout(settleGive, 140);
+	}, [applyShift, settleGive]);
+
 	const pinToLatest = useCallback(() => {
 		const track = trackRef.current;
-		if (track) track.scrollLeft = columnStickTarget(track);
+		if (track) track.scrollLeft = columnEndLimit(track);
 	}, []);
 
 	// Keep the anchor where the learner left it. Reading the previous anchor's
@@ -311,11 +391,6 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		</div>
 	);
 
-	const jumpToLatest = useCallback(() => {
-		pinToLatest();
-		setFollowing(true);
-	}, [pinToLatest]);
-
 	// New/streaming content pins the track to its right end — unless the
 	// learner panned back into history, in which case their pane stays put.
 	useIsoLayoutEffect(() => {
@@ -348,11 +423,29 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		const track = trackRef.current;
 		if (!track) return;
 		const onScroll = () => {
-			setFollowing(columnAtRightEnd(track));
+			// Nothing here writes the scroll position back: a held bar stays exactly
+			// where the browser put it, which is the whole point.
+			setFollowing(columnAtRightEnd(track, undefined, columnEndLimit(track)));
 			anchorRef.current = columnAnchor(track);
 		};
 		track.addEventListener("scroll", onScroll, { passive: true });
-		return () => track.removeEventListener("scroll", onScroll);
+		// Once the gesture is over — a bar drag, a fling, a wheel with momentum —
+		// a track sitting past the end glides back to it. Never during the gesture:
+		// writing scrollLeft under a held bar is what made it shake.
+		const onScrollEnd = () => {
+			// Only a gesture past the end is brought back. While the elastic give is
+			// on the box the limit itself moves (a shifted board counts in the
+			// scrollable overflow), so snapping then would chase the spring: that is
+			// the blinking this guard removes.
+			if (Math.abs(boardShift(track)) > 1) return;
+			const limit = columnEndLimit(track);
+			if (track.scrollLeft > limit + 1) track.scrollTo({ left: limit, behavior: "smooth" });
+		};
+		track.addEventListener("scrollend", onScrollEnd, { passive: true });
+		return () => {
+			track.removeEventListener("scroll", onScroll);
+			track.removeEventListener("scrollend", onScrollEnd);
+		};
 	}, []);
 
 	useEffect(() => {
@@ -401,12 +494,28 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				return;
 			}
 			if (delta === 0 || track.scrollWidth <= track.clientWidth) return;
+			// At the right end the board gives instead of scrolling further: the box
+			// stretches by the wheel's own step and springs back when the gesture
+			// rests (owner, 2026-11-29: "that works elastic overscroll ? that snaps to
+			// this point?"). Nothing here touches scrollLeft, so there is no feedback
+			// between the scroll handler and the gesture.
+			const end = columnEndLimit(track);
+			if (delta > 0 && track.scrollLeft >= end - 1) {
+				pull(giveRef.current + delta * 0.5);
+				event.preventDefault();
+				return;
+			}
+			if (delta < 0 && giveRef.current > 0) {
+				pull(giveRef.current + delta * 0.5);
+				event.preventDefault();
+				return;
+			}
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
 		track.addEventListener("wheel", onWheel, { passive: false });
 		return () => track.removeEventListener("wheel", onWheel);
-	}, []);
+	}, [pull]);
 
 	return (
 		<div className="relative h-full min-h-0 w-full min-w-0">
@@ -424,22 +533,33 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				 * multicol as wide as the whole track would resolve to a single
 				 * column of track width — cards laid out 1350px wide in a 650px
 				 * pane (owner's report, 2026-11-28). */}
-				<div data-testid="column-board" className="lh-column-board">
+				<div ref={boardRef} data-testid="column-board" className="lh-column-board">
 					{groups.length === 0
 						? pane("empty", null, true)
 						: groups.map((group, index) => pane(group.key, renderGroup(group), index === groups.length - 1))}
 				</div>
 			</div>
-			{!following && (
-				<button
-					type="button"
-					data-testid="column-jump-latest"
-					onClick={jumpToLatest}
-				className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 cursor-pointer rounded-full border bg-background px-3 py-1 font-ui text-xs text-foreground shadow-sm transition-colors hover:bg-accent"
-				>
-					Jump to latest →
-				</button>
-			)}
+			{/* The end of the board fades in from the right (owner, 2026-11-29:
+			    "gradient emanating from spacer to last last column horizontally
+			    towards left"): the breathing column and the last slices of the final
+			    text column dissolve into the page instead of being cut by the edge.
+			    The width is the end column's kept third plus a generous tail, and it
+			    passes pointer events straight through so the scrollbar still works. */}
+			<div
+				aria-hidden="true"
+				className="pointer-events-none absolute inset-y-0 right-0"
+				style={{
+					/* The revealed end column plus a tail that reaches back over the
+					   last of the text: the fade has to start where text still is, or
+					   it falls on empty column and shows nothing. */
+					width: "calc(var(--lh-column-width, 68ch) * 0.45 + 10rem)",
+					background: "linear-gradient(to left, var(--background) 45%, transparent)",
+				}}
+			/>
+			{/* No "Jump to latest" pill at the bottom of the screen (owner,
+			    2026-11-29: "remove jump to latest at bottom of screen please"): the
+			    board's way back is the disc at the middle of the right edge, in the
+			    direction the board actually grows. */}
 		</div>
 	);
 }

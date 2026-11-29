@@ -896,6 +896,7 @@ body {
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
 	padding: 1.5rem 2rem;
+
 	/* The room there is to display a block: this box's own height. A size
 	 * query container makes it readable from inside as 100cqh, so a cap can
 	 * be a fraction of the space that actually exists instead of a number
@@ -928,12 +929,14 @@ body {
  * always starts a fresh column, and it is atomic so its background, border and
  * padding can never be split over two columns — a split fragment paints white
  * and reads as an empty column. */
-/* Breathing room after the history (owner, 2026-11-29): one column of pure gap,
- * so the dock met at the end of the board stands in a room of its own instead
- * of sitting on the last column of text. It paints NOTHING — no surface, no
- * border, no text — and it is a whole monolithic column, because a block of
- * column height that fragments leaves its last pixel in a column of its own. */
-.lh-column-track [data-testid="board-blank-column"] {
+/* The breathing room the board ends on (owner, 2026-11-29: "add a single column
+ * spacer at end of history for breathing room"). A multicol column cannot be
+ * narrowed and the track's end padding does not extend the scroller (measured: 0,
+ * 32 and 1000px of it all leave scrollWidth unchanged), so this is one empty
+ * column, and how much of it is shown is the scroll limit in
+ * components/column-track.tsx, not a width. It needs a real height — an empty div
+ * takes no column — and it is atomic, so it can never join the history's column. */
+.lh-column-track [data-testid="board-end-column"] {
 	break-before: column;
 	break-inside: avoid;
 	height: calc(100cqh - 2rem);
@@ -945,48 +948,6 @@ body {
  * 2026-11-29). The column itself carries the breathing room. */
 .lh-column-track [data-testid="column-pane"]:last-child {
 	padding-bottom: 0;
-}
-
-/* The plan, one column to the right of the question (owner, 2026-11-29): the
- * same diagram the vertical layout shows as marginalia ("literally copy
- * paste"), fill-fitted as one picture and never scrolled inside — the popup is
- * the study view. Borderless: it is a page of the lesson, not a widget. */
-.lh-column-track [data-testid="board-plan-column"] {
-	break-before: column;
-	break-inside: avoid;
-	display: flex;
-	align-items: center;
-	/* A margin in COLUMN space, not in diagram space: the diagram meet-fits its
-	   box, so its own 24-unit pad shrinks with the scale and stops being a margin
-	   on a short window — the picture then runs into the column's edges and reads
-	   as cut off (owner, 2026-11-29). The padding is always 24px, whatever the
-	   plan's size, so the picture is always smaller than its column. */
-	padding: 1.5rem;
-	height: calc(100cqh - 2rem);
-	overflow: hidden;
-}
-
-/* The dock's fold and the pill's swap are driven by WAAPI in
- * components/chat.tsx: the pill is the fold's own end box, not a second element
- * fading in behind it. */
-
-/* The picture fills the column's box and takes the click (owner, 2026-11-29:
- * "now plan to the right of shell"): the marginalia meet-fits whatever box it
- * is given, so it is drawn as large as the column allows and never scrolls. */
-/* The frame is the dock's height, centred in the column, so the picture stands
- * level with the question card rather than filling the column from the top. */
-.lh-column-track [data-testid="board-plan-frame"] {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 100%;
-}
-
-.lh-column-track [data-testid="board-plan"] {
-	display: block;
-	width: 100%;
-	height: 100%;
-	cursor: pointer;
 }
 
 /* No lone line over a column break (owner, 2026-11-29: "when render is big

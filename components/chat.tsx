@@ -22,7 +22,6 @@ import {
 	Conversation,
 	ConversationContent,
 	ConversationEmptyState,
-	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
@@ -70,7 +69,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -80,8 +79,7 @@ import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type Pl
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
-import { ColumnTrack, boardColumnWidth, boardFits, groupMessagesIntoColumns } from "@/components/column-track";
-import { BoardTail } from "@/components/board-tail";
+import { ColumnTrack, boardColumnWidth, boardFits, columnAtRightEnd, columnEndLimit, groupMessagesIntoColumns } from "@/components/column-track";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -158,6 +156,14 @@ const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
 // The dock overlay's gradient band (h-24) — part of the reserved tail.
 const GRADIENT_H = 96;
+/* The dock's overscroll, in px (owner, 2026-11-29: "give it strech (overscroll)",
+ * then "scroll shouuld be other direction unintuitve currently, i want to scroll
+ * up to get back to history"): past the TOP of the question's own scroll the card
+ * stretches upwards against resistance; released short of the mark it springs
+ * back, released past it the question folds away and the board's history is
+ * there again. */
+const PULL_MAX_PX = 140;
+const PULL_COLLAPSE_PX = 100;
 /* The dock's fold is three fast steps with a hold between them (owner,
  * 2026-11-29: "start by expanding horizontally then vertically then translate"):
  * this is the one dial for those holds, in ms. */
@@ -383,7 +389,6 @@ export function Chat({
 	// Is the board parked at its right end? There the dock opens; anywhere else
 	// over the board it is out of the way and the pill stands in for it (owner,
 	// 2026-11-29: "arrow + mic pill not there anymore doesnt hide / expand").
-	const [boardAtEnd, setBoardAtEnd] = useState(true);
 	// The decision latches (switchLayoutDecision): the two layouts measure the
 	// session area differently, so at a knife-edge width the plain test flips
 	// the tree between board and vertical column on every observer callback —
@@ -1055,6 +1060,32 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
+	/* The board's right end — "latest" — tracked here because the jump-to-latest
+	   disc lives at the window's edge, outside the track (owner, 2026-11-29:
+	   "jump to latest should be moved to right side middle edge replaced by black
+	   circle with white arrow pointing right"). */
+	const [boardAtEnd, setBoardAtEnd] = useState(true);
+	useEffect(() => {
+		if (!columnsMode || !transcriptElement) return;
+		const track = transcriptElement;
+		const onScroll = () => setBoardAtEnd(columnAtRightEnd(track, undefined, columnEndLimit(track)));
+		onScroll();
+		track.addEventListener("scroll", onScroll, { passive: true });
+		return () => track.removeEventListener("scroll", onScroll);
+	}, [columnsMode, transcriptElement]);
+	/* The arrow hides like the dock (owner, 2026-11-29: "hide arrow same way as
+	   dock, so hovering mouse close by brings it up"): it is painted only while
+	   the pointer is at the middle of the right edge, and stays mounted so it can
+	   fade both ways. */
+	const [arrowNear, setArrowNear] = useState(false);
+	useEffect(() => {
+		if (!columnsMode) return;
+		const onMove = (event: MouseEvent) => setArrowNear(
+			event.clientX >= window.innerWidth - 240 && Math.abs(event.clientY - window.innerHeight / 2) <= 240,
+		);
+		window.addEventListener("mousemove", onMove, { passive: true });
+		return () => window.removeEventListener("mousemove", onMove);
+	}, [columnsMode]);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1973,14 +2004,6 @@ export function Chat({
 	const dockOverlay = (
 		<DockOverlay
 			overBoard={columnsMode}
-			atEnd={columnsMode ? boardAtEnd : true}
-			boardColumnWidth={columnsMode ? columnWidthPx : null}
-			onDictate={dictation.toggle}
-			dictating={dictation.active}
-			onJumpToEnd={() => {
-				const el = transcriptElement;
-				if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
-			}}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 			pending={pending}
@@ -2018,7 +2041,12 @@ export function Chat({
 			onSubmitThinking={submitThinking}
 			chatId={chatId}
 			onModelChange={recordSelectedModel}
-			plan={hasPlan && !columnsMode ? <PlanMarginalia messages={messages} /> : undefined}
+			/* The plan in the dock's flank, to the right of the shell, in BOTH
+			   layouts (owner, 2026-11-29: "display plan to the right of question just
+			   like vertical layout"): the board now draws the dock with the vertical
+			   geometry, so the flank it already knows how to place is the right
+			   place — no column of its own any more. */
+			plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 			onOpenPlan={() => setPlanOpen(true)}
 			requiresReveal={requiresReveal}
 			readingThinking={readingThinkingSeed.value}
@@ -2272,62 +2300,47 @@ export function Chat({
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
 							onTrackElement={setTranscriptElement}
-							onAtEnd={setBoardAtEnd}
-							/* The end of the document lives in BoardTail: the question
-							   met in a room of its own, with one empty column before it
-							   and the plan as one picture to its right (owner,
-							   2026-11-29). */
-							tail={<BoardTail
-								/* The room after the history is made of COLUMNS, not of a
-								   reserved strip (owner, 2026-11-29: "the spacer columns should
-								   behave like the ones we used for displaying plan and question,
-								   independent from history never mixing"). Each is its own block
-								   with its own column break, so the count is the same at every
-								   render size: one of breathing room, one for the plan. This
-								   one is empty and paints nothing — the dock floats over it,
-								   pinned to the window, so no element is needed in it that a
-								   surface could be painted on. */
-								question={(pending || pendingPlugin) ? (
-									<div data-testid="board-blank-column" aria-hidden="true">
-										<div data-testid="board-end-column" aria-hidden="true" style={{ height: "calc(100cqh - 2rem)" }} />
-									</div>
-								) : undefined}
-								/* The plan, one picture, in the column to the dock's right
-								   (owner, 2026-11-29: "now plan to the right of shell"): the
-								   same marginalia the vertical layout shows in the dock's
-								   flank, click → the plan popup. The column itself carries the
-								   column height, so the picture needs no filler block. */
-								plan={hasPlan ? (
-									/* The diagram is letterboxed to the dock's own height, so it
-									   stands level with the question card instead of running the
-									   full column and reading as a corner block (owner,
-									   2026-11-29: "not centered in middle (showing up at top
-									   right screen)"). dockReserve is the dock block plus its
-									   fade band; the band is not part of the picture's box. */
-									<div data-testid="board-plan-frame" style={{ height: Math.max(0, dockReserve - GRADIENT_H) }}>
-										<button
-											type="button"
-											data-testid="board-plan"
-											aria-label="Open the full plan"
-											title="Open the full plan"
-											onClick={() => setPlanOpen(true)}
-										>
-											<PlanMarginalia messages={messages} />
-										</button>
-									</div>
-								) : undefined}
-							>
+							/* The board's document is the history and nothing else: no
+							   reserved column, no plan column, no spacer block (owner,
+							   2026-11-29: "drop custom pill, spacing columns and custom
+							   animations" then "remove plan column"). */
+							tail={<>
 								{messages.length === 0 && !busy && transcriptEmpty}
 								{transcriptTail}
-							</BoardTail>}
+								{/* One empty column after the last of the history (owner,
+								    2026-11-29: "add a single column spacer at end of history
+								    for breathing room"): the board ends on air instead of on
+								    the dock's edge. Only a third of it is revealed — see
+								    columnEndLimit. */}
+								<div aria-hidden="true" data-testid="board-end-column" />
+							</>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
-						{/* The finish (owner, 2026-11-28: "bring back some type of
-						    gradient for the finish"): the board gets the same bottom
-						    fade the vertical transcript has, so a column's last lines
-						    run out of the edge instead of being sliced by it. Under the
-						    dock layer, over the board, and never in the way. */}
-						<div aria-hidden="true" data-testid="board-fade" className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
+						{/* No fade across the bottom of the board (owner, 2026-11-29:
+						    "there is still a gradient at bottom of page everywhere
+						    horizontally, not needed"): the dock paints its own square, and
+						    the columns run clean to the edge beside it. */}
+						{/* Jump to latest (owner, 2026-11-29): a black disc with a white
+						   arrow at the middle of the right edge — the board's forward
+						   direction — shown only while there is more board to the right.
+						   It lands on the same target the track itself sticks to. */}
+						{!boardAtEnd && (
+							<button
+								type="button"
+								data-testid="board-jump-latest"
+								aria-label="Jump to the latest"
+								title="Jump to the latest"
+								aria-hidden={!arrowNear}
+								tabIndex={arrowNear ? 0 : -1}
+								onClick={() => transcriptElement?.scrollTo({ left: columnEndLimit(transcriptElement), behavior: "smooth" })}
+								className={cn(
+									"absolute top-1/2 right-4 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black text-white shadow-lg transition-[opacity,translate] duration-300 ease-out",
+									arrowNear ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
+								)}
+							>
+								<ArrowRightIcon className="size-4" />
+							</button>
+						)}
 						{/* The floating dock layer: inert everywhere except on the dock
 						    itself (DockOverlay is pointer-events-none at its root), so
 						    the board still pans and its cards still take clicks. */}
@@ -2614,33 +2627,12 @@ export function DockOverlay({
 	setupCta,
 	queuedSteers,
 	overBoard,
-	atEnd = true,
-	boardColumnWidth,
-	onDictate,
-	dictating,
-	onJumpToEnd,
 }: {
-	/** The board layout (columns): the dock floats over tiles instead of
-	 *  sitting at the end of a scrolling transcript, so it brings no white
-	 *  apron and no fade band with it — its own card is the only surface. */
+	/** The board layout (columns): the dock is drawn over the board, but with the
+	 *  very same geometry it has in the vertical transcript — a band across the
+	 *  bottom of the window (owner, 2026-11-29: "use exact same layount as
+	 *  vertical for the shell question and dock. so bottom center"). */
 	overBoard?: boolean;
-	/** Board layout: is the board parked at its right end? There the dock opens;
-	 *  elsewhere the pill stands in for it. */
-	atEnd?: boolean;
-
-	/** Board layout: the width of one board column, in px. The dock keeps that
-	 *  much room free at the right edge, so a whole column still shows beside it
-	 *  (owner, 2026-11-29: "add space between edge of screen shell (enough to
-	 *  fit a column)"). */
-	boardColumnWidth?: number | null;
-	/** Board layout: dictate from the pill at the bottom-left corner, without
-	 *  opening the sheet (the question keeps its dictation claim while
-	 *  collapsed, so speech lands in its thinking field). */
-	onDictate?: () => void;
-	dictating?: boolean;
-	/** Board layout: the pill's arrow goes to the end of the board — where the
-	 *  question is — instead of opening the sheet (owner, 2026-11-29). */
-	onJumpToEnd?: () => void;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -2977,14 +2969,135 @@ export function DockOverlay({
 	// overflow, the model menus — keep native scrolling, including their
 	// own edge chaining; only when nothing under the cursor can take the
 	// delta do we forward it to the transcript.
+	// The dock hides like a macOS dock and comes back when the pointer reaches the
+	// bottom middle (owner, 2026-11-29: "can you dynamically hide it like macos
+	// dock ? so if mouse near bottom middle it shows up ?"). Only over the board,
+	// where the dock floats: the vertical transcript's band is the page's foot and
+	// never goes away. A question that is OPEN never hides — it is being answered.
+	const [nearEdge, setNearEdge] = useState(true);
+	const dockAway = overBoard && !expanded && !nearEdge;
+	const dockAwayRef = useRef(dockAway);
+	dockAwayRef.current = dockAway;
+	/* The square is the dock's away state only: a collapsed bar over the board
+	   stands on its own small square, while an open question and the vertical
+	   transcript both paint the whole band. */
+	const squareDock = overBoard && !expanded;
+
+	useEffect(() => {
+		if (!overBoard) return;
+		const onMove = (event: MouseEvent) => {
+			// Two boxes, not one (owner, 2026-11-29, in full: "cursor close to edge
+			// dock shows up, as long as cursor can interact with ANY parts of dock
+			// dock stays visible").
+			//
+			// APPEAR: close to the bottom edge of the window, at the middle — an edge
+			// gesture like a macOS dock.
+			//
+			// STAY: on any part of the dock — the card, the answers, the thinking
+			// field, the stats row, and the plan in its flank, which stands outside
+			// the dock's own column.
+			const live = dockRef.current?.getBoundingClientRect();
+			const atEdge = event.clientY >= window.innerHeight - 24
+				&& Math.abs(event.clientX - window.innerWidth / 2) <= (live ? live.width : DOCK_W) / 2;
+			// The stay box is the dock plus a margin (owner, 2026-11-29: "dock
+			// disappears when cursor far away from dock with some margin"), so moving
+			// between the card and its flank, or just off an edge, does not drop it.
+			const STAY_MARGIN = 48;
+			const parts = [
+				dockRef.current,
+				blockRef.current?.querySelector('[data-testid="plan-marginalia"]') ?? null,
+			];
+			const onDock = parts.some(part => {
+				const box = part?.getBoundingClientRect();
+				return !!box && box.width > 0 && box.height > 0
+					&& event.clientX >= box.left - STAY_MARGIN && event.clientX <= box.right + STAY_MARGIN
+					&& event.clientY >= box.top - STAY_MARGIN && event.clientY <= box.bottom + STAY_MARGIN;
+			});
+			setNearEdge(atEdge || onDock);
+		};
+		window.addEventListener("mousemove", onMove, { passive: true });
+		return () => window.removeEventListener("mousemove", onMove);
+	}, [overBoard]);
+
+	// The stretch under the wheel, and the spring back when it rests (owner,
+	// 2026-11-29: "give it strech (overscroll)").
+	const pullRef = useRef(0);
+	const pullTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const releasePull = () => {
+		const card = shellRef.current;
+		const pulled = pullRef.current;
+		pullRef.current = 0;
+		if (!card) return;
+		card.style.transform = "";
+		if (pulled <= -PULL_COLLAPSE_PX) {
+			setExpanded(false);
+			return;
+		}
+		if (pulled !== 0) {
+			card.animate(
+				[{ transform: `translateY(${-pulled}px)` }, { transform: "none" }],
+				{ duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+			);
+		}
+	};
+	const releasePullRef = useRef(releasePull);
+	releasePullRef.current = releasePull;
+	useEffect(() => () => clearTimeout(pullTimerRef.current), []);
 	useEffect(() => {
 		const root = blockRef.current;
 		const el = scrollRef.current;
-		if (!root || !el) return;
-		const onWheel = (e: WheelEvent) => forwardDockWheel(e, root, el);
+		if (!root) return;
+		const onWheel = (e: WheelEvent) => {
+			// Scrolling DOWN with the pointer on the dock opens it (owner,
+			// 2026-11-29: "scrolling down while mouse is hovering dock answer field
+			// should expand it"): the collapsed dock is a single line and the wheel is
+			// the natural way to ask for more of it.
+			if (overBoard && ownsDock && !expanded && e.deltaY > 0) {
+				const box = dockRef.current?.getBoundingClientRect();
+				const onDockField = !!box && e.clientX >= box.left && e.clientX <= box.right
+					&& e.clientY >= box.top && e.clientY <= box.bottom;
+				if (onDockField) {
+					e.preventDefault();
+					expandAndRevealRef.current();
+					return;
+				}
+			}
+			// Wheel-UP at the TOP OF THE QUESTION'S OWN SCROLL takes the question
+			// away and gives the history back (owner, 2026-11-29: "i want to scroll
+			// up to get back to history" — the down-scroll rule read backwards). A
+			// scroller that can still move up keeps the wheel: the card is read to
+			// its top first, and only then does the dock fold away.
+			if (overBoard && ownsDock && expanded && e.deltaY < 0) {
+				let roomLeft = false;
+				for (let n = e.target as HTMLElement | null; n && n !== root; n = n.parentElement) {
+					if (!(n instanceof HTMLElement) || !/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
+					if (n.scrollHeight - n.clientHeight < 2) continue;
+					if (n.scrollTop > 0.5) {
+						roomLeft = true;
+						break;
+					}
+				}
+				if (!roomLeft) {
+					// Over the top: the card stretches instead of scrolling, and the
+					// stretch decides whether it folds away once the wheel rests.
+					e.preventDefault();
+					pullRef.current = Math.max(-PULL_MAX_PX, pullRef.current + e.deltaY * 0.4);
+					// The card stretches AGAINST the wheel (owner, 2026-11-29: "strech
+					// should aslo be in opposite direction..."): scrolling up sinks it
+					// while the content is being pulled away, so the stretch reads as
+					// the dock being drawn off, not as the card following the finger.
+					const card = shellRef.current;
+					if (card) card.style.transform = `translateY(${-pullRef.current}px)`;
+					clearTimeout(pullTimerRef.current);
+					pullTimerRef.current = setTimeout(releasePull, 140);
+					return;
+				}
+			}
+			if (el) forwardDockWheel(e, root, el);
+		};
 		root.addEventListener("wheel", onWheel, { passive: false });
 		return () => root.removeEventListener("wheel", onWheel);
-	}, [scrollRef]);
+	}, [scrollRef, overBoard, ownsDock, expanded]);
 
 	// Esc leaves an expanded sheet too (board round): the same way out as the
 	// collapse button. A field keeps its own Esc (dictation cancel), so only
@@ -3102,143 +3215,6 @@ export function DockOverlay({
 		if (b) offer(b.getBoundingClientRect().height);
 	};
 
-	// Over the board, out in the history, nothing floats: the pill on the right
-	// edge is all there is, and the dock arrives when the board reaches its end.
-	const boardAway = !!overBoard && !atEnd;
-	// The dock leaves and arrives with ONE imperative animation per change of
-	// awayness (owner, 2026-11-29: "instead of sliding window just stays there
-	// blinks then vanishes"). A CSS class was restarted by every flicker of the
-	// end test while the wheel was clamping, so the fold never got to play. Here a
-	// change of state starts exactly one animation, a repeated report of the same
-	// state is ignored, and the element is taken out of the paint only when the
-	// fold has finished.
-	const boardSeat = 16 + (boardColumnWidth ?? DOCK_W);
-	const [dockPainted, setDockPainted] = useState(!boardAway);
-	// The pill IS the dock, collapsed — the same thing at a smaller size. It is
-	// mounted while the dock is painted too, so the fold has a real box to shrink
-	// into, and it is painted only once the dock is gone (owner, 2026-11-29:
-	// "cant we make the mic + arrow pill = the shell resized too ?").
-	const boardPill = !!overBoard && !dockPainted;
-	// The fold's other end: the pill's own box, expressed as a transform of the
-	// dock block. Everything is anchored on the block's RIGHT-CENTRE, which is the
-	// pill's right edge, so the card grows and shrinks towards that edge and its
-	// vertical middle stays on the pill's.
-	const pillGeom = () => {
-		const pill = document.querySelector('[data-testid="column-dock-pill"]');
-		const el = blockRef.current;
-		if (!pill || !el) return null;
-		const pr = pill.getBoundingClientRect();
-		const sr = el.getBoundingClientRect();
-		if (!sr.width || !sr.height || !pr.width || !pr.height) return null;
-		return {
-			dx: pr.right - sr.right,
-			dy: (pr.top + pr.height / 2) - (sr.top + sr.height / 2),
-			sx: pr.width / sr.width,
-			sy: pr.height / sr.height,
-		};
-	};
-	const foldRef = useRef<Animation | null>(null);
-	const awayRef = useRef<boolean | null>(null);
-	const boardDockMotion = useCallback(() => {
-		const el = blockRef.current;
-		if (!el) return;
-		if (awayRef.current === boardAway) return;
-		const still = typeof window !== "undefined"
-			&& typeof window.matchMedia === "function"
-			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		const hidden = el.style.display === "none";
-		const cs = hidden ? null : getComputedStyle(el);
-		const from = hidden || !cs
-			? { opacity: 0, transform: `translateX(${boardSeat}px)` }
-			: { opacity: Number(cs.opacity), transform: cs.transform === "none" ? "none" : cs.transform };
-		const first = awayRef.current === null;
-		awayRef.current = boardAway;
-		foldRef.current?.cancel();
-		foldRef.current = null;
-		el.style.display = "block";
-		setDockPainted(true);
-		if (first || still) {
-			el.style.display = boardAway ? "none" : "block";
-			setDockPainted(!boardAway);
-			return;
-		}
-		// Three steps, as the owner asked (2026-11-29): the card changes HEIGHT
-		// first, then WIDTH, and only then does it travel to its seat — and the
-		// collapse plays the same three steps backwards. Anchored on the right
-		// centre, so the height step grows around the pill's middle and the width
-		// step grows out of the pill's edge.
-		const g = pillGeom();
-		el.style.transformOrigin = "right center";
-		const at = (scaleX: number, scaleY: number, travel: boolean) =>
-			`translate(${travel ? g?.dx ?? boardSeat : 0}px, ${travel ? g?.dy ?? 0 : 0}px) scale(${scaleX}, ${scaleY})`;
-		const px = g?.sx ?? 0.08;
-		const py = g?.sy ?? 0.13;
-		// Each step is quick and holds before the next one (owner, 2026-11-29:
-		// "so faster but with a little break between each steps. grows tall fast,
-		// pause, grows large, pause, translates"). No fade in either direction —
-		// the card keeps its paint and is simply the pill at the end of it.
-		const pause = BOARD_FOLD_PAUSE_MS;
-		const step = boardAway ? 150 : 190;
-		const total = step * 3 + pause * 2;
-		const cut = (ms: number) => ms / total;
-		const ease = "cubic-bezier(0.2, 0.9, 0.15, 1)";
-		const hold = "linear";
-		const anim = el.animate(
-			boardAway
-				? [
-					{ opacity: 1, transform: from.transform, offset: 0, easing: ease },
-					// out to the pill's edge, full size
-					{ opacity: 1, transform: at(1, 1, true), offset: cut(step), easing: hold },
-					{ opacity: 1, transform: at(1, 1, true), offset: cut(step + pause), easing: ease },
-					// the height gives way
-					{ opacity: 1, transform: at(1, py, true), offset: cut(step * 2 + pause), easing: hold },
-					{ opacity: 1, transform: at(1, py, true), offset: cut(step * 2 + pause * 2), easing: ease },
-					// then the width
-					{ opacity: 1, transform: at(px, py, true), offset: 1 },
-				]
-				: [
-					{ opacity: 1, transform: at(px, py, true), offset: 0, easing: ease },
-					// the pill grows as wide as the card
-					{ opacity: 1, transform: at(1, py, true), offset: cut(step), easing: hold },
-					{ opacity: 1, transform: at(1, py, true), offset: cut(step + pause), easing: ease },
-					// then as tall as it
-					{ opacity: 1, transform: at(1, 1, true), offset: cut(step * 2 + pause), easing: hold },
-					{ opacity: 1, transform: at(1, 1, true), offset: cut(step * 2 + pause * 2), easing: ease },
-					// lastly it travels to its seat
-					{ opacity: 1, transform: "none", offset: 1 },
-				],
-			{ duration: total, fill: "forwards" },
-		);
-		foldRef.current = anim;
-		if (boardAway) {
-			anim.onfinish = () => {
-				if (foldRef.current !== anim) return;
-				el.style.display = "none";
-				setDockPainted(false);
-			};
-		} else {
-			anim.onfinish = () => {
-				if (foldRef.current !== anim) return;
-				el.style.transformOrigin = "";
-			};
-		}
-	}, [boardAway, boardSeat]);
-	useEffect(() => {
-		const el = blockRef.current;
-		if (!el) return;
-		if (!overBoard) {
-			foldRef.current?.cancel();
-			foldRef.current = null;
-			awayRef.current = null;
-			el.style.display = "";
-			setDockPainted(true);
-			return;
-		}
-		boardDockMotion();
-	}, [overBoard, boardDockMotion]);
-	useEffect(() => () => {
-		foldRef.current?.cancel();
-	}, []);
 	// The pending question, one mounted form, so its draft, dictation claim and
 	// state survive wherever the dock is shown.
 	const boardQuestionCard = pending ? (
@@ -3311,21 +3287,55 @@ export function DockOverlay({
 		   bottom band and its scrollbar inset. */
 		<>
 		<div
-			className={overBoard ? "pointer-events-none fixed top-1/2 right-4 z-20 -translate-y-1/2" : "pointer-events-none absolute inset-x-0 bottom-0"}
-			/* The seat is measured from the window's right edge; the fold starts and
-			   ends exactly on that edge (owner, 2026-11-29: "from edge to screen to
-			   its position, there should be a sliding animation"). */
-			style={overBoard ? { right: boardSeat } : { right: sbInset }}
+			/* ONE layout for the board and the vertical transcript alike (owner,
+			   2026-11-29: "use exact same layount as vertical for the shell question
+			   and dock. so bottom center, drop custom pill, spacing columns and
+			   custom animations"): the dock sits across the bottom of the window on
+			   its band, wherever it is shown. */
+			className={cn(
+				"pointer-events-none absolute inset-x-0 bottom-0 duration-300 ease-out",
+				/* Tailwind v4's translate utilities set the `translate` property, not
+				   `transform`: without it in the list the dock only faded and read as
+				   vanishing (owner, 2026-11-29: "dock disappears abruptly"). */
+				"transition-[translate,transform,opacity]",
+				dockAway && "translate-y-full opacity-0",
+			)}
+			style={{ right: sbInset }}
 		>
-			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
-			<div
-				ref={blockRef}
-				/* Out in the history the dock is not painted at all; the motion
-				   between the two states is the imperative fold above. */
-				className={overBoard
-					? cn("relative pb-5", !dockPainted && "hidden")
-					: "relative bg-background pb-5"}
-			>
+			{/* The gradient is the dock's own square, not the window's (owner,
+			   2026-11-29: "gradient behind dock / shell takes the entire width of
+			   screen, this is excessive, should become a square with rounded edges
+			   instead"): it is exactly as wide as the shell and wears the shell's
+			   own rounding, so the transcript fades out behind the question and
+			   nowhere else. */}
+			{/* The band is the vertical transcript's foot and nothing else. Over the
+			   board the dock stands on its own square instead (owner, 2026-11-29):
+			   the square is the card's own measure, it wears a fade at its top edge so
+			   the history dissolves into it rather than being sliced, and the extra
+			   96px of band above the card is gone ("isnt centered", "clips text", "is
+			   too large", "doesnt use gradient"). */}
+			{/* The band is the vertical transcript's foot; over the board the dock's
+			   own plate does that job. */}
+			{!overBoard && (
+				<div className="mx-auto w-full" style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+					<div aria-hidden="true" className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
+				</div>
+			)}
+			<div ref={blockRef} className={cn("relative pb-5", !squareDock && "bg-background")}>
+				{/* The dock's own plate (owner, 2026-11-29: "opaque background should be
+				   exactly the size of the entire shell / dock (compacted), then radiate
+				   outwards with gradient"): the opaque rectangle is the dock's exact
+				   box — the cards and the stats row, no wider — and everything outside
+				   it is a glow of the same colour fading to nothing, so the history
+				   comes out of the plate instead of being sliced by it. */}
+				<div
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-0 mx-auto w-full rounded-2xl bg-background"
+					style={{
+						maxWidth: (adaptedW ?? DOCK_W) - 32,
+						boxShadow: "0 0 48px 24px var(--background)",
+					}}
+				/>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
@@ -3367,25 +3377,27 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					{/* Explicit way out of an expanded sheet (board round, owner
-					    2026-11-28): in vertical mode scrolling the transcript away
-					    folds the dock back to its bar, but the board has no vertical
-					    transcript to scroll — without this the question sheet could
-					    only be left by answering it. */}
-						{/* Over the board the SHEET is the fixed box (not the dock): pinned
-					    to the right edge, vertically centred on the pill, so opening it
-					    feels like pulling the question out of the pill. Only the sheet
-					    leaves the flow — the stats row below the dock keeps its place at
-					    the bottom of the board. */}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
-						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
+						"pointer-events-auto relative overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
 					)}>
-						{/* Explicit way out of an expanded sheet (board round, owner
-						    2026-11-28): in vertical mode scrolling the transcript away
-						    folds the dock back to its bar, but the board has no vertical
-						    transcript to scroll — without this the question sheet could
-						    only be left by answering it. Inside the sheet, so it rides
-						    the card's own corner in both layouts. */}
+						{/* The button that pulls the question down (owner, 2026-11-29:
+						    "needs a button to pull down"): in the vertical transcript
+						    scrolling away folds the dock back to its bar, but a board of
+						    columns is not scrolled away like that — this is the visible
+						    way down, on the card's own corner, in both layouts. It sits
+						    inside the shell so it rides every height morph. */}
+						{ownsDock && expanded && mode !== "chat" && (
+							<button
+								type="button"
+								data-testid="dock-pull-down"
+								aria-label="Pull the question down"
+								title="Pull the question down"
+								onClick={() => setExpanded(false)}
+								className="absolute top-2 right-2 z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							>
+								<ChevronDownIcon className="size-4" />
+							</button>
+						)}
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
@@ -3452,7 +3464,11 @@ export function DockOverlay({
 					    overlay is none by default. The isAtBottom/scrollToBottom
 					    context still reaches it — DockOverlay is a Conversation
 					    child. */}
-					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
+					{/* The scroll-down disc is gone from the bottom of the screen (owner,
+					   2026-11-29: "remove jump to latest at bottom of screen please. why
+					   is it still there??"): the board's latest is a column to the RIGHT
+					   and its control stands at the right edge, so a second one at the
+					   bottom only competed with the dock. */}
 				</div>
 				{/* The plan marginalia (owner, plan-placement round): the bare
 				    diagram in the band's right flank — boundaless, meet-fitted, part
@@ -3483,54 +3499,6 @@ export function DockOverlay({
 				)}
 			</div>
 		</div>
-			{/* The board pill (owner, 2026-11-29): a vertical stack on the middle
-			    of the RIGHT edge — mic on top (speech lands in the question's
-			    thinking field, which stays mounted and keeps the dictation
-			    claim), the arrow below to jump to the question at the end of the
-			    board. Fixed to the window, so it stays put wherever the board is
-			    panned. */}
-			{!!overBoard && (
-				<div
-					data-testid="column-dock-pill"
-					/* Mounted while the dock is painted too — it is the box the fold
-					   shrinks into — and painted only once the dock is gone, exactly
-					   where the card vanished, so no fade is needed between them. */
-					aria-hidden={!boardPill}
-					className={cn(
-						"fixed top-1/2 right-4 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full border bg-card/95 p-1 shadow-lg backdrop-blur",
-						boardPill ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0",
-					)}
-				>
-					{dictating && (
-						<div className="absolute top-1/2 right-full mr-2 w-56 -translate-y-1/2 rounded-full border bg-card px-3 py-1 shadow-lg">
-							{dictationSlot}
-						</div>
-					)}
-					<button
-						type="button"
-						data-testid="column-dock-mic"
-						aria-label={dictating ? "Stop dictation" : "Dictate while you think"}
-						title={dictating ? "Stop dictating" : "Dictate — speech lands in your thinking"}
-						onClick={onDictate}
-						className={cn(
-							"flex size-9 cursor-pointer items-center justify-center rounded-full border transition-colors",
-							dictating ? "border-destructive/50 bg-destructive/10 text-destructive" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-						)}
-					>
-						{dictating ? <SquareIcon className="size-3.5" /> : <MicIcon className="size-4" />}
-					</button>
-					<button
-						type="button"
-						data-testid="column-dock-open"
-						aria-label="Go to the end of the board"
-						title="Go to the end of the board"
-						onClick={onJumpToEnd}
-						className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-					>
-						<ArrowRightIcon className="size-4" />
-					</button>
-				</div>
-			)}
 		</>
 	);
 }
