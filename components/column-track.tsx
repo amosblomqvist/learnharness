@@ -205,6 +205,9 @@ export interface ColumnTrackProps {
 	/** Reports the track as the session's transcript scope (citation reveal
 	 *  and the selection toolbar read it). */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
+	/** Reports whether the track sits at its right end — over the board that is
+	 *  where the dock opens and the pill stands down (owner, 2026-11-29). */
+	onAtEnd?: (atEnd: boolean) => void;
 	/** The measure the board actually uses, in px, when the learner's
 	 *  transcript width has to be clamped to keep two panes on screen. Unset
 	 *  = the stylesheet's --lh-column-width. */
@@ -249,10 +252,15 @@ export function verticalScrollerAt(
 	return null;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx, onAtEnd }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
+	// The board's dock opens at the track's right end and stands down anywhere
+	// else (owner, 2026-11-29).
+	useEffect(() => {
+		onAtEnd?.(following);
+	}, [following, onAtEnd]);
 	const followingRef = useRef(following);
 	followingRef.current = following;
 	const signature = columnTrackSignature(groups);

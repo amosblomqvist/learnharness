@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -377,6 +376,10 @@ export function Chat({
 	// the board stays a board. Null = the stylesheet's own value.
 	const [columnWidthPx, setColumnWidthPx] = useState<number | null>(null);
 	const columnsMode = trackFits !== false;
+	// Is the board parked at its right end? There the dock opens; anywhere else
+	// over the board it is out of the way and the pill stands in for it (owner,
+	// 2026-11-29: "arrow + mic pill not there anymore doesnt hide / expand").
+	const [boardAtEnd, setBoardAtEnd] = useState(true);
 	// The decision latches (switchLayoutDecision): the two layouts measure the
 	// session area differently, so at a knife-edge width the plain test flips
 	// the tree between board and vertical column on every observer callback —
@@ -1048,17 +1051,6 @@ export function Chat({
 	// composer, then its comment popover. The transcript's scroll element
 	// arrives late (StickToBottom attaches it), so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
-	// The board's last column: the pending question is portalled into it below.
-	const [questionCardHost, setQuestionCardHost] = useState<HTMLDivElement | null>(null);
-	// The foot of that column: stats, dictate, model and thinking live there on
-	// the board (owner, 2026-11-29) instead of in the bottom-left corner.
-	const [questionFooterHost, setQuestionFooterHost] = useState<HTMLDivElement | null>(null);
-	// The column to the question's right: the plan, as one picture (owner,
-	// 2026-11-29 — "another to the right which will contain the plan as one
-	// picture no scrolling like in vertical layout"). The plan is portalled into
-	// it, and enters the way the vertical marginalia does.
-	const [planLayerHost, setPlanLayerHost] = useState<HTMLDivElement | null>(null);
-	const [planShown, setPlanShown] = useState(false);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
 	const citeInput = useCallback(() => {
@@ -1329,21 +1321,6 @@ export function Chat({
 	// (invisible, clickable) button in the bottom-right whenever a question
 	// was pending with no plan yet (owner report, UI round 2026-10-01).
 	const hasPlan = useMemo(() => planExists(messages), [messages]);
-	// The plan's entrance on the board: the button is mounted hidden and shown
-	// on the next frame, so the fade + unblur has a value to start from — the
-	// vertical marginalia's own treatment, copied over (owner, 2026-11-29:
-	// "literally copy paste").
-	useEffect(() => {
-		if (!planLayerHost) {
-			setPlanShown(false);
-			return;
-		}
-		const frame = requestAnimationFrame(() => setPlanShown(true));
-		return () => {
-			cancelAnimationFrame(frame);
-			setPlanShown(false);
-		};
-	}, [planLayerHost]);
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -1992,10 +1969,10 @@ export function Chat({
 	const dockOverlay = (
 		<DockOverlay
 			overBoard={columnsMode}
+			atEnd={columnsMode ? boardAtEnd : true}
+			boardColumnWidth={columnsMode ? columnWidthPx : null}
 			onDictate={dictation.toggle}
 			dictating={dictation.active}
-			boardQuestionHost={columnsMode ? questionCardHost : null}
-			boardFooterHost={columnsMode ? questionFooterHost : null}
 			onJumpToEnd={() => {
 				const el = transcriptElement;
 				if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" });
@@ -2291,40 +2268,26 @@ export function Chat({
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
 							onTrackElement={setTranscriptElement}
+							onAtEnd={setBoardAtEnd}
 							/* The end of the document lives in BoardTail: the question
 							   met in a room of its own, with one empty column before it
 							   and the plan as one picture to its right (owner,
 							   2026-11-29). */
 							tail={<BoardTail
+								/* The room after the history is made of COLUMNS, not of a
+								   reserved strip (owner, 2026-11-29: "the spacer columns should
+								   behave like the ones we used for displaying plan and question,
+								   independent from history never mixing"). Each is its own block
+								   with its own column break, so the count is the same at every
+								   render size: one of breathing room, one for the question, one
+								   for the plan. This one is empty and paints nothing. */
 								question={(pending || pendingPlugin) ? (
-									<div data-testid="board-question-column" className="lh-board-question">
-										<div ref={setQuestionCardHost} data-testid="board-question-card" />
-										<div ref={setQuestionFooterHost} data-testid="board-question-footer" />
-									</div>
+									<div data-testid="board-question-column" aria-hidden="true" />
 								) : undefined}
+								/* The last column carries one block of column height so it always
+								   takes a column of its own (owner, 2026-11-29). */
 								plan={hasPlan ? (
-									<>
-										<div ref={setPlanLayerHost} data-testid="board-plan-layer" />
-										{planLayerHost ? createPortal(
-											/* The vertical marginalia's button, class for class:
-											   borderless, meet-fitted, click → the plan popup, and
-											   the same fade + unblur to arrive. */
-											<button
-												type="button"
-												data-testid="board-plan"
-												aria-label="Open the full plan"
-												title="Open the full plan"
-												onClick={() => setPlanOpen(true)}
-												className={cn(
-													"block h-full w-full cursor-pointer p-4 text-left transition-[filter,opacity] duration-300 ease-out",
-													planShown ? "opacity-100 blur-0" : "pointer-events-none opacity-0 blur-md",
-												)}
-											>
-												<PlanMarginalia messages={messages} />
-											</button>,
-											planLayerHost,
-										) : null}
-									</>
+									<div data-testid="board-end-column" aria-hidden="true" style={{ height: "calc(100cqh - 2rem)" }} />
 								) : undefined}
 							>
 								{messages.length === 0 && !busy && transcriptEmpty}
@@ -2624,16 +2587,25 @@ export function DockOverlay({
 	setupCta,
 	queuedSteers,
 	overBoard,
+	atEnd = true,
+	boardColumnWidth,
 	onDictate,
 	dictating,
 	onJumpToEnd,
-	boardQuestionHost,
-	boardFooterHost,
 }: {
 	/** The board layout (columns): the dock floats over tiles instead of
 	 *  sitting at the end of a scrolling transcript, so it brings no white
 	 *  apron and no fade band with it — its own card is the only surface. */
 	overBoard?: boolean;
+	/** Board layout: is the board parked at its right end? There the dock opens;
+	 *  elsewhere the pill stands in for it. */
+	atEnd?: boolean;
+
+	/** Board layout: the width of one board column, in px. The dock keeps that
+	 *  much room free at the right edge, so a whole column still shows beside it
+	 *  (owner, 2026-11-29: "add space between edge of screen shell (enough to
+	 *  fit a column)"). */
+	boardColumnWidth?: number | null;
 	/** Board layout: dictate from the pill at the bottom-left corner, without
 	 *  opening the sheet (the question keeps its dictation claim while
 	 *  collapsed, so speech lands in its thinking field). */
@@ -2642,15 +2614,6 @@ export function DockOverlay({
 	/** Board layout: the pill's arrow goes to the end of the board — where the
 	 *  question is — instead of opening the sheet (owner, 2026-11-29). */
 	onJumpToEnd?: () => void;
-	/** Board layout: the node inside the board's question column that the
-	 *  question card is portalled into, so the board shows the question at the
-	 *  end of the document (owner, 2026-11-29) while the dock keeps ONE mounted
-	 *  form. */
-	boardQuestionHost?: HTMLElement | null;
-	/** Board layout: the foot of the question column. The stats row — token
-	 *  usage, cost, dictate, model and thinking — is portalled there instead of
-	 *  sitting in the bottom-left corner over the board (owner, 2026-11-29). */
-	boardFooterHost?: HTMLElement | null;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
@@ -3112,27 +3075,22 @@ export function DockOverlay({
 		if (b) offer(b.getBoundingClientRect().height);
 	};
 
-	// BOARD ROUND (owner, 2026-11-28): over the columns board the dock does not
-	// ride the bottom edge — the question is the document's own last blocks and
-	// is portalled into them, and what is left of the dock is one pill on the
-	// middle of the right edge. The shell stays mounted (invisible) so the
-	// draft, the dictation claim and the layout animation survive.
-	const boardHost = overBoard && boardQuestionHost ? boardQuestionHost : null;
-	// The board has no sheet to fold and unfold (owner, 2026-11-29): the
-	// question is a column of the document, so the pill only stands in for the
-	// way BACK to it — a mic, and the jump to the end of the board.
-	const boardPill = !!boardHost;
-	// The pending question, ONE element: inline in the dock in vertical mode, or
-	// portalled into the board's question column (owner, 2026-11-29), so the
-	// same mounted form keeps its draft, claim and state wherever it is shown.
+	// Over the board, out in the history, nothing floats: the pill on the right
+	// edge is all there is, and the dock arrives when the board reaches its end.
+	const boardAway = !!overBoard && !atEnd;
+	// The pill stands in for the dock out in the history: a mic, and the jump to
+	// the end of the board.
+	const boardPill = boardAway;
+	// The pending question, one mounted form, so its draft, dictation claim and
+	// state survive wherever the dock is shown.
 	const boardQuestionCard = pending ? (
 					<QuestionDock
 						viewReader={nativeViewReader}
 						toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
 						toolCallId={pending.toolCallId}
 						input={pending.input as never}
-						expanded={boardHost ? true : expanded}
-						reveal={boardHost ? true : revealPending}
+						expanded={expanded}
+						reveal={revealPending}
 						phase={phase}
 						onExpand={expandAndReveal}
 						onSubmit={onSubmitAnswer}
@@ -3189,14 +3147,27 @@ export function DockOverlay({
 	});
 
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
+		/* Over the board the dock sits at the middle of the RIGHT edge, not across
+		   the bottom (owner, 2026-11-29: "should be middle right of screen"): it
+		   comes out of the pill, on the pill's edge. Vertical mode keeps the
+		   bottom band and its scrollbar inset. */
+		<>
+		<div
+			className={overBoard ? "pointer-events-none fixed top-1/2 right-4 z-20 -translate-y-1/2" : "pointer-events-none absolute inset-x-0 bottom-0"}
+			style={overBoard
+				? { right: 16 + (boardColumnWidth ?? DOCK_W) }
+				: { right: sbInset }}
+		>
 			{!overBoard && <div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />}
-			<div ref={blockRef} className={overBoard ? "relative pb-5" : "relative bg-background pb-5"}>
+			<div ref={blockRef} className={overBoard ? cn("relative pb-5", boardAway && "hidden") : "relative bg-background pb-5"}>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
-					className={cn("relative", overBoard ? "w-[calc(100vw-5rem)] px-0" : DOCK)}
-					style={overBoard ? { maxWidth: adaptedW ?? DOCK_W } : adaptedW ? { maxWidth: adaptedW } : undefined}
+					/* Same seat as the vertical layout, over the board too (owner,
+					   2026-11-29: "shell is in bottom left corner. adjust"): centred at
+					   its measure, not pinned to the left edge of the window. */
+					className={cn("relative", DOCK)}
+					style={adaptedW ? { maxWidth: adaptedW } : undefined}
 				>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
@@ -3242,7 +3213,6 @@ export function DockOverlay({
 					    the bottom of the board. */}
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
-						boardHost && "hidden",
 					)}>
 						{/* Explicit way out of an expanded sheet (board round, owner
 						    2026-11-28): in vertical mode scrolling the transcript away
@@ -3266,7 +3236,7 @@ export function DockOverlay({
 									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss); }}>Dismiss question</Button></>}
 								</div>
 							) : pending ? (
-								boardHost ? createPortal(boardQuestionCard, boardHost) : boardQuestionCard
+								boardQuestionCard
 							) : pluginPractice ? (
 								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
@@ -3295,31 +3265,16 @@ export function DockOverlay({
 					</div>
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
-					    morphing shell so it never joins a height animation.
-					    On the board it moves to the foot of the question's column
-					    (owner, 2026-11-29) instead of the bottom-left corner. */}
-					{boardFooterHost ? createPortal(
-						<StatsBar
-							turns={turns}
-							contextTokens={contextTokens}
-							cliContextWindow={cliContextWindow}
-							pricing={pricing}
-							dictationSlot={dictationSlot}
-							chatId={chatId}
-							onModelChange={onModelChange}
-						/>,
-						boardFooterHost,
-					) : (
-						<StatsBar
-							turns={turns}
-							contextTokens={contextTokens}
-							cliContextWindow={cliContextWindow}
-							pricing={pricing}
-							dictationSlot={dictationSlot}
-							chatId={chatId}
-							onModelChange={onModelChange}
-						/>
-					)}
+					    morphing shell so it never joins a height animation. */}
+					<StatsBar
+						turns={turns}
+						contextTokens={contextTokens}
+						cliContextWindow={cliContextWindow}
+						pricing={pricing}
+						dictationSlot={dictationSlot}
+						chatId={chatId}
+						onModelChange={onModelChange}
+					/>
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in
@@ -3361,6 +3316,7 @@ export function DockOverlay({
 </Hint>
 				)}
 			</div>
+		</div>
 			{/* The board pill (owner, 2026-11-29): a vertical stack on the middle
 			    of the RIGHT edge — mic on top (speech lands in the question's
 			    thinking field, which stays mounted and keeps the dictation
@@ -3402,6 +3358,6 @@ export function DockOverlay({
 					</button>
 				</div>
 			)}
-		</div>
+		</>
 	);
 }

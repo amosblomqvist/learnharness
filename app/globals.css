@@ -931,19 +931,10 @@ body {
 .lh-column-track [data-testid="board-question-column"] {
 	break-before: column;
 	break-inside: avoid;
-	/* The same surface as the vertical dock's card (owner, 2026-11-29):
-	   rounded, bordered, on the card colour, and no shadow — the board is a
-	   document, not a floating layer. */
-	background-color: var(--color-card);
-	border: 1px solid var(--color-border);
-	border-radius: 1rem;
-	/* The card may take up to 80% of the column (owner, 2026-11-29). Its scroll
-	   cap is the track's own height (a size container), not the dock's 55dvh
-	   window budget — the board column IS the room there is. */
+	/* It paints NOTHING (owner, 2026-11-29: "paint from question is still
+	   there ... should be white"): the column is empty now, so a card surface
+	   on it would be a grey rectangle with nothing in it. */
 	--dock-max-h: calc(80cqh - 3rem);
-	/* Room for the footer below the card (owner, 2026-11-29): without it the
-	   card fills the column to the pixel and the stats row is pushed into a
-	   column of its own at the end of the board. */
 	display: flex;
 	flex-direction: column;
 	/* Centred on the column, which is the window's own height (owner,
@@ -961,24 +952,6 @@ body {
  * 2026-11-29). The column itself carries the breathing room. */
 .lh-column-track [data-testid="column-pane"]:last-child {
 	padding-bottom: 0;
-}
-
-.lh-column-track [data-testid="board-question-card"] {
-	min-height: 0;
-	overflow: hidden;
-}
-
-.lh-column-track [data-testid="board-question-footer"] {
-	flex: 0 0 auto;
-}
-
-/* The foot of that column — token usage, cost, dictate, model, thinking — is a
- * row built for the full width of the window; in a column it wraps instead of
- * widening the block and splitting the card over two columns (owner,
- * 2026-11-29). */
-.lh-column-track [data-testid="board-question-footer"] > * {
-	flex-wrap: wrap;
-	min-width: 0;
 }
 
 /* Breathing room before the question (owner, 2026-11-29): one column of pure
@@ -1008,26 +981,6 @@ body {
 	padding: 1.5rem;
 	height: calc(100cqh - 2rem);
 	overflow: hidden;
-}
-
-/* The portal host: the animated button lands here, centred in the column. */
-.lh-column-track [data-testid="board-plan-layer"] {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 100%;
-	height: 100%;
-}
-
-/* The picture is never as large as its column (owner, 2026-11-29: "scaled such
- * that it never gets cut off (gets displayed smaller)", then "display it much
- * smaller to be safe (half size)"): it keeps the column's padding around it AND
- * stops at half the column's height, so the diagram is letterboxed inside the
- * frame the way the vertical layout's marginalia is letterboxed inside the dock
- * band's flank. Half height leaves the picture 300-odd pixels tall in a 1103px
- * column, which no edge of the board can reach. */
-.lh-column-track [data-testid="board-plan"] {
-	max-height: 75%;
 }
 
 .lh-column-pane {

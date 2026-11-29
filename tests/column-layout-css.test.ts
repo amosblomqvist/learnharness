@@ -229,17 +229,13 @@ it("the question is met in a room of its own: blank column, then the plan column
 		assert.ok(!declarations.includes("background"), `${column} has no surface`);
 		assert.ok(!declarations.includes("border"), `${column} has no border`);
 	}
-	// The portal host fills the column, so the diagram meet-fits the column box,
-	// and the picture itself stops short of the column's edges so it can never
-	// read as cut off (owner, 2026-11-29).
-	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="board-plan-layer"]'), [
-		"display: flex",
-		"align-items: center",
-		"justify-content: center",
-		"width: 100%",
-		"height: 100%",
-	]);
-	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="board-plan"]'), ["max-height: 75%"]);
+	// Nothing is portalled into the board any more, so the rules that dressed
+	// those portal hosts are gone rather than left behind (owner, 2026-11-29:
+	// "i dont want artefacts like this left in the code").
+	for (const gone of ['board-question-card', 'board-question-footer', 'board-plan-layer']) {
+		const selector = `.lh-column-track [data-testid="${gone}"]`;
+		assert.ok(!styles.some(rule => selectorList(rule.selector).includes(selector)), `${gone} has no rule left`);
+	}
 });
 
 it("vertical mode: .lh-transcript-column keeps its single max-width rule", () => {
