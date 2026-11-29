@@ -54,7 +54,7 @@ export function PluginModelPicker({ value, onChange, disabled, onError, commandR
 		<ModelPickerPill disabled={disabled} aria-label="Model selector" aria-expanded={open} onClick={() => { if (open) close(); else invoke(); }}>
 			{value ? prettyModel(value.id) : "—"}
 		</ModelPickerPill>
-		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-model-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl">
+		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-model-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-[22rem] flex-col rounded-lg border bg-card p-1.5 text-xs">
 			{error && <div role="alert" className="text-destructive">{error}</div>}
 			<ModelMenuList models={catalog?.models} effectiveId={value?.id} effectiveProvider={value?.provider} onPick={(model) => {
 				setError(undefined);
@@ -95,7 +95,7 @@ export function PluginThinkingPicker({ model, value, onChange, disabled, onError
 		<ModelPickerPill disabled={disabled || !model} aria-label="Thinking" aria-expanded={open} onClick={() => setOpen(!open)}>
 			{value === undefined ? "—" : THINKING_LABEL[value] ?? value}
 		</ModelPickerPill>
-		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-thinking-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl">
+		{open && !disabled && <MenuShell anchorRef={root} preferredSide="up" testid="plugin-thinking-menu" onClose={() => { close(); return "closed"; }} menuClass="flex w-44 flex-col gap-0.5 rounded-lg border bg-card p-1.5 text-xs">
 			<ThinkingMenuList levels={levels} effectiveLevel={value} onPick={(level) => pick(level as ThinkingLevel)} empty={catalog ? "No thinking levels." : "Loading…"} />
 			{error && <div role="alert" className="text-destructive">{error}</div>}
 		</MenuShell>}

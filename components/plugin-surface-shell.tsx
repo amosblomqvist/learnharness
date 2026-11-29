@@ -104,7 +104,7 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={layer.id}
 			role="region" aria-label={title} style={{ display: "contents" }}>
 			<div data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
-				className={`pointer-events-auto absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
+				className={`pointer-events-auto absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/90"}`}
 				style={{ zIndex: 100 + layer.order }}>
 			<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
 			<button type="button" onClick={close} aria-label="Close" title="Close"

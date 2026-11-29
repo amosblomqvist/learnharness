@@ -74,8 +74,8 @@ export function PluginQuestionAnswered({ snapshot, answer, chatId, registration 
 		{(answer.readingThinking !== undefined || !!answer.images?.readingThinking?.length) && <ThinkingBlock
 			testId="reading-thinking-block" label="Your thinking" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking}
 		/>}
-		<div data-testid="plugin-question-answered" className="rounded-2xl border bg-card px-4 py-3">
-			<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.label}<span ref={headerRoot} className="inline-flex items-center" /></div>
+		<div data-testid="plugin-question-answered" className="rounded-md border bg-card px-4 py-3">
+			<div className="mb-2 flex items-center gap-2 font-ui text-xs text-jlt-mute">{snapshot.label}<span ref={headerRoot} className="inline-flex items-center" /></div>
 			<PluginQuestionPresentation snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} headerRoot={headerRoot} footerRoot={footerRoot} />
 			{(answer.thinking !== undefined || !!answer.images?.thinking?.length) && <ThinkingBlock
 				testId="your-thinking" label="Your thinking" text={answer.thinking ?? ""} images={answer.images?.thinking} inCard

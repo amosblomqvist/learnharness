@@ -14,7 +14,7 @@ describe("plugin view host shell", () => {
 		assert.ok(html.includes("lh-wco-gutter"));
 		assert.ok(html.includes("lh-drag"));
 		assert.ok(html.includes('aria-label="Open sidebar"'));
-		assert.ok(html.includes("font-title text-3xl tracking-tight"));
+		assert.ok(html.includes("font-ui text-sm text-foreground"));
 		assert.ok(html.includes('aria-label="Plugin settings"'));
 		assert.ok(html.includes("Loading plugin…"));
 		assert.ok(!html.includes("text-2xl"));

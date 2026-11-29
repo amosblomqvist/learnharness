@@ -321,16 +321,16 @@ it("surface background defaults to dimmed and controlled presets preserve conten
 		container.append(document.createElement("input"));
 	});
 	const root = surface("Background"), painted = frame(root), focus = document.activeElement;
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
+	assert.match(painted.className, /bg-background\/90/);
 	await act(async () => handle.update({ background: "opaque" }));
 	assert.equal(frame(surface("Background")), painted);
 	assert.match(painted.className, /\bbg-background\b/);
-	assert.doesNotMatch(painted.className, /bg-background\/80|backdrop-blur/);
+	assert.doesNotMatch(painted.className, /bg-background\/90/);
 	assert.equal(document.activeElement, focus); assert.equal(mounts, 1); assert.equal(signal.aborted, false);
 	await act(async () => handle.update({ background: "dimmed" }));
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
+	assert.match(painted.className, /bg-background\/90/);
 	await act(async () => handle.update({ background: undefined }));
-	assert.match(painted.className, /bg-background\/80 backdrop-blur-sm/);
+	assert.match(painted.className, /bg-background\/90/);
 	assert.equal(mounts, 1); assert.equal(signal.aborted, false);
 }));
 
@@ -343,11 +343,11 @@ it("surface background rejects unsupported open/update values without publishing
 	let handle!: Handle;
 	await act(async () => { handle = f.ui.openSurface(f.target(), { title: "Opaque", content: document.createElement("div"), background: "opaque" }, options); });
 	const snapshot = f.store.getSnapshot();
-	assert.doesNotMatch(frame(surface("Opaque")).className, /backdrop-blur/);
+	assert.doesNotMatch(frame(surface("Opaque")).className, /bg-background\/90/);
 	assert.throws(() => handle.update({ background: "invalid" } as unknown as Partial<PluginSurfaceProps>), /Surface background must be/);
 	assert.equal(f.store.getSnapshot(), snapshot);
 	await act(async () => handle.update({ title: "Still opaque" }));
-	assert.doesNotMatch(frame(surface("Still opaque")).className, /backdrop-blur/);
+	assert.doesNotMatch(frame(surface("Still opaque")).className, /bg-background\/90/);
 	await act(async () => handle.dispose());
 	handle.update({ background: "ignored" } as unknown as Partial<PluginSurfaceProps>);
 	const aborted = new AbortController(); aborted.abort();

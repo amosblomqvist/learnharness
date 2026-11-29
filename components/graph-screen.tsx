@@ -96,6 +96,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 					))}
 				</nav>
 				<span className="flex-1" />
+				<PluginGraphActions />
 				{model && !empty && <FindClaim model={model} onPick={(id) => openClaim(id, true)} />}
 			</TopBar>
 			<div ref={bodyRef} className="relative flex min-h-0 flex-1">
@@ -118,7 +119,6 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 							Couldn&apos;t load the graph.<button type="button" onClick={refresh} className="text-foreground underline-offset-2 hover:underline">Retry</button>
 						</p>
 					)}
-					<PluginGraphActions />
 				</main>
 				{selected && model && (
 					<div ref={claimRef} className="h-full">

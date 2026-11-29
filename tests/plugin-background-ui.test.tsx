@@ -126,12 +126,12 @@ describe("default plugin worker transcript presentation", () => {
 		const collapsed = renderToStaticMarkup(<PluginWorkerResultSurface label="Checker" status="succeeded" text="**Readable** fallback" />);
 		assert.match(collapsed, /<details/); assert.match(collapsed, /<strong[^>]*>Readable<\/strong>/);
 		const card = renderToStaticMarkup(<PluginWorkerResultSurface label="Checker" status="interrupted" text="replaced" presentation="card"><svg data-testid="rich-result" /></PluginWorkerResultSurface>);
-		assert.match(card, /plugin-worker-result-card/); assert.match(card, /rounded-xl border bg-card p-4/);
+		assert.match(card, /plugin-worker-result-card/); assert.match(card, /rounded-md border bg-card p-4/);
 		assert.match(card, /Checker/); assert.match(card, /interrupted/); assert.match(card, /rich-result/);
 		assert.doesNotMatch(card, /<details|replaced/);
 		const plain = renderToStaticMarkup(<PluginWorkerResultSurface label="Figure checker" status="succeeded" text="replaced" presentation="plain"><svg data-testid="unframed-result" /></PluginWorkerResultSurface>);
 		assert.match(plain, /plugin-worker-result-plain/); assert.match(plain, /Figure checker/); assert.match(plain, /succeeded/);
-		assert.match(plain, /unframed-result/); assert.doesNotMatch(plain, /<details|rounded-xl|bg-card|replaced/);
+		assert.match(plain, /unframed-result/); assert.doesNotMatch(plain, /<details|rounded-md|bg-card|replaced/);
 	});
 });
 

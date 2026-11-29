@@ -435,7 +435,7 @@ describe("controlled plugin UI", () => {
 		const frame = preset.children[0]!, controls = preset.children[1]!;
 		assert.equal(preset.children.length, 2);
 		assert.ok(!preset.classList.contains("border"));
-		for (const token of ["rounded-2xl", "border", "bg-card", "shadow-lg"]) assert.ok(frame.classList.contains(token), token);
+		for (const token of ["rounded-md", "border", "bg-card"]) assert.ok(frame.classList.contains(token), token);
 		assert.ok(frame.querySelector('[data-testid="composer"]'));
 		assert.equal(frame.querySelector("[data-testid=plugin-dictation-control], [data-plugin-model-picker], [data-plugin-thinking-picker]"), null);
 		for (const selector of ["[data-testid=plugin-dictation-control]", "[data-plugin-model-picker]", "[data-plugin-thinking-picker]"]) assert.ok(controls.querySelector(selector), selector);

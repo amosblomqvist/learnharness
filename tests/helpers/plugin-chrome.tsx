@@ -45,7 +45,8 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 	Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return width; } });
 	Object.defineProperty(dom.window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return this.hasAttribute("data-plugin-chrome-title") ? 200 : 80; } });
 	dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
-		const w = this.className.includes("h-9") ? 80 : 36;
+		// Labeled top-bar buttons (h-7 px-2) measure wide; icon buttons narrow.
+		const w = /\bh-7\b/.test(this.className) && /\bpx-2\b/.test(this.className) ? 80 : 36;
 		return { top: 0, bottom: 36, left: 0, right: w, width: w, height: 36, x: 0, y: 0, toJSON() {} };
 	};
 	const restorePreparedDom = prepareDom?.(dom);
