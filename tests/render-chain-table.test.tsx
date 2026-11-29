@@ -244,7 +244,7 @@ describe("ChainTableBody — THE shared TopBar + the lines law (owner, round 2)"
 		const html = render();
 		assert.ok(html.includes("lh-drag"), "the window-drag band");
 		assert.ok(html.includes("select-none"), "dragging never highlights the bar");
-		assert.ok(html.includes("h-15"), "the standard height");
+		assert.ok(html.includes("h-[42px]"), "the standard height");
 		assert.ok(!html.includes(">Chains<"), "NO title (owner round 11): the serif register always names a session");
 		assert.ok(html.includes("chain"), "the counts remain");
 		assert.ok(html.includes('data-testid="chain-table-close"'), "the close X");

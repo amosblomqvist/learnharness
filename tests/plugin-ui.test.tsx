@@ -419,9 +419,8 @@ describe("controlled plugin UI", () => {
 	it("shared model/thinking triggers own their canonical chrome typography", () => {
 		const { document } = parseHTML(renderToStaticMarkup(<ModelPickerPill>Fixture model</ModelPickerPill>));
 		const trigger = document.querySelector("button")!;
-		for (const token of ["font-ui", "text-xs"]) assert.ok(trigger.classList.contains(token), token);
-		assert.equal(trigger.querySelector("span")!.className, "text-card-foreground", "label color stays native foreground");
-		assert.equal(trigger.querySelector("[aria-hidden]")!.className, "text-xs text-muted-foreground");
+		for (const token of ["font-mono", "text-[11px]"]) assert.ok(trigger.classList.contains(token), token);
+		assert.equal(trigger.textContent, "Fixture model", "plain status-bar text, no caret");
 	});
 
 	it("standard composer keeps only the input row inside the frame and controls below it", () => {

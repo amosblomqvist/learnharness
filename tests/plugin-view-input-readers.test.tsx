@@ -20,7 +20,7 @@ for (const toolName of ["quiz", "ask_user_question"] as const) test(`view reads 
     await render(true); assert.ok(reader.current);
     const first = reader.current!();
     const radios = Array.from(host.querySelectorAll('[role="radio"]')).slice(0, first.question.options.length);
-    assert.deepEqual(radios.map(button => button.querySelector('[data-option-letter]')?.textContent), ["A", "B", "C"]);
+    assert.deepEqual(radios.map(button => button.getAttribute('data-option-letter')), ["A", "B", "C"]);
     assert.deepEqual(radios.map(button => button.lastElementChild?.textContent), first.question.options.map(option => option.label + (toolName === "ask_user_question" && option.description ? option.description.replaceAll("*", "") : "")));
     assert.equal(first.question.context, input.details);
     if (toolName === "ask_user_question") assert.equal(first.question.options[0]!.description, "**Detail A**");
@@ -31,7 +31,7 @@ for (const toolName of ["quiz", "ask_user_question"] as const) test(`view reads 
     });
     const current = reader.current!(); assert.deepEqual(current.draft.values, [current.question.options[0]!.value]);
     assert.equal(current.draft.thinking, "  untrimmed thinking\n");
-    if (toolName === "quiz") assert.equal(current.draft.confidence, 50);
+    if (toolName === "quiz") assert.equal(current.draft.confidence, 70, "the untouched default is Fairly sure");
     await render(false); assert.equal(reader.current!().draft.thinking, "  untrimmed thinking\n");
     assert.ok(changes > 1 && changes < 20, "Owner changes invalidate disabled predicates without a render loop");
   } finally { await act(async () => root.unmount()); host.remove(); }
