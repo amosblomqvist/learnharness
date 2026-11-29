@@ -156,6 +156,10 @@ const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
 // The dock overlay's gradient band (h-24) — part of the reserved tail.
 const GRADIENT_H = 96;
+/* How far the dock's and the plan's background takes to become opaque (owner,
+ * 2026-11-29: "top of background stop abruptly just add a grad there", then "extend
+ * grad reach"): the fade is the top of the white, not a line across it. */
+const TOP_FADE = "8rem";
 /* The dock's fold is three fast steps with a hold between them (owner,
  * 2026-11-29: "start by expanding horizontally then vertically then translate"):
  * this is the one dial for those holds, in ms. */
@@ -3285,7 +3289,7 @@ export function DockOverlay({
 				   background starts transparent and reaches the page colour within the
 				   first 4rem, so it rises out of the history instead of starting on a
 				   line. The content is untouched — only the background is a gradient. */
-				style={overBoard && expanded ? { background: "linear-gradient(to bottom, transparent, var(--background) 4rem)" } : undefined}
+				style={overBoard && expanded ? { background: `linear-gradient(to bottom, transparent, var(--background) ${TOP_FADE})` } : undefined}
 			>
 				{/* The dock's own plate (owner, 2026-11-29: "opaque background should be
 				   exactly the size of the entire shell / dock (compacted), then radiate
@@ -3440,7 +3444,7 @@ export function DockOverlay({
 							   "top of plan is seethrough I can see text of history overlaping in
 							   plan"), and faded in at the top the same way the dock is, so the
 							   two flanks meet the page alike. */
-							background: "linear-gradient(to bottom, transparent, var(--background) 4rem)",
+							background: `linear-gradient(to bottom, transparent, var(--background) ${TOP_FADE})`,
 						}}
 						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
 							expanded && flankW >= MARGIN_MIN_W
