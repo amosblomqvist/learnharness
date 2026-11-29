@@ -1,44 +1,40 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
+import { buildGraphModel } from "@/components/graph/graph-model";
+import { GraphStage } from "@/components/graph/graph-stage";
+import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
 
-type Counts = { claims: number; chains: number };
-
-/** Home's right column: what you know so far, opening the full graph.
- *  (Plan 3 replaces the counts with a live preview of the graph.) */
+/** Home's right column: a small live preview of the knowledge graph,
+ *  opening the full graph on click. Only the heading shows until there
+ *  is something to preview. */
 export function HomeKnowledge() {
-	const [counts, setCounts] = useState<Counts | null>(null);
-	useEffect(() => {
-		let live = true;
-		const load = () => fetch("/api/graph", { cache: "no-store" })
-			.then((r) => r.json())
-			.then((d: { propositions?: unknown[]; chains?: unknown[] }) => { if (live) setCounts({ claims: d.propositions?.length ?? 0, chains: d.chains?.length ?? 0 }); })
-			.catch(() => { if (live) setCounts({ claims: 0, chains: 0 }); });
-		void load();
-		window.addEventListener("lh:graph-revision", load);
-		return () => { live = false; window.removeEventListener("lh:graph-revision", load); };
-	}, []);
+	const { snapshot } = useGraphSnapshot();
+	const model = useMemo(() => (snapshot ? buildGraphModel(snapshot) : null), [snapshot]);
+	const hasClaims = !!model && model.claims.length > 0;
 	return (
 		<Link
 			href="/graph"
 			data-testid="home-knowledge"
-			className="group relative flex min-h-80 flex-col rounded-md border border-border bg-jlt-sunk p-4 transition-colors duration-100 hover:border-jlt-faint"
+			className="group flex flex-col rounded-md border border-border bg-jlt-sunk transition-colors duration-100 hover:border-jlt-faint"
 		>
-			<div className="flex items-baseline justify-between">
-				<span className="font-mono text-[11px] tracking-wide text-jlt-faint">WHAT YOU KNOW</span>
-				<span className="text-xs text-jlt-body transition-colors group-hover:text-foreground">Open graph ↗</span>
+			<div className="flex items-baseline justify-between px-4 pt-3.5">
+				<span className="font-ui text-xs text-jlt-mute">What you know</span>
+				<span className="font-ui text-xs text-jlt-body transition-colors group-hover:text-foreground">Open graph ↗</span>
 			</div>
-			<div className="mt-auto flex gap-8">
-				<div>
-					<div className="font-mono text-[26px] text-foreground">{counts?.claims ?? "—"}</div>
-					<div className="text-xs text-jlt-mute">claims</div>
-				</div>
-				<div>
-					<div className="font-mono text-[26px] text-foreground">{counts?.chains ?? "—"}</div>
-					<div className="text-xs text-jlt-mute">links between them</div>
-				</div>
-			</div>
+			{hasClaims && (
+				<>
+					<div className="pointer-events-none relative h-72" aria-hidden="true">
+						<GraphStage model={model} preview />
+					</div>
+					<div className="flex gap-[18px] px-4 pb-3 font-mono text-[11px] text-jlt-faint">
+						<span>{`${model.claims.length} ${model.claims.length === 1 ? "claim" : "claims"}`}</span>
+						<span>{`${model.args.length} ${model.args.length === 1 ? "link" : "links"}`}</span>
+					</div>
+				</>
+			)}
+			{!hasClaims && <div className="h-3" />}
 		</Link>
 	);
 }

@@ -581,8 +581,8 @@ export class GraphRenderer {
 		}
 
 		// Points.
-		const r = POINT_R / k;
-		ctx.lineWidth = 2 / k;
+		const r = (this.opts.preview ? 2.5 : POINT_R) / k;
+		ctx.lineWidth = (this.opts.preview ? 1 : 2) / k;
 		ctx.strokeStyle = COLORS.canvas;
 		const base = this.level === 1 && !this.opts.preview && !lit && !this.spotlight ? COLORS.pointDim : COLORS.point;
 		for (let i = 0; i < this.nodes.length; i++) {

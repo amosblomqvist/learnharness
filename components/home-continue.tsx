@@ -34,7 +34,7 @@ export function ContinueList({ limit = 6, initial }: { limit?: number; initial?:
 	if (rows.length === 0) return null;
 	return (
 		<div data-testid="continue-list" className="mt-8">
-			<div className="mb-1 font-mono text-[11px] tracking-wide text-jlt-faint">CONTINUE</div>
+			<div className="mb-1 font-ui text-xs text-jlt-mute">Continue</div>
 			{rows.map((c) => {
 				const meta = continueMeta(c);
 				return (
