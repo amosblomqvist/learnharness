@@ -40,21 +40,19 @@ export function SelectionToolbarButtons({ capture, actions, onDone }: {
 		<>
 			{actions.filter((action) => action.visible(capture)).map((action) => {
 				const disabled = action.disabledLabel?.(capture) ?? null;
-				const Icon = action.icon;
 				return (
 					<Button
 						key={action.id}
 						type="button"
 						size="xs"
-						variant="outline"
+						variant="ghost"
 						disabled={disabled !== null}
 						aria-label={disabled ?? action.ariaLabel}
-						className="bg-popover shadow-md dark:bg-popover dark:hover:bg-accent"
+						className="rounded-sm px-2.5 font-ui text-sm text-foreground hover:bg-jlt-active"
 						// Keep the learner's selection alive through the click.
 						onPointerDown={(event) => event.preventDefault()}
 						onClick={() => { if (runSelectionAction(action, capture)) onDone(); }}
 					>
-						<Icon aria-hidden="true" className="size-3.5" />
 						{disabled ?? action.label}
 					</Button>
 				);
@@ -186,7 +184,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			role="toolbar"
 			aria-label="Selection actions"
 			data-testid="selection-toolbar"
-			className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
+			className="lh-pop fixed z-50 flex max-w-[calc(100vw-1rem)] gap-0.5 rounded-md border bg-card p-0.5"
 			style={{ left: state.position.x, top: state.position.y }}
 			onKeyDown={(event) => {
 				event.stopPropagation();

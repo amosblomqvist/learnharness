@@ -917,3 +917,23 @@ body {
 		animation: none;
 	}
 }
+
+/* Side panels slide in from the right edge. */
+@keyframes jlt-slide-in {
+	from {
+		opacity: 0;
+		transform: translateX(16px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.jlt-slide-in {
+	animation: jlt-slide-in 260ms var(--jlt-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+	.jlt-slide-in {
+		animation: none;
+	}
+}
