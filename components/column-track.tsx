@@ -216,6 +216,30 @@ export function crossesColumnBottom(rect: { top: number; bottom: number }, colum
 	return rect.top < columnBottom - 1 && rect.bottom > columnBottom + 1;
 }
 
+interface Box {
+	left: number;
+	right: number;
+	top: number;
+	bottom: number;
+}
+
+function overlaps(a: Box, b: Box, slack = 2): boolean {
+	return a.left < b.right - slack && a.right > b.left + slack && a.top < b.bottom - slack && a.bottom > b.top + slack;
+}
+
+/** The bug this guards against, in the owner's words (2026-11-29): "text moves
+ *  to next column with holes where inline math should be and inline math is
+ *  displayed at bottom of previous column". Blink pushed the line's WORDS into
+ *  the next column and painted the atomic inline that was on that line at the
+ *  bottom of the column it left, so the box is not crossing the edge at all — it
+ *  sits entirely inside the wrong column. The block's own fragments are the
+ *  truth: a box that overlaps none of them has been left behind by its own
+ *  paragraph. */
+export function leftBehind(rect: Box, fragments: readonly Box[]): boolean {
+	if (!fragments.length) return false;
+	return !fragments.some(fragment => overlaps(rect, fragment));
+}
+
 /** True when something between `el` and `stopAt` is a scroll container: a
  *  forced break cannot reach inside one, so the mark would be a no-op. */
 export function insideScroller(el: HTMLElement, stopAt: HTMLElement): boolean {
@@ -489,7 +513,15 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		for (const el of track.querySelectorAll<HTMLElement>(COLUMN_JUMP_SELECTOR)) {
 			const target = jumpTarget(el, board);
 			if (!target || state.marks.has(target) || insideScroller(el, track)) continue;
-			if (!crossesColumnBottom(el.getBoundingClientRect(), columnBottom)) continue;
+			const rect = el.getBoundingClientRect();
+			if (!rect.width || !rect.height) continue;
+			// Two ways the edge ruins a line: the box straddles the edge, or the
+			// box was left behind in the previous column while the line's words
+			// moved on (see leftBehind).
+			const cut =
+				crossesColumnBottom(rect, columnBottom) ||
+				leftBehind(rect, [...target.getClientRects()] as unknown as Box[]);
+			if (!cut) continue;
 			target.setAttribute("data-column-jump", "");
 			state.marks.add(target);
 		}
