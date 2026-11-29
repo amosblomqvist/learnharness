@@ -280,7 +280,7 @@
 											"name": "Historic preservation"
 										},
 										{
-											"name": "Interior design (interior architecture)"
+											"name": "Interior design"
 										},
 										{
 											"name": "Technical drawing"
@@ -867,7 +867,7 @@
 							"name": "Jewish law"
 						},
 						{
-							"name": "Jurisprudence (Philosophy of Law)"
+							"name": "Jurisprudence"
 						},
 						{
 							"name": "Civil law",
@@ -1289,7 +1289,7 @@
 									"name": "Syriac"
 								},
 								{
-									"name": "Vedic Sanskrit (Vedas)"
+									"name": "Vedic Sanskrit"
 								}
 							]
 						},
@@ -2019,7 +2019,7 @@
 							"name": "Information technology",
 							"children": [
 								{
-									"name": "Information systems (Business informatics)"
+									"name": "Information systems"
 								},
 								{
 									"name": "Management information systems"
@@ -2583,7 +2583,7 @@
 							"name": "European studies"
 						},
 						{
-							"name": "Geopolitics (Political geography)"
+							"name": "Geopolitics"
 						},
 						{
 							"name": "Indian politics"
@@ -4907,7 +4907,7 @@
 									"name": "Structural Biology"
 								},
 								{
-									"name": "Systematics (Taxonomy)"
+									"name": "Systematics"
 								},
 								{
 									"name": "Population biology"
@@ -5067,7 +5067,7 @@
 							"name": "Logic in computer science",
 							"children": [
 								{
-									"name": "Formal methods (Formal verification)"
+									"name": "Formal methods"
 								},
 								{
 									"name": "Logic programming"
@@ -5132,7 +5132,7 @@
 											]
 										},
 										{
-											"name": "Natural language processing (Computational linguistics)"
+											"name": "Natural language processing"
 										}
 									]
 								},
@@ -5183,7 +5183,7 @@
 									"name": "Ubiquitous computing"
 								},
 								{
-									"name": "Wireless computing (Mobile computing)"
+									"name": "Wireless computing"
 								}
 							]
 						},
@@ -5399,7 +5399,7 @@
 							"name": "Software engineering",
 							"children": [
 								{
-									"name": "Formal methods (Formal verification)"
+									"name": "Formal methods"
 								},
 								{
 									"name": "Game Development"
@@ -5413,7 +5413,7 @@
 							"name": "Theory of computation",
 							"children": [
 								{
-									"name": "Automata theory (Formal languages)"
+									"name": "Automata theory"
 								},
 								{
 									"name": "Computability theory"
@@ -5483,7 +5483,7 @@
 									"name": "Programming language semantics"
 								},
 								{
-									"name": "Formal methods (Formal verification)"
+									"name": "Formal methods"
 								},
 								{
 									"name": "Type theory"
@@ -5570,13 +5570,13 @@
 											"name": "K-theory"
 										},
 										{
-											"name": "Lattice theory (Order theory)"
+											"name": "Lattice theory"
 										},
 										{
 											"name": "Lie algebra"
 										},
 										{
-											"name": "Linear algebra (Vector space)"
+											"name": "Linear algebra"
 										},
 										{
 											"name": "Multilinear algebra"
@@ -6001,10 +6001,10 @@
 							"name": "Agronomy"
 						},
 						{
-							"name": "Animal husbandry (Animal science)",
+							"name": "Animal husbandry",
 							"children": [
 								{
-									"name": "Beekeeping (Apiculture)"
+									"name": "Beekeeping"
 								}
 							]
 						},
@@ -6103,16 +6103,16 @@
 							"name": "Historic preservation"
 						},
 						{
-							"name": "Interior design (interior architecture)"
+							"name": "Interior design"
 						},
 						{
-							"name": "Landscape architecture (landscape planning)"
+							"name": "Landscape architecture"
 						},
 						{
 							"name": "Landscape design"
 						},
 						{
-							"name": "Urban planning (urban design)"
+							"name": "Urban planning"
 						},
 						{
 							"name": "Visual communication",
@@ -6131,7 +6131,7 @@
 							]
 						},
 						{
-							"name": "Industrial design (product design)",
+							"name": "Industrial design",
 							"children": [
 								{
 									"name": "Ergonomics"
@@ -6998,7 +6998,7 @@
 							]
 						},
 						{
-							"name": "Media studies (Mass media)",
+							"name": "Media studies",
 							"children": [
 								{
 									"name": "Newspaper"

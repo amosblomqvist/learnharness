@@ -16,6 +16,9 @@ function stripTemplates(text: string): string {
 export function cleanName(raw: string): string {
 	let s = stripTemplates(raw);
 	s = s.replace(/\[\[(?:File|Image|Category):[^\]]*\]\]/gi, "");
+	// "[[Linear algebra]] ([[Vector space]])": a parenthetical that is only a
+	// link is an alias, not part of the name.
+	s = s.replace(/\s*\(\s*\[\[[^\]]*\]\]\s*\)/g, "");
 	s = s.replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1");
 	s = s.replace(/\[https?:[^\s\]]+\s*([^\]]*)\]/g, "$1");
 	s = s.replace(/'''?/g, "").replace(/<[^>]+>/g, "");

@@ -52,4 +52,5 @@ test("names lose markup, outline links and trailing punctuation", () => {
 	assert.equal(cleanName("[[String instrument|Strings]], [[harp]], and [[guitar]] ([[Outline of guitars|outline]])"), "Strings, harp, and guitar");
 	assert.equal(cleanName("'''[[Jazz]] studies''' {{citation needed}}:"), "Jazz studies");
 	assert.equal(cleanName("[[algebra]]"), "Algebra");
+	assert.equal(cleanName("[[Linear algebra]] ([[Vector space]])"), "Linear algebra");
 });

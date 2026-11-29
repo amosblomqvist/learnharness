@@ -92,6 +92,11 @@ export const POSITIONS_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph,
  */
 export const RENDER_SETTINGS_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "render-settings.json");
 
+/** Field tags (Just Learn Things, plan 4): proposition id → field path from
+ *  the discipline taxonomy. A sidecar beside the ledgers, so the graph
+ *  format and its version stay untouched. */
+export const FIELD_TAGS_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "field-tags.json");
+
 /** The graph-family FORMAT STAMP sidecar (schema-versioning wave,
  *  2026-10-10): one version for the whole family — the four JSONL ledgers,
  *  sources.json, render-settings.json. LAZY v1: absent = v1; the first
@@ -116,6 +121,9 @@ export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.gra
  * from birth, stamped from the strong slot.)
  */
 export const SETTINGS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "settings.json");
+
+/** The learner's edited field list (absent = Wikipedia's snapshot). */
+export const FIELD_LIST_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "fields-list.json");
 
 /**
  * User prompt-override files (settings-storage wave, 2026-09-19): the

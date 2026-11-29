@@ -1,0 +1,73 @@
+import { fieldPromptList } from "../core/fields.ts";
+import { classifyClaims, type ClaimToClassify } from "../agent/subagents/field-classifier.ts";
+import { currentTaxonomy, fieldPathForId, tagClaims } from "./fields.ts";
+import { readFieldTags } from "../store/field-tags.ts";
+import { stores } from "./stores.ts";
+
+/** Classify every live claim that has no field yet, in batches, with the
+ *  Light model. Single-flight: a kick while one runs schedules one more
+ *  pass after it (claims that arrived meanwhile). */
+
+export const FIELD_BACKFILL_BATCH = 40;
+
+export const fieldBackfillDeps: {
+	classify: (claims: readonly ClaimToClassify[], fieldList: string) => Promise<Record<string, string>>;
+} = {
+	classify: (claims, fieldList) => classifyClaims({ claims, fieldList }),
+};
+
+function untaggedClaims(): ClaimToClassify[] {
+	const tags = readFieldTags();
+	const seen = new Map<string, ClaimToClassify>();
+	for (const n of stores.graphStore.readNodes()) {
+		if (tags[n.id] || seen.has(n.id)) continue;
+		seen.set(n.id, { id: n.id, name: n.name, statement: n.statement });
+	}
+	return [...seen.values()];
+}
+
+/** One pass over the untagged claims. Returns how many were tagged. */
+export async function runFieldBackfill(): Promise<number> {
+	let tagged = 0;
+	const failed = new Set<string>();
+	for (;;) {
+		const batch = untaggedClaims().filter((c) => !failed.has(c.id)).slice(0, FIELD_BACKFILL_BATCH);
+		if (batch.length === 0) break;
+		const tree = currentTaxonomy().tree;
+		let picks: Record<string, string> = {};
+		try {
+			picks = await fieldBackfillDeps.classify(batch, fieldPromptList(tree));
+		} catch (error) {
+			console.warn(`[fields] backfill batch failed: ${error instanceof Error ? error.message : String(error)}`);
+			break; // try again on the next kick
+		}
+		const entries: Record<string, string[]> = {};
+		for (const c of batch) {
+			const path = fieldPathForId(picks[c.id], tree);
+			if (path) entries[c.id] = path;
+			else failed.add(c.id); // no usable answer this pass; never loop on it
+		}
+		tagged += tagClaims(entries);
+	}
+	return tagged;
+}
+
+let running: Promise<number> | null = null;
+let again = false;
+
+/** Start a backfill if none is running; otherwise queue one more pass. */
+export function kickFieldBackfill(): Promise<number> {
+	if (running) {
+		again = true;
+		return running;
+	}
+	running = (async () => {
+		let total = 0;
+		do {
+			again = false;
+			total += await runFieldBackfill();
+		} while (again);
+		return total;
+	})().finally(() => { running = null; });
+	return running;
+}
