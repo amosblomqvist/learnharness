@@ -25,7 +25,10 @@ const model = piModels().getModels("openai").find((entry) => entry.api === "open
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => {
 	assert.equal(String(input), "https://api.openai.com/v1/models", "unexpected network request forbidden");
-	return Response.json({ models: [{ slug: model.id, display_name: "Fixture ChatGPT", visibility: "list" }] });
+	return Response.json({ models: [
+		{ slug: model.id, display_name: "Fixture ChatGPT", visibility: "list" },
+		{ slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
+	] });
 };
 const copilot = githubCopilotProvider().getModels()[0]!;
 const credentials = (id: string): OAuthCredential => ({ type: "oauth", access: id === "xai" ? "fixture-xai-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires: Date.now() + 3600000, ...(id === "github-copilot" ? { availableModelIds: [copilot.id] } : {}) });
@@ -47,6 +50,22 @@ test("ordinary web restores configured sibling credentials, private runtime leas
 	const publicState = await response.text();
 	for (const secret of ["fixture-chatgpt-access", "fixture-chatgpt-refresh", "fixture-id-token", "fixture-xai-access", "fixture-refresh"]) assert(!publicState.includes(secret));
 	assert(publicState.includes("fixture@example.invalid"));
+});
+
+test("web settings can select account-offered GPT-6.2 Sol for new lessons", async () => {
+	const { GET } = await import("../app/api/models/route.ts");
+	const { PUT } = await import("../app/api/settings/[section]/route.ts");
+	const model = { provider: "chatgpt", id: "gpt-6.2-sol" };
+	const catalog = await (await GET()).json();
+	assert(catalog.models.some((entry: typeof model) => entry.provider === model.provider && entry.id === model.id));
+	const response = await PUT(new Request("http://localhost:3000/api/settings/models", {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ strong: { model } }),
+	}), { params: Promise.resolve({ section: "models" }) });
+	assert.equal(response.status, 200);
+	const updated = await (await GET()).json();
+	assert.deepEqual(updated.slots.strong.model, model);
 });
 
 test("web background OFF immediately aborts background streams, retains foreground and rejects private background leases", async () => {
