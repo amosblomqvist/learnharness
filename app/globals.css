@@ -297,6 +297,17 @@ body {
 	background: var(--color-muted-foreground);
 }
 
+/* The track is painted with the surface it sits on, never with a colour of its own
+ * (owner, 2026-11-29, screenshot 13.09.40: "the scroll bar has two components ...
+ * the first is white while the second is grey. I want the first gone"). A transparent
+ * track asks the platform to decide, and macOS with always-on scrollbars decides on a
+ * white plate; naming the surface underneath removes the plate entirely, so the only
+ * thing a scrollbar paints is its pill. */
+.lh-answered-card-body,
+[data-attachment-composer] :is(textarea, .overflow-y-auto, .overflow-auto) {
+	scrollbar-color: var(--color-border) var(--card);
+}
+
 /* Dock variant swap — quick fade/rise on content change; the shell's HEIGHT
    morph is separate (WAAPI in DockOverlay). Re-applied via class toggling, no
    remount, so collapsed-question state survives. */
@@ -910,6 +921,9 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
+	/* The board's own scrollbar is a pill on the page colour, with no track plate
+	   (owner, 2026-11-29: "I want the first gone"). */
+	scrollbar-color: var(--color-border) var(--background);
 	padding: 1.5rem 2rem;
 
 	/* The room there is to display a block: this box's own height. A size
