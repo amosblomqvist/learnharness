@@ -30,8 +30,9 @@
 	outline: none;
 }
 
-/* Palette (owner's hexes): main #141414, raised #1C1C1C, edges #434343.
-   Mono chrome = JetBrains Mono; prose = Source Sans 3; titles = CMU Serif.
+/* Palette (Just Learn Things, Warp-derived): canvas #2b2622, raised #383330,
+   hairline #3f3a36, ink #f7f5f0. Interface = Inter; numbers = DM Mono;
+   reading text and titles = CMU Concrete; math = KaTeX.
    Dark is the default variant (:root) and the `.dark` class on <html>.
    THEMES (theme wave, 2026-11-04): the active theme's colors land as
    inline variables on <html> (app/layout.tsx first paint, then the
@@ -41,39 +42,50 @@
 :root,
 .dark {
 	color-scheme: dark;
-	--radius: 8px;
-	--background: #141414;
-	--foreground: #e6e6e6;
-	--card: #1c1c1c;
-	--card-foreground: #e6e6e6;
-	--popover: #1c1c1c;
-	--popover-foreground: #e6e6e6;
-	--primary: #e6e6e6;
-	--primary-foreground: #141414;
-	--secondary: #1c1c1c;
-	--secondary-foreground: #e6e6e6;
-	--muted: #1c1c1c;
-	--muted-foreground: #8d8d8d;
-	--accent: #2a2a2a;
-	--accent-foreground: #e6e6e6;
-	--destructive: #ef4444;
-	--border: #434343;
-	--input: #434343;
-	--ring: #8d8d8d;
+	--radius: 4px;
+	--background: #2b2622;
+	--foreground: #f7f5f0;
+	--card: #383330;
+	--card-foreground: #f7f5f0;
+	--popover: #383330;
+	--popover-foreground: #f7f5f0;
+	--primary: #f7f5f0;
+	--primary-foreground: #2b2622;
+	--secondary: #383330;
+	--secondary-foreground: #f7f5f0;
+	--muted: #383330;
+	--muted-foreground: #aea69c;
+	--accent: #46413e;
+	--accent-foreground: #f7f5f0;
+	--destructive: #e2816f;
+	--border: #3f3a36;
+	--input: #3f3a36;
+	--ring: #aea69c;
 	/* The theme accent (rings, toggles, the selected theme card). The
 	   shadcn --accent above is the HOVER surface, not this. */
-	--lh-accent: #8d8d8d;
+	--lh-accent: #aea69c;
 	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
-	--lh-line-strong: #e6e6e6;
+	--lh-line-strong: #f7f5f0;
 	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
 	   appearance wave 2026-09-26); themes give them their own colors. */
-	--lh-ink-strong: #e6e6e6;
-	--lh-ink-italic: #e6e6e6;
-	--lh-ink-code: #e6e6e6;
+	--lh-ink-strong: #f7f5f0;
+	--lh-ink-italic: #f7f5f0;
+	--lh-ink-code: #f7f5f0;
 	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
-	--lh-error: #ef4444;
-	--lh-success: #22c55e;
-	--lh-warning: #f59e0b;
+	--lh-error: #e2816f;
+	--lh-success: #8cbf7a;
+	--lh-warning: #d9b26a;
+	/* Just Learn Things interaction shades (warm steps between the Warp
+	   surfaces) and secondary text levels. Not theme-driven. */
+	--jlt-sunk: #24201d;
+	--jlt-hover: #322d29;
+	--jlt-active: #423c37;
+	--jlt-faint: #7d756c;
+	--jlt-track: #4a443f;
+	--jlt-strong: #dad2c1;
+	--jlt-body: #c9c0ad;
+	--jlt-mute: #aea69c;
+	--jlt-ease: cubic-bezier(0.32, 0.72, 0, 1);
 	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
 	   var()-linked: @theme inline inlines literals into utilities without
 	   emitting runtime vars — so this is the one documented duplication:
@@ -106,12 +118,34 @@
 	color-scheme: light;
 }
 
-/* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
+/* CMU Concrete (Knuth's Concrete Roman, Computer Modern family; OFL) —
+   the reading and title face. Bundled locally, no CDN dependency. */
 @font-face {
-	font-family: "lh-cmu";
-	src: url("/fonts/cmunbx.ttf") format("truetype");
+	font-family: "CMU Concrete";
+	src: url("/fonts/cmu-concrete-500-roman.woff2") format("woff2");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+}
+@font-face {
+	font-family: "CMU Concrete";
+	src: url("/fonts/cmu-concrete-500-italic.woff2") format("woff2");
+	font-weight: 400;
+	font-style: italic;
+	font-display: swap;
+}
+@font-face {
+	font-family: "CMU Concrete";
+	src: url("/fonts/cmu-concrete-700-roman.woff2") format("woff2");
 	font-weight: 700;
 	font-style: normal;
+	font-display: swap;
+}
+@font-face {
+	font-family: "CMU Concrete";
+	src: url("/fonts/cmu-concrete-700-italic.woff2") format("woff2");
+	font-weight: 700;
+	font-style: italic;
 	font-display: swap;
 }
 
@@ -120,9 +154,9 @@
 	   (Source Sans 3 by default). The loading-face variables attach in
 	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
 	   not the loading face, so font-sans also honors Appearance changes. */
-	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
-	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
-	--font-sans: var(--font-prose);
+	--font-ui: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+	--font-mono: var(--font-dmmono), ui-monospace, SFMono-Regular, monospace;
+	--font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 	/* The modular type ladder — each size carries its own line-height.
 	   Component sizes must pull from this ladder. (owner, typography
 	   round 4: the 10px rung is merged into 11 — one pixel apart was a
@@ -147,12 +181,12 @@
 	--text-2xl--line-height: 1.3;
 	--text-3xl: 32px;
 	--text-3xl--line-height: 1.25;
-	/* Radii ladder — 4/8/12/16 multiples of the 4px base. */
-	--radius-sm: 4px;
-	--radius-md: 8px;
-	--radius-lg: 12px;
-	--radius-xl: 16px;
-	--radius: 8px;
+	/* Radii ladder (Warp): 3px controls, 4px cards, 6px windows/popovers. */
+	--radius-sm: 3px;
+	--radius-md: 4px;
+	--radius-lg: 6px;
+	--radius-xl: 8px;
+	--radius: 4px;
 	--color-background: var(--background);
 	--color-foreground: var(--foreground);
 	--color-card: var(--card);
@@ -175,6 +209,16 @@
 	--color-error: var(--lh-error);
 	--color-success: var(--lh-success);
 	--color-warning: var(--lh-warning);
+	--color-ok: var(--lh-success);
+	--color-bad: var(--lh-error);
+	--color-jlt-sunk: var(--jlt-sunk);
+	--color-jlt-hover: var(--jlt-hover);
+	--color-jlt-active: var(--jlt-active);
+	--color-jlt-faint: var(--jlt-faint);
+	--color-jlt-track: var(--jlt-track);
+	--color-jlt-strong: var(--jlt-strong);
+	--color-jlt-body: var(--jlt-body);
+	--color-jlt-mute: var(--jlt-mute);
 }
 
 * {
@@ -213,7 +257,7 @@ body {
    font takes it, and CMU (a single 700 face) snaps to its nearest
    available weight — the same rendering it already had. */
 .font-title {
-	font-weight: 900;
+	font-weight: 400;
 }
 
 .lh-prose :where(strong, b) {
@@ -807,8 +851,8 @@ body {
    independently, whether titles use serif or the reading family. Non-inline
    utilities read these vars; Source Sans 3 remains the default/loading face. */
 @theme {
-	--font-prose: var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
-	--font-title: "lh-cmu", serif;
+	--font-prose: "CMU Concrete", KaTeX_Main, Georgia, serif;
+	--font-title: "CMU Concrete", KaTeX_Main, Georgia, serif;
 }
 
 /* Card enter (owner round, 2026-10-05): the transcript cards' one-shot

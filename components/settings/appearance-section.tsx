@@ -108,7 +108,7 @@ function TranscriptWidthSlider({ value, onCommit }: { value: number | null; onCo
 
 /** The factory reading family — the DEFAULT row's identity (unset =
  *  this). Exported for tests. */
-export const DEFAULT_READING_FONT = "Source Sans 3";
+export const DEFAULT_READING_FONT = "CMU Concrete";
 
 /** The dev-browser fallback list (queryLocalFonts is absent there):
  *  the app's own knowns plus a handful of ubiquitous macOS families,
@@ -122,7 +122,7 @@ export const CURATED_FALLBACK_FONTS: readonly string[] = [
 	"Georgia",
 	"Helvetica",
 	"Helvetica Neue",
-	"JetBrains Mono",
+	"DM Mono",
 	"Menlo",
 	"Times New Roman",
 	"Trebuchet MS",

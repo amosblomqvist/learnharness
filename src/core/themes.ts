@@ -148,9 +148,9 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		mode: "dark",
 		builtin: true,
 		colors: {
-			background: "#141414", surface: "#1c1c1c", border: "#434343", text: "#e6e6e6", textMuted: "#8d8d8d",
-			accent: "#8d8d8d", bold: "#e6e6e6", italic: "#e6e6e6", code: "#e6e6e6",
-			error: "#ef4444", success: "#22c55e", warning: "#f59e0b",
+			background: "#2b2622", surface: "#383330", border: "#3f3a36", text: "#f7f5f0", textMuted: "#aea69c",
+			accent: "#aea69c", bold: "#f7f5f0", italic: "#f7f5f0", code: "#f7f5f0",
+			error: "#e2816f", success: "#8cbf7a", warning: "#d9b26a",
 		},
 	},
 	builtin("Catppuccin Latte", "light", {
