@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Home } from "../components/home.tsx";
+import { GraphScreen } from "../components/graph-screen.tsx";
 import { DraftShell, NewSession } from "../components/new-session.tsx";
 import { PluginViewScreen } from "../components/plugin-view.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
@@ -18,8 +19,8 @@ import { parseHTML } from "linkedom";
 const draft = <DraftShell busy={false} text="Preserved draft" onChange={() => {}} onSend={() => {}} />;
 type Page = { name: string; path: string; node: ReactNode; floating: boolean; content: string };
 const pages: Page[] = [
-	{ name: "Home graph", path: "/", node: <Home initialConfigured rendering />, floating: true, content: '[data-testid="home-mode-switch"]' },
-	{ name: "Home chains", path: "/", node: <Home initialConfigured rendering={false} />, floating: true, content: '[data-testid="open-chain-table"]' },
+	{ name: "Home", path: "/", node: <Home initialConfigured />, floating: false, content: '[data-testid="home-start"]' },
+	{ name: "Graph chains", path: "/graph", node: <GraphScreen rendering={false} />, floating: true, content: '[data-testid="open-chain-table"]' },
 	{ name: "New draft", path: "/chat/new", node: draft, floating: true, content: '[data-testid="composer"]' },
 	{ name: "Plugin view", path: "/plugins/fixture/overview", node: <PluginViewScreen pluginId="fixture" viewId="overview" />, floating: false, content: '[data-page-plugin-input]' },
 	{ name: "Unavailable plugin view", path: "/plugins/fixture/missing", node: <PluginViewScreen pluginId="fixture" viewId="missing" />, floating: false, content: 'a[href="/"]' },
@@ -100,10 +101,15 @@ for (const page of pages) it(`${page.name}: covers page content but not native c
 	assert.equal(body.style.isolation || "", ""); assert.equal(body.style.transform || "", ""); assert.equal(body.style.zIndex || "", "");
 	assert.doesNotMatch(body.className, /\bisolate\b|\bz-\d+\b|\btransform\b/);
 	assert.doesNotMatch(boundary.stack.className, /\bisolate\b|\bz-\d+\b|\btransform\b/);
-	if (page.name.startsWith("Home")) {
+	if (page.name === "Home") {
+		assert.equal(body.className, "relative min-h-0 flex-1 overflow-auto");
+		assert.ok(body.querySelector("main"), "the start box and Continue share coverage");
+		assert.match(body.textContent ?? "", /What do you want to understand\?/);
+		assert.equal(body.querySelector('[data-testid="home-mode-switch"]'), null, "no Practice switch until quizzes and exams land");
+		assert.doesNotMatch(body.textContent ?? "", /No sessions/, "no empty-state filler");
+	} else if (page.name.startsWith("Graph")) {
 		assert.equal(body.className, "absolute inset-0");
 		assert.ok(body.querySelector('main.absolute.inset-0'));
-		assert.ok(body.querySelector('[data-testid="home-mode-switch"]'), "graph and composer share coverage");
 	} else if (page.floating) assert.equal(body.className, "relative flex min-h-0 flex-1");
 	else {
 		assert.equal(body.className, "relative flex min-h-0 min-w-0 flex-1 flex-col");

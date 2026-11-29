@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { shortAgo } from "@/components/session-time";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -560,11 +560,8 @@ function SessionsSidebar() {
 							<PlusIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">New lesson</span>
 						</button>
-						<button type="button" data-testid="new-session-practice" onClick={() => router.push("/chat/new?mode=practice")} className={navClass}>
-							<DumbbellIcon className="size-4 shrink-0 text-jlt-mute" />
-							<span className="min-w-0 truncate">Practice</span>
-						</button>
-						<Link href="/" data-testid="nav-graph" className={navClass}>
+						
+						<Link href="/graph" data-testid="nav-graph" className={navClass}>
 							<WaypointsIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">Knowledge graph</span>
 						</Link>
