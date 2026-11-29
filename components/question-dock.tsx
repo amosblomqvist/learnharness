@@ -42,7 +42,7 @@ import {
 	type Phase3,
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
-import { CONFIDENCE_COLORS, confidenceRailStyle } from "@/components/confidence-rail";
+import { CONFIDENCE_CHOICES, CONFIDENCE_LABEL, DEFAULT_CONFIDENCE_CHOICE, confidenceValue } from "@/components/confidence-choice";
 import {
 	ANSWER_COLUMN_FRAME,
 	ANSWER_OPTIONS_PAD,
@@ -63,11 +63,11 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 // Shared by the card's JSX and by questionCardStandIn below (answered cards
 // measure a stand-in of the question card, so both solve the same layout).
 const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
-const QC_QUESTION = "mb-3 font-medium";
-const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
-const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
-const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
-const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
+const QC_QUESTION = "mb-3 font-prose text-[18px] leading-[1.55] text-foreground";
+const QC_CONTEXT = "mb-3 font-prose text-[15px] text-jlt-body";
+const QC_OPTION_LIST = "flex flex-col gap-1.5 pb-2";
+const QC_OPTION_ROW = "flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2 text-left font-prose text-[16.5px] leading-snug text-jlt-strong outline-none transition-colors duration-100";
+const QC_OPTION_MARK = "flex size-[22px] shrink-0 items-center justify-center rounded-sm border font-mono text-xs transition-colors duration-100";
 const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
@@ -478,7 +478,11 @@ function QuestionDockForm({
 	// resting at 50 — a real coin flip by definition, untouched or
 	// deliberate (the same number, the same meaning). The dock unmounts
 	// between questions, so each question starts fresh at 50.
-	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	const [confIdx, setConfIdx] = useState<number>(() => {
+		const stored = initialDraft?.confidenceIndex;
+		return stored !== undefined && stored >= 0 && stored < CONFIDENCE_CHOICES.length ? stored : CONFIDENCE_CHOICES.indexOf(DEFAULT_CONFIDENCE_CHOICE);
+	});
+	const confidencePercent = (idx: number) => confidenceValue(CONFIDENCE_CHOICES[idx]!, qd.options.length);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question
@@ -528,7 +532,7 @@ function QuestionDockForm({
 			return { question: qd, draft: { dontKnow: sel.dontKnow,
 				values: [...sel.selected].flatMap(index => qd.options[index] ? [qd.options[index]!.value] : []),
 				otherSelected: sel.otherSelected, other, text: answerTextRef.current, thinking: thinkingTextRef.current,
-				...(kind === "quiz" ? { confidence: CONFIDENCE_STOPS[confIdx] } : {}) } };
+				...(kind === "quiz" ? { confidence: confidencePercent(confIdx) } : {}) } };
 		};
 		viewReader.current = read;
 		return () => { if (viewReader.current === read) viewReader.current = null; };
@@ -563,7 +567,7 @@ function QuestionDockForm({
 			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
 			// Always sent on quiz answers (owner: 50 must mean 50, never
 			// "untouched"); buildAnswer drops it on "I don't know".
-			confidence: kind === "quiz" ? CONFIDENCE_STOPS[confIdx] : undefined,
+			confidence: kind === "quiz" ? confidencePercent(confIdx) : undefined,
 		};
 		// Snapshot before optimistic submission unmounts the form. Ref values
 		// include the dictation finals that just landed, unlike stale closures.
@@ -703,12 +707,18 @@ function QuestionDockForm({
 				e.preventDefault();
 				setConfIdx((i) =>
 					Math.min(
-						CONFIDENCE_STOPS.length - 1,
+						CONFIDENCE_CHOICES.length - 1,
 						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
 					),
 				);
 				// Confidence scrolls with the options: keep it in view.
 				confidenceRef.current?.scrollIntoView({ block: "nearest" });
+			} else if (/^[1-9]$/.test(e.key) && Number(e.key) <= optionCount) {
+				// Number keys pick answer n (never while typing — guarded above).
+				e.preventDefault();
+				const idx = Number(e.key) - 1;
+				setKbdIdx(idx);
+				toggle(idx);
 			} else if (e.key === " ") {
 				if (kbdIdx === null) return; // plain Space keeps scrolling the page
 				e.preventDefault();
@@ -808,83 +818,28 @@ function QuestionDockForm({
 		column's scroller (owner: the same in both arrangements). */
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
-				<div className={QC_CONFIDENCE_ROW}>
-					<span
-						className={cn(
-							QC_CONFIDENCE_LABEL,
-							sel.dontKnow ? "text-muted-foreground/50" : "text-muted-foreground",
-						)}
-					>
-						Confidence
-					</span>
-					<div
-						className={cn(QC_CONFIDENCE_TRACK, sel.dontKnow && "opacity-40")}
-						data-testid="confidence-track"
-					>
-						{/* The RAIL is painted here, not on the input: this overlay spans
-							exactly the thumb-CENTER range (inset 8px = half the 16px disc,
-							left and right), so at 0 and 100 the disc sits flush against the
-							rail's very ends — no bare stub poking past it (owner round 4).
-							STACKING LAW (owner round 5): the input is absolute too — a
-							positioned overlay paints above an in-flow input no matter the
-							DOM order, which put the rail OVER the disc. Both positioned,
-							input later in DOM → the disc rides on top. The wrapper's height
-							is pinned (h-4) so the rail's top-1/2 and the disc's track share
-							one box — centered by construction, not by hope. */}
-						<div
-							aria-hidden
-							data-testid="confidence-rail"
-							className="pointer-events-none absolute top-1/2 left-2 right-2 h-1.5 -translate-y-1/2 rounded-full border border-border"
-							style={confidenceRailStyle(CONFIDENCE_STOPS[confIdx]!)}
-						/>
-						<input
-							type="range"
-							min={0}
-							max={100}
-							step={1}
-							value={CONFIDENCE_STOPS[confIdx]}
+				<div
+					role="group"
+					aria-label="How sure are you?"
+					data-testid="confidence-choice"
+					className={cn("inline-flex rounded-sm border border-border bg-jlt-sunk p-0.5", sel.dontKnow && "pointer-events-none opacity-40")}
+				>
+					{CONFIDENCE_CHOICES.map((choice, i) => (
+						<button
+							key={choice}
+							type="button"
+							aria-pressed={confIdx === i}
+							data-testid={`confidence-${choice}`}
 							disabled={sel.dontKnow}
-							aria-label="Confidence — the probability your selected answer is correct"
-							aria-valuetext={`${CONFIDENCE_STOPS[confIdx]} percent`}
-							title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
-							data-testid="confidence-slider"
-							onChange={(e) => {
-								// Snap to the nearest stop; the rendered VALUE is the stop's own
-								// percent, so the thumb always rests at its true fraction (50 =
-								// halfway). Keyboard needs no handler here: the dock machine treats
-								// a focused range as non-typing (see the guard above) and its ←/→
-								// branch preventDefaults, which also cancels the native 1% step.
-								const v = Number(e.target.value);
-								let best = 0;
-								for (let i = 1; i < CONFIDENCE_STOPS.length; i++) {
-									if (Math.abs(CONFIDENCE_STOPS[i]! - v) < Math.abs(CONFIDENCE_STOPS[best]! - v)) best = i;
-								}
-								setConfIdx(best);
-							}}
-							style={{ color: CONFIDENCE_COLORS[confIdx] }}
+							onClick={() => setConfIdx(i)}
 							className={cn(
-								"absolute inset-0 h-4 w-full cursor-pointer appearance-none bg-transparent outline-none",
-								"[&::-webkit-slider-runnable-track]:h-4 [&::-webkit-slider-runnable-track]:bg-transparent",
-								"[&::-webkit-slider-thumb]:size-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-current",
-								"[&::-moz-range-track]:h-4 [&::-moz-range-track]:bg-transparent",
-								"[&::-moz-range-thumb]:size-4 [&::-moz-range-thumb]:appearance-none [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-current",
+								"rounded-[2px] px-2.5 py-1 font-ui text-xs transition-colors duration-100",
+								confIdx === i ? "bg-jlt-active text-foreground" : "text-jlt-mute hover:text-foreground",
 							)}
-						/>
-					</div>
-					<span
-						data-testid="confidence-value"
-						className={cn(
-							// Balanced gaps (owner): the rail is inset 8px in its
-							// track on both ends, so label→rail is the 12px flex gap
-							// + 8px. The slot fits "100%" exactly, so rail→"100%" is
-							// that same 12px + 8px; shorter values sit CENTERED in
-							// it, splitting their spare width across both sides.
-							QC_CONFIDENCE_VALUE,
-							sel.dontKnow && "text-muted-foreground/50",
-						)}
-					>
-						{sel.dontKnow ? "—" : `${CONFIDENCE_STOPS[confIdx]}%`}
-					</span>
+						>
+							{CONFIDENCE_LABEL[choice]}
+						</button>
+					))}
 				</div>
 			</div>
 	) : null;
@@ -893,13 +848,10 @@ function QuestionDockForm({
 	// shared by both arrangements; the refs feed the layout probe.
 	const questionPart = (
 		<div ref={questionPartRef} data-question-part="">
-			<div className={QC_LABEL}>
-				{questionCardLabel(toolName, kind, qd.questionType)}
-				{qd.mode === "multi-select" && " · select all that apply"}
-			</div>
 			<div className={QC_QUESTION}>
-				<ToolContentResponse>{qd.question}</ToolContentResponse>
-			</div>
+					<ToolContentResponse>{qd.question}</ToolContentResponse>
+				</div>
+				{qd.mode === "multi-select" && <div className="-mt-1.5 mb-3 font-ui text-xs text-jlt-mute">Select all that apply</div>}
 			{qd.context && (
 				<div className={QC_CONTEXT}>
 					<ToolContentResponse>{qd.context}</ToolContentResponse>
@@ -921,28 +873,21 @@ function QuestionDockForm({
 							aria-checked={isSel}
 							data-kbdrow={i}
 							onClick={() => toggle(i)}
+							data-option-letter={letter ?? undefined}
 							className={cn(
 								QC_OPTION_ROW,
-								isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
-								i === kbdIdx && !isSel && "ring-1 ring-border bg-accent/40",
+								isSel ? "border-foreground text-foreground" : "hover:border-jlt-faint hover:bg-jlt-hover",
+								i === kbdIdx && !isSel && "border-jlt-faint bg-jlt-hover",
 							)}
 						>
 							<span
+								data-option-number={i + 1}
 								className={cn(
 									QC_OPTION_MARK,
-									qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
-									isSel ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40",
+									isSel ? "border-foreground bg-foreground text-background" : "border-jlt-faint bg-jlt-active text-foreground",
 								)}
 							>
-								{letter ? (
-									<span data-option-letter={letter} className={cn(QC_OPTION_LETTER, !isSel && "text-muted-foreground/70")}>
-										{letter}
-									</span>
-								) : isSel && (
-									<span className={cn(qd.mode === "multi-select" ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>
-										{qd.mode === "multi-select" ? "✓" : ""}
-									</span>
-								)}
+								{i + 1}
 							</span>
 							<span>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
@@ -972,23 +917,18 @@ function QuestionDockForm({
 						data-kbdrow={optionCount}
 						aria-pressed={sel.dontKnow}
 						className={cn(
-							// Option-row layout + radio circle (owner); the dashed
-							// outline stays — this is the deliberate non-answer.
-							QC_OPTION_ROW, "border-dashed",
-							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
-							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
+							// The deliberate non-answer: dashed, unnumbered.
+							QC_OPTION_ROW, "border-dashed font-ui text-sm",
+							sel.dontKnow ? "border-foreground text-foreground" : "text-jlt-mute hover:bg-jlt-hover",
+							kbdIdx === optionCount && !sel.dontKnow && "bg-jlt-hover",
 						)}
 					>
 						<span
 							className={cn(
-								QC_OPTION_MARK, "rounded-full",
-								sel.dontKnow
-									? "border-primary bg-primary text-primary-foreground"
-									: "border-muted-foreground/40",
+								QC_OPTION_MARK, "border-dashed",
+								sel.dontKnow ? "border-foreground bg-foreground text-background" : "border-jlt-faint",
 							)}
-						>
-							{sel.dontKnow && <span className="size-1.5 rounded-full bg-current" />}
-						</span>
+						/>
 						<span>I don't know</span>
 					</button>
 				)}
@@ -1002,24 +942,17 @@ function QuestionDockForm({
 						onClick={selectOther}
 						className={cn(
 							QC_OPTION_ROW,
-							sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
-							kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-border bg-accent/40",
+							sel.otherSelected ? "border-foreground text-foreground" : "border-dashed hover:bg-jlt-hover",
+							kbdIdx === optionCount && !sel.otherSelected && "bg-jlt-hover",
 						)}
 					>
 						<span
 							className={cn(
-								QC_OPTION_MARK,
-								qd.mode === "multi-select" ? "rounded-sm" : "rounded-full",
-								sel.otherSelected
-									? "border-primary bg-primary text-primary-foreground"
-									: "border-muted-foreground/40",
+								QC_OPTION_MARK, "border-dashed",
+								sel.otherSelected ? "border-foreground bg-foreground text-background" : "border-jlt-faint",
 							)}
 						>
-							{sel.otherSelected && (
-								<span className={cn(qd.mode === "multi-select" ? "text-base leading-none" : "size-1.5 rounded-full bg-current")}>
-									{qd.mode === "multi-select" ? "✓" : ""}
-								</span>
-							)}
+							{sel.otherSelected && qd.mode === "multi-select" ? "✓" : null}
 						</span>
 						<PathInput
 							ref={otherInputRef}
@@ -1114,7 +1047,7 @@ function QuestionDockForm({
 			    is for dumping, soon dictated; the button submits); text mode
 			    keeps "Your answer" with Enter-to-submit. */}
 			<form
-				className="border-t border-border/60 p-1.5"
+				className="flex items-end gap-2 border-t border-border px-3 py-2.5"
 				onSubmit={(e) => {
 					e.preventDefault();
 					submit();
@@ -1122,11 +1055,8 @@ function QuestionDockForm({
 			>
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
-					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					className="min-w-0 flex-1 rounded-sm border border-border bg-background transition-colors focus-within:border-jlt-mute"
 				>
-					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
-					</div>
 					{qd.mode === "text" ? (
 						<PathInput
 							value={text}
@@ -1153,8 +1083,8 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Type your answer…"
-							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+							placeholder="Type your answer"
+							className="field-sizing-content lh-input max-h-48 min-h-9 w-full resize-none bg-transparent px-2.5 py-1.5 outline-none placeholder:text-jlt-faint"
 						/>
 					) : (
 						<PathInput
@@ -1184,28 +1114,19 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Why this answer? Whatever comes to mind."
-							className={cn(
-								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
-								// Phase-scaled prominence: teaching invites depth,
-								// probing stays quick.
-								phase === "teach" ? "min-h-[4.5rem]" : "min-h-10",
-							)}
+							placeholder="Why? (optional)"
+							className="field-sizing-content lh-input max-h-48 min-h-9 w-full resize-none bg-transparent px-2.5 py-1.5 font-ui text-sm outline-none placeholder:text-jlt-faint"
 						/>
 					)}
-					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
-						</span>
-						<Button
-							type="submit"
-							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
-						>
-							Submit answer
-						</Button>
 					</div>
-				</div>
+				<Button
+					type="submit"
+					disabled={!canSubmit || compactionRunning || preparing}
+					title={compactionRunning ? "Compacting the session" : undefined}
+					className="h-9 shrink-0 rounded-sm px-3.5 font-ui text-sm font-medium"
+				>
+					Submit ↵
+				</Button>
 			</form>
 		</div>
 	);

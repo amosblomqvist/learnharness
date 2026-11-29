@@ -243,7 +243,7 @@ test("crossing the threshold keeps the same nodes both ways: focus, caret, scrol
 			radio: host.querySelector('[role="radio"]'),
 			question: host.querySelector("[data-question-part]"),
 			options: host.querySelector("[data-question-options]"),
-			slider: host.querySelector('[data-testid="confidence-slider"]'),
+			slider: host.querySelector('[data-testid="confidence-choice"]'),
 			thinking: host.querySelector('[data-testid="thinking-field"] [role="textbox"]'),
 		});
 		const wide = pick();
