@@ -481,8 +481,7 @@ body {
  * inline-block + baseline-source:first keeps the text on the line's
  * baseline; a scroller's baseline would otherwise drop to its bottom edge.
  * (KaTeX's glyph room: below.) */
-[data-session-surface] [data-streamdown="inline-code"],
-[data-session-surface] :not(.katex-display) > .katex {
+[data-session-surface] [data-streamdown="inline-code"] {
 	display: inline-block;
 	max-width: 100%;
 	overflow-x: auto;
@@ -490,6 +489,14 @@ body {
 	white-space: nowrap;
 	vertical-align: baseline;
 	baseline-source: first;
+}
+/* Inline math is NOT a scroller: a box with overflow is an automatic baseline
+ * source at its bottom edge, so its glyphs floated above the text (the "exponent"
+ * look). The nowrap rides on the .lh-nobreak group when the formula is glued to
+ * punctuation and on .katex-base otherwise; a formula wider than its column
+ * overflows visibly instead of being cut, and the group takes the scroll. */
+[data-session-surface] :not(.katex-display) > .katex {
+	white-space: nowrap;
 }
 /* A table's wrapper scrolls sideways only. Inline formulas' glyph room
  * (the padding above) may reach past the last row by a fraction of a pixel,
@@ -515,7 +522,6 @@ body {
 /* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
  * margin, so lines keep their height) keeps the clip and the scroller off
  * them — on the formula's own scroller, or on its group's. */
-[data-session-surface] :not(.katex-display) > .katex,
 [data-session-surface] .lh-nobreak:has(.katex) {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;

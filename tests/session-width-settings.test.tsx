@@ -79,12 +79,19 @@ it("the transcript column reads the variable; unset leaves today's full-bleed co
 	assert.match(chat, /const DOCK = "mx-auto w-full max-w-\[46rem\] px-4";/);
 });
 
-it("inline code and inline math never wrap on the session page; a span wider than its column scrolls", () => {
+it("inline code and inline math never wrap on the session page; a wide span scrolls", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-	const rule = /\[data-session-surface\] \[data-streamdown="inline-code"\],\s*\[data-session-surface\] :not\(\.katex-display\) > \.katex \{([^}]*)\}/.exec(css)?.[1] ?? "";
+	const code = /\[data-session-surface\] \[data-streamdown="inline-code"\] \{([^}]*)\}/.exec(css)?.[1] ?? "";
 	for (const decl of ["white-space: nowrap", "display: inline-block", "max-width: 100%", "overflow-x: auto", "baseline-source: first"]) {
-		assert.ok(rule.includes(decl), decl);
+		assert.ok(code.includes(decl), decl);
 	}
+	// Inline math is NO scroller: a box with overflow is an automatic baseline
+	// source at its bottom edge and floats above the text (owner, 2026-11-29).
+	// The nowrap rides on the .lh-nobreak group, which keeps the scroll.
+	const katex = /\[data-session-surface\] :not\(\.katex-display\) > \.katex \{([^}]*)\}/.exec(css)?.[1] ?? "";
+	assert.ok(katex.includes("white-space: nowrap"), "math keeps nowrap");
+	assert.ok(!katex.includes("overflow"), "math is not a scroller");
+	assert.ok(!katex.includes("inline-block"), "and not an inline-block");
 	// Display math keeps its own sideways scroller; only inline math is scoped.
 	assert.match(css, /\.katex-display \{\s*overflow-x: auto;/);
 	const chat = readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");

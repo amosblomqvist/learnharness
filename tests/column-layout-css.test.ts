@@ -194,10 +194,15 @@ it("an answer's choice gives its formula a definite width, and the formula keeps
 		// glyph-room slack, so a scrolling label would bar every formula.
 		assert.ok(!declarations.some(d => d.startsWith("overflow")), `${label} is not the scroll box`);
 	}
-	// The scroll box stays the formula itself, as in vertical mode.
+	// The scroll box is the GROUP, not the formula (owner, 2026-11-29): a formula
+	// with overflow scrolled fine on width but its baseline dropped to the box's
+	// bottom edge, so the glyphs floated above the text. The glued group keeps the
+	// scroll and the cap; a lone formula overflows instead.
 	const katex = rulesFor("[data-session-surface] :not(.katex-display) > .katex").flatMap(style => style.declarations);
-	assert.ok(katex.includes("overflow-x: auto"), "the inline formula scrolls");
-	assert.ok(katex.some(d => d.startsWith("max-width: calc(100% + 0.4em + var(--lh-math-box-slack")), "and is capped at its container plus the slack");
+	assert.ok(katex.includes("white-space: nowrap"), "the inline formula keeps nowrap");
+	assert.ok(!katex.includes("overflow-x: auto"), "the formula is not the scroll box");
+	const group = rulesFor("[data-session-surface] .lh-nobreak:has(.katex)").flatMap(style => style.declarations);
+	assert.ok(group.some(d => d.startsWith("max-width: calc(100% + 0.4em + var(--lh-math-box-slack")), "the group is capped at its container plus the slack");
 	// Vertical mode is untouched: no label-scoped box outside the board.
 	assert.equal(rulesFor('[data-answered-option-label]').length, 0);
 });
