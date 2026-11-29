@@ -34,7 +34,7 @@ describe("resolveAppearance — delta over factory", () => {
 		assert.equal(a.background, null);
 		assert.deepEqual(a.colors, {});
 		assert.equal(a.fontFamily, null);
-		assert.equal(a.proseFontSize, 16);
+		assert.equal(a.proseFontSize, 18);
 		assert.equal(a.sessionNameSerif, true);
 		assert.deepEqual(a.mdRendering, { headingWeight: 900, boldColor: null, italicColor: null });
 	});
@@ -54,7 +54,7 @@ describe("appearanceVars — the mapping the provider applies", () => {
 		assert.equal(vars["--background"], "#2b2622");
 		assert.equal(vars["--accent"], "#46413e", "the hover surface is one step above the card");
 		assert.equal(vars["--lh-ink-strong"], "#f7f5f0", "emphasis = text on Default");
-		assert.equal(vars["--lh-prose-size"], "16px");
+		assert.equal(vars["--lh-prose-size"], "18px");
 		assert.equal(vars["--lh-heading-weight"], "900");
 		assert.equal(vars["--font-prose"], undefined, "no font override at factory");
 		assert.equal(vars["--font-title"], undefined, "CMU stays");

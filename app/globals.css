@@ -91,8 +91,8 @@
 	   emitting runtime vars — so this is the one documented duplication:
 	   change one, change both. (owner, typography round 4: snapped from
 	   the reskin's hand-tuned 16.5 to the ladder's 16.) */
-	--lh-prose-size: 16px;
-	--lh-prose-leading: 1.5;
+	--lh-prose-size: 18px;
+	--lh-prose-leading: 1.6;
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
 	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
@@ -247,7 +247,8 @@ body {
    X - 2rem of content plus its own px-6 (3rem). Unset = Full: the calc is
    invalid at computed-value time and max-width falls back to none. */
 .lh-transcript-column {
-	max-width: calc(var(--lh-transcript-max) + 1rem);
+	/* Just Learn Things: a ~700px reading column by default (44rem dock). */
+	max-width: calc(var(--lh-transcript-max, 44rem) + 1rem);
 }
 
 /* Session-name weight (owner, fix wave round 3): with the serif toggle
