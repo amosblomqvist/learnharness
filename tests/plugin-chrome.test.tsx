@@ -68,8 +68,8 @@ describe("explicit plugin chrome", () => {
 
 	it("missing-provider shells stay safe and core doors remain first", () => {
 		const html = renderToStaticMarkup(<PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions>);
-		assert.ok(html.includes("grid-cols-1"));
 		assert.ok(html.indexOf("Teaching") < html.indexOf("Practice"));
+		assert.ok(!html.includes(">Plugins<"), "no Plugins label without placements");
 		assert.equal(renderToStaticMarkup(<PluginGraphActions />), "");
 		assert.equal(renderToStaticMarkup(<PluginTopBarActions context={session} />), "");
 	});
@@ -88,15 +88,16 @@ describe("explicit plugin chrome", () => {
 		} }, <><PluginSidebarActions><button>Teaching</button><button>Practice</button></PluginSidebarActions><PluginGraphActions /><TopBar><h1 data-plugin-chrome-title>Session</h1><div className="min-w-4 flex-1" aria-hidden="true" /><PluginTopBarActions context={session} /></TopBar></>);
 		try {
 			const grid = () => f.document.querySelector('[data-testid="sidebar-actions"]')!;
-			assert.ok(grid().className.includes("grid-cols-1"), "five total actions is one column");
+			const plugins = () => f.document.querySelector('[data-testid="sidebar-plugin-actions"]')!;
+			assert.match(plugins().textContent!, /^Plugins/, "placements sit under a Plugins label");
 			assert.equal(f.document.body.textContent?.includes("Invisible action"), false);
 			assert.equal(f.document.body.textContent?.includes("No automatic view link"), false);
 			await act(async () => { context.placeAction({ id: "sidebar-four", actionId: "run", location: "sidebar" }); });
-			assert.ok(grid().className.includes("grid-cols-2"), "six total actions is two columns");
+			assert.equal(plugins().querySelectorAll("button").length, 4);
 			assert.deepEqual([...grid().querySelectorAll("button")].slice(0, 2).map(button => button.textContent), ["Teaching", "Practice"]);
 			await act(async () => { for (let i = 4; i < 10; i++) context.placeAction({ id: `sidebar-${i}`, actionId: "run", location: "sidebar" }); });
 			assert.equal(grid().querySelectorAll("button").length, 12);
-			assert.ok(grid().className.includes("max-h-[10.25rem]") && grid().className.includes("overflow-y-auto"));
+			assert.ok(plugins().className.includes("max-h-[10.25rem]") && plugins().className.includes("overflow-y-auto"));
 			const rail = f.document.querySelector('[data-testid="plugin-graph-actions"]')!;
 			assert.ok(rail.className.includes("flex") && rail.className.includes("items-center"), "graph placements sit in a row in the graph's title bar");
 			const graphButton = rail.querySelector<HTMLButtonElement>("button")!;

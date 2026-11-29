@@ -71,14 +71,17 @@ const GRAPH_CONTEXT = { placement: "graph", surface: "graph" } as const;
 const SIDEBAR_BUTTON = "flex min-w-0 w-full items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-jlt-strong transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground [&_svg]:text-jlt-mute";
 const TOP_BUTTON = "flex h-7 min-w-0 max-w-48 shrink-0 items-center gap-1.5 rounded-sm px-2 font-ui text-xs text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground";
 
-/** Core teaching/practice children lead the same row-major grid as placed actions. */
+/** The sidebar's nav: core doors first, then plugin placements under a
+ *  "Plugins" label (shown only when a plugin places something). */
 export function PluginSidebarActions({ children }: { children: ReactNode }) {
 	const { snapshot } = usePlugins();
 	const actions = placedPluginActions(snapshot.plugins, SIDEBAR_CONTEXT);
-	const count = Children.count(children) + actions.length;
-	return <div data-testid="sidebar-actions" className={`lh-plugin-scroll mx-3 mb-2 grid max-h-[10.25rem] shrink-0 gap-1.5 overflow-y-auto ${count >= 6 ? "grid-cols-2" : "grid-cols-1"}`}>
+	return <div data-testid="sidebar-actions" className="flex shrink-0 flex-col gap-0.5">
 		{children}
-		{actions.map(item => <ActionButton key={item.key} item={item} context={SIDEBAR_CONTEXT} className={SIDEBAR_BUTTON} />)}
+		{actions.length > 0 && <div data-testid="sidebar-plugin-actions" className="lh-plugin-scroll mt-2 flex max-h-[10.25rem] flex-col gap-0.5 overflow-y-auto">
+			<div className="px-2 pt-1 pb-1 text-xs font-medium text-jlt-faint">Plugins</div>
+			{actions.map(item => <ActionButton key={item.key} item={item} context={SIDEBAR_CONTEXT} className={SIDEBAR_BUTTON} />)}
+		</div>}
 	</div>;
 }
 
