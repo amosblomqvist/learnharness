@@ -18,7 +18,7 @@
 - Every model-written Python run (`run_python`, the validator, Manim) goes through `sandbox-exec`: writes only to the video folder and a per-run temp folder; no network; reads only rendering needs; env stripped of keys and auth; timeout.
 - Server-owned `video_utils` calls (TTS, `extract_pptx`, captions, rewind, ffmpeg) run outside the sandbox.
 - Writer and coder use the Main slot (`resolveRoleSpec("teacher")`); screenshot review uses the Vision slot (`resolveRoleSpec("pdfReader")`).
-- Full video: 1080p 24 fps default (`-qh --fps 24`), 1440p 30 (`-qp --fps 30`), 4K 60 (`-qk --fps 60`); sentence/segment gap 350/500 ms. Short: `vertical()` → 1080×1920 @ 30, 55–59 s, ≤ 160 words, Kokoro speed 1.05, gaps 250/400 ms, burned-in word captions, `add_rewind(duration=1.2)`.
+- Full video: always 1080p 30 fps (`-qh --fps 30`), captions always burned in plus `.srt` (owner: no options); content stays above y ≈ −2.9; sentence/segment gap 350/500 ms. Short: `vertical()` → 1080×1920 @ 30, 55–59 s, ≤ 160 words, Kokoro speed 1.05, gaps 250/400 ms, burned-in word captions, `add_rewind(duration=1.2)`.
 - Length presets 5, 8, 12, 15, 20, 25, 30 min. Split: motivation `max(1, round(m × 0.15))`, worked example `round(m × 0.33)`, wrap 1, concepts the rest.
 - Voices: Kokoro male `am_puck` (default) and Kokoro female `af_heart`, nothing else; no voice clone. WPM for word targets: `am_puck` 158, `af_heart` 164.
 - Script rules (writer validation): full segments 60–100 words, 3–5 per scene; short segments 20–50 words; total within ±15 % of the target (shorts ≤ 160 words); cues `\{[A-Z0-9_]+\}` unique per segment; claim ids only from the list given.

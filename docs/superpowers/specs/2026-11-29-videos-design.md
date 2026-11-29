@@ -12,7 +12,7 @@ Third and last of the fork's projects (after the interface overhaul and quizzes/
 
 **Goals**
 - Full landscape explainers and vertical shorts, made by the app.
-- The skill's mandatory check-in becomes a create form (resolution and frame rate, length with the skill's time split, captions, voice).
+- The skill's mandatory check-in becomes a create form (length with the skill's time split, voice). Every video is 1080p at 30 fps with captions burned in plus an `.srt` (owner: no options for either).
 - The owner chooses per video whether to approve the script before rendering or let it run to the end unattended.
 - A video page: player, chapters (one per scene), a transcript that follows playback, downloads, the claims it covers.
 
@@ -56,9 +56,9 @@ Steps run in order; each writes its result into the video's folder and records i
 | 4 | **Narration audio** | server | `video_utils.tts.generate_and_save(SCENES, audio_dir, short=…, voice=…)` with Kokoro in `~/tools/.venv` → per-scene audio + `durations.json` with cue times |
 | 5 | **Animation code** | scene coder agent (Main) | `src/video_<slug>.py` written against the real `durations.json` with the skill's helpers (`make_sync_helpers`, `CText`, `park`, `pop_in`, `stagger`, `header_to`, `vertical()` …) |
 | 6 | **Layout check** | coder + server | `validate_scenes.py` fast check until `0 issues`, then `--screenshots`; the Vision model reads every PNG and reports layout problems; the coder fixes and re-checks |
-| 7 | **Render** | server | `python -m manim render -qh --fps 24 --disable_caching` per scene, `cwd` = the intermediate folder; shorts use `vertical()` (1080×1920 @ 30). A render error goes back to the coder for that scene (up to 2 rounds) |
+| 7 | **Render** | server | `python -m manim render -qh --fps 30 --disable_caching` per scene, `cwd` = the intermediate folder; shorts use `vertical()` (1080×1920 @ 30). A render error goes back to the coder for that scene (up to 2 rounds) |
 | 8 | **Join** | server | Mux each scene with its audio, concatenate (`ffmpeg`); shorts: `add_rewind(…, duration=1.2)` then mux with `apad` + `-shortest`, cover frame at ~1 s |
-| 9 | **Captions** | server | Full: `generate_srt` (+ `burn_captions` when asked); shorts: `generate_ass_words` + `burn_captions`, plus `.srt` |
+| 9 | **Captions** | server | Full: `generate_srt` + `burn_captions`; shorts: `generate_ass_words` + `burn_captions`; both keep the `.srt`. Burned-in captions own the bottom band, so the coder keeps content above y ≈ −2.9 (the skill's rule) |
 
 **Order differs from the skill in one place:** audio (step 4) comes before the scene code (step 5), so the coder and the validator work with real cue times. The skill allows either order; with an agent writing code, real timings are strictly better.
 
@@ -97,7 +97,7 @@ final/ <slug>.mp4 · <slug>.srt · <slug>_captioned.mp4 · <slug>_short.mp4 · <
 
 ### 5.4 Screens (as in the mockup)
 
-- **Create** (`/videos/new`): Full video / Short; **From** (chips for a lesson, fields, claims; files: .pdf .pptx .tex .md); Full: length (presets 5, 8, 12, 15, 20, 25, 30 min, with the skill's split shown: ~15 % motivation, concepts, ~33 % worked example, 1 min wrap, and the word target), resolution and frame rate (1080p 24 · 1440p 30 · 4K 60), captions (Soft .srt · Burned in · Both); Short: the one-line defaults and an optional concept; **Voice** (Kokoro male `am_puck`, the default, or Kokoro female `af_heart`; no voice clone, owner's decision); **Let me review the script before it renders** (on by default). The button reads **Write the script** or **Make video / Make short**; the time estimate is shown beside it.
+- **Create** (`/videos/new`): Full video / Short; **From** (chips for a lesson, fields, claims; files: .pdf .pptx .tex .md); Full: length (presets 5, 8, 12, 15, 20, 25, 30 min, with the skill's split shown: ~15 % motivation, concepts, ~33 % worked example, 1 min wrap, and the word target). No resolution or caption choices: always 1080p 30 fps, captions burned in, `.srt` alongside; Short: the one-line defaults and an optional concept; **Voice** (Kokoro male `am_puck`, the default, or Kokoro female `af_heart`; no voice clone, owner's decision); **Let me review the script before it renders** (on by default). The button reads **Write the script** or **Make video / Make short**; the time estimate is shown beside it.
 - **Review the script**: outline on the left (Concepts / Worked example), the selected scene's segments on the right with cue tags, word counts and timing, the on-screen note, the Python check; click a line to edit it; **Ask for changes** reruns the writer with the feedback; **Render** in the title bar shows the total words and minutes.
 - **Making**: the steps above as a list with timings, the layout-check frames as thumbnails, render progress per scene with time left, **Stop**. Failed or stopped videos show the step and **Try again** (resumes there).
 - **Watch** (`/videos/[id]`): player (MP4 served with range requests), CC toggle when an `.srt` exists, chapters = scenes, transcript that follows playback, downloads, **Covers these claims** (links into the graph), **Make a short from this**, **Practice this** (opens the practice form with those claims), the short made from it (if any).
