@@ -38,6 +38,10 @@ export const PATHS = {
  *  plus uploads/ for files staged before a set claims them. */
 export const PRACTICE_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "practice");
 
+/** Videos (Just Learn Things, project 3): one folder per video, laid out
+ *  like the notes-to-video skill's project folder. */
+export const VIDEOS_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "videos");
+
 /** First-run state (Just Learn Things): whether the welcome tour was seen. */
 export const ONBOARDING_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "onboarding.json");
 
