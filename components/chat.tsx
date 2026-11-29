@@ -3277,7 +3277,16 @@ export function DockOverlay({
 					<div aria-hidden="true" className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 				</div>
 			)}
-			<div ref={blockRef} className={cn("relative pb-5", !squareDock && "bg-background")}>
+			<div
+				ref={blockRef}
+				className={cn("relative pb-5", !squareDock && "bg-background")}
+				/* The white stops abruptly at the top otherwise (owner, 2026-11-29: "top
+				   of background stop abruptly just add a grad there"): the block's own
+				   background starts transparent and reaches the page colour within the
+				   first 4rem, so it rises out of the history instead of starting on a
+				   line. The content is untouched — only the background is a gradient. */
+				style={overBoard && expanded ? { background: "linear-gradient(to bottom, transparent, var(--background) 4rem)" } : undefined}
+			>
 				{/* The dock's own plate (owner, 2026-11-29: "opaque background should be
 				   exactly the size of the entire shell / dock (compacted), then radiate
 				   outwards with gradient"): the opaque rectangle is the dock's exact
@@ -3292,17 +3301,7 @@ export function DockOverlay({
 						boxShadow: "0 0 48px 24px var(--background)",
 					}}
 				/>
-				{/* The cut at the top of the dock is a gradient, never a line (owner,
-			   2026-11-29: "keep white background but at the top it should be gradient").
-			   It sits outside the block, so the block itself stays opaque and nothing
-			   behind it shows through. */}
-			{overBoard && (
-				<div
-					aria-hidden="true"
-					className="pointer-events-none absolute inset-x-0 -top-16 mx-auto h-16 w-full bg-gradient-to-t from-background to-transparent"
-					style={{ maxWidth: adaptedW ?? DOCK_W }}
-				/>
-			)}
+	
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
