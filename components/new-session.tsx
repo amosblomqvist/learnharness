@@ -239,14 +239,20 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSession({ initialConfigured, mode = "teach", initialTopic }: {
+	initialConfigured: boolean;
+	mode?: "teach" | "practice";
+	/** From the ⌘K palette (?topic=): prefill the draft and start it once
+	 *  the model catalog is known, through the same guards as a typed send. */
+	initialTopic?: string;
+}) {
 	const router = useRouter();
-	const [text, setText] = useState("");
+	const [text, setText] = useState(initialTopic ?? "");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
 	 * finish-first send calls THIS send after the dictation flush — which
 	 * landed via setState and may not have re-rendered yet. The send reads
 	 * the mirror; every write keeps it current. */
-	const textRef = useRef("");
+	const textRef = useRef(initialTopic ?? "");
 	const applyText = (v: string) => {
 		textRef.current = v;
 		setText(v);
@@ -327,6 +333,14 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setStartError(true);
 			});
 	}, [router, configured, zeroKeys, catalog, mode]);
+
+	const autoStartedRef = useRef(false);
+	useEffect(() => {
+		if (autoStartedRef.current || !initialTopic?.trim()) return;
+		if (configured && !catalog) return; // wait for the catalog so the guards see real data
+		autoStartedRef.current = true;
+		send();
+	}, [initialTopic, configured, catalog, send]);
 
 	return (
 		<>

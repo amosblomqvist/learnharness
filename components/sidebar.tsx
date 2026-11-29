@@ -10,10 +10,10 @@ import { PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIc
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { shortAgo } from "@/components/session-time";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
+import { CommandPalette } from "@/components/command-palette";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { buildSessionTree, flattenSessionTree } from "@/src/core";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
@@ -24,7 +24,6 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
-import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 
@@ -351,22 +350,19 @@ function SessionsSidebar() {
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
-	const [query, setQuery] = useState("");
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
 
-	/* Search ranks titles by fuzzy match; otherwise recent activity first.
-	   No folders: lessons and practice sessions are two flat sections. */
+	/* Recent activity first. No folders: lessons and practice sessions are
+	   two flat sections. Search lives in the ⌘K palette. */
 	const shown = useMemo(() => {
 		if (!chats) return null;
-		return flattenSessionTree(buildSessionTree(chats, undefined, { query }), () => false)
+		return flattenSessionTree(buildSessionTree(chats, undefined, { query: "" }), () => false)
 			.flatMap((r) => (r.type === "session" ? [r.session] : []));
-	}, [chats, query]);
+	}, [chats]);
 	const lessons = useMemo(() => shown?.filter((c) => (c.kind ?? "teach") !== "practice") ?? null, [shown]);
 	const practice = useMemo(() => shown?.filter((c) => c.kind === "practice") ?? null, [shown]);
-	// The keyboard walk follows the visible rows top to bottom.
-	const walk = useMemo(() => (lessons && practice ? [...lessons, ...practice] : null), [lessons, practice]);
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -438,10 +434,6 @@ function SessionsSidebar() {
 		[],
 	);
 
-	// The search owns the walk: ↑/↓ cycle the rows, Enter opens the walked
-	// row (or the first match), Esc leaves the search.
-	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
-	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
 	// Right-click a session: Rename, Export as Markdown, Delete, then coverage.
@@ -496,21 +488,6 @@ function SessionsSidebar() {
 		[pathname, router],
 	);
 
-	useEffect(() => {
-		const onFocusSearch = () => {
-			if (interactions.getActiveModal() || interactions.getTopLayer()?.kind === "popup") return;
-			if (!open) toggle();
-			requestAnimationFrame(() => { if (isInteractionScopeEligible(searchRef.current, interactions)) searchRef.current?.focus(); });
-		};
-		window.addEventListener("lh:kbd-sessions-search", onFocusSearch);
-		return () => window.removeEventListener("lh:kbd-sessions-search", onFocusSearch);
-	}, [open, toggle, interactions]);
-
-	const kbdId = kbdIndex === null ? null : walk?.[kbdIndex]?.id ?? null;
-	useEffect(() => {
-		if (kbdId === null) return;
-		listRef.current?.querySelector(`[data-session-id="${CSS.escape(kbdId)}"]`)?.scrollIntoView({ block: "nearest" });
-	}, [kbdId]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -525,11 +502,7 @@ function SessionsSidebar() {
 				key={c.id}
 				chat={c}
 				active={pathname === `/chat/${c.id}`}
-				kbdSelected={kbdId === c.id}
-				onOpen={() => {
-					setKbdIndex(null);
-					router.push(`/chat/${c.id}`);
-				}}
+				onOpen={() => router.push(`/chat/${c.id}`)}
 				onContextMenu={(e) => openContext(e, c)}
 			/>
 		),
@@ -568,59 +541,13 @@ function SessionsSidebar() {
 					</PluginSidebarActions>
 				</div>
 
-				<div className="mx-3 mt-2">
-					<Hint label="Search sessions" action="sessions-search" side="bottom">
-						<span className="relative block">
-							<Input
-								ref={searchRef}
-								data-testid="session-search"
-								value={query}
-								onChange={(e) => {
-									setQuery(e.target.value);
-									setKbdIndex(null);
-								}}
-								onKeyDown={(e) => {
-									if (e.key === "Escape") {
-										if (!interactions.isElementEligible(e.currentTarget)) return;
-										interactions.claimEscape(e);
-										e.stopPropagation();
-										e.currentTarget.blur();
-										return;
-									}
-									if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-									const n = walk?.length ?? 0;
-									if (n === 0) return;
-									if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-										e.preventDefault();
-										const dir = e.key === "ArrowDown" ? 1 : -1;
-										setKbdIndex((i) => (i === null || i >= n ? (dir === 1 ? 0 : n - 1) : (i + dir + n) % n));
-										return;
-									}
-									if (e.key === "Enter") {
-										const target = walk![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
-										if (!target) return;
-										e.preventDefault();
-										router.push(`/chat/${target.id}`);
-										setKbdIndex(null);
-										e.currentTarget.blur();
-									}
-								}}
-								placeholder="Search"
-								aria-label="Search sessions"
-								className="h-7 rounded-sm border-border bg-jlt-sunk pl-7 text-xs placeholder:text-jlt-faint"
-							/>
-							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-jlt-faint" />
-						</span>
-					</Hint>
-				</div>
-
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-1 flex-col px-2">
 					{lessons && lessons.length > 0 && <SessionSection label="Lessons">{renderRows(lessons)}</SessionSection>}
 					{practice && practice.length > 0 && <SessionSection label="Practice">{renderRows(practice)}</SessionSection>}
 					{shown === null ? (
 						<div className="px-3 py-4 text-xs text-jlt-faint">Loading</div>
 					) : shown.length === 0 && (
-						<div className="px-3 py-4 text-xs text-jlt-faint">{query.trim() ? "No sessions match" : "No sessions yet"}</div>
+						<div className="px-3 py-4 text-xs text-jlt-faint">No sessions yet</div>
 					)}
 				</OverlayScrollArea>
 
@@ -705,6 +632,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
+				<CommandPalette />
 				<PluginWidgets />
 				<StartupMessage />
 			</SettingsDialogProvider></InteractionLayersProvider>

@@ -21,10 +21,11 @@
 
 export type KeyAction =
 	| "toggle-dictation"
+	| "command-palette"
 	| "open-model-picker"
 	| "cycle-thinking"
 	| "toggle-sidebar"
-	| "sessions-search"
+	
 	| "jump-graph"
 	| "new-session"
 	| "rename-session"
@@ -38,6 +39,7 @@ export type KeyAction =
 	| "open-settings"
 	| "toggle-user-thinking"
 	| "toggle-why"
+	
 	| "toggle-agent-thinking"
 	| "toggle-question-thread";
 
@@ -61,10 +63,11 @@ export interface KeyActionDef {
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
-	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
+	{ id: "command-palette", label: "Command palette", scope: "global", binding: "mod+k" },
+	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+shift+k" },
 	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
-	{ id: "sessions-search", label: "Search sessions", scope: "global", binding: "mod+shift+f" },
+	
 	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
 	// walk the filtered list, Enter opens (first match when nothing
@@ -73,7 +76,8 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
-	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "mod+y" },
+	
+	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
 	// Mod+F is surface-scoped: graph node search and session text Find share

@@ -17,16 +17,16 @@ function press(init: { key: string; code: string; ctrlKey?: boolean; metaKey?: b
 }
 
 describe("eventBinding — non-Latin layouts", () => {
-	it("Ctrl+K on a Russian layout is the model selector, as on a Latin layout", () => {
+	it("Ctrl+K on a Russian layout is the command palette, as on a Latin layout", () => {
 		const binding = eventBinding(press({ key: "л", code: "KeyK", ctrlKey: true }));
 		assert.equal(binding, "mod+k");
-		assert.equal(actionForBinding(binding), "open-model-picker");
+		assert.equal(actionForBinding(binding), "command-palette");
 	});
 
-	it("shift stays explicit: Ctrl+Shift+F on a Russian layout is the sessions search", () => {
-		const binding = eventBinding(press({ key: "А", code: "KeyF", ctrlKey: true, shiftKey: true }));
-		assert.equal(binding, "mod+shift+f");
-		assert.equal(actionForBinding(binding), "sessions-search");
+	it("shift stays explicit: Ctrl+Shift+K on a Russian layout is the model selector", () => {
+		const binding = eventBinding(press({ key: "Л", code: "KeyK", ctrlKey: true, shiftKey: true }));
+		assert.equal(binding, "mod+shift+k");
+		assert.equal(actionForBinding(binding), "open-model-picker");
 	});
 
 	it("Cmd+, on a Russian layout (key \"б\") opens settings", () => {
