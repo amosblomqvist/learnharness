@@ -3434,7 +3434,14 @@ export function DockOverlay({
 						type="button"
 						data-testid="plan-marginalia"
 						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
+						style={{
+							left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)`,
+							/* Opaque, or the history reads through the plan (owner, 2026-11-29:
+							   "top of plan is seethrough I can see text of history overlaping in
+							   plan"), and faded in at the top the same way the dock is, so the
+							   two flanks meet the page alike. */
+							background: "linear-gradient(to bottom, transparent, var(--background) 4rem)",
+						}}
 						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
 							expanded && flankW >= MARGIN_MIN_W
 								? "pointer-events-auto opacity-100 blur-0"
