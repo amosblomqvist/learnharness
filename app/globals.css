@@ -936,11 +936,14 @@ body {
  * column, and how much of it is shown is the scroll limit in
  * components/column-track.tsx, not a width. It needs a real height — an empty div
  * takes no column — and it is atomic, so it can never join the history's column. */
-.lh-column-track [data-testid="board-end-column"] {
-	break-before: column;
-	break-inside: avoid;
-	height: calc(100cqh - 2rem);
-	overflow: hidden;
+/* The board ends on air, not on the dock's edge (owner, 2026-11-29: "add a single
+ * column spacer at end of history for breathing room", then "reveal a little of
+ * spacer", "little more"). It is padding inside the last column, not a spacer
+ * column: a column is always the full measure, so an empty one adds a whole
+ * column of scroll range that JavaScript then has to trim — and a scrollbar drag
+ * gives no signal for when it ended, so the trim fought the drag and the fling. */
+.lh-column-track [data-testid="column-pane"]:last-child {
+	padding-right: calc(var(--lh-column-width, 68ch) * 0.45);
 }
 
 /* The board's last pane ends in the question's column: its bottom padding

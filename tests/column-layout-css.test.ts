@@ -211,17 +211,21 @@ it("older rows stay painted in column mode: no content-visibility: auto oscillat
 	]);
 });
 
-it("the history ends on one empty column of breathing room", () => {
+it("the history ends on air that is padding, not a column", () => {
 	// Owner, 2026-11-29: "add a single column spacer at end of history for
-	// breathing room" — and later "we lost spacer column", so it is a column of
-	// its own. Its width is the column's (a multicol column cannot be narrowed)
-	// and how much of it is revealed is the scroll limit, COLUMN_END_KEEP.
-	const declarations = declarationsFor('.lh-column-track [data-testid="board-end-column"]');
-	assert.ok(declarations.includes("break-before: column"), "the spacer starts its own column");
-	assert.ok(declarations.includes("break-inside: avoid"), "the spacer never splits");
-	assert.equal(declarations.find(d => d.startsWith("height:")), "height: calc(100cqh - 2rem)", "the spacer is one column tall");
+	// breathing room", "reveal a little of spacer", "little more" — then, after the
+	// trimming that a spacer column forced: "holding the scroll bard at end still
+	// causes it to freak out". A column is always the full measure, so an empty one
+	// buys scroll range that only JavaScript can take back, and a bar drag gives no
+	// signal for when it ended. Padding inside the last column gives the same air
+	// and no range.
+	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="column-pane"]:last-child'),
+		["padding-right: calc(var(--lh-column-width, 68ch) * 0.45)", "padding-bottom: 0"]);
+	assert.ok(
+		!styles.some(rule => selectorList(rule.selector).includes('.lh-column-track [data-testid="board-end-column"]')),
+		"no spacer column is left to add scroll range",
+	);
 });
-
 it("the board reserves no column for the dock or the plan", () => {
 	// Owner, 2026-11-29: "drop custom pill, spacing columns and custom
 	// animations", then "remove plan column" — the dock lies over the board with

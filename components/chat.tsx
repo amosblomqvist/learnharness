@@ -79,7 +79,7 @@ import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type Pl
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
-import { ColumnTrack, boardColumnWidth, boardFits, columnAtRightEnd, columnEndLimit, groupMessagesIntoColumns } from "@/components/column-track";
+import { ColumnTrack, boardColumnWidth, boardFits, columnAtRightEnd, columnStickTarget, groupMessagesIntoColumns } from "@/components/column-track";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
 import { SelectionToolbar } from "@/components/selection-toolbar";
@@ -1068,7 +1068,7 @@ export function Chat({
 	useEffect(() => {
 		if (!columnsMode || !transcriptElement) return;
 		const track = transcriptElement;
-		const onScroll = () => setBoardAtEnd(columnAtRightEnd(track, undefined, columnEndLimit(track)));
+		const onScroll = () => setBoardAtEnd(columnAtRightEnd(track));
 		onScroll();
 		track.addEventListener("scroll", onScroll, { passive: true });
 		return () => track.removeEventListener("scroll", onScroll);
@@ -2307,12 +2307,6 @@ export function Chat({
 							tail={<>
 								{messages.length === 0 && !busy && transcriptEmpty}
 								{transcriptTail}
-								{/* One empty column after the last of the history (owner,
-								    2026-11-29: "add a single column spacer at end of history
-								    for breathing room"): the board ends on air instead of on
-								    the dock's edge. Only a third of it is revealed — see
-								    columnEndLimit. */}
-								<div aria-hidden="true" data-testid="board-end-column" />
 							</>}
 							renderGroup={(group) => group.messages.map((m, i) => renderTranscriptRow(m, group.startIndex + i))}
 						/>
@@ -2332,7 +2326,7 @@ export function Chat({
 								title="Jump to the latest"
 								aria-hidden={!arrowNear}
 								tabIndex={arrowNear ? 0 : -1}
-								onClick={() => transcriptElement?.scrollTo({ left: columnEndLimit(transcriptElement), behavior: "smooth" })}
+								onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
 								className={cn(
 									"absolute top-1/2 right-4 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black text-white shadow-lg transition-[opacity,translate] duration-300 ease-out",
 									arrowNear ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",

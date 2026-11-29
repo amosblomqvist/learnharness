@@ -165,20 +165,6 @@ export function columnAtRightEnd(
 	return limit - track.scrollLeft <= slack;
 }
 
-/** How much of the end column is revealed at the right end (owner, 2026-11-29:
- *  "maybe we could control how far we can scroll right ... so we dont see the
- *  entire spacer column ?", then "reveal a little of spacer", "little more"). */
-export const COLUMN_END_KEEP = 0.45;
-
-/** The scrollLeft the board stops at: the end column is revealed by no more than
- *  COLUMN_END_KEEP of its width. Without an end column this is the maximum. */
-export function columnEndLimit(track: HTMLElement): number {
-	const max = Math.max(0, track.scrollWidth - track.clientWidth);
-	const tail = track.querySelector<HTMLElement>('[data-testid="board-end-column"]');
-	const width = tail ? tail.offsetWidth : 0;
-	return Math.max(0, Math.round(max - width * (1 - COLUMN_END_KEEP)));
-}
-
 /** The narrowest column the board will draw (owner, 2026-11-28). */
 export const COLUMN_MIN_WIDTH = 200;
 
@@ -286,7 +272,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 
 	const pinToLatest = useCallback(() => {
 		const track = trackRef.current;
-		if (track) track.scrollLeft = columnEndLimit(track);
+		if (track) track.scrollLeft = columnStickTarget(track);
 	}, []);
 
 	// Keep the anchor where the learner left it. Reading the previous anchor's
@@ -355,24 +341,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		const onScroll = () => {
 			// Nothing here writes the scroll position back: a held bar stays exactly
 			// where the browser put it, which is the whole point.
-			setFollowing(columnAtRightEnd(track, undefined, columnEndLimit(track)));
+			setFollowing(columnAtRightEnd(track));
 			anchorRef.current = columnAnchor(track);
 		};
 		track.addEventListener("scroll", onScroll, { passive: true });
-		// After the gesture — a bar drag, a fling, a wheel with momentum — a track
-		// resting past the end glides back to it (owner, 2026-11-29: "reveal a
-		// little of spacer", "little more"). Never during the gesture: writing
-		// scrollLeft under a held bar is what made it shake. This is the only
-		// custom scroll behaviour on the board; nothing stretches or transforms.
-		const onScrollEnd = () => {
-			const limit = columnEndLimit(track);
-			if (track.scrollLeft > limit + 1) track.scrollTo({ left: limit, behavior: "smooth" });
-		};
-		track.addEventListener("scrollend", onScrollEnd, { passive: true });
-		return () => {
-			track.removeEventListener("scroll", onScroll);
-			track.removeEventListener("scrollend", onScrollEnd);
-		};
+		return () => track.removeEventListener("scroll", onScroll);
 	}, []);
 
 	useEffect(() => {
@@ -421,11 +394,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				return;
 			}
 			if (delta === 0 || track.scrollWidth <= track.clientWidth) return;
-			// No custom overscroll: the track's snap area and scroll padding stop the
-			// board, and the platform's own rubber band carries the give (owner,
-			// 2026-11-29: "the scroll horizontal overscroll is bad. better way to
-			// achieve this ? maybe pan the entire board instead of constraining
-			// scroll ?"). One less transform to fight the scrollbar over.
+			// The board's end is the scroller's own end: no limit, no snap, no
+			// transform, nothing to fight the scrollbar over (owner, 2026-11-29: "the
+			// scroll horizontal overscroll is bad", "holding the scroll bard at end
+			// still causes it to freak out"). The air at the end is padding inside
+			// the last column, which costs no scroll range.
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
