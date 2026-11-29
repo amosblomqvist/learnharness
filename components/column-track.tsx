@@ -173,35 +173,11 @@ export const COLUMN_END_KEEP = 0.45;
 /** The scrollLeft the board stops at: the end column is revealed by no more than
  *  COLUMN_END_KEEP of its width. Without an end column this is the maximum. */
 export function columnEndLimit(track: HTMLElement): number {
-	// The board's own elastic shift is taken off arithmetically, never by clearing
-	// the transform: a shifted board counts itself in the track's scrollable
-	// overflow (measured: +300px of shift grows scrollWidth by exactly 300).
-	const max = Math.max(0, track.scrollWidth - track.clientWidth - boardShift(track));
+	const max = Math.max(0, track.scrollWidth - track.clientWidth);
 	const tail = track.querySelector<HTMLElement>('[data-testid="board-end-column"]');
 	const width = tail ? tail.offsetWidth : 0;
 	return Math.max(0, Math.round(max - width * (1 - COLUMN_END_KEEP)));
 }
-
-/** The horizontal shift the board is carrying, from its own transform. */
-function boardShift(track: HTMLElement): number {
-	// Guarded: the track is measured in tests without a browser's style engine.
-	if (typeof getComputedStyle !== "function") return 0;
-	const board = track.querySelector<HTMLElement>('[data-testid="column-board"]');
-	if (!board) return 0;
-	const transform = getComputedStyle(board).transform;
-	if (!transform || transform === "none") return 0;
-	const matrix = /matrix\(([^)]+)\)/.exec(transform);
-	if (!matrix) return 0;
-	const x = Number(matrix[1]!.split(",")[4]);
-	return Number.isFinite(x) ? x : 0;
-}
-
-/** How far past the end the board may be stretched before it springs back
- *  (owner, 2026-11-29: "that works elastic overscroll ? that snaps to this
- *  point?"). The pull is a transform on the fragmented box, never a scrollLeft:
- *  the scroll is already clamped at the limit, so the give comes from the box
- *  and the snap can be a spring. */
-export const COLUMN_PULL_MAX = 160;
 
 /** The narrowest column the board will draw (owner, 2026-11-28). */
 export const COLUMN_MIN_WIDTH = 200;
@@ -308,52 +284,6 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	// is scrolled back into place after every render.
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
-	// The elastic give at the right end (owner, 2026-11-29: "that works elastic
-	// overscroll ? that snaps to this point?"): the wheel at the end stretches the
-	// fragmented box left and it springs home. Never a scrollLeft — writing the
-	// scroll position from a scroll handler is what made the bar shake while it was
-	// held at the end ("holding the scroll bar to the end makes it freak out").
-	const boardRef = useRef<HTMLDivElement | null>(null);
-	const giveRef = useRef(0);
-	const shiftAnimRef = useRef<Animation | null>(null);
-	const giveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	const applyShift = useCallback(() => {
-		const board = boardRef.current;
-		if (!board) return;
-		const x = -giveRef.current;
-		board.style.transform = x ? `translateX(${x}px)` : "";
-	}, []);
-	const settleGive = useCallback(() => {
-		const board = boardRef.current;
-		const give = giveRef.current;
-		giveRef.current = 0;
-		shiftAnimRef.current?.cancel();
-		if (!board || give < 1) {
-			applyShift();
-			return;
-		}
-		const anim = board.animate(
-			[{ transform: `translateX(${-give}px)` }, { transform: "translateX(0px)" }],
-			{ duration: 340, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
-		);
-		shiftAnimRef.current = anim;
-		anim.onfinish = () => {
-			if (shiftAnimRef.current === anim) {
-				shiftAnimRef.current = null;
-				applyShift();
-			}
-		};
-	}, [applyShift]);
-	const pull = useCallback((amount: number) => {
-		if (!boardRef.current) return;
-		giveRef.current = Math.max(0, Math.min(amount, COLUMN_PULL_MAX));
-		shiftAnimRef.current?.cancel();
-		shiftAnimRef.current = null;
-		applyShift();
-		clearTimeout(giveTimerRef.current);
-		giveTimerRef.current = setTimeout(settleGive, 140);
-	}, [applyShift, settleGive]);
-
 	const pinToLatest = useCallback(() => {
 		const track = trackRef.current;
 		if (track) track.scrollLeft = columnEndLimit(track);
@@ -429,15 +359,12 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			anchorRef.current = columnAnchor(track);
 		};
 		track.addEventListener("scroll", onScroll, { passive: true });
-		// Once the gesture is over — a bar drag, a fling, a wheel with momentum —
-		// a track sitting past the end glides back to it. Never during the gesture:
-		// writing scrollLeft under a held bar is what made it shake.
+		// After the gesture — a bar drag, a fling, a wheel with momentum — a track
+		// resting past the end glides back to it (owner, 2026-11-29: "reveal a
+		// little of spacer", "little more"). Never during the gesture: writing
+		// scrollLeft under a held bar is what made it shake. This is the only
+		// custom scroll behaviour on the board; nothing stretches or transforms.
 		const onScrollEnd = () => {
-			// Only a gesture past the end is brought back. While the elastic give is
-			// on the box the limit itself moves (a shifted board counts in the
-			// scrollable overflow), so snapping then would chase the spring: that is
-			// the blinking this guard removes.
-			if (Math.abs(boardShift(track)) > 1) return;
 			const limit = columnEndLimit(track);
 			if (track.scrollLeft > limit + 1) track.scrollTo({ left: limit, behavior: "smooth" });
 		};
@@ -494,28 +421,17 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				return;
 			}
 			if (delta === 0 || track.scrollWidth <= track.clientWidth) return;
-			// At the right end the board gives instead of scrolling further: the box
-			// stretches by the wheel's own step and springs back when the gesture
-			// rests (owner, 2026-11-29: "that works elastic overscroll ? that snaps to
-			// this point?"). Nothing here touches scrollLeft, so there is no feedback
-			// between the scroll handler and the gesture.
-			const end = columnEndLimit(track);
-			if (delta > 0 && track.scrollLeft >= end - 1) {
-				pull(giveRef.current + delta * 0.5);
-				event.preventDefault();
-				return;
-			}
-			if (delta < 0 && giveRef.current > 0) {
-				pull(giveRef.current + delta * 0.5);
-				event.preventDefault();
-				return;
-			}
+			// No custom overscroll: the track's snap area and scroll padding stop the
+			// board, and the platform's own rubber band carries the give (owner,
+			// 2026-11-29: "the scroll horizontal overscroll is bad. better way to
+			// achieve this ? maybe pan the entire board instead of constraining
+			// scroll ?"). One less transform to fight the scrollbar over.
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
 		track.addEventListener("wheel", onWheel, { passive: false });
 		return () => track.removeEventListener("wheel", onWheel);
-	}, [pull]);
+	}, []);
 
 	return (
 		<div className="relative h-full min-h-0 w-full min-w-0">
@@ -533,7 +449,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				 * multicol as wide as the whole track would resolve to a single
 				 * column of track width — cards laid out 1350px wide in a 650px
 				 * pane (owner's report, 2026-11-28). */}
-				<div ref={boardRef} data-testid="column-board" className="lh-column-board">
+				<div data-testid="column-board" className="lh-column-board">
 					{groups.length === 0
 						? pane("empty", null, true)
 						: groups.map((group, index) => pane(group.key, renderGroup(group), index === groups.length - 1))}
