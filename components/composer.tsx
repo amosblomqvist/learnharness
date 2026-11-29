@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
+import { ArrowRightIcon, CornerDownLeftIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
@@ -114,7 +114,7 @@ export function Composer({
 	autoFocus,
 	inputRef,
 	onEscape,
-	placeholder = "Ask, answer, or steer the lesson…",
+	placeholder = "Message the teacher",
 	nextProblem = false,
 	onNext,
 	defaultDropTarget = true,
@@ -160,12 +160,13 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
-			className="flex items-end gap-1.5 p-1.5"
+			className="flex items-end gap-1 p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
+			<AttachFilesButton editorRef={editorRef} />
 			<PathInput
 				ref={editorRef}
 				value={value}
@@ -195,9 +196,9 @@ export function Composer({
 				}}
 				placeholder={placeholder}
 				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+				className="field-sizing-content lh-input max-h-[9.5rem] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-1 font-ui text-[15px] outline-none placeholder:text-jlt-faint"
 			/>
-			<AttachFilesButton editorRef={editorRef} />
+			
 			{/* The button follows the text (owner report 2026-10-03): while
 				 a turn runs WITH text typed it stays the SEND affordance
 				 (click = steer — steering must be clickable, not Enter-only);
@@ -217,25 +218,35 @@ export function Composer({
 						type="submit"
 						data-testid="next-problem-button"
 						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
+						className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-foreground px-3 font-ui text-sm font-medium text-background transition-colors duration-100 hover:bg-white"
 					>
 						Next problem
 						<ArrowRightIcon className="size-4" />
 					</button>
 				) : (
-					<button
-						type="submit"
-						aria-label={busy && !canSend ? "Stop" : "Send"}
-						disabled={!busy && !canSend}
-						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
-							busy && !canSend
-								? "bg-secondary text-foreground hover:bg-accent"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
-						)}
-					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
-					</button>
+					busy && !canSend ? (
+						<button
+							type="submit"
+							aria-label="Stop"
+							data-testid="composer-stop"
+							className="flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-border px-2.5 font-ui text-sm text-foreground transition-colors duration-100 hover:bg-jlt-hover"
+						>
+							Stop
+							<span className="font-mono text-[10.5px] text-jlt-mute">esc</span>
+						</button>
+					) : (
+						<button
+							type="submit"
+							aria-label="Send"
+							disabled={!busy && !canSend}
+							className={cn(
+								"flex size-8 shrink-0 items-center justify-center rounded-sm transition-colors duration-100",
+								canSend ? "bg-foreground text-background hover:bg-white" : "bg-jlt-active text-jlt-faint",
+							)}
+						>
+							<CornerDownLeftIcon className="size-4" />
+						</button>
+					)
 				)}
 		</form>
 	);

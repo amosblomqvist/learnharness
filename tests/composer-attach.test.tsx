@@ -180,7 +180,7 @@ describe("composer attach button", () => {
 		const editor = html.indexOf("data-file-path-input");
 		const attach = html.indexOf('data-testid="attach-files"');
 		const send = html.indexOf('aria-label="Send"');
-		assert.ok(editor >= 0 && editor < attach && attach < send, "the paperclip follows the input and precedes Send");
+		assert.ok(editor >= 0 && attach < editor && editor < send, "the paperclip leads the input, which precedes Send");
 		assert.ok(html.includes('type="file"') && !html.includes("accept="), "any file type");
 	});
 
