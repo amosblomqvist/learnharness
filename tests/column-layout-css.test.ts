@@ -74,7 +74,10 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"overflow-x: auto",
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
-		"padding: 1.5rem 2rem",
+		// Shorter columns: 6rem of foot below every column.
+		"--lh-column-foot: 6rem",
+		"--lh-column-fill: calc(100cqh - 1.5rem - var(--lh-column-foot))",
+		"padding: 1.5rem 2rem var(--lh-column-foot)",
 		// The card cap is THIS box's height minus the card's own chrome.
 		"container-type: size",
 	]);
@@ -173,7 +176,7 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 it("a card taller than one column scrolls inside the column instead of being sliced", () => {
 	const declarations = rulesFor(".lh-column-track [data-answered-card-body]").flatMap(style => style.declarations);
 	assert.ok(
-		declarations.includes("max-height: calc(100cqh - 6rem)"),
+		declarations.includes("max-height: calc(var(--lh-column-fill, 100cqh) - 6rem)"),
 		"the card body is capped at 80% of the track height (the room to display it)",
 	);
 	assert.ok(declarations.includes("overflow-y: auto"), "the over-tall card scrolls in place");
