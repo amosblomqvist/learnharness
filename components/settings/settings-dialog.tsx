@@ -52,6 +52,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { GraphSourcesGroups } from "./graph-sources";
+import { FieldListGroup } from "./field-list";
 import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
@@ -524,6 +525,7 @@ export function SettingsDialogBody({
 										<GraphSection graph={record.graph} onSectionChange={(next: GraphSettings) => write("graph", next)} />
 									</SettingsGroup>
 									<GraphSourcesGroups />
+									<FieldListGroup />
 								</SettingsSection>
 							)}
 							{active === "prompts" && (
