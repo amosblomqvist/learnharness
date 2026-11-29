@@ -198,6 +198,47 @@ export function boardFits(availableWidth: number, columnWidth: number, padding: 
 	return availableWidth - padding >= COLUMN_FIT_RATIO * columnWidth;
 }
 
+/** The boxes the column edge must not cut in two: an expression (inline or
+ *  display), a picture, a code block, a table. */
+export const COLUMN_JUMP_SELECTOR = '.katex, .katex-display, img, svg, pre, [data-testid="md-table"]';
+
+/** Tags that cannot take a forced column break, so a mark on one would do
+ *  nothing: it has to climb to the block that owns the line. */
+const INLINE_TAGS = new Set([
+	"SPAN", "STRONG", "EM", "B", "I", "A", "CODE", "SUB", "SUP", "SMALL", "MARK", "U", "S",
+	"KBD", "ABBR", "CITE", "Q", "TIME", "VAR", "DFN", "LABEL", "TD", "TH", "MATH", "MI",
+	"MROW", "MTEXT", "MN", "MO", "MSUP", "MSUB", "MFRAC", "MSQRT", "MTABLE", "MTR", "MTD",
+]);
+
+/** A box that crosses the column's bottom edge: its top is above the edge and
+ *  its bottom below it. Touching the edge exactly (within a pixel) is a fit. */
+export function crossesColumnBottom(rect: { top: number; bottom: number }, columnBottom: number): boolean {
+	return rect.top < columnBottom - 1 && rect.bottom > columnBottom + 1;
+}
+
+/** True when something between `el` and `stopAt` is a scroll container: a
+ *  forced break cannot reach inside one, so the mark would be a no-op. */
+export function insideScroller(el: HTMLElement, stopAt: HTMLElement): boolean {
+	if (typeof getComputedStyle !== "function") return false;
+	for (let node = el.parentElement; node && node !== stopAt; node = node.parentElement) {
+		const overflow = getComputedStyle(node).overflowY;
+		if (overflow !== "visible" && overflow !== "clip") return true;
+	}
+	return false;
+}
+
+/** The block that carries the break for a cut box: the nearest ancestor a
+ *  forced column break applies to. An inline formula sits in the paragraph
+ *  that must move, not in a span. */
+export function jumpTarget(el: HTMLElement, stopAt?: HTMLElement): HTMLElement | null {
+	let node: HTMLElement | null = el;
+	while (node && INLINE_TAGS.has(node.tagName)) node = node.parentElement;
+	if (!node) return null;
+	if (stopAt && (node === stopAt || node.contains(stopAt))) return null;
+	if (node.hasAttribute("data-testid") && ["column-board", "column-track", "column-pane"].includes(node.getAttribute("data-testid") ?? "")) return null;
+	return node;
+}
+
 export interface ColumnTrackProps {
 	/** One pane per group, in transcript order (groupMessagesIntoColumns). */
 	groups: readonly ColumnGroup[];
@@ -269,6 +310,12 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	// reader stays at the same scrollLeft and their history is gone. This anchor
 	// is scrolled back into place after every render.
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
+	// The blocks moved off a cut line, and the board the marks were decided on.
+	const jumpStateRef = useRef<{ signature: string; sizeKey: string; marks: Set<HTMLElement> }>({
+		signature: "",
+		sizeKey: "",
+		marks: new Set(),
+	});
 
 	const pinToLatest = useCallback(() => {
 		const track = trackRef.current;
@@ -405,6 +452,48 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		track.addEventListener("wheel", onWheel, { passive: false });
 		return () => track.removeEventListener("wheel", onWheel);
 	}, []);
+
+	// THE COLUMN EDGE DOES NOT CUT AN EXPRESSION (owner, 2026-11-29: "text moves
+	// to next column with holes where inline math should be and inline math is
+	// displayed at bottom of previous column"). Blink does not move the line when
+	// an atomic inline is taller than the room left in the column: it breaks the
+	// line AROUND the box, leaving the formula hanging on the previous column and
+	// the words in the next one. break-inside: avoid does not stop it; a forced
+	// break on the block that owns the line does, and the line moves with the
+	// formula.
+	//
+	// A mark STAYS once it is set. Once the break has happened the box no longer
+	// crosses the edge, so re-testing would unmark it, the line would drop back
+	// and cross again — a mark that clears itself is a flicker. Marks are dropped
+	// only when the board is re-laid out (new content, a resize), which is the
+	// one moment the geometry is worth re-deciding. The pass runs after every
+	// render because streamed turns and KaTeX replace nodes.
+	useIsoLayoutEffect(() => {
+		const track = trackRef.current;
+		const board = track?.querySelector<HTMLElement>('[data-testid="column-board"]');
+		// Layout API only exists in a browser; a test renderer has none.
+		if (!track || !board || typeof getComputedStyle !== "function") return;
+		const state = jumpStateRef.current;
+		const sizeKey = `${track.clientWidth}x${track.clientHeight}`;
+		if (state.signature !== signature || state.sizeKey !== sizeKey) {
+			for (const el of state.marks) el.removeAttribute("data-column-jump");
+			state.marks = new Set([...state.marks].filter(el => el.isConnected));
+			state.signature = signature;
+			state.sizeKey = sizeKey;
+		}
+		const paddingBottom = Number.parseFloat(getComputedStyle(track).paddingBottom || "0");
+		// clientHeight, not offsetHeight: the track's horizontal scrollbar is part
+		// of its box but not of its content, and an 8px error let every cut of 8px
+		// or less through unnoticed.
+		const columnBottom = board.getBoundingClientRect().top + track.clientHeight - paddingBottom;
+		for (const el of track.querySelectorAll<HTMLElement>(COLUMN_JUMP_SELECTOR)) {
+			const target = jumpTarget(el, board);
+			if (!target || state.marks.has(target) || insideScroller(el, track)) continue;
+			if (!crossesColumnBottom(el.getBoundingClientRect(), columnBottom)) continue;
+			target.setAttribute("data-column-jump", "");
+			state.marks.add(target);
+		}
+	});
 
 	return (
 		<div className="relative h-full min-h-0 w-full min-w-0">
