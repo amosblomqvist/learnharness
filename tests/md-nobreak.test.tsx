@@ -75,23 +75,3 @@ describe("punctuation glue", () => {
 		assert.ok(glued[0]!.text!.endsWith("，"));
 	});
 });
-
-describe("formula-only paragraph marker (data-lh-eq-para, column-mode block scroller)", () => {
-	function eqParas(md: string) {
-		const html = renderToStaticMarkup(<MessageResponse mode="static">{md}</MessageResponse>);
-		const { document } = parseHTML(`<div id="r">${html}</div>`);
-		return document.getElementById("r")!.querySelectorAll("p[data-lh-eq-para]").length;
-	}
-
-	it("marks a paragraph whose only content is one formula", () => {
-		assert.equal(eqParas("$\\frac{1}{2} m v^2$"), 1);
-		assert.equal(eqParas("($x^2)$"), 1, "a glue group of formula and punctuation is one unit");
-	});
-
-	it("does not mark word text before or after, or display math", () => {
-		assert.equal(eqParas("in $T = m a$, the mass"), 0, "a ½ mid-sentence is inline, never a block");
-		assert.equal(eqParas("T = $m a$ and more follows"), 0);
-		assert.equal(eqParas(`$$
-x,\\n$$`), 0, "display math renders outside the paragraph chain");
-	});
-});

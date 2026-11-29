@@ -86,31 +86,9 @@ function isGlue(node: Element): boolean {
 	return Array.isArray(cls) && cls.includes(NOBREAK_CLASS);
 }
 
-/** Marks a paragraph whose ONLY content is a single formula unit (the span
- * itself, a punctuation glue group, or a wrapper holding one). Word text
- * before or after — even a single ½ that sits mid-sentence — disqualifies it.
- * In column mode, app/globals.css turns that one unit into a block scroll
- * box, so a formula wider than the column scrolls inside it instead of
- * spilling into the next one (owner, 2026-11-29). */
-function markEquationParagraph(node: Element) {
-	if (node.tagName !== "p" || node.children.length === 0) return;
-	let units = 0;
-	for (const child of node.children) {
-		if (child.type === "text") {
-			if (child.value.trim() !== "") return;
-			continue;
-		}
-		if (child.type !== "element") return;
-		if (isInlineCode(child) || isGlue(child)) units += 1;
-		else return;
-	}
-	if (units === 1) node.properties = { ...node.properties, ["data-lh-eq-para"]: true };
-}
-
 function walk(node: Root | Element) {
 	if (node.type === "element" && (node.tagName === "pre" || node.tagName === "code" || isGlue(node))) return;
 	glueChildren(node);
-	if (node.type === "element") markEquationParagraph(node);
 	for (const child of node.children) if (child.type === "element") walk(child);
 }
 
