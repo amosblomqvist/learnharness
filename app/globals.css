@@ -271,12 +271,20 @@ body {
 	scrollbar-color: var(--color-border) transparent;
 }
 
+/* The scrollbar element itself carries a background of its own in Blink, and a
+ * transparent track alone leaves that white plate showing behind the pill (owner,
+ * 2026-11-29: "scroll bar background in cards is white rectangle but bars are grey
+ * long pills" — "you can just remove the white rectangle and keep the bar"). Every
+ * part of it is transparent here; only the thumb paints. */
 ::-webkit-scrollbar {
 	width: 8px;
 	height: 8px;
+	background: transparent;
 }
 
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-track-piece,
+::-webkit-scrollbar-corner {
 	background: transparent;
 }
 
