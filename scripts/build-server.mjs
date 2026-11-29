@@ -121,7 +121,8 @@ for (const link of externalLinks(path.join(STANDALONE, ".next", "node_modules"))
 	try {
 		target = path.relative(tracedModules, fs.realpathSync(link));
 	} catch {
-		target = "(missing)";
+		console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, link)} has an unresolvable target.`);
+		process.exit(1);
 	}
 	const parts = target.split(path.sep);
 	const topLevel = !path.isAbsolute(target) && parts[0] !== ".." && parts.length === (parts[0].startsWith("@") ? 2 : 1);

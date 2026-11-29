@@ -80,7 +80,7 @@ function linkExternal(root: string, write: (relative: string, content?: string) 
 	write(path.join(STANDALONE, "node_modules", target, "package.json"), "{}");
 	const link = path.join(root, STANDALONE, ".next", "node_modules", name);
 	fs.mkdirSync(path.dirname(link), { recursive: true });
-	fs.symlinkSync(path.relative(path.dirname(link), traced), link, "junction");
+	fs.symlinkSync(process.platform === "win32" ? traced : path.relative(path.dirname(link), traced), link, "junction");
 }
 
 describe("desktop standalone payload", () => {
@@ -216,9 +216,25 @@ describe("desktop standalone payload", () => {
 			linkExternal(root, write, "shiki-6e88fe9ebf9cdd7c", path.join("@streamdown", "code", "node_modules", "shiki"));
 			const result = run();
 			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /REFUSING.*shiki-6e88fe9ebf9cdd7c/);
+			assert.match(String(result.stderr), /REFUSING.*shiki-6e88fe9ebf9cdd7c.*is not a top-level package/);
 		});
 	});
+
+	for (const [name, target] of [
+		["shiki-6e88fe9ebf9cdd7c", "shiki"],
+		[path.join("@earendil-works", "pi-ai-5e96b54476ded9ea"), path.join("@earendil-works", "pi-ai")],
+	] as const) {
+		it(`refuses an external-module link with a missing target (${name})`, () => {
+			withPayload(({ root, write, run }) => {
+				linkExternal(root, write, name, target);
+				fs.rmSync(path.join(root, STANDALONE, "node_modules", target), { recursive: true });
+				const result = run();
+				assert.equal(result.status, 1, String(result.stderr));
+				assert.match(String(result.stderr), /REFUSING: external module link .* has an unresolvable target/);
+				assert.ok(String(result.stderr).includes(path.join(".next", "node_modules", name)));
+			});
+		});
+	}
 
 	it("refuses user data accidentally placed inside a Core plugin", () => {
 		withPayload(({ write, run }) => {
