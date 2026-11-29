@@ -215,6 +215,8 @@ export interface PluginModeDefinition {
 	image?: string;
 	/** Optional custom readme or extended markdown documentation for this mode. */
 	readme?: string;
+	/** Whether the host displays the workspace header. Defaults to true. */
+	showWorkspaceHeader?: boolean;
 	initializeWorkspace(context: PluginWorkspaceCreateContext): void | Promise<void>;
 }
 export interface PluginModeMetadata extends Omit<PluginModeDefinition, "initializeWorkspace"> {
