@@ -52,54 +52,18 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(!html.includes("settings-dialog"));
 	});
 
-	it("built-in navigation uses the agreed decorative Lucide icons without changing labels or selection", () => {
-		const { document } = parseHTML(renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />));
-		const expected = [
-			["keys", "Providers", "key"],
-			["agent", "Agent", "bot"],
-			["appearance", "Appearance", "palette"],
-			["graph", "Graph", "waypoints"],
-			["keyboard", "Keyboard", "keyboard"],
-			["general", "General", "settings"],
-			["core-plugins", "Core plugins", "plug"],
-			["plugins", "Community plugins", "puzzle"],
-		];
-		assert.ok(document.querySelector('[data-testid="settings-nav"]')!.classList.contains("w-48"), "approved 192px sidebar leaves room for the icon and Community plugins label");
-		assert.ok(document.querySelector('[data-testid="settings-dialog"]')!.classList.contains("w-[920px]"), "overall dialog width is unchanged");
-		const buttons = [...document.querySelectorAll('[data-testid="settings-nav"] button')];
-		assert.deepEqual(buttons.map(button => button.textContent), expected.map(([, label]) => label));
-		for (const [id, label, iconName] of expected) {
-			const button = document.querySelector(`[data-testid="settings-nav-${id}"]`)!;
-			assert.equal(button.textContent, label);
-			assert.equal(button.getAttribute("aria-current"), String(id === "keys"));
-			const icons = button.querySelectorAll("svg");
-			assert.equal(icons.length, 1);
-			const icon = icons[0]!;
-			assert.ok(icon.classList.contains(`lucide-${iconName}`), `${id}: agreed icon`);
-			assert.ok(icon.classList.contains("size-3.5"));
-			assert.ok(icon.classList.contains("shrink-0"));
-			assert.equal(icon.getAttribute("aria-hidden"), "true");
-			assert.equal(icon.getAttribute("focusable"), "false");
-			assert.equal(icon.getAttribute("stroke"), "currentColor", "inherits the themed row color");
-			assert.equal(icon.querySelector("title"), null, "icon must not add a second accessible label");
-		}
-	});
-
-	it("the dialog frame: role=dialog + the ✕ + the six-section nav, Providers first and General last", () => {
+	it("the dialog frame: role=dialog + the ✕ + the eight pages, Models first", () => {
 		const html = renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />);
+		const { document } = parseHTML(html);
 		assert.ok(html.includes('role="dialog"'));
 		assert.ok(html.includes('aria-modal="true"'));
 		assert.ok(html.includes('aria-label="Close settings"'));
-		for (const id of ["general", "keys", "agent", "appearance", "graph", "keyboard"]) {
-			assert.ok(html.includes(`data-testid="settings-nav-${id}"`), id);
-		}
-		// Providers is the first landing section; internal keys deep links survive.
-		assert.ok(tagOf(html, "settings-nav-keys").includes('aria-current="true"'));
-		assert.ok(html.indexOf('data-testid="settings-nav-keys"') < html.indexOf('data-testid="settings-nav-general"'));
-		assert.ok(tagOf(html, "settings-nav-keyboard").includes('aria-current="false"'));
-		// Fetches don't run under SSR — the loading state IS the SSR state.
+		const buttons = [...document.querySelectorAll('[data-testid="settings-nav"] button')];
+		assert.deepEqual(buttons.map((b) => b.textContent), ["Models", "Providers and keys", "Dictation", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts"]);
+		assert.equal(document.querySelectorAll('[data-testid="settings-nav"] svg').length, 0, "plain labels, no icons");
+		assert.ok(tagOf(html, "settings-nav-models").includes('aria-current="true"'));
+		assert.match(html, /Settings<span[^>]*>\/<\/span><span[^>]*>Models<\/span>/, "the title bar names the page");
 		assert.ok(html.includes("Loading settings…"));
-		// Modal-only doctrine: no link back to /settings anywhere in it.
 		assert.ok(!html.includes('href="/settings"'));
 	});
 });
@@ -192,7 +156,7 @@ describe("AgentSection (thin SSR)", () => {
 			assert.ok(html.includes(`data-testid="slot-model-${slot}"`), `${slot} model trigger`);
 			assert.ok(html.includes(`data-testid="slot-thinking-${slot}"`), `${slot} thinking trigger`);
 			// the roster hint rides every row
-			assert.ok(html.includes("The main model for your sessions") || slot !== "strong", "strong roster");
+			assert.ok(html.includes("Teaching, probing and side questions") || slot !== "strong", "Main roster");
 		}
 		// Fix wave: no Default anywhere — an unpicked slot reads "—"
 		// (the owner's no-factory-fallback language), and no menu

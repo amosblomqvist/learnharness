@@ -62,21 +62,15 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await act(async () => { root.render(shell(<SettingsDialogBody initialSection="plugin:schema" onClose={() => {}} />)); });
 		assert.ok(page()?.textContent?.includes("Feature enabled"), "deep link renders while core settings are pending");
 		const nav = document.querySelector('[data-testid="settings-nav"]')!;
-		assert.deepEqual([...nav.querySelectorAll("button")].map(button => button.textContent), ["Providers", "Agent", "Appearance", "Graph", "Keyboard", "General", "Core plugins", "Community plugins", "Plugin schema", "Plugin custom", "Plugin backend", "Plugin loading", "Plugin broken"]);
-		assert.equal(nav.querySelectorAll("svg").length, 8, "only built-in navigation entries receive icons");
-		for (const button of nav.querySelectorAll("button")) {
-			if (button.getAttribute("data-testid")?.startsWith("settings-nav-plugin:")) {
-				assert.equal(button.querySelector("svg"), null, "individual plugin entries remain unchanged");
-			}
-		}
-		assert.equal(nav.querySelectorAll("hr").length, 2);
+		assert.deepEqual([...nav.querySelectorAll("button")].map(button => button.textContent), ["Models", "Providers and keys", "Dictation", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts", "Plugin schema", "Plugin custom", "Plugin backend", "Plugin loading", "Plugin broken"]);
+		assert.equal(nav.querySelectorAll("svg").length, 0, "plain labels");
+		assert.equal(nav.querySelectorAll("hr").length, 1, "one rule before the plugin pages");
 		assert.ok(nav.className.includes("overflow-y-auto"));
-		await click('[data-testid="settings-nav-core-plugins"]');
-		const corePage = page()!.textContent!;
-		assert.ok(corePage.includes("Plugin schema"));
-		for (const absent of ["Plugin custom", "trusted local code", "Refresh plugins", "/fixtures/plugins", "1.0.0", "reserved Core plugin ID"]) assert.ok(!corePage.includes(absent), absent);
 		await click('[data-testid="settings-nav-plugins"]');
-		assert.ok(page()!.textContent!.includes("Plugin custom")); assert.ok(!page()!.querySelector('[data-testid="plugin-schema"]'));
+		const core = page()!.querySelector('[data-testid="section-core-plugins"]')!.textContent!;
+		assert.ok(core.includes("Plugin schema"), "Included lists the core plugins");
+		for (const absent of ["Plugin custom", "trusted local code", "Refresh plugins", "/fixtures/plugins", "1.0.0", "reserved Core plugin ID"]) assert.ok(!core.includes(absent), absent);
+		assert.ok(page()!.textContent!.includes("Plugin custom")); assert.equal(page()!.querySelectorAll('[data-testid="plugin-schema"]').length, 1, "the core plugin appears once, under Included");
 		assert.ok(page()!.textContent!.includes("reserved Core plugin ID")); assert.ok(page()!.textContent!.includes("1.0.0"));
 		await click('[data-testid="settings-nav-plugin:schema"]');
 		await click('[data-testid="section-plugin-schema"] [role="switch"]');
@@ -107,7 +101,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 
 		await act(async () => { root.render(shell(<SettingsDialogBody initialSection="plugin:schema" onClose={() => {}} />)); });
 		await act(async () => { owner.manager.reconcile([info("schema", false), info("backend")]); });
-		assert.ok(page()?.querySelector('[data-testid="section-core-plugins"]'), "disabled core settings return to Core management");
+		assert.ok(page()?.querySelector('[data-testid="section-core-plugins"]'), "disabled core settings return to plugin management");
 		await act(async () => { owner.manager.reconcile([info("schema"), info("backend")]); });
 
 		// Backend app.openSettings uses a browser event bridge into this provider.

@@ -63,12 +63,15 @@ import { PromptSegmentDialog, type PromptDeleteOutcome, type PromptSaveOutcome }
 import { PromptSegmentRow, promptSegmentName } from "./prompt-segment-row";
 import type React from "react";
 import {
+	BACKGROUND_MODEL_ROLES,
+	ROLE_SLOT,
 	COMPACTION_THRESHOLD_FLOOR,
 	MODEL_SLOTS,
 	SEARCH_ENGINES,
 	resolveSettings,
 	isFileAccessFolder,
 	type AgentSettings,
+	type BackgroundModelRole,
 	type CompactionSettings,
 	type GraphSettings,
 	type ModelSlotName,
@@ -86,9 +89,19 @@ import { NativeSubscriptionBackgroundAccess } from "./subscription-connections";
 /** One slot's display identity — the tier's roster as the row hint rides
  *  with the resolved default (owner: the hint ALWAYS names the default). */
 const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
-	strong: { label: "Strong", roster: "The main model for your sessions" },
-	cheap: { label: "Cheap", roster: "The assistants that research, build demos, and grade your work" },
-	vision: { label: "Vision", roster: "The assistants that draw and read PDFs" },
+	strong: { label: "Main", roster: "Teaching, probing and side questions" },
+	cheap: { label: "Light", roster: "Research, demos and building the graph" },
+	vision: { label: "Vision", roster: "Diagrams and reading PDFs" },
+};
+
+/** The per-agent override rows: plain names for the engine's roles. */
+const ROLE_LABEL: Record<BackgroundModelRole, string> = {
+	researcher: "Research",
+	demoBuilder: "Demos",
+	visualMaker: "Diagrams",
+	extractor: "Graph building",
+	auditor: "Graph checking",
+	sideQuestion: "Side questions",
 };
 
 /** The owner's final toggleable-tool list (confirm with the user before
@@ -362,6 +375,7 @@ function MenuTrigger({
  * outside-click contract's exemption mark. */
 
 export function AgentSection({
+	part,
 	agent,
 	fileAccessError,
 	models,
@@ -372,6 +386,9 @@ export function AgentSection({
 	onModelsChange,
 	onCompactionChange,
 }: {
+	/** Which page shows this section: models, or prompts (tools, context and
+	 *  prompts). Absent renders every group (older callers and tests). */
+	part?: "models" | "prompts";
 	agent: AgentSettings | undefined;
 	fileAccessError?: string | null;
 	/** The `models` section (slot pins — engine-level, PUT /api/settings/models). */
@@ -413,7 +430,11 @@ export function AgentSection({
 	const [switchError, setSwitchError] = useState<string | null>(null);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | BackgroundModelRole | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [overridesOpen, setOverridesOpen] = useState(() => BACKGROUND_MODEL_ROLES.some((r) => agent?.models?.[r]?.model));
+	const showModels = !part || part === "models";
+	const showTools = !part || part === "prompts";
+	const showPrompts = !part || part === "prompts";
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -601,7 +622,7 @@ export function AgentSection({
 
 	return (
 		<>
-			<SettingsGroup label="Models" testid="group-models">
+			{showModels && <SettingsGroup label="Models" testid="group-models">
 				<button
 					type="button"
 					data-testid="models-advanced"
@@ -774,9 +795,73 @@ export function AgentSection({
 						{workerConcurrencyError && <p role="alert" className="text-xs text-error">{workerConcurrencyError}</p>}
 					</div>
 				</SettingsRow>
-			</SettingsGroup>
+			</SettingsGroup>}
 
-			<SettingsGroup label="Tools" testid="group-tools">
+			{showModels && <SettingsGroup label="Override for one agent" testid="group-overrides">
+				<button
+					type="button"
+					data-testid="overrides-toggle"
+					aria-expanded={overridesOpen}
+					onClick={() => { setOverridesOpen(!overridesOpen); setOpenMenu(null); }}
+					className="mb-1 self-start text-xs text-jlt-mute hover:text-foreground"
+				>{overridesOpen ? "Hide" : "Choose a different model for one agent"}</button>
+				{overridesOpen && BACKGROUND_MODEL_ROLES.map((role) => {
+					const own = agent?.models?.[role]?.model;
+					const tier = SLOT_META[ROLE_SLOT[role]].label;
+					const isOpen = openMenu?.target === role && openMenu.kind === "model";
+					return (
+						<SettingsRow key={role} label={ROLE_LABEL[role]} hint={own ? `Instead of ${tier}` : `Uses ${tier}`} testid={`override-row-${role}`}>
+							<span ref={isOpen ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
+								{own && (
+									<button
+										type="button"
+										data-testid={`override-clear-${role}`}
+										onClick={() => {
+											const nextModels = { ...agent?.models };
+											delete nextModels[role];
+											void onSectionChange({ ...agent, models: nextModels });
+										}}
+										className="text-xs text-jlt-mute hover:text-foreground"
+									>Use {tier}</button>
+								)}
+								<MenuTrigger
+									value={own ? prettyModel(own.id) : ""}
+									hint={own ? `${own.provider}:${own.id}` : undefined}
+									emptyLabel={`Same as ${tier}`}
+									ariaLabel={`${ROLE_LABEL[role]} model`}
+									testid={`override-model-${role}`}
+									open={isOpen}
+									onClick={() => setOpenMenu(isOpen ? null : { target: role, kind: "model" })}
+									widthClass="min-w-28"
+								/>
+								{isOpen && (
+									<MenuShell
+										preferredSide="down"
+										anchorTestid={`override-model-${role}`}
+										testid={`override-model-menu-${role}`}
+										onClose={() => { setOpenMenu(null); return "closed"; }}
+										menuClass="flex w-[22rem] flex-col rounded-lg border border-border bg-card p-2 text-xs"
+									>
+										<ModelMenuList
+											models={catalog ?? undefined}
+											effectiveId={own?.id ?? ""}
+											effectiveProvider={own?.provider ?? ""}
+											vision={ROLE_SLOT[role] === "vision"}
+											onPick={(entry) => {
+												void onSectionChange({ ...agent, models: { ...agent?.models, [role]: { ...agent?.models?.[role], model: { provider: entry.provider, id: entry.id } } } });
+												setOpenMenu(null);
+											}}
+											footer={`Only ${ROLE_LABEL[role].toLowerCase()} uses this`}
+										/>
+									</MenuShell>
+								)}
+							</span>
+						</SettingsRow>
+					);
+				})}
+			</SettingsGroup>}
+
+			{showTools && <SettingsGroup label="Tools" testid="group-tools">
 				{/* The prober's graph tools (wave 7, owner ruling 2026-09-23):
 				    FIRST row of the group — its subject is the map, its
 				    mechanism is agent capability, so it lives in Tools but
@@ -921,9 +1006,9 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})()}
-			</SettingsGroup>
+			</SettingsGroup>}
 
-			<SettingsGroup label="Context" testid="group-context">
+			{showTools && <SettingsGroup label="Context" testid="group-context">
 				<SettingsRow
 					label="Compaction threshold"
 					hint={`${resolvedCompaction.thresholdTokens} tok`}
@@ -964,9 +1049,9 @@ export function AgentSection({
 						onChange={(includeReasoning) => onCompactionChange({ ...compaction, includeReasoning })}
 					/>
 				</SettingsRow>
-			</SettingsGroup>
+			</SettingsGroup>}
 
-			<SettingsGroup label="System prompts" testid="group-prompts">
+			{showPrompts && <SettingsGroup label="System prompts" testid="group-prompts">
 				<p className="text-xs text-muted-foreground">Use the switch to choose between the default and your saved override.</p>
 				{promptListStatus !== "ready" && <div className="flex items-center gap-2">
 					{promptListStatus === "failed" ? <p role="alert" className="text-xs text-error">Couldn't load prompt segments.</p> :
@@ -993,7 +1078,7 @@ export function AgentSection({
 						))}
 					</div>
 				)}
-			</SettingsGroup>
+			</SettingsGroup>}
 			{openSegment && <PromptSegmentDialog
 				name={promptSegmentName(openSegment.info.path)} returnFocusFallback={openSegment.row} source={openSegment.info.sourceText} override={openSegment.info.overrideText} mode={openSegment.mode}
 				onSave={(text, writeText) => saveSegment(openSegment.info.path, text, writeText)}

@@ -367,9 +367,14 @@ export function KeysSection({
 	 *  while mounted too — the settings dialog's while-open retarget
 	 *  pattern. undefined = nothing seeded. */
 	initialRow,
+	part,
 }: {
 	initialRow?: string;
+	/** Which page shows this section: providers (everything but dictation)
+	 *  or dictation. Absent renders every group (older callers and tests). */
+	part?: "providers" | "dictation";
 }) {
+	const showProviders = part !== "dictation";
 	const [statuses, setStatuses] = useState<AuthKeyStatus[] | null>(null);
 	const [providers, setProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
 	const [loading, setLoading] = useState(true);
@@ -485,7 +490,7 @@ export function KeysSection({
 
 	return (
 		<div ref={editorScopeRef} className="contents">
-			<SettingsGroup label="Model API keys" testid="group-provider-keys">
+			{showProviders && <SettingsGroup label="Model API keys" testid="group-provider-keys">
 				{providerRows.map((status) => (
 					<KeyTableRow
 						key={status.id}
@@ -570,17 +575,17 @@ export function KeysSection({
 						<span className="font-mono text-[11px] text-muted-foreground">{status.masked}</span>
 					</div>)}
 				</div>}
-			</SettingsGroup>
+			</SettingsGroup>}
 
-			<SettingsGroup label="Subscriptions" testid="group-subscriptions">
+			{showProviders && <SettingsGroup label="Subscriptions" testid="group-subscriptions">
 				<SubscriptionConnections />
-			</SettingsGroup>
+			</SettingsGroup>}
 
-			<SettingsGroup label="External CLI" testid="group-external-cli">
+			{showProviders && <SettingsGroup label="External CLI" testid="group-external-cli">
 				<ClaudeCodeInstallationStatus />
-			</SettingsGroup>
+			</SettingsGroup>}
 
-			{(["Dictation", "Search"] as const).map((label) => <SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
+			{(part === "dictation" ? (["Dictation"] as const) : part === "providers" ? (["Search"] as const) : (["Dictation", "Search"] as const)).map((label) => <SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
 				{toolRows.filter((status) => label === "Dictation" ? status.id === "DEEPGRAM_API_KEY" : status.id !== "DEEPGRAM_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}

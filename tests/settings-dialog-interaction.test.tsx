@@ -68,7 +68,7 @@ function fixture() {
 		async mount() {
 			await act(async () => root!.render(<InteractionLayersProvider><SettingsDialogProvider><Harness /></SettingsDialogProvider></InteractionLayersProvider>));
 		},
-		async open(section = "appearance", row?: string) { await act(async () => settings.open(section, row)); },
+		async open(section = "keyboard", row?: string) { await act(async () => settings.open(section, row)); },
 		async child(id: string) { await act(async () => setChildren(previous => [...previous, id])); },
 		async disposeChildren() { await act(async () => setChildren([])); },
 		async escape() {
@@ -90,7 +90,7 @@ it("Settings remains painted, mounted and stateful beneath a child; one Escape r
 	const f = fixture(); await f.mount(); await f.open();
 	const frame = byTest("settings-dialog"), content = byTest("settings-content");
 	const modal = frame.closest<HTMLElement>("[data-interaction-layer]")!;
-	const invoker = byTest("settings-nav-appearance");
+	const invoker = byTest("settings-nav-keyboard");
 	await act(async () => invoker.focus()); content.scrollTop = 47;
 	await f.child("child");
 	assert.equal(frame.isConnected, true); assert.equal(frame.hidden, false);
@@ -110,15 +110,15 @@ for (const outcome of ["blocked", "handled-without-close", "pending"] as const) 
 	it(`return-to Settings stops at ${outcome} without retargeting or queued navigation`, async () => {
 		const f = fixture(); await f.mount(); await f.open(); await f.child("guarded"); f.outcome(outcome);
 		const frame = byTest("settings-dialog");
-		await f.open("agent");
+		await f.open("prompts");
 		assert.deepEqual(f.closeCalls, ["guarded"]);
-		assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true");
-		assert.equal(byTest("settings-nav-agent").getAttribute("aria-current"), "false");
+		assert.equal(byTest("settings-nav-keyboard").getAttribute("aria-current"), "true");
+		assert.equal(byTest("settings-nav-prompts").getAttribute("aria-current"), "false");
 		assert.ok(byTest("settings-dialog") === frame);
 		await f.disposeChildren();
-		assert.equal(byTest("settings-nav-appearance").getAttribute("aria-current"), "true", "later cancellation completion must not trigger queued navigation");
-		await f.open("agent");
-		assert.equal(byTest("settings-nav-agent").getAttribute("aria-current"), "true");
+		assert.equal(byTest("settings-nav-keyboard").getAttribute("aria-current"), "true", "later cancellation completion must not trigger queued navigation");
+		await f.open("prompts");
+		assert.equal(byTest("settings-nav-prompts").getAttribute("aria-current"), "true");
 		assert.equal(f.settingsReads(), 1);
 	});
 }
@@ -150,7 +150,7 @@ it("fresh Settings opens above an existing dialog and is not destroyed by unload
 
 it("same-instance Settings retarget synchronously invalidates an older pending opening intent", async () => {
 	const f = fixture(); await f.mount(); await f.open();
-	const intent = f.controller().beginOpening(byTest("settings-nav-appearance"));
+	const intent = f.controller().beginOpening(byTest("settings-nav-keyboard"));
 	assert.equal(f.controller().isOpeningCurrent(intent), true);
 	await f.open();
 	assert.equal(f.controller().isOpeningCurrent(intent), false);

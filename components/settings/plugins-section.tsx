@@ -8,11 +8,17 @@ import { SettingsRow, SettingsSection, Toggle } from "./controls";
 
 export const PLUGIN_TRUST_WARNING = "Only enable plugins you trust. Plugins run trusted local code with broad file and network access; they are not sandboxed. A broken plugin may require restarting Just Learn Things.";
 
+/** Display names for the included plugins (the manifest name otherwise). */
+export function pluginDisplayName(id: string, manifestName?: string): string {
+	if (id === "rich-code-blocks") return "Diagrams";
+	return manifestName ?? id;
+}
+
 export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpenSettings?: (pluginId: string) => void; origin?: "core" | "community" }) {
 	const { manager, snapshot } = usePlugins();
 	const core = origin === "core";
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
-	return <SettingsSection title={core ? "Core plugins" : "Community plugins"} testid={core ? "section-core-plugins" : "section-plugins"}>
+	return <SettingsSection title={core ? "Included" : "Installed by you"} testid={core ? "section-core-plugins" : "section-plugins"}>
 		{!core && <>
 		<p className="font-prose text-sm text-muted-foreground">{PLUGIN_TRUST_WARNING}</p>
 		<details data-testid="plugin-install-help" className="text-xs text-muted-foreground">
@@ -52,7 +58,7 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
 	const { manager, snapshot } = usePlugins();
 	const { info } = plugin;
-	const name = info.manifest?.name ?? info.id;
+	const name = pluginDisplayName(info.id, info.manifest?.name);
 	return <div className="border-t border-border/60 pt-3" data-testid={`plugin-${info.id}`}>
 		<SettingsRow label={name} hint={[info.origin === "community" ? info.manifest?.version : undefined, plugin.busy ? "Saving…" : plugin.error ? "Error" : plugin.phase === "loading" ? "Loading…" : info.enabled ? "Enabled" : "Disabled"].filter(Boolean).join(" · ")}>
 			<div className="flex shrink-0 items-center gap-2">

@@ -105,7 +105,7 @@ it("edits one segment with recoverable Settings writes and refreshes without Pro
 	});
 	function Entry() {
 		const settings = useSettingsDialog();
-		return <button onClick={() => settings.open("agent")}>Open Settings</button>;
+		return <button onClick={() => settings.open("prompts")}>Open Settings</button>;
 	}
 	try {
 		await act(async () => root.render(<InteractionLayersProvider><SettingsDialogProvider><Entry /></SettingsDialogProvider></InteractionLayersProvider>));

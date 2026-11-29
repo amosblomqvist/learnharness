@@ -33,47 +33,55 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
+
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import {
 	CURRENT_SETTINGS_VERSION,
-	resolveExpandByDefault,
-	type AppearanceSettings,
 	type CompactionSettings,
-	type DisclosureKind,
 	type GraphSettings,
 	type UserSettings,
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
-import { UpdateSettings } from "./update-settings.tsx";
+import { UsagePage } from "./usage-page.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
-import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
+import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
-import { PluginsSection } from "./plugins-section.tsx";
+import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
 import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
-/** Owner (2026-09-20): hints earn their place — mechanics-explaining
- *  prose is out; only the keyboard note stays (storage location is a
- *  real question users ask). */
-const SECTIONS = [
-	{ id: "keys", label: "Providers", icon: KeyIcon },
-	{ id: "agent", label: "Agent", icon: BotIcon },
-	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
-	{ id: "graph", label: "Graph", icon: WaypointsIcon },
-	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
-	{ id: "general", label: "General", icon: SettingsIcon },
+/** Settings pages (Just Learn Things): one level deep, in this order. */
+export const SETTINGS_SECTIONS = [
+	{ id: "models", label: "Models" },
+	{ id: "keys", label: "Providers and keys" },
+	{ id: "dictation", label: "Dictation" },
+	{ id: "usage", label: "Usage" },
+	{ id: "graph", label: "Knowledge graph" },
+	{ id: "plugins", label: "Plugins" },
+	{ id: "prompts", label: "Prompts and tools" },
+	{ id: "keyboard", label: "Shortcuts" },
 ] as const;
-type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
+type SectionId = (typeof SETTINGS_SECTIONS)[number]["id"] | `plugin:${string}`;
+
+/** Where a deep link lands: retired section ids keep resolving, and the
+ *  dictation key's row lives on the Dictation page now. */
+export function resolveSettingsSection(section?: string | null, row?: string | null): SectionId {
+	if (section?.startsWith("plugin:")) return section as SectionId;
+	if (section === "keys" && row === "DEEPGRAM_API_KEY") return "dictation";
+	if (section === "core-plugins") return "plugins";
+	if (section === "agent" || section === "appearance" || section === "general") return "models";
+	if (section === "tools") return "prompts";
+	return SETTINGS_SECTIONS.some((s) => s.id === section) ? section as SectionId : "models";
+}
 
 /** `open(section?, row?)` — the optional ROW deep-links into the Keys
  *  section with that row unfolded (zero-keys wave: the dictation error's
@@ -114,7 +122,7 @@ export function SettingsDialogProvider({
 	const layerId = useId();
 	const writeOrder = useRef(newWriteOrder());
 	const [show, setShow] = useState(false);
-	const [landOn, setLandOn] = useState<SectionId>("keys");
+	const [landOn, setLandOn] = useState<SectionId>("models");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
 	const [navigationRequest, setNavigationRequest] = useState(0);
 	const open = useCallback((section?: string, row?: string) => {
@@ -123,7 +131,7 @@ export function SettingsDialogProvider({
 		if (interactions.getLayer(layerId) && interactions.popTo(layerId) !== "closed") return;
 		interactions.invalidateOpening();
 		setNavigationRequest(request => request + 1);
-		setLandOn(section ? section as SectionId : "keys");
+		setLandOn(resolveSettingsSection(section, row));
 		setLandOnRow(row ?? null);
 		setShow(true);
 	}, [interactions, layerId]);
@@ -181,7 +189,7 @@ function SettingsDialog({
  *  (portals render nothing under renderToStaticMarkup). */
 export function SettingsDialogBody({
 	onClose,
-	initialSection = "keys",
+	initialSection: requestedSection = "models",
 	initialRow = null,
 	navigationRequest = 0,
 	renderFrame,
@@ -189,7 +197,7 @@ export function SettingsDialogBody({
 	onClose: () => void;
 	/** The runtime supplies the shared modal shell; standalone SSR retains the frame. */
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
-	initialSection?: SectionId;
+	initialSection?: string;
 	/** Repeated opens must retarget even when the requested section is unchanged. */
 	navigationRequest?: number;
 	/** The keys row to unfold on arrival (null = none). While-open
@@ -238,6 +246,7 @@ export function SettingsDialogBody({
 			window.removeEventListener(MENU_CLOSE_EVENT, onClose);
 		};
 	}, []);
+	const initialSection = resolveSettingsSection(requestedSection, initialRow);
 	const [active, setActive] = useState<SectionId>(initialSection);
 	// A deep-link fired while the dialog is ALREADY open (first exercised by
 	// the wave-6 embedding picker's "Add a provider key first…" link — the
@@ -254,17 +263,16 @@ export function SettingsDialogBody({
 	// Keep a deep link pending while discovery loads. Once discovery settles,
 	// disabled/uninstalled destinations return to management, never stale DOM.
 	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
+	const management = "plugins";
 	useEffect(() => {
 		if (missingPlugin) setActive(management);
 	}, [missingPlugin, management]);
 	const selected = missingPlugin ? management : active;
-	const navSections: { id: SectionId; label: string; icon?: LucideIcon }[] = [
-		...SECTIONS,
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
-		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: plugin.info.manifest?.name ?? plugin.info.id })),
+	const navSections: { id: SectionId; label: string }[] = [
+		...SETTINGS_SECTIONS,
+		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: pluginDisplayName(plugin.info.id, plugin.info.manifest?.name) })),
 	];
+	const activeLabel = navSections.find((s) => s.id === selected)?.label ?? "";
 
 	// A save may finish after its original dialog closes. Publish its
 	// acknowledged snapshot to whichever Settings instance is mounted now.
@@ -385,18 +393,6 @@ export function SettingsDialogBody({
 		}
 	}
 
-	// Each click flips the last acknowledged value. Keep the queue on the
-	// Settings host so closing and reopening the dialog cannot reorder saves.
-	function toggleDisclosure(kind: DisclosureKind) {
-		const authority = writeOrder.current;
-		const save = async () => {
-			const appearance = authority.record?.appearance;
-			const open = resolveExpandByDefault(appearance?.expandByDefault)[kind];
-			await write("appearance", { ...appearance, expandByDefault: { ...appearance?.expandByDefault, [kind]: !open } });
-		};
-		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save);
-	}
-
 	const frame = (
 		<div
 			tabIndex={-1}
@@ -404,12 +400,12 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[620px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
+			className="settings-dialog-pop flex h-[640px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-lg border border-border bg-background"
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}
-			<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-				<h2 className="font-title text-2xl tracking-tight">Settings</h2>
+			<header className="flex h-[42px] shrink-0 items-center gap-1 border-b border-border px-4">
+				<h2 className="font-ui text-[13px] text-jlt-mute">Settings<span className="mx-1.5 text-jlt-faint">/</span><span className="font-medium text-foreground">{activeLabel}</span></h2>
 				<Hint
 						// Esc closes through the shared interaction owner.
 						label="Close"
@@ -420,7 +416,7 @@ export function SettingsDialogBody({
 					type="button"
 					aria-label="Close settings"
 					data-testid="settings-close"
-					className="ml-auto size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					className="ml-auto size-7 rounded-sm text-jlt-mute transition-colors hover:bg-jlt-hover hover:text-foreground"
 					onClick={onClose}
 				>
 					<svg
@@ -442,26 +438,24 @@ export function SettingsDialogBody({
 				<nav
 					aria-label="Settings sections"
 					data-testid="settings-nav"
-					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
+					className="flex min-h-0 w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2"
 				>
 					{navSections.map((s, index) => (
 						<div key={s.id} className="shrink-0">
-							{index === SECTIONS.length && <hr className="my-2 border-border" />}
+							{index === SETTINGS_SECTIONS.length && <hr className="my-2 border-border" />}
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
 								aria-current={selected === s.id}
-								className={`flex w-full items-center gap-2 break-words rounded-sm px-3 py-1.5 text-left font-ui text-sm transition-colors ${
+								className={`flex w-full items-center gap-2 break-words rounded-sm px-2.5 py-1.5 text-left font-ui text-[13px] transition-colors duration-100 ${
 									selected === s.id
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:bg-accent hover:text-foreground"
+										? "bg-jlt-active text-foreground"
+										: "text-jlt-strong hover:bg-jlt-hover hover:text-foreground"
 								}`}
 								onClick={() => setActive(s.id)}
 							>
-								{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
 								<span className="min-w-0">{s.label}</span>
 							</button>
-							{s.id === "plugins" && <hr className="my-2 border-border" />}
 						</div>
 					))}
 				</nav>
@@ -477,7 +471,7 @@ export function SettingsDialogBody({
 					className="min-w-0 flex-1 overflow-y-auto"
 					data-testid="settings-content"
 				>
-					{error && !activePluginId && selected !== "plugins" && selected !== "core-plugins" && (
+					{error && !activePluginId && selected !== "plugins" && (
 						<p
 							role="alert"
 							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
@@ -486,7 +480,7 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
+					{selected === "plugins" ? <><PluginsSection origin="core" onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} /><PluginsSection origin="community" onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} /></>
 						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
 							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
 								: record === undefined ? (
@@ -499,81 +493,46 @@ export function SettingsDialogBody({
 						</p>
 					) : (
 						<div>
-							{active === "general" && (
-								<SettingsSection
-									title="General"
-									testid="section-general"
-								>
-									<UpdateSettings
-										autoUpdate={record.general?.autoUpdate ?? true}
-										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
-										}
-									/>
+							{active === "models" && (
+								<SettingsSection title="Models" testid="section-models">
+									<AgentSection part="models" agent={record.agent} fileAccessError={fileAccessError} models={record.models} graph={record.graph} compaction={record.compaction}
+										onModelsChange={(next: ModelsSettings) => void write("models", next)}
+										onSectionChange={(next, confirms) => write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))}
+										onDeletePromptOverride={deletePromptOverride}
+										onCompactionChange={(next: CompactionSettings) => write("compaction", next)} />
 								</SettingsSection>
 							)}
 							{active === "keys" && (
-								<SettingsSection title="Providers" testid="section-keys">
-									<KeysSection initialRow={initialRow ?? undefined} />
+								<SettingsSection title="Providers and keys" hint="Stored on this computer only" testid="section-keys">
+									<KeysSection part="providers" initialRow={initialRow ?? undefined} />
 								</SettingsSection>
 							)}
-							{active === "agent" && (
-								<SettingsSection
-									title="Agent"
-									testid="section-agent"
-								>
-									<AgentSection
-										agent={record.agent}
-										fileAccessError={fileAccessError}
-										models={record.models}
-										graph={record.graph}
-										compaction={record.compaction}
-										onModelsChange={(next: ModelsSettings) =>
-											void write("models", next)
-										}
-										onSectionChange={(next, confirms) =>
-											write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))
-										}
-										onDeletePromptOverride={deletePromptOverride}
-										onCompactionChange={(next: CompactionSettings) =>
-											write("compaction", next)
-										}
-									/>
+							{active === "dictation" && (
+								<SettingsSection title="Dictation" testid="section-dictation">
+									<KeysSection part="dictation" initialRow={initialRow ?? undefined} />
 								</SettingsSection>
 							)}
-							{active === "appearance" && (
-								<SettingsSection
-									title="Appearance"
-									testid="section-appearance"
-								>
-									<AppearanceSection
-										appearance={record.appearance}
-										onSectionChange={(next: AppearanceSettings) =>
-											write("appearance", next)
-										}
-									/>
-									<StartExpandedSwitches onToggle={toggleDisclosure} />
+							{active === "usage" && (
+								<SettingsSection title="Usage" testid="section-usage">
+									<UsagePage />
 								</SettingsSection>
 							)}
 							{active === "graph" && (
-								<SettingsSection
-									title="Graph"
-									testid="section-graph"
-								>
-									<GraphSection
-										graph={record.graph}
-										onSectionChange={(next: GraphSettings) =>
-											write("graph", next)
-										}
-									/>
+								<SettingsSection title="Knowledge graph" testid="section-graph">
+									<GraphSection graph={record.graph} onSectionChange={(next: GraphSettings) => write("graph", next)} />
+								</SettingsSection>
+							)}
+							{active === "prompts" && (
+								<SettingsSection title="Prompts and tools" hint="Prompt edits apply to new turns" testid="section-prompts">
+									<AgentSection part="prompts" agent={record.agent} fileAccessError={fileAccessError} models={record.models} graph={record.graph} compaction={record.compaction}
+										onModelsChange={(next: ModelsSettings) => void write("models", next)}
+										onSectionChange={(next, confirms) => write("agent", next, confirms && (stored => confirms(stored.agent ?? {})))}
+										onDeletePromptOverride={deletePromptOverride}
+										onCompactionChange={(next: CompactionSettings) => write("compaction", next)} />
 								</SettingsSection>
 							)}
 							{active === "keyboard" && (
-								<SettingsSection
-									title="Keyboard"
-									hint="Stored on this device"
-									testid="section-keyboard"
-								>
+								<SettingsSection title="Shortcuts" hint="Stored on this device" testid="section-keyboard">
 									<KeyboardSection />
 								</SettingsSection>
 							)}
