@@ -1030,6 +1030,30 @@ body {
 	overscroll-behavior-x: contain;
 }
 
+/* Inline math flows in the line, it never owns a scroll box (owner,
+2026-11-29: "inline math is displayed at bottom of prev column, text moves
+to next column with holes"). In vertical mode a formula IS its own scroll
+container — an atomic inline-block (the [data-session-surface] rule above,
+0,3,0) — and Blink's multicol layer breaks the line AROUND an atomic inline
+taller than the room left in the column: the words move into the next
+column while the formula's box stays painted at the bottom of the current
+one. Here the container is unwrapped — no box, no room for the break to sit
+around it. The formula's own width is already capped by the column it flows
+in. The doubled classes keep these at 0,4,0 so they beat the vertical-mode
+rules regardless of source order. Display math (.katex-display) is
+untouched: it is a block, and the atomic rule below moves it whole. */
+.lh-column-track :not(.katex-display) > .katex.katex,
+.lh-column-track .lh-nobreak.lh-nobreak,
+.lh-column-track .lh-nobreak.lh-nobreak:has(.katex),
+.lh-column-track .lh-nobreak.lh-nobreak > .katex,
+.lh-column-track .lh-nobreak.lh-nobreak [data-streamdown="inline-code"] {
+	display: inline;
+	max-width: none;
+	overflow: visible;
+	padding: 0;
+	margin: 0;
+}
+
 /* Blink cannot fragment a flex container — it slices straight through it at
  * the column boundary, which cut cards in half no matter what the card's own
  * break-inside said. So in column mode the message wrappers (Message and
