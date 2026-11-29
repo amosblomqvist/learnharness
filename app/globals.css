@@ -265,10 +265,22 @@ body {
 	line-height: 1.25;
 }
 
-/* Thin dark native scrollbar (app-wide): dark thumb, transparent track. */
-* {
-	scrollbar-width: thin;
-	scrollbar-color: var(--color-border) transparent;
+/* Thin scrollbar (app-wide): dark thumb, transparent track.
+ *
+ * Chromium gets this from the ::-webkit-scrollbar rules below and from NOTHING
+ * else. Setting `scrollbar-width` or `scrollbar-color` on an element makes
+ * Chromium ignore the ::-webkit-scrollbar pseudo-elements and paint the
+ * scrollbar itself, track colour included — and that self-painted track is the
+ * white plate the owner keeps seeing ("the first is white while the second is
+ * grey. I want the first gone", still white after the track colour was named).
+ * Owning every part of the scrollbar is the only way to have no plate at all.
+ *
+ * Firefox has no pseudo-elements, so it gets the two properties instead. */
+@supports not selector(::-webkit-scrollbar) {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-border) transparent;
+	}
 }
 
 /* The scrollbar element itself carries a background of its own in Blink, and a
@@ -295,17 +307,6 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
 	background: var(--color-muted-foreground);
-}
-
-/* The track is painted with the surface it sits on, never with a colour of its own
- * (owner, 2026-11-29, screenshot 13.09.40: "the scroll bar has two components ...
- * the first is white while the second is grey. I want the first gone"). A transparent
- * track asks the platform to decide, and macOS with always-on scrollbars decides on a
- * white plate; naming the surface underneath removes the plate entirely, so the only
- * thing a scrollbar paints is its pill. */
-.lh-answered-card-body,
-[data-attachment-composer] :is(textarea, .overflow-y-auto, .overflow-auto) {
-	scrollbar-color: var(--color-border) var(--card);
 }
 
 /* Dock variant swap — quick fade/rise on content change; the shell's HEIGHT
@@ -921,9 +922,6 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	/* The board's own scrollbar is a pill on the page colour, with no track plate
-	   (owner, 2026-11-29: "I want the first gone"). */
-	scrollbar-color: var(--color-border) var(--background);
 	padding: 1.5rem 2rem;
 
 	/* The room there is to display a block: this box's own height. A size
@@ -1069,6 +1067,31 @@ body {
 .lh-column-track .katex-display,
 .lh-column-track pre {
 	break-inside: avoid;
+}
+
+/* NOTHING IS TALLER THAN A COLUMN (owner, 2026-11-29: "expressions (images
+ * really) can get cut off at the end of a column (splitted) this shouldnt
+ * happen ... happens at certain magnification"). A box that is atomic can still
+ * be sliced when it does not fit anywhere: a column is all the room there is,
+ * so Blink cuts the box at the fold instead of moving it. Magnification is what
+ * tips it over — the same picture, equation or diagram that fitted at one zoom
+ * is a little taller than the column at the next.
+ *
+ * So the tall things are capped to the column's own height (100cqh is the
+ * track's height, which is the column's) and scroll in themselves rather than
+ * running past the fold. Replaced content keeps its ratio under the cap. */
+.lh-column-track img,
+.lh-column-track svg,
+.lh-column-track video {
+	max-width: 100%;
+	max-height: calc(100cqh - 2rem);
+	object-fit: contain;
+	break-inside: avoid;
+}
+
+.lh-column-track .katex-display {
+	max-height: calc(100cqh - 2rem);
+	overflow-y: auto;
 }
 
 /* An option row is atomic inside a card too, so the card never breaks

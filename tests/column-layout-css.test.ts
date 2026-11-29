@@ -74,8 +74,6 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"overflow-x: auto",
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
-		// The track plate is gone: the pill paints on the page colour.
-		"scrollbar-color: var(--color-border) var(--background)",
 		"padding: 1.5rem 2rem",
 		// The card cap is a fraction of THIS box's height (80cqh).
 		"container-type: size",
