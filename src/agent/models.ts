@@ -8,6 +8,7 @@ import {
 	type Models,
 	type MutableModels,
 	type Provider,
+	type SimpleStreamOptions,
 	type StreamFunction,
 } from "@earendil-works/pi-ai";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -149,6 +150,53 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 	return supported[0] ?? "off";
 }
 
+const GEMINI_SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Google Gemini / Vertex rejects historical `functionCall` parts lacking a
+ * `thoughtSignature` (HTTP 400). Cross-model turns strip foreign signatures in
+ * pi-ai's `google-shared.js`, so fill missing/empty signatures with Google's
+ * documented migration sentinel without mutating input objects.
+ */
+export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
+	if (!isPlainRecord(payload) || !Array.isArray(payload.contents)) return payload;
+	let contentsChanged = false;
+	const nextContents = payload.contents.map((entry) => {
+		if (!isPlainRecord(entry) || !Array.isArray(entry.parts)) return entry;
+		let partsChanged = false;
+		const nextParts = entry.parts.map((part) => {
+			if (!isPlainRecord(part) || !("functionCall" in part) || part.functionCall == null) return part;
+			if (typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0) return part;
+			partsChanged = true;
+			return { ...part, thoughtSignature: GEMINI_SKIP_THOUGHT_SIGNATURE };
+		});
+		if (!partsChanged) return entry;
+		contentsChanged = true;
+		return { ...entry, parts: nextParts };
+	});
+	return contentsChanged ? { ...payload, contents: nextContents } : payload;
+}
+
+function withGoogleSignatureGuard(
+	model: Model<Api>,
+	requestOptions: SimpleStreamOptions,
+): SimpleStreamOptions {
+	if (model.api !== "google-generative-ai" && model.api !== "google-vertex") {
+		return requestOptions;
+	}
+	const callerOnPayload = requestOptions.onPayload;
+	return {
+		...requestOptions,
+		onPayload: async (payload, targetModel) => {
+			const replaced = await callerOnPayload?.(payload, targetModel);
+			return ensureGeminiFunctionCallSignatures(replaced !== undefined ? replaced : payload);
+		},
+	};
+}
+
 /** The production engine for a RESOLVED spec (model slots wave,
  *  2026-09-20): provider-aware catalog lookup + thinking clamp. The API
  *  key is resolved by pi-ai itself from the environment per request (the
@@ -201,7 +249,15 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				const currentLevel = thinkingPreference
 					? clampThinkingLevel(currentModel, thinkingPreference)
 					: defaultThinkingLevel(currentModel);
-				return current.streamSimple(permitImages(currentModel), context, { ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel });
+				const customModel = permitImages(currentModel);
+				return current.streamSimple(
+					customModel,
+					context,
+					withGoogleSignatureGuard(customModel, {
+						...requestOptions,
+						reasoning: currentLevel === "off" ? undefined : currentLevel,
+					}),
+				);
 			}
 			const purpose = typeof background === "function" ? background : () => background;
 			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
@@ -210,7 +266,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, requestOptions);
+			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
 		},
 	};
 }
