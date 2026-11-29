@@ -2964,12 +2964,11 @@ export function DockOverlay({
 	const dockAway = overBoard && !expanded && !nearEdge;
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
-	/* Over the board the dock always stands on its own plate, open or shut (owner,
-	   2026-11-29: "background of question when expanded doesnt emit gradient"): the
-	   opaque square is the dock's own box and the glow radiates out of it, so an open
-	   question comes out of the page the same way the collapsed bar does. The
-	   vertical transcript keeps painting the whole band. */
-	const squareDock = overBoard;
+	/* The plate is the collapsed bar's small square over the board. An open question
+	   takes the solid band instead, because its own box is the whole width it needs
+	   (owner, 2026-11-29: "still transparent") — a plate sized to the collapsed bar
+	   cannot back it. */
+	const squareDock = overBoard && !expanded;
 
 	useEffect(() => {
 		if (!overBoard) return;
@@ -3293,16 +3292,17 @@ export function DockOverlay({
 						boxShadow: "0 0 48px 24px var(--background)",
 					}}
 				/>
-				{/* The plate stays opaque; the gradient is the strip ABOVE it (owner,
-				   2026-11-29: "keep white background but at the top it should be
-				   gradient", then "? why is background transparent?"). Masking the plate
-				   itself let the history show through the question's own background; a
-				   strip outside its top edge softens the cut without uncovering anything. */}
+				{/* The cut at the top of the dock is a gradient, never a line (owner,
+			   2026-11-29: "keep white background but at the top it should be gradient").
+			   It sits outside the block, so the block itself stays opaque and nothing
+			   behind it shows through. */}
+			{overBoard && (
 				<div
 					aria-hidden="true"
-					className="pointer-events-none absolute inset-x-0 -top-16 mx-auto h-16 w-full rounded-t-2xl bg-gradient-to-t from-background to-transparent"
-					style={{ maxWidth: (adaptedW ?? DOCK_W) - 32 }}
+					className="pointer-events-none absolute inset-x-0 -top-16 mx-auto h-16 w-full bg-gradient-to-t from-background to-transparent"
+					style={{ maxWidth: adaptedW ?? DOCK_W }}
 				/>
+			)}
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
