@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Answered question</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/computer-modern@0.1.2/cmu-concrete.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false})"></script>
+<style>
+:root{--canvas:#2b2622;--soft:#383330;--hair:#3f3a36;--ink:#f7f5f0;--strong:#dad2c1;--body:#c9c0ad;--mute:#aea69c;--sunk:#24201d;--hover:#322d29;--active:#423c37;--faint:#7d756c;--track:#4a443f;--on-primary:#2b2622;--ease:cubic-bezier(.32,.72,0,1);
+  --read:'CMU Concrete',KaTeX_Main,serif;--ok:#8cbf7a;--bad:#e2816f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:20px;max-width:940px}
+.states{display:inline-flex;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:2px;margin-bottom:20px}
+.states span{font-size:13px;color:var(--mute);padding:5px 14px;border-radius:2px;cursor:pointer;transition:background .15s,color .15s}
+.states span.on{background:var(--active);color:var(--ink)}
+.win{height:820px;background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair)}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.prog{display:flex;gap:3px;width:170px;margin-right:8px}.prog i{flex:1;height:2px;background:var(--track);display:block}.prog i.d{background:var(--mute)}.prog i.c{background:var(--ink)}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px}
+.main{flex:1;overflow:hidden;position:relative}
+.col{max-width:700px;margin:0 auto;padding:36px 32px 0}
+.eyebrow{font:400 12px 'DM Mono';color:var(--mute);margin-bottom:10px}
+h1{font-family:var(--read);font-weight:400;font-size:32px;line-height:40px;margin-bottom:16px}
+.col p{font-family:var(--read);font-size:18.5px;line-height:1.6;color:var(--strong);margin-bottom:14px}
+.q{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:18px;margin:6px 0 22px}
+.q .t{font-family:var(--read);font-size:18.5px;line-height:28px;color:var(--ink);margin-bottom:12px}
+.ch{display:flex;align-items:center;gap:12px;padding:9px 12px;margin-bottom:6px;border:1px solid var(--hair);border-radius:4px;background:var(--canvas);font-family:var(--read);font-size:17px;line-height:24px;color:var(--strong);transition:all .25s}
+.ch .k{display:grid;place-items:center;width:22px;height:22px;font:400 12px 'DM Mono';color:var(--ink);background:var(--active);border:1px solid var(--faint);border-radius:3px;flex:none}
+.ch .tag{margin-left:auto;font:400 12px Inter;color:var(--mute);white-space:nowrap;display:flex;align-items:center;gap:6px}
+.ch.dim{opacity:.45}
+.ch.right{border-color:var(--ok);color:var(--ink)}
+.ch.right .k{background:var(--ok);color:var(--on-primary);border-color:var(--ok)}
+.ch.right .tag{color:var(--ok)}
+.ch.wrong{border-color:var(--bad)}.ch.wrong .k{border-color:var(--bad);color:var(--bad);background:transparent}.ch.wrong .tag{color:var(--bad)}
+.mark{font:500 14px Inter}
+.res{display:flex;align-items:baseline;gap:14px;margin:14px 0 0;padding-top:14px;border-top:1px solid var(--hair)}
+.res .v{font:500 14px Inter;color:var(--ink)}
+.res .c{font-size:13px;color:var(--mute)}
+.res .c b{font-weight:400;color:var(--body)}
+.expl{font-family:var(--read);font-size:17.5px;line-height:1.6;color:var(--strong);margin-top:10px}
+.why{margin-top:12px;font-size:13px;color:var(--mute)}
+.why q{font-family:var(--read);font-size:16px;color:var(--body);quotes:none;font-style:italic}
+.recall{font-family:var(--read);font-size:17px;line-height:26px;color:var(--ink);background:var(--canvas);border:1px solid var(--hair);border-radius:4px;padding:10px 12px;margin-bottom:10px}
+.lbl{font-size:12px;color:var(--mute);margin:4px 0 6px}
+.cursor{display:inline-block;width:8px;height:17px;background:var(--mute);margin-left:3px;vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.composer{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:636px}
+.cbox{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:6px 6px 6px 12px;display:flex;align-items:center;gap:8px}
+.cbox .ph{flex:1;color:var(--faint);font-size:15px}
+.stop{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:3px;border:1px solid var(--hair);font-size:13px;color:var(--ink)}
+.stop .k{font:400 10.5px 'DM Mono';color:var(--mute)}
+.fade{position:absolute;left:0;right:0;bottom:0;height:90px;background:linear-gradient(transparent,var(--canvas) 60%);pointer-events:none}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+.hide{display:none}
+.enter{animation:enter .35s var(--ease)}
+@keyframes enter{from{opacity:0;transform:translateY(6px)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">After you answer</div>
+<div class="page-sub">The card locks, the app grades it instantly and shows the explanation the teacher wrote with the question, then the teacher's reply streams in below. Lesson text is CMU Concrete; right and wrong use green and red. Switch between the three cases.</div>
+<div class="states" id="states"><span class="on" data-s="right">You were right</span><span data-s="wrong">You were wrong</span><span data-s="recall">Written answer</span></div>
+
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Gradient descent<span class="sl">/</span><b>Minibatch gradients are unbiased</b></span><span class="spacer"></span><div class="prog"><i class="d"></i><i class="d"></i><i class="d"></i><i class="c"></i><i></i><i></i><i></i><i></i><i></i></div><span style="font:400 12px 'DM Mono';color:var(--mute);margin-right:10px">4/9</span><span class="kbd">⌘K</span></div>
+  <div class="main"><div class="col">
+    <div class="eyebrow">STEP 4 OF 9</div>
+    <h1>Minibatch gradients are unbiased</h1>
+    <p>Pick one example $I$ uniformly and use its gradient $\hat{\mathbf g} = \nabla \ell_I(\mathbf x)$. Since each example has probability $1/N$, we get $\mathbb E[\hat{\mathbf g}] = \mathbf g$: right on average, though any single draw can be far off.</p>
+
+    <!-- multiple choice -->
+    <div class="q" id="mc">
+      <div class="t">Why do you think a bigger minibatch makes each step more reliable?</div>
+      <div class="ch" id="o1"><span class="k">1</span>It removes the bias of single-example gradients<span class="tag"></span></div>
+      <div class="ch" id="o2"><span class="k">2</span>Averaging $B$ independent gradients shrinks the variance<span class="tag"></span></div>
+      <div class="ch" id="o3"><span class="k">3</span>It makes the loss surface smoother<span class="tag"></span></div>
+      <div class="res"><span class="v" id="verdict"></span><span class="c">You said <b id="conf"></b></span></div>
+      <div class="expl">There was no bias to remove: a single example's gradient is already unbiased. What a minibatch changes is the spread. The average of $B$ independent draws has variance $\sigma^2/B$, so each step lands closer to $\mathbf g$.</div>
+      <div class="why" id="why"></div>
+    </div>
+
+    <!-- written answer -->
+    <div class="q hide" id="rc">
+      <div class="t">In one line: what is the variance of the average of $B$ independent gradients, each with variance $\sigma^2$?</div>
+      <div class="lbl">Your answer</div>
+      <div class="recall">$\sigma^2 / B$, because the variances add to $B\sigma^2$ and dividing by $B$ squares out</div>
+      <div class="lbl">Reference answer</div>
+      <div class="recall" style="color:var(--strong)">$\operatorname{Var}\big(\tfrac1B\sum_j \hat{\mathbf g}_j\big) = \tfrac{1}{B^2}\cdot B\sigma^2 = \sigma^2/B$</div>
+      <div class="res"><span class="v">The teacher is checking your answer</span></div>
+    </div>
+
+    <p class="enter" id="reply"></p>
+  </div>
+  <div class="fade"></div>
+  <div class="composer"><div class="cbox"><span class="ph">Steer this turn</span><span class="stop">Stop<span class="k">esc</span></span></div></div>
+  </div>
+  <div class="statusbar"><span>claude-opus-5-5</span><span>high</span><span>84.9k of 1M</span><span>$0.18</span></div>
+</div>
+</div>
+<script>
+const CASES={
+ right:{pick:'o2',conf:'Fairly sure',why:'',reply:'Exactly. So batch size trades compute for a steadier step. Next: how much steadier, and what that does to the step size you can afford<span class="cursor"></span>'},
+ wrong:{pick:'o1',conf:'Certain',why:'Your note: <q>a single gradient is biased because it only sees one example</q>',reply:'Worth pausing here, because you were certain. "Only sees one example" makes a single gradient <i>noisy</i>, not biased: averaged over which example you might have drawn, it equals $\\mathbf g$ exactly. Let\'s check that with two examples<span class="cursor"></span>'},
+ recall:{reply:'Right, and your reason is the key step: constants come out of a variance squared. Next<span class="cursor"></span>'}
+};
+function show(k){
+  document.querySelectorAll('#states span').forEach(x=>x.classList.toggle('on',x.dataset.s===k));
+  const c=CASES[k],mc=k!=='recall';
+  document.getElementById('mc').classList.toggle('hide',!mc);document.getElementById('rc').classList.toggle('hide',mc);
+  if(mc){
+    ['o1','o2','o3'].forEach(id=>{const el=document.getElementById(id);el.className='ch';el.querySelector('.tag').innerHTML='';
+      if(id==='o2'){el.classList.add('right');el.querySelector('.tag').innerHTML='<span class="mark">✓</span>'}
+      else if(id===c.pick){el.classList.add('wrong');el.querySelector('.tag').innerHTML='<span class="mark">×</span>'}
+      else el.classList.add('dim');});
+    const vd=document.getElementById('verdict');vd.textContent=c.pick==='o2'?'Correct':'Incorrect';vd.style.color=c.pick==='o2'?'var(--ok)':'var(--bad)';
+    document.getElementById('conf').textContent=c.conf;
+    document.getElementById('why').innerHTML=c.why;
+  }
+  const r=document.getElementById('reply');r.innerHTML=c.reply;r.classList.remove('enter');void r.offsetWidth;r.classList.add('enter');
+  if(window.renderMathInElement)renderMathInElement(document.querySelector('.col'),{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false});
+}
+document.querySelectorAll('#states span').forEach(x=>x.onclick=()=>show(x.dataset.s));
+show('right');
+</script>
+</body>
+</html>

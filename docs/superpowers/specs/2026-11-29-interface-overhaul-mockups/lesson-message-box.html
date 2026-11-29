@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Focus layout, Warp style</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}]})"></script>
+<style>
+:root{
+  /* Warp tokens */
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  /* derived warm steps for states (my additions) */
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c; --track:#4a443f;
+  --on-primary:#2b2622;
+  --ease:cubic-bezier(.32,.72,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:32px;max-width:900px}
+kbd{font:400 12px 'DM Mono';color:var(--strong);border:1px solid var(--hair);border-radius:3px;padding:0 5px;background:var(--canvas)}
+
+.win{height:740px;background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair);position:relative}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.iconbtn{width:28px;height:28px;border-radius:9999px;display:grid;place-items:center;color:var(--mute);cursor:pointer;transition:background .12s,color .12s}
+.iconbtn:hover{background:var(--hover);color:var(--ink)}
+.iconbtn svg{width:16px;height:16px}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.progbtn{display:flex;align-items:center;gap:10px;padding:5px 10px;border-radius:3px;cursor:pointer;transition:background .12s}
+.progbtn:hover,.progbtn.open{background:var(--hover)}
+.prog{display:flex;gap:3px;width:170px}.prog i{flex:1;height:2px;background:var(--track);display:block}
+.prog i.d{background:var(--mute)}.prog i.c{background:var(--ink)}
+.progbtn span{color:var(--mute);font:400 12px 'DM Mono'}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px;margin-left:4px}
+
+.body{flex:1;display:flex;min-height:0}
+.side{width:0;flex:none;overflow:hidden;border-right:1px solid transparent;transition:width .26s var(--ease),border-color .26s}
+.side.open{width:248px;border-color:var(--hair)}
+.side-in{width:248px;padding:10px 8px;display:flex;flex-direction:column;gap:1px;opacity:0;transform:translateX(-8px);transition:opacity .18s,transform .26s var(--ease)}
+.side.open .side-in{opacity:1;transform:none;transition-delay:.04s}
+.item{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:3px;color:var(--strong);font-size:13px;cursor:default;transition:background .1s}
+.item:hover{background:var(--hover)}
+.item.active{background:var(--soft);color:var(--ink)}
+.item svg{width:15px;height:15px;color:var(--mute);flex:none}
+.item .when{margin-left:auto;color:var(--faint);font:400 11px 'DM Mono'}
+.sec{font:400 11px 'DM Mono';color:var(--faint);padding:16px 8px 4px;letter-spacing:.4px}
+
+.main{flex:1;overflow:hidden;position:relative}
+.col{max-width:680px;margin:0 auto;padding:44px 32px 0}
+.step-eyebrow{font:400 12px 'DM Mono';color:var(--mute);margin-bottom:10px}
+h1.lesson{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:20px}
+.col p{color:var(--strong);font-size:16px;line-height:26px;margin-bottom:14px}
+.callout{border-left:1px solid var(--mute);padding:4px 0 4px 16px;margin:8px 0 22px;color:var(--body);font-size:15px;line-height:24px}
+.callout em{font-family:'Instrument Serif';font-style:italic;font-size:20px;color:var(--ink);margin-right:2px}
+.q{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:20px}
+.q-label{font-size:13px;color:var(--mute);margin-bottom:6px}
+.q-text{font-size:16px;line-height:24px;color:var(--ink);margin-bottom:12px}
+.choice{display:flex;gap:12px;align-items:flex-start;padding:9px 10px;border-radius:3px;color:var(--strong);font-size:14px;border:1px solid transparent;cursor:pointer;transition:background .1s,border-color .1s,color .1s}
+.choice:hover{background:var(--hover)}
+.choice.picked{background:var(--canvas);border-color:var(--mute);color:var(--ink)}
+.choice .k{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:2px;padding:0 5px;margin-top:1px;flex:none;transition:all .12s}
+.choice.picked .k{background:var(--ink);border-color:var(--ink);color:var(--on-primary)}
+.q-foot{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--hair)}
+.seg{display:flex;background:var(--canvas);border:1px solid var(--hair);border-radius:3px;padding:2px}
+.seg span{font-size:12px;color:var(--mute);padding:3px 10px;border-radius:2px;cursor:pointer;transition:background .12s,color .12s}
+.seg span.on{background:var(--active);color:var(--ink)}
+.think{flex:1;font-size:13px;color:var(--faint);padding:6px 10px;border:1px solid var(--hair);border-radius:3px;background:var(--canvas)}
+.btn{background:var(--ink);color:var(--on-primary);font-size:14px;font-weight:500;padding:6px 14px;border-radius:3px;white-space:nowrap;cursor:pointer;transition:background .12s,transform .1s}
+.btn:hover{background:#fffdf8}.btn:active{transform:scale(.97)}
+.fade{position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,var(--canvas));pointer-events:none}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+
+.pop{position:absolute;top:44px;right:52px;width:300px;background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:8px;z-index:5;
+  transform-origin:top right;opacity:0;transform:scale(.97) translateY(-4px);pointer-events:none;transition:opacity .14s ease-out,transform .18s var(--ease)}
+.pop.open{opacity:1;transform:none;pointer-events:auto}
+.pop h4{font:400 11px 'DM Mono';color:var(--faint);letter-spacing:.4px;padding:4px 8px 6px;font-weight:400}
+.ps{display:flex;gap:10px;align-items:baseline;padding:5px 8px;border-radius:3px;font-size:13px;color:var(--faint)}
+.ps .n{font:400 11px 'DM Mono';width:14px;text-align:right;flex:none}
+.ps.done{color:var(--body)}
+.ps.cur{background:var(--active);color:var(--ink)}
+.ps .chk{margin-left:auto;color:var(--mute);font-size:12px}
+.hint{color:var(--body);font-size:14px;margin-top:16px}
+
+/* v6: higher-contrast choices */
+.q-label{font-size:14px;color:var(--body)}
+.choice{align-items:center;gap:12px;padding:10px 12px;margin-bottom:6px;font-size:15px;line-height:22px;color:var(--ink);background:var(--canvas);border:1px solid var(--hair);border-radius:4px}
+.choice:hover{background:var(--hover);border-color:var(--faint)}
+.choice.picked{background:var(--canvas);border-color:var(--ink)}
+.choice .k{display:grid;place-items:center;width:22px;height:22px;padding:0;margin:0;font-size:12px;color:var(--ink);background:var(--active);border:1px solid var(--faint);border-radius:3px}
+.choice.picked .k{background:var(--ink);border-color:var(--ink);color:var(--on-primary)}
+.q-foot{margin-top:8px}
+
+/* composer states */
+.states{display:inline-flex;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:2px;margin:-12px 0 20px}
+.states span{font-size:13px;color:var(--mute);padding:5px 14px;border-radius:2px;cursor:pointer;transition:background .15s,color .15s}
+.states span.on{background:var(--active);color:var(--ink)}
+.main{position:relative}
+.composer{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:616px;transition:opacity .2s,transform .26s var(--ease)}
+.cbox{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:6px 6px 6px 8px;transition:border-color .15s}
+.cbox:focus-within{border-color:var(--mute)}
+.crow{display:flex;align-items:flex-end;gap:6px}
+.clip{width:28px;height:28px;display:grid;place-items:center;color:var(--mute);border-radius:3px;cursor:pointer;flex:none}
+.clip:hover{background:var(--hover);color:var(--ink)}.clip svg{width:15px;height:15px}
+#ta{flex:1;background:none;border:0;outline:0;resize:none;color:var(--ink);font:15px/22px Inter;padding:3px 2px;max-height:132px}
+#ta::placeholder{color:var(--faint)}
+.send{width:28px;height:28px;display:grid;place-items:center;border-radius:3px;background:var(--active);color:var(--faint);font-size:14px;flex:none;transition:background .12s,color .12s}
+.send.ready{background:var(--ink);color:var(--on-primary);cursor:pointer}
+.stop{display:none;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:3px;border:1px solid var(--hair);font-size:13px;color:var(--ink);cursor:pointer;flex:none}
+.stop:hover{background:var(--hover)}
+.stop .k{font:400 10.5px 'DM Mono';color:var(--mute)}
+.cite{display:flex;gap:8px;align-items:flex-start;margin:2px 2px 6px 36px;padding:6px 8px;border-left:2px solid var(--mute);background:var(--canvas);border-radius:0 3px 3px 0;font-size:13px;color:var(--body);animation:citeIn .2s var(--ease)}
+.cite .x{margin-left:auto;color:var(--mute);cursor:pointer}
+@keyframes citeIn{from{opacity:0;transform:translateY(4px)}}
+/* states */
+.s-idle .q,.s-run .q{display:none}
+.running{display:none}
+.s-run .running{display:block}
+.s-run .stop{display:inline-flex}.s-run .send{display:none}
+.s-q .composer{opacity:0;transform:translateX(-50%) translateY(12px);pointer-events:none}
+.cursor{display:inline-block;width:7px;height:15px;background:var(--mute);margin-left:3px;vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+/* selection toolbar */
+.selbar{position:absolute;display:none;background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:2px;z-index:6;animation:citeIn .14s var(--ease)}
+.selbar span{display:inline-block;font-size:13px;color:var(--ink);padding:4px 10px;border-radius:3px;cursor:pointer}
+.selbar span:hover{background:var(--active)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">The message box in a lesson</div>
+<div class="page-sub">Switch between the three states below. In <b style="font-weight:500">Nothing waiting</b>, select some lesson text to get <b style="font-weight:500">Ask</b> and <b style="font-weight:500">Cite</b>; Cite drops a quote into the box. Type to see the box grow.</div>
+<div class="states" id="states"><span class="on" data-s="idle">Nothing waiting</span><span data-s="run">Teacher is writing</span><span data-s="q">Question waiting</span></div>
+
+<div class="win s-idle" id="win">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="iconbtn" id="sbBtn" title="Toggle sidebar ⌘\"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div>
+    <span class="crumb">Gradient descent<span class="sl">/</span><b>Minibatch gradients are unbiased</b></span>
+    <span class="spacer"></span>
+    <div class="progbtn" id="progBtn"><div class="prog"><i class="d"></i><i class="d"></i><i class="d"></i><i class="c"></i><i></i><i></i><i></i><i></i><i></i></div><span>4/9</span></div>
+    <span class="kbd">⌘K</span>
+    <div class="pop" id="pop">
+      <h4>PATH TO GOAL</h4>
+      <div class="ps done"><span class="n">1</span>The gradient descent step<span class="chk">✓</span></div>
+      <div class="ps done"><span class="n">2</span>Loss as an average<span class="chk">✓</span></div>
+      <div class="ps done"><span class="n">3</span>Expectation of a random pick<span class="chk">✓</span></div>
+      <div class="ps cur"><span class="n">4</span>Minibatch gradients are unbiased</div>
+      <div class="ps"><span class="n">5</span>Variance shrinks with batch size</div>
+      <div class="ps"><span class="n">6</span>Step size and noise</div>
+      <div class="ps"><span class="n">7</span>Convergence on a quadratic</div>
+      <div class="ps"><span class="n">8</span>Momentum</div>
+      <div class="ps"><span class="n">9</span>Goal: why SGD works</div>
+    </div>
+  </div>
+  <div class="body">
+    <div class="side" id="side"><div class="side-in">
+      <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v10M3 8h10"/></svg>New lesson</div>
+      <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5 6h6M5 9h4"/></svg>Practice</div>
+      <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="7" cy="12" r="1.6"/><path d="M5.4 4.4l5.1.4M4.6 5.5l1.8 5M11.2 6.4l-3.3 4.4"/></svg>Knowledge graph</div>
+      <div class="sec">LESSONS</div>
+      <div class="item active">Gradient descent<span class="when">now</span></div>
+      <div class="item">Neural networks<span class="when">1d</span></div>
+      <div class="item">Relational model<span class="when">2d</span></div>
+      <div class="item">Data structures<span class="when">3d</span></div>
+      <div class="item">Thermodynamic computing<span class="when">3d</span></div>
+      <div class="item">Bayesian knowledge tracing<span class="when">Oct 8</span></div>
+      <div class="sec">PRACTICE</div>
+      <div class="item">Linear algebra exam 2<span class="when">2d</span></div>
+      <div class="item">Probability drills<span class="when">5d</span></div>
+    </div></div>
+    <div class="main"><div class="col">
+      <div class="step-eyebrow">STEP 4 OF 9</div>
+      <h1 class="lesson">Minibatch gradients are unbiased</h1>
+      <p>Freeze the current parameters $\mathbf{x}$. Pick one example $I$ uniformly and use its gradient as the estimate, $\hat{\mathbf g} = \nabla \ell_I(\mathbf x)$. Each example has probability $1/N$, so</p>
+      <p>$$\mathbb E[\hat{\mathbf g}] = \sum_{i=1}^N \tfrac1N \nabla\ell_i(\mathbf x) = \mathbf g.$$</p>
+      <div class="callout"><em>Unbiased</em> means the estimate is right on average, not that each estimate is accurate.</div>
+      <p class="running">So a single example's gradient can point the wrong way while the average still lands on $\mathbf g$. The question is how far off one step can be<span class="cursor"></span></p>
+      <div class="q">
+        <div class="q-text">Why do you think a bigger minibatch makes each step more reliable?</div>
+        <div class="choice" data-k="1"><span class="k">1</span>It removes the bias of single-example gradients</div>
+        <div class="choice" data-k="2"><span class="k">2</span>Averaging shrinks the variance of the estimate</div>
+        <div class="choice" data-k="3"><span class="k">3</span>It makes the loss surface smoother</div>
+        <div class="q-foot"><div class="seg" id="seg"><span>Guess</span><span class="on">Fairly sure</span><span>Certain</span></div><div class="think">Why? (optional)</div><span class="btn">Submit ↵</span></div>
+      </div>
+    <div style="height:120px"></div></div><div class="fade"></div>
+      <div class="selbar" id="selbar"><span id="askBtn">Ask</span><span id="citeBtn">Cite</span></div>
+      <div class="composer" id="composer">
+        <div class="cbox">
+          <div id="cites"></div>
+          <div class="crow">
+            <span class="clip" title="Attach files"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 5.5 6 10a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4L4 8a4.2 4.2 0 0 0 6 6l3.5-3.5"/></svg></span>
+            <textarea id="ta" rows="1" placeholder="Message the teacher"></textarea>
+            <span class="stop" id="stop">Stop<span class="k">esc</span></span>
+            <span class="send" id="send">↵</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="statusbar"><span>claude-opus-5-5</span><span>high</span><span>83.7k of 1M</span><span>$0.17</span></div>
+</div>
+<div class="hint" id="hint"></div>
+</div>
+
+<script>
+const side=document.getElementById('side'),pop=document.getElementById('pop'),pb=document.getElementById('progBtn');
+document.getElementById('sbBtn').onclick=e=>{e.stopPropagation();side.classList.toggle('open')};
+pb.onclick=e=>{e.stopPropagation();pop.classList.toggle('open');pb.classList.toggle('open')};
+document.addEventListener('click',e=>{if(!pop.contains(e.target)){pop.classList.remove('open');pb.classList.remove('open')}});
+const pick=k=>document.querySelectorAll('.choice').forEach(c=>c.classList.toggle('picked',c.dataset.k===k));
+document.querySelectorAll('.choice').forEach(c=>c.onclick=()=>pick(c.dataset.k));
+document.querySelectorAll('#seg span').forEach(s=>s.onclick=()=>{document.querySelectorAll('#seg span').forEach(x=>x.classList.remove('on'));s.classList.add('on')});
+document.addEventListener('keydown',e=>{
+  if((e.metaKey||e.ctrlKey)&&e.key==='\\'){e.preventDefault();side.classList.toggle('open')}
+  else if(['1','2','3'].includes(e.key)&&e.target.tagName!=='TEXTAREA')pick(e.key);
+  else if(e.key==='Escape'){pop.classList.remove('open');pb.classList.remove('open')}
+});
+
+const win=document.getElementById('win'),ta=document.getElementById('ta'),send=document.getElementById('send'),cites=document.getElementById('cites'),selbar=document.getElementById('selbar'),hint=document.getElementById('hint');
+const HINT={idle:'The box sits under the lesson, always reachable. Enter sends, Shift+Enter adds a line.',
+ run:'While the teacher is writing, the box steers the current turn instead of starting a new one, and Stop (or Esc) ends it.',
+ q:'With a question waiting, the box slides away and Enter belongs to the question card.'};
+const PH={idle:'Message the teacher',run:'Steer this turn',q:''};
+function setState(k){win.className='win s-'+k;ta.placeholder=PH[k];hint.textContent=HINT[k];
+  document.querySelectorAll('#states span').forEach(x=>x.classList.toggle('on',x.dataset.s===k));selbar.style.display='none'}
+document.querySelectorAll('#states span').forEach(x=>x.onclick=()=>setState(x.dataset.s));
+setState('idle');
+function grow(){ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,132)+'px';send.classList.toggle('ready',!!ta.value.trim()||!!cites.children.length)}
+ta.oninput=grow;
+let selText='';
+document.querySelector('.main .col').addEventListener('mouseup',e=>{
+  const sel=window.getSelection(),t=sel.toString().trim();
+  if(!t||!win.classList.contains('s-idle')){selbar.style.display='none';return}
+  selText=t;const r=sel.getRangeAt(0).getBoundingClientRect(),m=document.querySelector('.main').getBoundingClientRect();
+  selbar.style.left=(r.left-m.left+r.width/2-50)+'px';selbar.style.top=(r.top-m.top-40)+'px';selbar.style.display='block';});
+document.getElementById('citeBtn').onmousedown=e=>{e.preventDefault();
+  const c=document.createElement('div');c.className='cite';c.innerHTML=`<span>${selText.length>90?selText.slice(0,88)+'…':selText}</span><span class="x">×</span>`;
+  c.querySelector('.x').onclick=()=>{c.remove();grow()};cites.appendChild(c);selbar.style.display='none';window.getSelection().removeAllRanges();ta.focus();grow()};
+document.getElementById('askBtn').onmousedown=e=>{e.preventDefault();selbar.style.display='none';hint.textContent='Ask opens the side panel on the right with this passage quoted.'};
+</script>
+</body>
+</html>

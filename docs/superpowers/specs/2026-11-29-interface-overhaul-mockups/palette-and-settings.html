@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Command palette and settings</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.querySelector('[data-page=dictation]'),{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false})"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c; --track:#4a443f;
+  --on-primary:#2b2622; --ease:cubic-bezier(.32,.72,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:40px;max-width:940px}
+.step-h{display:flex;gap:12px;align-items:baseline;margin:0 0 12px}
+.step-h .n{font:400 12px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 7px}
+.step-h .t{font-size:20px;font-weight:500;letter-spacing:-0.3px}
+.step-h .d{color:var(--body);font-size:14px}
+.win{background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;margin-bottom:56px;position:relative}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair)}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+.statusbar .job{margin-right:auto;color:var(--body);cursor:pointer}
+.btn{background:var(--ink);color:var(--on-primary);font-size:13px;font-weight:500;padding:6px 13px;border-radius:3px;cursor:pointer;white-space:nowrap;display:inline-block}
+.btn2{color:var(--ink);font-size:13px;padding:5px 12px;border-radius:3px;border:1px solid var(--hair);cursor:pointer;white-space:nowrap;display:inline-block;transition:background .12s}
+.btn2:hover{background:var(--hover)}
+
+/* faux lesson behind palette */
+.behind{height:560px;padding:40px;filter:saturate(.8)}
+.behind .col{max-width:620px;margin:0 auto;opacity:.35}
+.behind h1{font-size:30px;font-weight:400;letter-spacing:-0.8px;margin-bottom:16px}
+.behind p{color:var(--strong);font-size:16px;line-height:26px;margin-bottom:12px}
+.scrim{position:absolute;inset:42px 0 26px 0;background:rgba(20,17,15,.45)}
+.pal{position:absolute;top:88px;left:50%;transform:translateX(-50%);width:600px;background:var(--soft);border:1px solid var(--hair);border-radius:6px;overflow:hidden;animation:palIn .18s var(--ease)}
+@keyframes palIn{from{opacity:0;transform:translateX(-50%) scale(.98) translateY(-6px)}}
+.pal input{width:100%;background:none;border:0;outline:0;border-bottom:1px solid var(--hair);padding:14px 16px;font:16px Inter;color:var(--ink)}
+.pal input::placeholder{color:var(--faint)}
+.pal .list{max-height:360px;overflow:auto;padding:6px}
+.pal .grp{font-size:12px;color:var(--faint);padding:8px 10px 4px}
+.pal .it{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:3px;font-size:14px;color:var(--strong);cursor:pointer}
+.pal .it svg{width:15px;height:15px;color:var(--mute);flex:none}
+.pal .it .m{margin-left:auto;color:var(--faint);font-size:12px}
+.pal .it .k{margin-left:auto;font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:0 5px}
+.pal .it.on{background:var(--active);color:var(--ink)}
+.pal .foot{display:flex;gap:16px;padding:8px 14px;border-top:1px solid var(--hair);font-size:12px;color:var(--faint)}
+.pal .foot b{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:0 4px;margin-right:5px;font-weight:400}
+.pal .empty{padding:18px 12px;color:var(--mute);font-size:13px}
+
+/* settings */
+.set{display:flex;height:680px}
+.snav{width:220px;flex:none;border-right:1px solid var(--hair);padding:14px 8px}
+.snav .h{font-size:13px;color:var(--ink);font-weight:500;padding:2px 10px 10px}
+.snav .it{padding:6px 10px;border-radius:3px;font-size:13px;color:var(--strong);cursor:pointer;transition:background .1s}
+.snav .it:hover{background:var(--hover)}
+.snav .it.on{background:var(--active);color:var(--ink)}
+.snav .sep{height:1px;background:var(--hair);margin:8px 10px}
+.spage{flex:1;overflow:auto;padding:28px 40px}
+.spage>div{max-width:640px}
+.spage h2{font-size:24px;font-weight:400;letter-spacing:-0.5px;margin-bottom:4px}
+.spage .lead{color:var(--mute);font-size:13px;margin-bottom:20px}
+.sec{font-size:13px;color:var(--mute);margin:24px 0 8px}
+.rowx{display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--hair)}
+.rowx .l{flex:1}
+.rowx .t{color:var(--ink);font-size:14px}
+.rowx .s{color:var(--mute);font-size:12.5px}
+.rowx .v{font:400 12px 'DM Mono';color:var(--body)}
+.select{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--hair);background:var(--sunk);border-radius:3px;padding:5px 10px;font-size:13px;color:var(--ink)}
+.select::after{content:'';width:6px;height:6px;border:solid var(--mute);border-width:0 1.4px 1.4px 0;transform:rotate(45deg) translateY(-2px)}
+.sw{width:28px;height:16px;border-radius:9999px;background:var(--track);position:relative;flex:none;cursor:pointer;transition:background .15s}
+.sw::after{content:'';position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--canvas);transition:transform .18s var(--ease)}
+.sw.on{background:var(--ink)}.sw.on::after{transform:translateX(12px)}
+.key{font:400 12px 'DM Mono';color:var(--body);background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:4px 8px}
+.tag{font-size:11.5px;color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:0 6px}
+.warn{font-size:12px;color:var(--mute);margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:400;color:var(--faint);font-size:12px;padding:8px 0;border-bottom:1px solid var(--hair)}
+td{padding:10px 0;border-bottom:1px solid var(--hair);color:var(--strong)}
+td.n,th.n{text-align:right;font-family:'DM Mono';font-size:12px}
+.hide{display:none}
+
+.radio2{display:flex;gap:12px;align-items:center;padding:12px;border:1px solid var(--hair);border-radius:4px;margin-bottom:6px;background:var(--sunk);cursor:pointer}
+.radio2.on{border-color:var(--mute);background:var(--canvas)}
+.radio2 .l{flex:1}.radio2 .t{color:var(--ink);font-size:14px}.radio2 .s{color:var(--mute);font-size:12.5px}
+.radio2 .o{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);flex:none}
+.radio2.on .o{border:4px solid var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">Command palette and settings</div>
+<div class="page-sub">Both are live. In the palette, type to filter (try "quiz", "graph" or "grad") and use ↑ ↓ to move. In settings, click the sections on the left. The status bar in the first window shows how background work appears.</div>
+
+<div class="step-h"><span class="n">1</span><span class="t">⌘K</span><span class="d">Every action and place in the app, opened over whatever you're doing</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Gradient descent<span class="sl">/</span><b>Minibatch gradients are unbiased</b></span><span class="spacer"></span><span class="kbd">⌘K</span></div>
+  <div class="behind"><div class="col"><h1>Minibatch gradients are unbiased</h1><p>Freeze the current parameters. Pick one example uniformly and use its gradient as the estimate. Each example has probability one over N, so the expected estimate equals the full gradient.</p><p>Unbiased means the estimate is right on average, not that each estimate is accurate.</p></div></div>
+  <div class="scrim"></div>
+  <div class="pal">
+    <input id="q" placeholder="Search or run a command" autocomplete="off">
+    <div class="list" id="list"></div>
+    <div class="foot"><span><b>↵</b>Open</span><span><b>↑↓</b>Move</span><span><b>esc</b>Close</span></div>
+  </div>
+  <div class="statusbar"><span class="job">Making a diagram for step 4</span><span>claude-opus-5-5</span><span>high</span><span>83.7k of 1M</span><span>$0.17</span></div>
+</div>
+
+<div class="step-h"><span class="n">2</span><span class="t">Settings</span><span class="d">One page per area, nothing nested more than one level</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Settings<span class="sl">/</span><b id="setCrumb">Models</b></span><span class="spacer"></span><span class="kbd">⌘,</span></div>
+  <div class="set">
+    <div class="snav" id="snav">
+      <div class="it on" data-p="models">Models</div>
+      <div class="it" data-p="keys">Providers and keys</div>
+      <div class="it" data-p="dictation">Dictation</div>
+      <div class="it" data-p="usage">Usage</div>
+      <div class="sep"></div>
+      <div class="it" data-p="graph">Knowledge graph</div>
+      <div class="it" data-p="plugins">Plugins</div>
+      <div class="it" data-p="prompts">Prompts</div>
+      <div class="sep"></div>
+      <div class="it" data-p="data">Data</div>
+      <div class="it" data-p="shortcuts">Shortcuts</div>
+    </div>
+    <div class="spage">
+
+      <div data-page="models">
+        <h2>Models</h2><div class="lead">Which model does each job</div>
+        <div class="rowx"><div class="l"><div class="t">Teaching and practice</div></div><span class="select">claude-opus-5-5</span><span class="select">high</span></div>
+        <div class="rowx"><div class="l"><div class="t">Grading uploads</div></div><span class="select">claude-opus-5-5</span><span class="select">high</span></div>
+        <div class="rowx"><div class="l"><div class="t">Side questions</div></div><span class="select">claude-sonnet-5-5</span><span class="select">low</span></div>
+        <div class="rowx"><div class="l"><div class="t">Background work</div><div class="s">Diagrams, research, reading PDFs, building the graph</div></div><span class="select">claude-sonnet-5-5</span><span class="select">medium</span></div>
+        <div class="sec">Limits</div>
+        <div class="rowx"><div class="l"><div class="t">Background requests at once</div></div><span class="key">8</span></div>
+      </div>
+
+      <div data-page="keys" class="hide">
+        <h2>Providers and keys</h2><div class="lead">Stored on this computer only</div>
+        <div class="rowx"><div class="l"><div class="t">Anthropic</div><div class="s">API key</div></div><span class="key">sk-ant-…4f2a</span><span class="btn2">Replace</span></div>
+        <div class="rowx"><div class="l"><div class="t">Claude Code</div><div class="s">Uses your installed CLI and its plan</div></div><span class="tag">Connected</span></div>
+        <div class="rowx"><div class="l"><div class="t">OpenAI</div><div class="s">API key</div></div><span class="btn2">Add key</span></div>
+        <div class="rowx"><div class="l"><div class="t">Custom endpoint</div><div class="s">Any OpenAI-compatible server, including local models</div></div><span class="btn2">Add</span></div>
+        <div class="sec">Web search</div>
+        <div class="rowx"><div class="l"><div class="t">Search provider</div></div><span class="select">Tavily</span><span class="key">tvly-…91c0</span></div>
+      </div>
+
+      <div data-page="dictation" class="hide">
+        <h2>Dictation</h2><div class="lead">Speak instead of typing in any answer box</div>
+        <div class="rowx"><div class="l"><div class="t">Dictation</div></div><span class="sw on"></span></div>
+        <div class="rowx"><div class="l"><div class="t">Model</div><div class="s">Runs on this Mac with Whisper. Nothing leaves your computer.</div></div><span class="select">Large v3 Turbo</span><span class="tag">Downloaded, 1.6 GB</span></div>
+        <div class="sec">Options</div>
+        <div class="rowx"><div class="l"><div class="t">Language</div></div><span class="select">English</span></div>
+        <div class="rowx"><div class="l"><div class="t">Turn spoken math into LaTeX</div><div class="s">"x squared over two" becomes $x^2/2$</div></div><span class="sw on"></span></div>
+        <div class="rowx"><div class="l"><div class="t">Shortcut</div></div><span class="key">⌘D</span></div>
+      </div>
+
+      <div data-page="usage" class="hide">
+        <h2>Usage</h2><div class="lead">Estimated from API prices. Subscriptions and local models are not counted.</div>
+        <div style="display:flex;gap:40px;margin-bottom:8px">
+          <div><div style="font-size:12px;color:var(--mute)">This week</div><div style="font:400 26px 'DM Mono'">$4.12</div></div>
+          <div><div style="font-size:12px;color:var(--mute)">This month</div><div style="font:400 26px 'DM Mono'">$18.70</div></div>
+        </div>
+        <table><tr><th>Session</th><th class="n">Tokens</th><th class="n">Cost</th></tr>
+          <tr><td>Gradient descent</td><td class="n">412k</td><td class="n">$1.84</td></tr>
+          <tr><td>Gradient descent practice exam</td><td class="n">96k</td><td class="n">$0.73</td></tr>
+          <tr><td>Neural networks</td><td class="n">188k</td><td class="n">$0.91</td></tr>
+          <tr><td>Graph building</td><td class="n">121k</td><td class="n">$0.38</td></tr>
+          <tr><td>Side questions</td><td class="n">54k</td><td class="n">$0.26</td></tr></table>
+      </div>
+
+      <div data-page="graph" class="hide">
+        <h2>Knowledge graph</h2><div class="lead">How claims are pulled out of lessons and filed</div>
+        <div class="rowx"><div class="l"><div class="t">Build the graph automatically</div><div class="s">After each lesson</div></div><span class="sw on"></span></div>
+        <div class="rowx"><div class="l"><div class="t">Fields</div><div class="s">Wikipedia's Outline of academic disciplines</div></div><span class="btn2">Edit list</span></div>
+        <div class="rowx"><div class="l"><div class="t">Import notes</div><div class="s">PDFs, Markdown or text</div></div><span class="btn2">Import</span></div>
+      </div>
+
+      <div data-page="plugins" class="hide">
+        <h2>Plugins</h2><div class="lead">Plugins run with full access to this computer. Only install ones you trust.</div>
+        <div class="sec">Included</div>
+        <div class="rowx"><div class="l"><div class="t">Coding questions</div><div class="s">Adds a Code question type with an editor and tests</div></div><span class="btn2">Settings</span><span class="sw"></span></div>
+        <div class="rowx"><div class="l"><div class="t">Flashcards</div><div class="s">Recall cards from your graph, reviewed on a schedule</div></div><span class="btn2">Settings</span><span class="sw on"></span></div>
+        <div class="rowx"><div class="l"><div class="t">Diagrams</div><div class="s">TikZ, chemical structures and sheet music as images</div></div><span class="btn2">Settings</span><span class="sw on"></span></div>
+        <div class="rowx"><div class="l"><div class="t">Drawing pad</div><div class="s">Sketch on a question and send it with your answer</div></div><span class="btn2">Settings</span><span class="sw"></span></div>
+        <div class="sec">Installed by you</div>
+        <div class="rowx"><div class="l"><div class="t">Lecture timestamps</div><div class="s">~/LearnHarness/plugins/lecture-timestamps</div></div><span class="btn2">Settings</span><span class="sw on"></span></div>
+        <div style="margin-top:16px;display:flex;gap:8px"><span class="btn2">Open plugins folder</span><span class="btn2">Reload</span></div>
+      </div>
+
+      <div data-page="prompts" class="hide">
+        <h2>Prompts</h2><div class="lead">The instructions each agent gets. Edits apply to new turns.</div>
+        <div class="rowx"><div class="l"><div class="t">Teacher</div></div><span class="tag">Edited</span><span class="btn2">Open</span></div>
+        <div class="rowx"><div class="l"><div class="t">Prober</div></div><span class="btn2">Open</span></div>
+        <div class="rowx"><div class="l"><div class="t">Exam writer</div></div><span class="btn2">Open</span></div>
+        <div class="rowx"><div class="l"><div class="t">Grader</div></div><span class="btn2">Open</span></div>
+        <div class="rowx"><div class="l"><div class="t">Graph builder</div></div><span class="btn2">Open</span></div>
+      </div>
+
+      <div data-page="data" class="hide">
+        <h2>Data</h2><div class="lead">Everything is plain files on this computer</div>
+        <div class="rowx"><div class="l"><div class="t">Location</div><div class="s">~/LearnHarness</div></div><span class="btn2">Show in Finder</span><span class="btn2">Change</span></div>
+        <div class="rowx"><div class="l"><div class="t">Export everything</div></div><span class="btn2">Export</span></div>
+      </div>
+
+      <div data-page="shortcuts" class="hide">
+        <h2>Shortcuts</h2><div class="lead">Click a shortcut to change it</div>
+        <table><tr><th>Action</th><th class="n">Keys</th></tr>
+          <tr><td>Command palette</td><td class="n">⌘K</td></tr><tr><td>Toggle sidebar</td><td class="n">⌘\</td></tr>
+          <tr><td>Fields panel</td><td class="n">⌘⇧F</td></tr><tr><td>Settings</td><td class="n">⌘,</td></tr>
+          <tr><td>Pick answer</td><td class="n">1 to 9</td></tr><tr><td>Dictate</td><td class="n">⌘D</td></tr></table>
+      </div>
+
+    </div>
+  </div>
+  <div class="statusbar"><span>claude-opus-5-5</span><span>high</span></div>
+</div>
+</div>
+
+<script>
+const I={
+ plus:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v10M3 8h10"/></svg>',
+ doc:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5 6h6M5 9h4"/></svg>',
+ graph:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="7" cy="12" r="1.6"/><path d="M5.4 4.4l5.1.4M4.6 5.5l1.8 5M11.2 6.4l-3.3 4.4"/></svg>',
+ gear:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>',
+ arrow:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8h10M9 4l4 4-4 4"/></svg>',
+};
+const ITEMS=[
+ ['Actions','New lesson','plus','',''],['Actions','New quiz','plus','',''],['Actions','New exam','plus','',''],
+ ['Actions','Ask about this step','arrow','',''],['Actions','Show path to goal','arrow','',''],['Actions','Toggle sidebar','arrow','','⌘\\'],
+ ['Go to','Home','arrow','',''],['Go to','Knowledge graph','graph','',''],['Go to','Settings','gear','','⌘,'],['Go to','Usage','gear','Settings',''],
+ ['Lessons','Gradient descent','doc','Step 4 of 9',''],['Lessons','Neural networks','doc','Step 2 of 7',''],['Lessons','Relational model','doc','Step 2 of 6',''],
+ ['Practice','Gradient descent practice exam','doc','72 of 100',''],['Practice','Linear algebra exam 2','doc','12 of 20 answered',''],
+ ['Fields','Optimization','graph','Mathematics, 5 claims',''],['Fields','Probability theory','graph','Mathematics, 4 claims',''],
+ ['Plugins','Flashcards: review due cards','arrow','14 due',''],
+];
+const q=document.getElementById('q'),list=document.getElementById('list');let hi=0,vis=[];
+function draw(){const t=q.value.trim().toLowerCase();
+  vis=ITEMS.filter(i=>!t||i[1].toLowerCase().includes(t)||i[0].toLowerCase().includes(t)||i[3].toLowerCase().includes(t));
+  if(!t)vis=vis.filter(i=>['Actions','Go to','Lessons'].includes(i[0])).slice(0,9);
+  hi=Math.min(hi,Math.max(vis.length-1,0));let g='',h='';
+  vis.forEach((i,n)=>{if(i[0]!==g){g=i[0];h+=`<div class="grp">${g}</div>`}
+    h+=`<div class="it ${n===hi?'on':''}" data-n="${n}">${I[i[2]]}${i[1]}${i[4]?`<span class="k">${i[4]}</span>`:i[3]?`<span class="m">${i[3]}</span>`:''}</div>`});
+  list.innerHTML=h||`<div class="empty">No matches. Press ↵ to start a lesson on "${q.value}".</div>`;
+  list.querySelectorAll('.it').forEach(e=>e.onmouseenter=()=>{hi=+e.dataset.n;draw()});}
+q.oninput=()=>{hi=0;draw()};
+q.onkeydown=e=>{if(e.key==='ArrowDown'){e.preventDefault();hi=Math.min(hi+1,vis.length-1);draw()}else if(e.key==='ArrowUp'){e.preventDefault();hi=Math.max(hi-1,0);draw()}};
+draw();
+document.querySelectorAll('#snav .it').forEach(n=>n.onclick=()=>{
+  document.querySelectorAll('#snav .it').forEach(x=>x.classList.toggle('on',x===n));
+  document.querySelectorAll('[data-page]').forEach(p=>p.classList.toggle('hide',p.dataset.page!==n.dataset.p));
+  document.getElementById('setCrumb').textContent=n.textContent;});
+document.querySelectorAll('.radio2').forEach(r=>r.onclick=()=>document.querySelectorAll('.radio2').forEach(x=>x.classList.toggle('on',x===r)));
+document.querySelectorAll('.sw').forEach(s=>s.onclick=()=>s.classList.toggle('on'));
+</script>
+</body>
+</html>

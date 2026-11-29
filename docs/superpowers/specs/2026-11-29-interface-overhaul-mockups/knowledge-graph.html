@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Knowledge graph by field</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<style>
+:root{
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c;
+  --on-primary:#2b2622; --ease:cubic-bezier(.32,.72,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:28px;max-width:940px}
+.win{height:720px;background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair)}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px;cursor:pointer}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.search{font-size:12px;color:var(--faint);border:1px solid var(--hair);border-radius:3px;padding:4px 10px;width:220px;background:var(--sunk)}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px;margin-left:6px}
+.bodyx{flex:1;min-height:0;display:flex;position:relative}
+#stage{flex:1;position:relative;cursor:grab}
+#stage:active{cursor:grabbing}
+svg{display:block;width:100%;height:100%}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+
+.link{stroke:#433d38;stroke-width:1;fill:none;transition:stroke .15s,opacity .2s}
+.link.up{stroke:#c9c0ad}.link.down{stroke:#8f877d;stroke-dasharray:3 3}
+.node circle{fill:#8a8279;stroke:var(--canvas);stroke-width:2;transition:fill .15s}
+.node text{font:400 11px Inter;fill:var(--body);paint-order:stroke;stroke:var(--canvas);stroke-width:4px;stroke-linejoin:round;pointer-events:none;opacity:0;transition:opacity .25s}
+.node{cursor:pointer;transition:opacity .2s}
+.node.focus circle{fill:var(--ink)}.node.focus text{fill:var(--ink);font-weight:500;opacity:1}
+.node.up circle{fill:var(--strong)}.node.up text{opacity:1}
+.junction{fill:#8f877d;opacity:0}
+.dim{opacity:.15}
+
+/* semantic zoom levels */
+.lbl{paint-order:stroke;stroke:var(--canvas);stroke-width:6px;stroke-linejoin:round;cursor:pointer;transition:opacity .3s,fill .15s}
+.field{font:400 26px Inter;letter-spacing:-0.6px;fill:var(--ink)}
+.sub{font:500 13px Inter;fill:var(--strong);opacity:0;pointer-events:none}
+.lbl:hover{fill:#fff}
+.L2 .field{opacity:.22}.L2 .sub{opacity:1;pointer-events:auto}
+.L3 .field{opacity:0;pointer-events:none}.L3 .sub{opacity:.3}.L3 .node text{opacity:1}
+.L1 .node circle{fill:#6a635b}
+
+.panel{width:0;flex:none;overflow:hidden;border-left:1px solid transparent;transition:width .26s var(--ease),border-color .26s}
+.panel.open{width:340px;border-color:var(--hair)}
+.panel-in{width:340px;padding:20px}
+.p-eyebrow{font:400 11px 'DM Mono';color:var(--faint);letter-spacing:.4px;margin-bottom:8px}
+.p-claim{font-size:20px;line-height:28px;letter-spacing:-0.3px;margin-bottom:18px}
+.p-sec{font:400 11px 'DM Mono';color:var(--faint);letter-spacing:.4px;margin:18px 0 6px}
+.p-row{padding:8px 10px;border:1px solid var(--hair);border-radius:3px;margin-bottom:6px;color:var(--strong);font-size:13px;cursor:pointer;transition:background .1s}
+.p-row:hover{background:var(--hover)}
+.p-row .f{display:block;font:400 10.5px 'DM Mono';color:var(--faint);margin-top:3px;letter-spacing:.3px}
+.p-join{font-size:12px;color:var(--mute);margin:-2px 0 6px 2px}
+.p-src{font-size:13px;color:var(--body)}
+.p-actions{display:flex;gap:8px;margin-top:22px}
+.btn{background:var(--ink);color:var(--on-primary);font-size:13px;font-weight:500;padding:6px 12px;border-radius:3px}
+.btn2{color:var(--ink);font-size:13px;padding:6px 12px;border-radius:3px;border:1px solid var(--hair)}
+
+/* v4 copy cleanup */
+.p-eyebrow{font:400 12px Inter;letter-spacing:0;color:var(--mute)}
+.p-sec{font:400 12px Inter;letter-spacing:0;color:var(--mute);margin:20px 0 6px}
+.p-row .f{font:400 11.5px Inter;letter-spacing:0;color:var(--faint);margin-top:2px}
+.p-group{border-left:1px solid var(--faint);padding-left:8px;margin-bottom:6px}
+.p-group .p-row{margin-bottom:0}
+.p-and{font-size:11.5px;color:var(--faint);padding:2px 0 2px 10px}
+
+/* v5 latex labels, no "and" */
+.p-group{display:flex;flex-direction:column;gap:4px}
+.node foreignObject{overflow:visible;pointer-events:none}
+.lab{font:400 11.5px/20px Inter;color:var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px;opacity:0;transition:opacity .25s;
+  text-shadow:0 0 4px var(--canvas),0 0 4px var(--canvas),0 0 4px var(--canvas)}
+.node.focus .lab{color:var(--ink);opacity:1}
+.node.up .lab{opacity:1}
+.L3 .lab{opacity:1}
+
+/* v6 distance fade + clear selection */
+.node{transition:opacity .25s}
+.link{transition:opacity .25s,stroke .15s}
+.node circle{transition:fill .15s,r .2s cubic-bezier(.32,.72,0,1)}
+.node.focus circle{fill:var(--canvas);stroke:var(--ink);stroke-width:2.5}
+.node.focus .lab{font-weight:500;font-size:12.5px}
+
+/* v7 labels as an HTML layer above the SVG (no foreignObject) */
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#labels .lab{position:absolute;left:0;top:0;max-width:340px;opacity:0;font:400 12px/20px Inter;color:var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-shadow:0 0 4px var(--canvas),0 0 4px var(--canvas),0 0 4px var(--canvas);transition:opacity .25s;will-change:transform}
+#labels .lab.focus{color:var(--ink);font-weight:500;font-size:13px}
+
+/* v8 readable label chips */
+#labels .lab{background:rgba(43,38,34,.9);padding:0 5px;border-radius:3px;text-shadow:none;transition:opacity .2s}
+#labels .lab.focus{background:var(--soft);box-shadow:inset 0 0 0 1px var(--hair)}
+
+/* v9 field + subfield labels on the HTML layer, above their cluster */
+.lbl{display:none}
+#labels .grp{position:absolute;left:0;top:0;white-space:nowrap;cursor:pointer;opacity:0;transition:opacity .3s,color .15s;padding:0 6px;border-radius:3px;background:rgba(43,38,34,.9)}
+#labels .grp.field{font:400 24px/32px Inter;letter-spacing:-0.5px;color:var(--ink)}
+#labels .grp.sub{font:500 13px/20px Inter;color:var(--strong)}
+#labels .grp:hover{color:#fff}
+
+/* v10 fields panel */
+.tbtn{font-size:12px;color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:3px 10px;margin-right:6px;cursor:pointer;transition:background .12s,color .12s}
+.tbtn:hover{background:var(--hover);color:var(--ink)}.tbtn.on{background:var(--active);color:var(--ink)}
+.fpanel{width:0;flex:none;overflow:hidden;border-right:1px solid transparent;transition:width .26s var(--ease),border-color .26s}
+.fpanel.open{width:280px;border-color:var(--hair)}
+.fpanel-in{width:280px;height:100%;overflow:auto;padding:14px 10px 24px}
+.fp-h{font-size:13px;color:var(--ink);font-weight:500;padding:2px 8px 10px}
+.fp-branch{font-size:12px;color:var(--faint);padding:10px 8px 4px}
+.fp-row{display:flex;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:3px;font-size:13px;color:var(--strong);cursor:pointer;transition:background .1s}
+.fp-row:hover{background:var(--hover)}
+.fp-row .c{font:400 11px/20px 'DM Mono';color:var(--faint)}
+.fp-field{color:var(--ink)}
+.fp-sub{padding-left:20px}
+.fp-in{color:var(--faint);font-size:12px}
+.fp-back{font-size:12px;color:var(--mute);padding:4px 8px 12px;cursor:pointer}.fp-back:hover{color:var(--ink)}
+.fp-back::before{content:'\2190  '}
+.fp-eyebrow{font-size:12px;color:var(--mute);padding:0 8px}
+.fp-title{font-size:22px;line-height:30px;letter-spacing:-0.4px;padding:2px 8px 2px}
+.fp-meta{font-size:12px;color:var(--faint);padding:0 8px}
+.fp-actions{display:flex;gap:8px;padding:14px 8px 4px}
+.fp-sec{font-size:12px;color:var(--mute);padding:18px 8px 6px}
+.fp-claim{margin:0 0 6px;padding:8px 10px;border:1px solid var(--hair);border-radius:3px;font-size:13px;line-height:20px;color:var(--strong);cursor:pointer;transition:background .1s}
+.fp-claim:hover{background:var(--hover)}
+
+/* v11 collapsible panels */
+.iconbtn{width:28px;height:28px;border-radius:3px;display:grid;place-items:center;color:var(--mute);cursor:pointer;transition:background .12s,color .12s}
+.iconbtn:hover{background:var(--hover);color:var(--ink)}
+.iconbtn.on{color:var(--ink)}
+.iconbtn svg{width:16px;height:16px}
+.fpanel-in{transition:opacity .18s;opacity:0}
+.fpanel.open .fpanel-in{opacity:1;transition-delay:.04s}
+.panel-in{position:relative}
+.p-close{position:absolute;top:12px;right:12px;width:26px;height:26px;display:grid;place-items:center;border-radius:3px;color:var(--mute);font-size:18px;cursor:pointer;transition:background .12s,color .12s}
+.p-close:hover{background:var(--hover);color:var(--ink)}
+.p-eyebrow{padding-right:30px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">Fields from Wikipedia, plus a fields panel</div>
+<div class="page-sub">Claims are now filed under Wikipedia's discipline and subdiscipline names. The panel on the left lists every field with its claim count. Click a subfield to see its claims, which other fields it builds on, and which lessons it came from; the graph zooms to match. The panel collapses with the icon at the top left (or ⌘⇧F); the claim panel on the right closes with × or Esc.</div>
+
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn on" id="fieldsBtn" title="Fields panel  ⌘⇧F"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb" id="crumb"></span><span class="spacer"></span><span class="search">Search claims</span><span class="kbd">⌘K</span></div>
+  <div class="bodyx">
+    <div class="fpanel open" id="fpanel"><div class="fpanel-in" id="fpanelIn"></div></div>
+    <div id="stage"><svg id="g"></svg><div id="labels"></div></div>
+    <div class="panel" id="panel"><div class="panel-in" id="panelIn"></div></div>
+  </div>
+  <div class="statusbar"><span>2 disciplines</span><span>6 subdisciplines</span><span>24 claims</span><span>claude-opus-5-5</span></div>
+</div>
+</div>
+
+<script>
+const BRANCH={math:'Formal science',cs:'Formal science'};
+const FIELDS={math:'Mathematics',cs:'Computer science'};
+const SUBS={calc:['Calculus','math'],prob:['Probability theory','math'],opt:['Optimization','math'],bayes:['Statistics','math'],ml:['Artificial intelligence','cs'],ds:['Data structures','cs']};
+const N=[
+ ['g1','The gradient $\\nabla f$ points in the direction of steepest increase','calc','Gradient descent'],
+ ['g2','Gradient descent updates $x \\leftarrow x - \\alpha \\nabla f(x)$','opt','Gradient descent'],
+ ['g3','Training loss is an average: $f(x) = \\frac{1}{N}\\sum_i \\ell_i(x)$','ml','Gradient descent'],
+ ['g4','$\\nabla f = \\frac{1}{N}\\sum_i \\nabla \\ell_i$','ml','Gradient descent'],
+ ['g5','$\\mathbb{E}[\\nabla \\ell_I] = \\nabla f$ for uniform $I$','opt','Gradient descent'],
+ ['g6','A minibatch of size $B$ divides the variance by $B$','opt','Gradient descent'],
+ ['g7','Too large a step overshoots the minimum','opt','Gradient descent'],
+ ['g8','SGD converges when $\\sum_t \\alpha_t = \\infty$ and $\\sum_t \\alpha_t^2 < \\infty$','opt','Gradient descent'],
+ ['e1','$\\mathbb{E}[X] = \\sum_x x\\,P(X = x)$','prob','Gradient descent'],
+ ['e2','The mean of $n$ independent draws has variance $\\sigma^2/n$','prob','Gradient descent'],
+ ['e3','$\\mathrm{Var}(X+Y) = \\mathrm{Var}(X) + \\mathrm{Var}(Y)$ for independent $X, Y$','prob','Gradient descent'],
+ ['e4','$P(A \\mid B) = P(A \\cap B)\\,/\\,P(B)$','prob','Bayesian knowledge tracing'],
+ ['c1','Near $x_0$, $f(x) \\approx f(x_0) + \\nabla f^\\top \\Delta + \\tfrac12 \\Delta^\\top H \\Delta$','calc','Gradient descent'],
+ ['c2','The Hessian $H = \\nabla^2 f$ measures curvature','calc','Gradient descent'],
+ ['n1','A network is a composition of functions','ml','Neural networks'],
+ ['n2','$(g \\circ h)\\prime(x) = g\\prime(h(x))\\,h\\prime(x)$','calc','Neural networks'],
+ ['n3','Backprop gets every gradient in one backward pass','ml','Neural networks'],
+ ['n4','Training a network is gradient descent on its loss','ml','Neural networks'],
+ ['d1','Hash tables give constant-time lookup on average','ds','Data structures'],
+ ['d2','A good hash spreads keys uniformly','ds','Data structures'],
+ ['d3','Collisions slow lookup down','ds','Data structures'],
+ ['b1','$p(\\theta \\mid x) \\propto p(x \\mid \\theta)\\,p(\\theta)$','bayes','Bayesian knowledge tracing'],
+ ['b2','$P(A \\mid B) = P(B \\mid A)\\,P(A)\\,/\\,P(B)$','bayes','Bayesian knowledge tracing'],
+ ['b3','Each answer updates the estimate of what you know','bayes','Bayesian knowledge tracing'],
+].map(([id,text,s,src])=>({id,text,s,f:SUBS[s][1],src,kind:'claim'}));
+const A=[[['g1'],'g2'],[['g3'],'g4'],[['g4','e1'],'g5'],[['g5','e2'],'g6'],[['e3'],'e2'],[['g2','c1'],'g7'],[['c2'],'c1'],
+ [['g6','g7'],'g8'],[['n1','n2'],'n3'],[['n3','g2'],'n4'],[['d2'],'d1'],[['d3'],'d1'],[['e4'],'b2'],[['b2'],'b1'],[['b1','e1'],'b3']];
+const byId=Object.fromEntries(N.map(n=>[n.id,n]));
+const nodes=[...N],links=[];
+A.forEach(([ps,c],i)=>{ if(ps.length===1)links.push({source:ps[0],target:c,arrow:true,arg:i});
+  else{const j={id:'j'+i,kind:'junction',s:byId[c].s,f:byId[c].f};nodes.push(j);ps.forEach(p=>links.push({source:p,target:j.id,arg:i}));links.push({source:j.id,target:c,arrow:true,arg:i});}});
+// subfield anchors, grouped by field
+const anc={calc:[.34,.22],opt:[.50,.36],prob:[.30,.50],ml:[.70,.50],ds:[.86,.28],bayes:[.24,.82]};
+
+const stage=document.getElementById('stage'),svg=d3.select('#g');
+const W=stage.clientWidth,H=stage.clientHeight;
+svg.append('defs').append('marker').attr('id','arr').attr('viewBox','0 0 10 10').attr('refX',16).attr('refY',5).attr('markerWidth',7).attr('markerHeight',7).attr('orient','auto')
+ .append('path').attr('d','M1 1L9 5L1 9').attr('fill','none').attr('stroke','#c9c0ad').attr('stroke-width',1.4);
+const root=svg.append('g');
+const linkSel=root.append('g').selectAll('line').data(links).join('line').attr('class','link');
+const junc=root.append('g').selectAll('circle').data(nodes.filter(n=>n.kind==='junction')).join('circle').attr('class','junction').attr('r',2.5);
+const nodeSel=root.append('g').selectAll('g').data(N).join('g').attr('class','node');
+nodeSel.append('circle').attr('r',4.5);
+const labSel=d3.select('#labels').selectAll('div').data(N).join('div').attr('class','lab').html(d=>d.text)
+  .each(function(){renderMathInElement(this,{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false})});
+let tf=d3.zoomIdentity, labState=null; // labState: Map id->distance while something is highlighted
+// Label layout: greedy placement by priority, trying 8 spots around each point,
+// skipping any spot that overlaps a placed label, another point, or the edge.
+// A label with no free spot is hidden (the selected claim is always shown).
+const ov=(a,b)=>a[0]<b[2]&&b[0]<a[2]&&a[1]<b[3]&&b[1]<a[3];
+const deg=id=>A.filter(([ps,c])=>c===id||ps.includes(id)).length;
+const GRP=[...Object.keys(FIELDS).map(k=>({k,type:'field',name:FIELDS[k],has:n=>n.f===k})),
+           ...Object.keys(SUBS).map(k=>({k,type:'sub',name:SUBS[k][0],has:n=>n.s===k}))];
+const grpSel=d3.select('#labels').selectAll('div.grp').data(GRP).join('div').attr('class',g=>'grp '+g.type).text(g=>g.name)
+  .on('click',(e,g)=>{e.stopPropagation();g.type==='field'?goField(g.k):goSub(g.k)});
+const grpOp=g=>g.type==='field'?(level===1?1:0):(level===2?1:level===3?.4:0);
+let sizes=null;
+function measure(){sizes=new Map();labSel.each(function(d){sizes.set(d.id,[this.offsetWidth,this.offsetHeight])})}
+document.fonts&&document.fonts.ready.then(()=>{measure();placeLabels()});
+function vis(d){
+  if(labState){const n=labState.d.get(d.id);return n===undefined?null:{op:fade(n),pri:n}}
+  return level===3?{op:1,pri:100-deg(d.id)}:null;
+}
+function placeLabels(){
+  if(!sizes)measure();
+  const SW=stage.clientWidth,SH=stage.clientHeight,focus=labState&&labState.focus;
+  const pts=N.map(n=>{const x=tf.applyX(n.x),y=tf.applyY(n.y);return[x-7,y-7,x+7,y+7]});
+  const items=[];labSel.each(function(d){items.push({d,el:this,v:vis(d)})});
+  const placed=[];
+  grpSel.each(function(g){
+    const ns=N.filter(g.has),xs=ns.map(n=>tf.applyX(n.x)),ys=ns.map(n=>tf.applyY(n.y));
+    const w=this.offsetWidth,h=this.offsetHeight,x=(Math.min(...xs)+Math.max(...xs))/2-w/2,y=Math.min(...ys)-h-14;
+    let op=grpOp(g);if(labState)op*=.2;
+    const r=[x-6,y-3,x+w+6,y+h+3];
+    if(op>0&&placed.some(p=>ov(p,r)))op=0; // never stack group labels
+    this.style.transform=`translate(${x}px,${y}px)`;this.style.opacity=op;this.style.pointerEvents=op>=.4?'auto':'none';
+    if(op>0)placed.push(r);
+  });
+  items.filter(i=>i.v).sort((p,q)=>p.v.pri-q.v.pri).forEach(i=>{
+    let[w,h]=sizes.get(i.d.id);if(i.d.id===focus)w*=1.1;
+    const x=tf.applyX(i.d.x),y=tf.applyY(i.d.y),g=i.d.id===focus?13:10;
+    const cands=[[x+g,y-h/2],[x-g-w,y-h/2],[x-w/2,y-g-h],[x-w/2,y+g],[x+g,y-h+2],[x+g,y-2],[x-g-w,y-h+2],[x-g-w,y-2]];
+    for(const[cx,cy]of cands){const r=[cx-3,cy-2,cx+w+3,cy+h+2];
+      if(r[0]<0||r[2]>SW||r[1]<0||r[3]>SH)continue;
+      if(placed.some(p=>ov(p,r))||pts.some(p=>ov(p,r)))continue;
+      i.pos=[cx,cy];placed.push(r);break;}
+    if(!i.pos&&i.d.id===focus){i.pos=cands[0];placed.push([cands[0][0],cands[0][1],cands[0][0]+w,cands[0][1]+h])}
+  });
+  items.forEach(i=>{if(i.pos){i.el.style.transform=`translate(${i.pos[0]}px,${i.pos[1]}px)`;i.el.style.opacity=i.v.op}else i.el.style.opacity=0});
+  labSel.classed('focus',d=>d.id===focus);
+}
+function styleLabels(){placeLabels()}
+const subSel=root.append('g').selectAll('text').data(Object.keys(SUBS)).join('text').attr('class','lbl sub').attr('text-anchor','middle').text(k=>SUBS[k][0]);
+const fieldSel=root.append('g').selectAll('text').data(Object.keys(FIELDS)).join('text').attr('class','lbl field').attr('text-anchor','middle').text(k=>FIELDS[k]);
+
+const sim=d3.forceSimulation(nodes)
+ .force('link',d3.forceLink(links).id(d=>d.id).distance(d=>d.source.kind==='junction'||d.target.kind==='junction'?30:60).strength(.6))
+ .force('charge',d3.forceManyBody().strength(d=>d.kind==='junction'?-20:-280))
+ .force('x',d3.forceX(d=>anc[d.s][0]*W).strength(.12))
+ .force('y',d3.forceY(d=>anc[d.s][1]*H).strength(.12))
+ .force('collide',d3.forceCollide(d=>d.kind==='junction'?4:26))
+ .on('tick',()=>{
+  linkSel.attr('x1',d=>d.source.x).attr('y1',d=>d.source.y).attr('x2',d=>d.target.x).attr('y2',d=>d.target.y);
+  junc.attr('cx',d=>d.x).attr('cy',d=>d.y);
+  nodeSel.attr('transform',d=>`translate(${d.x},${d.y})`);placeLabels();
+  subSel.attr('x',k=>cen(n=>n.s===k)[0]).attr('y',k=>cen(n=>n.s===k)[1]-34);
+  fieldSel.attr('x',k=>cen(n=>n.f===k)[0]).attr('y',k=>cen(n=>n.f===k)[1]+9);
+ });
+const cen=f=>{const ns=N.filter(f);return[d3.mean(ns,n=>n.x),d3.min(ns,n=>n.y)+ (d3.max(ns,n=>n.y)-d3.min(ns,n=>n.y))/2]};
+const subTop=k=>{const ns=N.filter(n=>n.s===k);return d3.min(ns,n=>n.y)};
+subSel.attr('y',0);
+
+nodeSel.call(d3.drag().on('start',(e,d)=>{if(!e.active)sim.alphaTarget(.25).restart();d.fx=d.x;d.fy=d.y}).on('drag',(e,d)=>{d.fx=e.x;d.fy=e.y}).on('end',(e,d)=>{if(!e.active)sim.alphaTarget(0);d.fx=null;d.fy=null}));
+
+// semantic zoom
+let level=1,curField=null,curSub=null;
+const crumb=document.getElementById('crumb');
+function renderCrumb(){
+  let h=`<span data-go="home">Home</span><span class="sl">/</span>`;
+  if(level===1) h+='<b>Knowledge graph</b>';
+  else{h+=`<span data-go="all">Knowledge graph</span><span class="sl">/</span>`;
+    h+= level===2||!curSub ? `<b>${curField?FIELDS[curField]:'All fields'}</b>` : `<span data-go="field">${FIELDS[curField]}</span><span class="sl">/</span><b>${SUBS[curSub][0]}</b>`;}
+  crumb.innerHTML=h;
+  crumb.querySelectorAll('[data-go="all"]').forEach(el=>el.onclick=()=>fly(W/2,H/2,.85));
+  crumb.querySelectorAll('[data-go="field"]').forEach(el=>el.onclick=()=>goField(curField));
+}
+const zoom=d3.zoom().scaleExtent([.5,3]).on('zoom',e=>{
+  root.attr('transform',e.transform);tf=e.transform;placeLabels();const k=e.transform.k;
+  const L=k<1.05?1:k<1.65?2:3;
+  if(L!==level){level=L;if(L===1){curField=null;curSub=null}root.classed('L1',L===1).classed('L2',L===2).classed('L3',L===3);renderCrumb();styleLabels();}
+});
+svg.call(zoom);
+function fly(x,y,k){svg.transition().duration(650).ease(d3.easeCubicInOut).call(zoom.transform,d3.zoomIdentity.translate(W/2,H/2).scale(k).translate(-x,-y));}
+function goField(f){curField=f;curSub=null;const c=cen(n=>n.f===f);fly(c[0],c[1],1.3);setTimeout(renderCrumb,0)}
+fieldSel.on('click',(e,f)=>{e.stopPropagation();goField(f)});
+function goSub(s){curField=SUBS[s][1];curSub=s;const c=cen(n=>n.s===s);fly(c[0]+70,c[1],2);setTimeout(renderCrumb,0)}
+root.classed('L1',true);renderCrumb();
+setTimeout(()=>svg.call(zoom.transform,d3.zoomIdentity.translate(W/2,H/2).scale(.85).translate(-W/2,-H/2)),0);
+
+// lineage highlight + panel
+const prem=c=>A.filter(a=>a[1]===c),concl=p=>A.filter(a=>a[0].includes(p));
+const upstream=(id,acc=new Set())=>{prem(id).forEach(([ps])=>ps.forEach(p=>{if(!acc.has(p)){acc.add(p);upstream(p,acc)}}));return acc};
+const downstream=(id,acc=new Set())=>{concl(id).forEach(([,c])=>{if(!acc.has(c)){acc.add(c);downstream(c,acc)}});return acc};
+const FADE=[1,.82,.58,.4,.28], OUT=.07;
+function hops(id){ // BFS distance along the chain, both directions
+  const d=new Map([[id,0]]),q=[id];
+  while(q.length){const x=q.shift();
+    const nb=[...prem(x).flatMap(([ps])=>ps),...concl(x).map(([,c])=>c)];
+    // only walk outward in the direction we came from
+    nb.forEach(y=>{if(!d.has(y)&&(upstream(id).has(y)||downstream(id).has(y))){d.set(y,d.get(x)+1);q.push(y)}});}
+  return d;
+}
+const fade=n=>n===undefined?OUT:FADE[Math.min(n,FADE.length-1)];
+function highlight(id){
+  if(!id){labState=null;styleLabels();placeLabels();nodeSel.style('opacity',null).classed('up',false).classed('focus',false).select('circle').attr('r',4.5);
+    linkSel.attr('marker-end',null).style('opacity',null).classed('up',false).classed('down',false);junc.style('opacity',0);return}
+  const up=upstream(id),dn=downstream(id),d=hops(id);
+  nodeSel.classed('focus',n=>n.id===id).classed('up',n=>up.has(n.id)||dn.has(n.id))
+    .style('opacity',n=>fade(d.get(n.id))).select('circle').attr('r',n=>n.id===id?7:4.5);
+  const aU=new Set(),aD=new Set(),aDist=new Map();
+  A.forEach((a,i)=>{const[ps,c]=a;
+    if(c===id||up.has(c)){aU.add(i);aDist.set(i,Math.max(...ps.map(p=>d.get(p)??9)))}
+    if(dn.has(c)&&(ps.includes(id)||ps.some(p=>dn.has(p)))){aD.add(i);aDist.set(i,d.get(c))}});
+  linkSel.attr('marker-end',l=>l.arrow&&aDist.has(l.arg)?'url(#arr)':null)
+    .classed('up',l=>aU.has(l.arg)).classed('down',l=>aD.has(l.arg))
+    .style('opacity',l=>aDist.has(l.arg)?fade(aDist.get(l.arg)):OUT);
+  junc.style('opacity',j=>{const i=+j.id.slice(1);return aDist.has(i)?fade(aDist.get(i)):0});
+  labState={focus:id,d};styleLabels();placeLabels();
+}
+let pinned=null;
+nodeSel.on('mouseenter',(e,d)=>{if(!pinned)highlight(d.id)}).on('mouseleave',()=>{if(!pinned)highlight(null)}).on('click',(e,d)=>{e.stopPropagation();open(d.id)});
+svg.on('click',()=>{pinned=null;highlight(null);document.getElementById('panel').classList.remove('open');if(selSub)showSub(selSub)});
+
+// ---------- fields panel ----------
+const fp=document.getElementById('fpanel'),fpi=document.getElementById('fpanelIn');
+const fbtn=document.getElementById('fieldsBtn');
+function toggleFields(){fp.classList.toggle('open');fbtn.classList.toggle('on',fp.classList.contains('open'));setTimeout(placeLabels,280)}
+fbtn.onclick=e=>{e.stopPropagation();toggleFields()};
+document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='f'){e.preventDefault();toggleFields()}
+  else if(e.key==='Escape'){pinned=null;highlight(null);document.getElementById('panel').classList.remove('open');if(selSub)showSub(selSub)}});
+const tex=el=>renderMathInElement(el,{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false});
+let selSub=null;
+function showTree(){
+  selSub=null;highlight(null);
+  const branches=[...new Set(Object.values(BRANCH))];
+  fpi.innerHTML=`<div class="fp-h">Fields</div>`+branches.map(b=>`<div class="fp-branch">${b}</div>`+
+    Object.keys(FIELDS).filter(f=>BRANCH[f]===b).map(f=>`<div class="fp-row fp-field" data-f="${f}"><span>${FIELDS[f]}</span><span class="c">${N.filter(n=>n.f===f).length}</span></div>`+
+      Object.keys(SUBS).filter(k=>SUBS[k][1]===f).map(k=>`<div class="fp-row fp-sub" data-s="${k}"><span>${SUBS[k][0]}</span><span class="c">${N.filter(n=>n.s===k).length}</span></div>`).join('')).join('')).join('');
+  fpi.querySelectorAll('.fp-field').forEach(r=>r.onclick=()=>goField(r.dataset.f));
+  fpi.querySelectorAll('.fp-sub').forEach(r=>r.onclick=()=>{goSub(r.dataset.s);showSub(r.dataset.s)});
+}
+function showSub(k){
+  selSub=k;const mem=N.filter(n=>n.s===k),ids=new Set(mem.map(n=>n.id));
+  const tally=(pick)=>{const m=new Map();A.forEach(([ps,c])=>pick(ps,c).forEach(o=>{const t=byId[o].s;if(t!==k)m.set(t,(m.get(t)||0)+1)}));return[...m].sort((a,b)=>b[1]-a[1])};
+  const builds=tally((ps,c)=>ids.has(c)?ps:[]), used=tally((ps,c)=>ps.some(p=>ids.has(p))?[c]:[]);
+  const lessons=[...new Set(mem.map(n=>n.src))];
+  const linkRow=([t,n])=>`<div class="fp-row fp-link" data-s="${t}"><span>${SUBS[t][0]}<span class="fp-in"> ${FIELDS[SUBS[t][1]]}</span></span><span class="c">${n}</span></div>`;
+  fpi.innerHTML=`<div class="fp-back" id="fpBack">All fields</div>
+    <div class="fp-eyebrow">${FIELDS[SUBS[k][1]]}</div><div class="fp-title">${SUBS[k][0]}</div>
+    <div class="fp-meta">${mem.length} claims from ${lessons.length} ${lessons.length===1?'lesson':'lessons'}</div>
+    <div class="fp-actions"><span class="btn">Practice</span><span class="btn2">Make a quiz</span></div>
+    <div class="fp-sec">Claims</div>${mem.map(n=>`<div class="fp-claim" data-id="${n.id}">${n.text}</div>`).join('')}
+    ${builds.length?`<div class="fp-sec">Builds on</div>${builds.map(linkRow).join('')}`:''}
+    ${used.length?`<div class="fp-sec">Used by</div>${used.map(linkRow).join('')}`:''}
+    <div class="fp-sec">Lessons</div>${lessons.map(l=>`<div class="fp-row"><span>${l}</span></div>`).join('')}`;
+  tex(fpi);
+  document.getElementById('fpBack').onclick=()=>showTree();
+  fpi.querySelectorAll('.fp-claim').forEach(r=>r.onclick=()=>open(r.dataset.id));
+  fpi.querySelectorAll('.fp-link').forEach(r=>r.onclick=()=>{goSub(r.dataset.s);showSub(r.dataset.s)});
+  // spotlight this subfield in the graph
+  pinned=null;document.getElementById('panel').classList.remove('open');
+  labState={focus:null,d:new Map(mem.map(n=>[n.id,0]))};
+  nodeSel.classed('focus',false).classed('up',n=>ids.has(n.id)).style('opacity',n=>ids.has(n.id)?1:OUT).select('circle').attr('r',4.5);
+  linkSel.attr('marker-end',null).classed('up',false).classed('down',false).style('opacity',l=>ids.has(l.source.id)&&ids.has(l.target.id)?1:OUT);
+  junc.style('opacity',0);styleLabels();
+}
+showTree();
+const tag=n=>`${FIELDS[n.f]} / ${SUBS[n.s][0]}`;
+function open(id){
+  pinned=id;highlight(id);const n=byId[id];
+  const row=p=>`<div class="p-row" data-id="${p}">${byId[p].text}${byId[p].s!==n.s?`<span class="f">${SUBS[byId[p].s][0]}</span>`:''}</div>`;
+  const group=ps=>ps.length>1?`<div class="p-group">${ps.map(row).join('')}</div>`:row(ps[0]);
+  const because=prem(id).map(([ps])=>group(ps)).join('');
+  const leads=concl(id).map(([,c])=>row(c)).join('');
+  document.getElementById('panelIn').innerHTML=`<div class="p-close" id="pClose" title="Close  Esc">×</div><div class="p-eyebrow">${tag(n)}</div><div class="p-claim">${n.text}</div>
+   ${because?`<div class="p-sec">Follows from</div>${because}`:''}
+   ${leads?`<div class="p-sec">Leads to</div>${leads}`:''}
+   <div class="p-sec">Source</div><div class="p-src">${n.src}</div>
+   <div class="p-actions"><span class="btn">Practice</span><span class="btn2">Open lesson</span></div>`;
+  document.getElementById('pClose').onclick=ev=>{ev.stopPropagation();pinned=null;highlight(null);document.getElementById('panel').classList.remove('open');if(selSub)showSub(selSub)};
+  renderMathInElement(document.getElementById('panelIn'),{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false});
+  document.getElementById('panelIn').querySelectorAll('.p-row').forEach(r=>r.onclick=ev=>{ev.stopPropagation();open(r.dataset.id)});
+  document.getElementById('panel').classList.add('open');
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Home screen options</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c; --track:#4a443f;
+  --on-primary:#2b2622;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:36px;max-width:920px}
+.option{margin-bottom:48px;cursor:pointer;border-radius:6px;padding:20px;border:1px solid transparent;transition:border-color .15s,background .15s}
+.option:hover{background:#25211e;border-color:var(--hair)}
+.option.selected{border-color:var(--mute);background:#27231f}
+.opt-head{display:flex;align-items:baseline;gap:12px;margin-bottom:6px}
+.opt-letter{font:400 12px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 7px}
+.opt-title{font-size:20px;font-weight:500;letter-spacing:-0.3px}
+.opt-desc{color:var(--body);margin-bottom:16px;max-width:900px;font-size:15px;line-height:22px}
+
+.win{height:600px;background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair)}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.iconbtn{width:28px;height:28px;border-radius:9999px;display:grid;place-items:center;color:var(--mute)}
+.iconbtn svg{width:16px;height:16px}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}
+.spacer{flex:1}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px}
+.bodyx{flex:1;min-height:0;position:relative;display:flex}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+
+/* composer */
+.composer{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:14px 14px 10px}
+.composer .ph{font-size:17px;line-height:26px;color:var(--mute);margin-bottom:14px}
+.cfoot{display:flex;align-items:center;gap:8px}
+.seg{display:flex;background:var(--canvas);border:1px solid var(--hair);border-radius:3px;padding:2px}
+.seg span{font-size:12px;color:var(--mute);padding:3px 10px;border-radius:2px}
+.seg span.on{background:var(--active);color:var(--ink)}
+.chip{font-size:12px;color:var(--body);padding:4px 8px;border-radius:3px;border:1px solid var(--hair);display:flex;gap:6px;align-items:center}
+.chip svg{width:13px;height:13px}
+.go{margin-left:auto;background:var(--ink);color:var(--on-primary);font-size:13px;font-weight:500;padding:5px 12px;border-radius:3px}
+
+/* rows */
+.sec{font:400 11px 'DM Mono';color:var(--faint);letter-spacing:.4px;margin:28px 0 4px}
+.row{display:flex;align-items:baseline;gap:16px;padding:12px 0;border-bottom:1px solid var(--hair);font-size:14px}
+.row .t{color:var(--ink)}
+.row .m{color:var(--mute);font-size:13px}
+.row .w{margin-left:auto;font:400 11px 'DM Mono';color:var(--faint)}
+.mini{display:flex;gap:2px;width:72px;align-self:center}.mini i{flex:1;height:2px;background:var(--track);display:block}.mini i.d{background:var(--mute)}
+
+/* graph */
+svg.graph text{font-family:Inter;fill:var(--strong)}
+svg.graph .hub{font-size:13px;font-weight:500;fill:var(--ink)}
+svg.graph .leaf{font-size:10.5px;fill:var(--mute)}
+svg.graph line,svg.graph path{stroke:#5a534c;stroke-width:1}
+svg.graph .n{fill:var(--mute)}
+svg.graph .h{fill:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">What should you see when you open the app?</div>
+<div class="page-sub">Three home screens, all in the Warp style with the same collapsible sidebar, ⌘K and status bar as the lesson screen. The difference is how much room the knowledge graph gets compared with "pick up where you left off". Click the closest one and tell me what you'd change.</div>
+
+<!-- A -->
+<div class="option" data-choice="a" onclick="toggleSelect(this)">
+  <div class="opt-head"><span class="opt-letter">A</span><span class="opt-title">Start and continue; graph is its own page</span></div>
+  <div class="opt-desc">A question to start something new, then a plain list of what's in progress. The knowledge graph lives behind the sidebar or ⌘K as a full page. Quietest and fastest to get back into a lesson.</div>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb"><b>Home</b></span><span class="spacer"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyx"><div style="width:640px;margin:0 auto;padding-top:64px">
+      <div style="font-size:40px;line-height:48px;font-weight:400;letter-spacing:-1px;margin-bottom:24px">What do you want to <span style="font-family:'Instrument Serif';font-style:italic;font-size:46px">understand?</span></div>
+      <div class="composer"><div class="ph">e.g. why stochastic gradient descent converges</div>
+        <div class="cfoot"><div class="seg"><span class="on">Learn</span><span>Practice</span></div><span class="chip"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 5.5 6 10a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4L4 8a4.2 4.2 0 0 0 6 6l3.5-3.5"/></svg>Attach</span><span class="chip"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="6" y="2" width="4" height="8" rx="2"/><path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V14"/></svg>Dictate</span><span class="go">Start ↵</span></div></div>
+      <div class="sec">CONTINUE</div>
+      <div class="row"><span class="t">Gradient descent</span><span class="m">Step 4 of 9</span><div class="mini"><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i></i><i></i><i></i><i></i><i></i></div><span class="w">now</span></div>
+      <div class="row"><span class="t">Neural networks</span><span class="m">Waiting for your answer</span><span class="w">1d</span></div>
+      <div class="row"><span class="t">Linear algebra exam 2</span><span class="m">12 of 20 answered</span><span class="w">2d</span></div>
+      <div class="row"><span class="t">Relational model</span><span class="m">Step 2 of 6</span><span class="w">2d</span></div>
+    </div></div>
+    <div class="statusbar"><span>claude-opus-5-5</span><span>high</span><span>$4.12 this week</span></div>
+  </div>
+</div>
+
+<!-- B -->
+<div class="option" data-choice="b" onclick="toggleSelect(this)">
+  <div class="opt-head"><span class="opt-letter">B</span><span class="opt-title">The graph is home</span></div>
+  <div class="opt-desc">Like the original, everything you've learned fills the screen, but readable: grouped by topic with real labels, and individual facts only labeled once you zoom in. The start box sits at the bottom. Your progress is the first thing you see.</div>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb"><b>Home</b></span><span class="spacer"></span><span class="chip" style="margin-right:6px">Search graph</span><span class="kbd">⌘K</span></div>
+    <div class="bodyx">
+      <svg class="graph" viewBox="0 0 1200 500" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="position:absolute;inset:0">
+        <!-- Optimization cluster -->
+        <g><line x1="300" y1="150" x2="220" y2="100"/><line x1="300" y1="150" x2="200" y2="190"/><line x1="300" y1="150" x2="360" y2="90"/><line x1="300" y1="150" x2="390" y2="210"/><line x1="220" y1="100" x2="150" y2="130"/><line x1="390" y1="210" x2="470" y2="240"/>
+          <circle class="h" cx="300" cy="150" r="5"/><circle class="n" cx="220" cy="100" r="2.5"/><circle class="n" cx="200" cy="190" r="2.5"/><circle class="n" cx="360" cy="90" r="2.5"/><circle class="n" cx="390" cy="210" r="2.5"/><circle class="n" cx="150" cy="130" r="2.5"/><circle class="n" cx="470" cy="240" r="2.5"/>
+          <text class="hub" x="312" y="146">Gradient descent</text><text class="leaf" x="206" y="214">Unbiased estimators</text><text class="leaf" x="398" y="228">Step size</text></g>
+        <!-- Neural nets -->
+        <g><line x1="560" y1="260" x2="470" y2="240"/><line x1="560" y1="260" x2="640" y2="200"/><line x1="560" y1="260" x2="620" y2="330"/><line x1="560" y1="260" x2="500" y2="330"/><line x1="640" y1="200" x2="720" y2="170"/>
+          <circle class="h" cx="560" cy="260" r="5"/><circle class="n" cx="640" cy="200" r="2.5"/><circle class="n" cx="620" cy="330" r="2.5"/><circle class="n" cx="500" cy="330" r="2.5"/><circle class="n" cx="720" cy="170" r="2.5"/>
+          <text class="hub" x="572" y="256">Neural networks</text><text class="leaf" x="626" y="348">Backpropagation</text></g>
+        <!-- Databases -->
+        <g><line x1="900" y1="120" x2="980" y2="80"/><line x1="900" y1="120" x2="1000" y2="160"/><line x1="900" y1="120" x2="840" y2="70"/><line x1="900" y1="120" x2="860" y2="190"/>
+          <circle class="h" cx="900" cy="120" r="5"/><circle class="n" cx="980" cy="80" r="2.5"/><circle class="n" cx="1000" cy="160" r="2.5"/><circle class="n" cx="840" cy="70" r="2.5"/><circle class="n" cx="860" cy="190" r="2.5"/>
+          <text class="hub" x="912" y="116">Relational model</text><text class="leaf" x="1008" y="164">Normal forms</text></g>
+        <!-- Algorithms -->
+        <g><line x1="950" y1="340" x2="1040" y2="300"/><line x1="950" y1="340" x2="1050" y2="390"/><line x1="950" y1="340" x2="880" y2="390"/><line x1="950" y1="340" x2="900" y2="290"/><line x1="1050" y1="390" x2="1110" y2="430"/>
+          <circle class="h" cx="950" cy="340" r="5"/><circle class="n" cx="1040" cy="300" r="2.5"/><circle class="n" cx="1050" cy="390" r="2.5"/><circle class="n" cx="880" cy="390" r="2.5"/><circle class="n" cx="900" cy="290" r="2.5"/><circle class="n" cx="1110" cy="430" r="2.5"/>
+          <text class="hub" x="962" y="336">Data structures</text></g>
+        <!-- Bayes -->
+        <g><line x1="200" y1="360" x2="130" y2="320"/><line x1="200" y1="360" x2="150" y2="420"/><line x1="200" y1="360" x2="280" y2="390"/><line x1="280" y1="390" x2="500" y2="330"/>
+          <circle class="h" cx="200" cy="360" r="5"/><circle class="n" cx="130" cy="320" r="2.5"/><circle class="n" cx="150" cy="420" r="2.5"/><circle class="n" cx="280" cy="390" r="2.5"/>
+          <text class="hub" x="212" y="356">Bayesian inference</text></g>
+      </svg>
+      <div style="position:absolute;left:50%;bottom:20px;transform:translateX(-50%);width:640px">
+        <div class="composer" style="padding:12px 12px 10px"><div class="ph" style="margin-bottom:10px;font-size:16px">What do you want to understand?</div>
+          <div class="cfoot"><div class="seg"><span class="on">Learn</span><span>Practice</span></div><span class="chip">Attach</span><span class="chip">Dictate</span><span class="go">Start ↵</span></div></div>
+      </div>
+    </div>
+    <div class="statusbar"><span>5 topics</span><span>128 ideas</span><span>claude-opus-5-5</span><span>high</span></div>
+  </div>
+</div>
+
+<!-- C -->
+<div class="option" data-choice="c" onclick="toggleSelect(this)">
+  <div class="opt-head"><span class="opt-letter">C</span><span class="opt-title">Both, side by side</span></div>
+  <div class="opt-desc">Start box and continue list on the left; a small live preview of your graph on the right that opens the full graph when clicked. You see your progress without it taking over.</div>
+  <div class="win">
+    <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb"><b>Home</b></span><span class="spacer"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyx" style="gap:40px;padding:48px 56px 0">
+      <div style="flex:1;max-width:560px">
+        <div style="font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:20px">What do you want to <span style="font-family:'Instrument Serif';font-style:italic;font-size:38px">understand?</span></div>
+        <div class="composer"><div class="ph">e.g. why stochastic gradient descent converges</div>
+          <div class="cfoot"><div class="seg"><span class="on">Learn</span><span>Practice</span></div><span class="chip">Attach</span><span class="chip">Dictate</span><span class="go">Start ↵</span></div></div>
+        <div class="sec">CONTINUE</div>
+        <div class="row"><span class="t">Gradient descent</span><span class="m">Step 4 of 9</span><span class="w">now</span></div>
+        <div class="row"><span class="t">Neural networks</span><span class="m">Waiting for your answer</span><span class="w">1d</span></div>
+        <div class="row"><span class="t">Linear algebra exam 2</span><span class="m">12 of 20 answered</span><span class="w">2d</span></div>
+      </div>
+      <div style="flex:1;background:var(--sunk);border:1px solid var(--hair);border-radius:4px;height:400px;position:relative;overflow:hidden">
+        <div style="position:absolute;top:12px;left:14px;font:400 11px 'DM Mono';color:var(--faint);letter-spacing:.4px">WHAT YOU KNOW</div>
+        <div style="position:absolute;top:10px;right:12px;font-size:12px;color:var(--body)">Open graph ↗</div>
+        <svg class="graph" viewBox="0 0 520 400" width="100%" height="100%" style="position:absolute;inset:0">
+          <line x1="140" y1="130" x2="90" y2="100"/><line x1="140" y1="130" x2="100" y2="180"/><line x1="140" y1="130" x2="220" y2="200"/><line x1="220" y1="200" x2="300" y2="170"/><line x1="300" y1="170" x2="360" y2="110"/><line x1="300" y1="170" x2="340" y2="250"/><line x1="380" y1="300" x2="340" y2="250"/><line x1="380" y1="300" x2="450" y2="330"/><line x1="120" y1="300" x2="220" y2="200"/><line x1="120" y1="300" x2="80" y2="340"/>
+          <circle class="h" cx="140" cy="130" r="4.5"/><circle class="n" cx="90" cy="100" r="2.5"/><circle class="n" cx="100" cy="180" r="2.5"/><circle class="n" cx="220" cy="200" r="2.5"/><circle class="h" cx="300" cy="170" r="4.5"/><circle class="n" cx="360" cy="110" r="2.5"/><circle class="n" cx="340" cy="250" r="2.5"/><circle class="h" cx="380" cy="300" r="4.5"/><circle class="n" cx="450" cy="330" r="2.5"/><circle class="h" cx="120" cy="300" r="4.5"/><circle class="n" cx="80" cy="340" r="2.5"/>
+          <text class="hub" x="150" y="126">Gradient descent</text><text class="hub" x="310" y="166">Neural networks</text><text class="hub" x="390" y="296">Data structures</text><text class="hub" x="130" y="296">Bayesian inference</text>
+        </svg>
+      </div>
+    </div>
+    <div class="statusbar"><span>claude-opus-5-5</span><span>high</span><span>$4.12 this week</span></div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Practice screens</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&family=Caveat:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false})"></script>
+<style>
+:root{
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c; --track:#4a443f;
+  --on-primary:#2b2622; --ease:cubic-bezier(.32,.72,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:40px;max-width:940px}
+.step-h{display:flex;gap:12px;align-items:baseline;margin:0 0 12px}
+.step-h .n{font:400 12px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 7px}
+.step-h .t{font-size:20px;font-weight:500;letter-spacing:-0.3px}
+.step-h .d{color:var(--body);font-size:14px}
+.win{background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;margin-bottom:56px}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair)}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.iconbtn{width:28px;height:28px;border-radius:3px;display:grid;place-items:center;color:var(--mute)}
+.iconbtn svg{width:16px;height:16px}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+.btn{background:var(--ink);color:var(--on-primary);font-size:13px;font-weight:500;padding:7px 14px;border-radius:3px;cursor:pointer;white-space:nowrap;transition:background .12s,transform .1s;display:inline-block}
+.btn:hover{background:#fffdf8}.btn:active{transform:scale(.97)}
+.btn2{color:var(--ink);font-size:13px;padding:6px 13px;border-radius:3px;border:1px solid var(--hair);cursor:pointer;white-space:nowrap;transition:background .12s;display:inline-block}
+.btn2:hover{background:var(--hover)}
+.seg{display:inline-flex;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:2px}
+.seg span{font-size:13px;color:var(--mute);padding:4px 14px;border-radius:2px;cursor:pointer;transition:background .15s,color .15s}
+.seg span.on{background:var(--active);color:var(--ink)}
+.lbl{font-size:13px;color:var(--strong);margin:22px 0 8px;display:flex;justify-content:space-between}
+.lbl .opt{color:var(--faint);font-size:12px}
+.field{background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:8px 10px;font-size:14px;color:var(--ink);position:relative}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--active);border-radius:3px;padding:2px 4px 2px 8px;font-size:13px;color:var(--ink);margin:0 4px 4px 0}
+.chip .x{color:var(--mute);width:16px;text-align:center;cursor:pointer}
+.caret{display:inline-block;width:1px;height:16px;background:var(--ink);vertical-align:middle;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.sugg{position:absolute;left:-1px;right:-1px;top:calc(100% + 4px);background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:4px;z-index:3}
+.sugg div{display:flex;justify-content:space-between;gap:12px;padding:6px 8px;border-radius:3px;font-size:13px;color:var(--strong)}
+.sugg div.on{background:var(--active);color:var(--ink)}
+.sugg span{color:var(--faint);font-size:12px}
+.file{display:flex;align-items:center;gap:10px;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:8px 10px;font-size:13px}
+.file svg{width:16px;height:16px;color:var(--mute);flex:none}
+.file .m{color:var(--faint);font-size:12px}
+.file .r{margin-left:auto;color:var(--mute);font-size:12px;cursor:pointer}
+.drop{border:1px dashed var(--track);border-radius:4px;padding:18px;text-align:center;color:var(--mute);font-size:13px}
+.drop b{color:var(--ink);font-weight:500}
+.row3{display:flex;gap:12px}.row3>div{flex:1}
+.num{font:400 14px 'DM Mono';color:var(--ink)}
+.toggle{display:inline-block;width:28px;height:16px;border-radius:9999px;background:var(--ink);position:relative;vertical-align:middle;margin-right:8px}
+.toggle::after{content:'';position:absolute;right:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--canvas)}
+.radio{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:4px;margin-bottom:6px;cursor:pointer;background:var(--sunk)}
+.radio.on{border-color:var(--mute);background:var(--canvas)}
+.radio .o{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);flex:none;margin-top:3px}
+.radio.on .o{border:4px solid var(--ink)}
+.radio .t{color:var(--ink);font-size:14px}.radio .s{color:var(--mute);font-size:12.5px}
+.exam-only{transition:opacity .2s}
+.hide{display:none}
+
+/* paper */
+.paper{background:#f7f5f0;color:#1f1b18;border-radius:2px;padding:44px 52px;font-family:KaTeX_Main,'Times New Roman',serif;font-size:15px;line-height:23px;box-shadow:0 0 0 1px #000}
+.paper h2{font-weight:400;font-size:22px;text-align:center;margin-bottom:2px;font-family:KaTeX_Main,serif}
+.paper .sub{text-align:center;font-size:13px;color:#5a534c;margin-bottom:22px;font-style:italic}
+.paper .pq{margin-bottom:16px}
+.paper .pts{float:right;font-size:13px;color:#5a534c}
+.paper .pn{font-weight:700;margin-right:6px}
+
+/* results */
+.qlist{width:250px;flex:none;border-right:1px solid var(--hair);padding:14px 10px}
+.qitem{display:flex;justify-content:space-between;align-items:baseline;padding:8px 10px;border-radius:3px;cursor:pointer;color:var(--strong);font-size:13px;transition:background .1s}
+.qitem:hover{background:var(--hover)}
+.qitem.on{background:var(--active);color:var(--ink)}
+.qitem .sc{font:400 12px 'DM Mono';color:var(--mute)}
+.qitem.full .sc{color:var(--ink)}
+.bar{height:3px;background:var(--track);border-radius:2px;overflow:hidden;margin:8px 10px 16px}
+.bar i{display:block;height:100%;background:var(--ink)}
+.detail{flex:1;padding:28px 40px;overflow:auto}
+.dh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.dh .q{font-size:13px;color:var(--mute)}
+.dh .sc{font:400 22px 'DM Mono';color:var(--ink)}.dh .sc span{color:var(--faint);font-size:14px}
+.prob{font-size:16px;line-height:26px;color:var(--ink);margin-bottom:22px}
+.sec{font-size:13px;color:var(--mute);margin:22px 0 8px}
+.scan{background:#eeebe4;border-radius:2px;padding:14px 18px;font:500 22px/30px Caveat,cursive;color:#2a2f45;transform:rotate(-.3deg);position:relative}
+.scan .crop{position:absolute;right:8px;bottom:6px;font:400 10.5px Inter;color:#8a8279}
+.wrong{border-left:2px solid var(--ink);padding:4px 0 4px 14px;color:var(--strong);font-size:15px;line-height:24px}
+.steps{counter-reset:s}
+.st{display:flex;gap:14px;padding:10px 0;border-bottom:1px solid var(--hair);font-size:15px;line-height:24px;color:var(--strong)}
+.st::before{counter-increment:s;content:counter(s);font:400 12px/24px 'DM Mono';color:var(--faint);width:14px;flex:none;text-align:right}
+.st.miss{color:var(--ink)}
+.st.miss::after{content:'You went wrong here';margin-left:auto;font-size:12px;color:var(--mute);white-space:nowrap;padding-left:12px}
+.claims{display:flex;flex-wrap:wrap;gap:6px}
+.claim{border:1px solid var(--hair);border-radius:3px;padding:6px 10px;font-size:13px;color:var(--strong);cursor:pointer}
+.claim:hover{background:var(--hover)}
+.claim .f{color:var(--faint);font-size:11.5px;margin-left:6px}
+
+/* v2 create: question types + advanced */
+.types{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.type{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:4px;background:var(--sunk);cursor:pointer;transition:border-color .12s,background .12s}
+.type:hover{border-color:var(--faint)}
+.type.on{border-color:var(--mute);background:var(--canvas)}
+.type .t{color:var(--ink);font-size:14px}.type .s{color:var(--mute);font-size:12.5px}
+.cb{width:15px;height:15px;border:1.5px solid var(--faint);border-radius:3px;flex:none;margin-top:2px;position:relative;transition:background .12s,border-color .12s}
+.type.on .cb{background:var(--ink);border-color:var(--ink)}
+.type.on .cb::after{content:'';position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid var(--on-primary);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.opt.warn{color:var(--ink)}
+.btn.off{background:var(--active);color:var(--faint);pointer-events:none}
+.adv{margin-top:26px;border-top:1px solid var(--hair);padding-top:14px}
+.adv-h{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--strong);cursor:pointer;user-select:none;width:max-content}
+.adv-h:hover{color:var(--ink)}
+.adv-h svg{width:14px;height:14px;transition:transform .2s var(--ease)}
+.adv.open .adv-h svg{transform:rotate(90deg)}
+.adv-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s var(--ease)}
+.adv.open .adv-body{grid-template-rows:1fr}
+.adv-in{overflow:hidden;opacity:0;transition:opacity .18s}
+.adv.open .adv-in{opacity:1;transition-delay:.06s}
+
+/* v3: compact types, no descriptions */
+.types{grid-template-columns:repeat(4,auto);justify-content:start;gap:6px}
+.type{align-items:center;padding:7px 12px;gap:8px}
+.type .cb{margin-top:0}
+.type .t{font-size:13.5px;white-space:nowrap}
+
+/* v4 live topics */
+.tf{display:flex;flex-wrap:wrap;align-items:center;gap:0;cursor:text;min-height:40px;padding:6px 8px 2px}
+#chips{display:contents}
+.tf input{flex:1;min-width:160px;background:none;border:0;outline:0;color:var(--ink);font:14px Inter;padding:3px 2px 5px}
+.tf input::placeholder{color:var(--faint)}
+.tf:focus-within{border-color:var(--mute)}
+.sugg div{cursor:pointer}
+.prefill{font-size:12px;color:var(--faint);margin-top:8px}.prefill b{color:var(--body);font-weight:500}
+
+/* v5 course material */
+.files{display:flex;flex-direction:column;gap:4px}
+.scope{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:13px;color:var(--strong);cursor:pointer;user-select:none}
+.sw{width:28px;height:16px;border-radius:9999px;background:var(--track);position:relative;flex:none;transition:background .15s}
+.sw::after{content:'';position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--canvas);transition:transform .18s cubic-bezier(.32,.72,0,1)}
+.sw.on{background:var(--ink)}.sw.on::after{transform:translateX(12px)}
+
+.linkish{font-size:13px;color:var(--mute);cursor:pointer;border-bottom:1px solid var(--track);padding-bottom:1px}
+.linkish:hover{color:var(--ink);border-color:var(--mute)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">Practice: create, work, results</div>
+<div class="page-sub">Three screens in order. The first one is partly live: switch Quiz and Exam, toggle question types (Generate turns off if none are picked), and set the optional Scope, Style and Instructions. The last one is live too: click a question on the left.</div>
+
+<!-- 1. CREATE -->
+<div class="step-h"><span class="n">1</span><span class="t">Create</span><span class="d">Topics, a past exam to copy the style of, and how you'll answer</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb">Practice<span class="sl">/</span><b>New</b></span><span class="spacer"></span><span class="kbd">⌘K</span></div>
+  <div style="display:flex;justify-content:center;padding:36px 32px 40px">
+    <div style="width:620px">
+      <div style="font-size:32px;line-height:40px;letter-spacing:-0.8px;margin-bottom:18px">New practice</div>
+      <div class="seg" id="kind"><span data-k="quiz">Quiz</span><span class="on" data-k="exam">Exam</span></div>
+
+      <div class="lbl">Topics<span class="opt">Type and press Enter, or pick a suggestion</span></div>
+      <div class="field tf" id="tf"><span id="chips"></span><input id="tin" placeholder="e.g. minibatch variance" autocomplete="off"><div class="sugg" id="sugg" hidden></div></div>
+      <div class="prefill">Started from <b>Optimization</b> in the Fields panel, so its topics are filled in.</div>
+
+      <div class="lbl">Scope<span class="opt">Optional</span></div>
+          <div class="files">
+            <div class="file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>Lecture 7 slides.pdf<span class="m">42 pages</span><span class="r">Remove</span></div>
+            <div class="file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>Lecture 8 slides.pdf<span class="m">38 pages</span><span class="r">Remove</span></div>
+            <div class="file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>Course notes, chapter 3.pdf<span class="m">21 pages</span><span class="r">Remove</span></div>
+          </div>
+          <div class="drop" style="margin-top:6px;padding:12px">Add notes, slides or readings</div>
+          <label class="scope" id="scope"><span class="sw on"></span>Only ask about what these cover, using their notation</label>
+
+      <div class="lbl">Question types<span class="opt" id="typesNote">Pick at least one</span></div>
+      <div class="types" id="types">
+        <div class="type on"><span class="cb"></span><span class="t">Multiple choice</span></div>
+        <div class="type on"><span class="cb"></span><span class="t">Select all that apply</span></div>
+        <div class="type"><span class="cb"></span><span class="t">Short answer</span></div>
+        <div class="type on"><span class="cb"></span><span class="t">Free response</span></div>
+      </div>
+
+      <div class="lbl">Style<span class="opt">Optional</span></div>
+          <div class="file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>Midterm 2025.pdf<span class="m">6 pages</span><span class="r">Remove</span></div>
+          <div class="lbl">Instructions<span class="opt">Optional</span></div>
+          <div class="field" style="color:var(--body)">Focus on derivations, and include one proof</div>
+
+      <div class="exam-only" id="examOpts">
+        <div class="row3" style="margin-top:22px">
+          <div><div class="lbl" style="margin-top:0">Problems</div><div class="field num">6</div></div>
+          <div><div class="lbl" style="margin-top:0">Total points</div><div class="field num">100</div></div>
+          <div><div class="lbl" style="margin-top:0">Time limit</div><div class="field num"><span class="toggle"></span>75 min</div></div>
+        </div>
+      </div>
+      <div class="exam-only hide" id="quizOpts">
+        <div class="row3" style="margin-top:22px"><div style="flex:0 0 190px"><div class="lbl" style="margin-top:0">Problems</div><div class="field num">5</div></div></div>
+      </div>
+
+
+
+
+      <div style="margin-top:26px;display:flex;justify-content:flex-end"><span class="btn" id="genBtn">Generate exam</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span>claude-opus-5-5</span><span>high</span></div>
+</div>
+
+<!-- 2. WORK + UPLOAD -->
+<div class="step-h"><span class="n">2</span><span class="t">Work it, then upload</span><span class="d">The typeset exam on the left, your submission on the right</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb">Practice<span class="sl">/</span><b>Gradient descent practice exam</b></span><span class="spacer"></span><span style="font:400 13px 'DM Mono';color:var(--ink);margin-right:10px">52:14 left</span><span class="kbd">⌘K</span></div>
+  <div style="display:flex;min-height:640px">
+    <div style="flex:1;background:var(--sunk);padding:28px 36px;border-right:1px solid var(--hair);overflow:hidden;max-height:660px">
+      <div class="paper">
+        <h2>Practice Exam: Stochastic Gradient Descent</h2>
+        <div class="sub">6 problems, 100 points, 75 minutes. Show all work.</div>
+        <div class="pq"><span class="pts">15 pts</span><span class="pn">1.</span>Let $f(x)=\frac1N\sum_{i=1}^N \ell_i(x)$ and let $I$ be uniform on $\{1,\dots,N\}$. Show that $\mathbb{E}[\nabla \ell_I(x)] = \nabla f(x)$.</div>
+        <div class="pq"><span class="pts">20 pts</span><span class="pn">2.</span>Let $\hat g_B = \frac1B\sum_{j=1}^B \nabla \ell_{I_j}(x)$ with $I_1,\dots,I_B$ drawn independently and uniformly. If a single sample has variance $\sigma^2$, show that $\operatorname{Var}(\hat g_B) = \sigma^2/B$.</div>
+        <div class="pq"><span class="pts">20 pts</span><span class="pn">3.</span>For $f(x)=\frac{a}{2}x^2$ with $a>0$, find every step size $\alpha$ for which gradient descent converges from any starting point.</div>
+        <div class="pq"><span class="pts">15 pts</span><span class="pn">4.</span>Explain why a constant step size cannot drive SGD to the exact minimizer when $\sigma^2 > 0$.</div>
+      </div>
+    </div>
+    <div style="width:380px;flex:none;padding:24px">
+      <div style="display:flex;gap:8px;margin-bottom:10px"><span class="btn2">Download PDF</span><span class="btn2">Download .tex</span></div><div style="margin-bottom:24px"><span class="linkish">Answer in the app instead</span></div>
+      <div class="lbl" style="margin-top:0">Your work</div>
+      <div class="file"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>GoodNotes export.pdf<span class="m">4 pages</span><span class="r">Replace</span></div>
+      <div class="drop" style="margin-top:14px"><b>Drop a PDF or photos</b><br>or paste from the clipboard</div>
+      <div style="margin-top:24px"><span class="btn" style="width:100%;text-align:center">Grade my work</span></div>
+      <div style="margin-top:28px">
+        <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--strong);margin-bottom:8px"><span>Reading page 3 of 4</span><span style="font:400 12px 'DM Mono';color:var(--faint)">0:41</span></div>
+        <div class="bar" style="margin:0"><i style="width:62%"></i></div>
+      </div>
+    </div>
+  </div>
+  <div class="statusbar"><span>claude-opus-5-5</span><span>high</span><span>$0.31</span></div>
+</div>
+
+<!-- 3. RESULTS -->
+<div class="step-h"><span class="n">3</span><span class="t">Results</span><span class="d">Each question with your work, where it went wrong, and the full solution</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><div class="iconbtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div><span class="crumb">Practice<span class="sl">/</span><b>Gradient descent practice exam</b></span><span class="spacer"></span><span class="btn2" style="padding:3px 10px;font-size:12px;margin-right:6px">Retake similar</span><span class="kbd">⌘K</span></div>
+  <div style="display:flex;height:720px">
+    <div class="qlist">
+      <div style="padding:4px 10px 0;display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:13px;color:var(--mute)">Score</span><span style="font:400 24px 'DM Mono'">72<span style="font-size:13px;color:var(--faint)"> / 100</span></span></div>
+      <div class="bar"><i style="width:72%"></i></div>
+      <div class="qitem full" data-q="1"><span>1. Unbiased estimate</span><span class="sc">15/15</span></div>
+      <div class="qitem on" data-q="2"><span>2. Minibatch variance</span><span class="sc">10/20</span></div>
+      <div class="qitem" data-q="3"><span>3. Stable step sizes</span><span class="sc">14/20</span></div>
+      <div class="qitem full" data-q="4"><span>4. Constant step size</span><span class="sc">15/15</span></div>
+      <div class="qitem" data-q="5"><span>5. Momentum</span><span class="sc">8/15</span></div>
+      <div class="qitem full" data-q="6"><span>6. Decay schedules</span><span class="sc">10/15</span></div>
+      <div style="padding:18px 10px 0"><span class="btn" style="width:100%;text-align:center">Review what I missed</span></div>
+    </div>
+    <div class="detail">
+      <div class="dh"><span class="q">Question 2</span><span class="sc">10<span> / 20</span></span></div>
+      <div class="prob">Let $\hat g_B = \frac1B\sum_{j=1}^B \nabla \ell_{I_j}(x)$ with $I_1,\dots,I_B$ drawn independently and uniformly. If a single sample has variance $\sigma^2$, show that $\operatorname{Var}(\hat g_B) = \sigma^2/B$.</div>
+
+      <div class="sec">Your work</div>
+      <div class="scan">Var(ĝ) = (1/B) Σ Var(∇ℓ<sub>I</sub>)<br>= (1/B)(Bσ²) = σ²&nbsp;&nbsp;?? should be σ²/B<span class="crop">Page 2, from your upload</span></div>
+
+      <div class="sec">Where it went wrong</div>
+      <div class="wrong">You pulled the $\frac1B$ out of the variance as $\frac1B$, but constants come out squared: $\operatorname{Var}(cX) = c^2\operatorname{Var}(X)$. You also split the variance of the sum without saying the samples are independent, which is what makes that step valid.</div>
+
+      <div class="sec">Solution</div>
+      <div class="steps">
+        <div class="st">Write the estimate as $\hat g_B = \frac1B S$ where $S = \sum_{j=1}^B \nabla \ell_{I_j}(x)$.</div>
+        <div class="st">The $I_j$ are independent, so variances add: $\operatorname{Var}(S) = \sum_{j=1}^B \operatorname{Var}(\nabla \ell_{I_j}) = B\sigma^2$.</div>
+        <div class="st miss">A constant factor comes out squared: $\operatorname{Var}(\frac1B S) = \frac{1}{B^2}\operatorname{Var}(S)$.</div>
+        <div class="st">So $\operatorname{Var}(\hat g_B) = \frac{B\sigma^2}{B^2} = \frac{\sigma^2}{B}$.</div>
+      </div>
+
+      <div class="sec">Tests these claims</div>
+      <div class="claims">
+        <span class="claim">$\operatorname{Var}(X+Y) = \operatorname{Var}(X)+\operatorname{Var}(Y)$ for independent $X,Y$<span class="f">Probability theory</span></span>
+        <span class="claim">A minibatch of size $B$ divides the variance by $B$<span class="f">Optimization</span></span>
+      </div>
+      <div style="margin-top:22px;display:flex;gap:8px"><span class="btn">Review these claims</span><span class="btn2">Ask about this question</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span>Graded in 1:12</span><span>claude-opus-5-5</span><span>$0.42</span></div>
+</div>
+</div>
+
+<script>
+
+// ---- topics: live input with suggestions from your graph ----
+const SRC=[
+ ['Optimization','Subfield, 5 claims'],['Probability theory','Subfield, 4 claims'],['Calculus','Subfield, 4 claims'],['Statistics','Subfield, 3 claims'],
+ ['Artificial intelligence','Subfield, 5 claims'],['Data structures','Subfield, 3 claims'],
+ ['Minibatch gradients are unbiased','Gradient descent, step 4'],['Variance shrinks with batch size','Gradient descent, step 5'],
+ ['Step size and noise','Gradient descent, step 6'],['Convergence on a quadratic','Gradient descent, step 7'],['Momentum','Gradient descent, step 8'],
+ ['Backpropagation','Neural networks, step 3'],['Chain rule','Claim in Calculus'],['Bayes’ rule','Claim in Statistics'],['Hash tables','Data structures, step 2'],
+];
+let topics=['Minibatch gradients are unbiased','Variance shrinks with batch size','Step size and noise'],hi=0,matches=[];
+const chips=document.getElementById('chips'),tin=document.getElementById('tin'),sugg=document.getElementById('sugg');
+function drawChips(){chips.innerHTML=topics.map((t,i)=>`<span class="chip">${t}<span class="x" data-i="${i}">×</span></span>`).join('');
+  chips.querySelectorAll('.x').forEach(x=>x.onclick=e=>{e.stopPropagation();topics.splice(+x.dataset.i,1);drawChips();tin.focus()})}
+function drawSugg(){const q=tin.value.trim().toLowerCase();
+  if(!q){sugg.hidden=true;return}
+  matches=SRC.filter(([t])=>t.toLowerCase().includes(q)&&!topics.includes(t)).slice(0,5);
+  const items=[...matches.map(([t,m])=>[t,m]),[tin.value.trim(),'Not in your graph yet, add as written']];
+  matches=items;hi=Math.min(hi,items.length-1);
+  sugg.innerHTML=items.map(([t,m],i)=>`<div class="${i===hi?'on':''}" data-i="${i}">${t}<span>${m}</span></div>`).join('');
+  sugg.hidden=false;sugg.querySelectorAll('div').forEach(d=>d.onmousedown=e=>{e.preventDefault();add(+d.dataset.i)})}
+function add(i){const t=matches[i]&&matches[i][0];if(t&&!topics.includes(t))topics.push(t);tin.value='';hi=0;drawChips();drawSugg()}
+tin.oninput=()=>{hi=0;drawSugg()};
+tin.onkeydown=e=>{
+  if(e.key==='ArrowDown'&&!sugg.hidden){e.preventDefault();hi=Math.min(hi+1,matches.length-1);drawSugg()}
+  else if(e.key==='ArrowUp'&&!sugg.hidden){e.preventDefault();hi=Math.max(hi-1,0);drawSugg()}
+  else if((e.key==='Enter'||e.key===',')&&tin.value.trim()){e.preventDefault();add(hi)}
+  else if(e.key==='Backspace'&&!tin.value&&topics.length){topics.pop();drawChips()}
+  else if(e.key==='Escape'){sugg.hidden=true}};
+tin.onblur=()=>setTimeout(()=>sugg.hidden=true,100);
+document.getElementById('tf').onclick=()=>tin.focus();
+drawChips();
+
+document.getElementById('scope').onclick=e=>{e.preventDefault();e.currentTarget.querySelector('.sw').classList.toggle('on')};
+const genBtn=document.getElementById('genBtn');
+document.querySelectorAll('.type').forEach(t=>t.onclick=()=>{t.classList.toggle('on');
+  const n=document.querySelectorAll('.type.on').length;
+  genBtn.classList.toggle('off',n===0);document.getElementById('typesNote').classList.toggle('warn',n===0);});
+document.querySelectorAll('#kind span').forEach(s=>s.onclick=()=>{
+  document.querySelectorAll('#kind span').forEach(x=>x.classList.toggle('on',x===s));
+  const exam=s.dataset.k==='exam';
+  document.getElementById('examOpts').classList.toggle('hide',!exam);
+  document.getElementById('quizOpts').classList.toggle('hide',exam);
+  document.getElementById('genBtn').textContent=exam?'Generate exam':'Generate quiz';
+});
+document.querySelectorAll('.qitem').forEach(q=>q.onclick=()=>document.querySelectorAll('.qitem').forEach(x=>x.classList.toggle('on',x===q)));
+</script>
+</body>
+</html>

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Focus layout, Warp style</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}]})"></script>
+<style>
+:root{
+  /* Warp tokens */
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  /* derived warm steps for states (my additions) */
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c; --track:#4a443f;
+  --on-primary:#2b2622;
+  --ease:cubic-bezier(.32,.72,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:32px;max-width:900px}
+kbd{font:400 12px 'DM Mono';color:var(--strong);border:1px solid var(--hair);border-radius:3px;padding:0 5px;background:var(--canvas)}
+
+.win{height:740px;background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair);position:relative}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.iconbtn{width:28px;height:28px;border-radius:9999px;display:grid;place-items:center;color:var(--mute);cursor:pointer;transition:background .12s,color .12s}
+.iconbtn:hover{background:var(--hover);color:var(--ink)}
+.iconbtn svg{width:16px;height:16px}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.progbtn{display:flex;align-items:center;gap:10px;padding:5px 10px;border-radius:3px;cursor:pointer;transition:background .12s}
+.progbtn:hover,.progbtn.open{background:var(--hover)}
+.prog{display:flex;gap:3px;width:170px}.prog i{flex:1;height:2px;background:var(--track);display:block}
+.prog i.d{background:var(--mute)}.prog i.c{background:var(--ink)}
+.progbtn span{color:var(--mute);font:400 12px 'DM Mono'}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px;margin-left:4px}
+
+.body{flex:1;display:flex;min-height:0}
+.side{width:0;flex:none;overflow:hidden;border-right:1px solid transparent;transition:width .26s var(--ease),border-color .26s}
+.side.open{width:248px;border-color:var(--hair)}
+.side-in{width:248px;padding:10px 8px;display:flex;flex-direction:column;gap:1px;opacity:0;transform:translateX(-8px);transition:opacity .18s,transform .26s var(--ease)}
+.side.open .side-in{opacity:1;transform:none;transition-delay:.04s}
+.item{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:3px;color:var(--strong);font-size:13px;cursor:default;transition:background .1s}
+.item:hover{background:var(--hover)}
+.item.active{background:var(--soft);color:var(--ink)}
+.item svg{width:15px;height:15px;color:var(--mute);flex:none}
+.item .when{margin-left:auto;color:var(--faint);font:400 11px 'DM Mono'}
+.sec{font:400 11px 'DM Mono';color:var(--faint);padding:16px 8px 4px;letter-spacing:.4px}
+
+.main{flex:1;overflow:hidden;position:relative}
+.col{max-width:680px;margin:0 auto;padding:44px 32px 0}
+.step-eyebrow{font:400 12px 'DM Mono';color:var(--mute);margin-bottom:10px}
+h1.lesson{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:20px}
+.col p{color:var(--strong);font-size:16px;line-height:26px;margin-bottom:14px}
+.callout{border-left:1px solid var(--mute);padding:4px 0 4px 16px;margin:8px 0 22px;color:var(--body);font-size:15px;line-height:24px}
+.callout em{font-family:'Instrument Serif';font-style:italic;font-size:20px;color:var(--ink);margin-right:2px}
+.q{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:20px}
+.q-label{font-size:13px;color:var(--mute);margin-bottom:6px}
+.q-text{font-size:16px;line-height:24px;color:var(--ink);margin-bottom:12px}
+.choice{display:flex;gap:12px;align-items:flex-start;padding:9px 10px;border-radius:3px;color:var(--strong);font-size:14px;border:1px solid transparent;cursor:pointer;transition:background .1s,border-color .1s,color .1s}
+.choice:hover{background:var(--hover)}
+.choice.picked{background:var(--canvas);border-color:var(--mute);color:var(--ink)}
+.choice .k{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:2px;padding:0 5px;margin-top:1px;flex:none;transition:all .12s}
+.choice.picked .k{background:var(--ink);border-color:var(--ink);color:var(--on-primary)}
+.q-foot{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid var(--hair)}
+.seg{display:flex;background:var(--canvas);border:1px solid var(--hair);border-radius:3px;padding:2px}
+.seg span{font-size:12px;color:var(--mute);padding:3px 10px;border-radius:2px;cursor:pointer;transition:background .12s,color .12s}
+.seg span.on{background:var(--active);color:var(--ink)}
+.think{flex:1;font-size:13px;color:var(--faint);padding:6px 10px;border:1px solid var(--hair);border-radius:3px;background:var(--canvas)}
+.btn{background:var(--ink);color:var(--on-primary);font-size:14px;font-weight:500;padding:6px 14px;border-radius:3px;white-space:nowrap;cursor:pointer;transition:background .12s,transform .1s}
+.btn:hover{background:#fffdf8}.btn:active{transform:scale(.97)}
+.fade{position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,var(--canvas));pointer-events:none}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+
+.pop{position:absolute;top:44px;right:52px;width:300px;background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:8px;z-index:5;
+  transform-origin:top right;opacity:0;transform:scale(.97) translateY(-4px);pointer-events:none;transition:opacity .14s ease-out,transform .18s var(--ease)}
+.pop.open{opacity:1;transform:none;pointer-events:auto}
+.pop h4{font:400 11px 'DM Mono';color:var(--faint);letter-spacing:.4px;padding:4px 8px 6px;font-weight:400}
+.ps{display:flex;gap:10px;align-items:baseline;padding:5px 8px;border-radius:3px;font-size:13px;color:var(--faint)}
+.ps .n{font:400 11px 'DM Mono';width:14px;text-align:right;flex:none}
+.ps.done{color:var(--body)}
+.ps.cur{background:var(--active);color:var(--ink)}
+.ps .chk{margin-left:auto;color:var(--mute);font-size:12px}
+.hint{color:var(--body);font-size:14px;margin-top:16px}
+
+/* v6: higher-contrast choices */
+.q-label{font-size:14px;color:var(--body)}
+.choice{align-items:center;gap:12px;padding:10px 12px;margin-bottom:6px;font-size:15px;line-height:22px;color:var(--ink);background:var(--canvas);border:1px solid var(--hair);border-radius:4px}
+.choice:hover{background:var(--hover);border-color:var(--faint)}
+.choice.picked{background:var(--canvas);border-color:var(--ink)}
+.choice .k{display:grid;place-items:center;width:22px;height:22px;padding:0;margin:0;font-size:12px;color:var(--ink);background:var(--active);border:1px solid var(--faint);border-radius:3px}
+.choice.picked .k{background:var(--ink);border-color:var(--ink);color:var(--on-primary)}
+.q-foot{margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">Focus layout, restyled after Warp</div>
+<div class="page-sub">Same layout and interactions as before, now with Warp's warm dark brown canvas, off-white text, no color accent, 3–4px corners, no shadows, Inter at regular weight, DM Mono for labels and numbers, and an occasional Instrument Serif italic. Try <kbd>⌘\</kbd>, click the progress bar, and press <kbd>1</kbd>–<kbd>3</kbd>.</div>
+
+<div class="win">
+  <div class="titlebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="iconbtn" id="sbBtn" title="Toggle sidebar ⌘\"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></div>
+    <span class="crumb">Gradient descent<span class="sl">/</span><b>Minibatch gradients are unbiased</b></span>
+    <span class="spacer"></span>
+    <div class="progbtn" id="progBtn"><div class="prog"><i class="d"></i><i class="d"></i><i class="d"></i><i class="c"></i><i></i><i></i><i></i><i></i><i></i></div><span>4/9</span></div>
+    <span class="kbd">⌘K</span>
+    <div class="pop" id="pop">
+      <h4>PATH TO GOAL</h4>
+      <div class="ps done"><span class="n">1</span>The gradient descent step<span class="chk">✓</span></div>
+      <div class="ps done"><span class="n">2</span>Loss as an average<span class="chk">✓</span></div>
+      <div class="ps done"><span class="n">3</span>Expectation of a random pick<span class="chk">✓</span></div>
+      <div class="ps cur"><span class="n">4</span>Minibatch gradients are unbiased</div>
+      <div class="ps"><span class="n">5</span>Variance shrinks with batch size</div>
+      <div class="ps"><span class="n">6</span>Step size and noise</div>
+      <div class="ps"><span class="n">7</span>Convergence on a quadratic</div>
+      <div class="ps"><span class="n">8</span>Momentum</div>
+      <div class="ps"><span class="n">9</span>Goal: why SGD works</div>
+    </div>
+  </div>
+  <div class="body">
+    <div class="side" id="side"><div class="side-in">
+      <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 3v10M3 8h10"/></svg>New lesson</div>
+      <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5 6h6M5 9h4"/></svg>Practice</div>
+      <div class="item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="7" cy="12" r="1.6"/><path d="M5.4 4.4l5.1.4M4.6 5.5l1.8 5M11.2 6.4l-3.3 4.4"/></svg>Knowledge graph</div>
+      <div class="sec">LESSONS</div>
+      <div class="item active">Gradient descent<span class="when">now</span></div>
+      <div class="item">Neural networks<span class="when">1d</span></div>
+      <div class="item">Relational model<span class="when">2d</span></div>
+      <div class="item">Data structures<span class="when">3d</span></div>
+      <div class="item">Thermodynamic computing<span class="when">3d</span></div>
+      <div class="item">Bayesian knowledge tracing<span class="when">Oct 8</span></div>
+      <div class="sec">PRACTICE</div>
+      <div class="item">Linear algebra exam 2<span class="when">2d</span></div>
+      <div class="item">Probability drills<span class="when">5d</span></div>
+    </div></div>
+    <div class="main"><div class="col">
+      <div class="step-eyebrow">STEP 4 OF 9</div>
+      <h1 class="lesson">Minibatch gradients are unbiased</h1>
+      <p>Freeze the current parameters $\mathbf{x}$. Pick one example $I$ uniformly and use its gradient as the estimate, $\hat{\mathbf g} = \nabla \ell_I(\mathbf x)$. Each example has probability $1/N$, so</p>
+      <p>$$\mathbb E[\hat{\mathbf g}] = \sum_{i=1}^N \tfrac1N \nabla\ell_i(\mathbf x) = \mathbf g.$$</p>
+      <div class="callout"><em>Unbiased</em> means the estimate is right on average, not that each estimate is accurate.</div>
+      <div class="q">
+        <div class="q-text">Why do you think a bigger minibatch makes each step more reliable?</div>
+        <div class="choice" data-k="1"><span class="k">1</span>It removes the bias of single-example gradients</div>
+        <div class="choice" data-k="2"><span class="k">2</span>Averaging shrinks the variance of the estimate</div>
+        <div class="choice" data-k="3"><span class="k">3</span>It makes the loss surface smoother</div>
+        <div class="q-foot"><div class="seg" id="seg"><span>Guess</span><span class="on">Fairly sure</span><span>Certain</span></div><div class="think">Why? (optional)</div><span class="btn">Submit ↵</span></div>
+      </div>
+    </div><div class="fade"></div></div>
+  </div>
+  <div class="statusbar"><span>claude-opus-5-5</span><span>high</span><span>83.7k of 1M</span><span>$0.17</span></div>
+</div>
+<div class="hint">Every color above is from the Warp spec except a few in-between warm shades I added for hover, selected and disabled states, since the spec only covers a marketing page.</div>
+</div>
+
+<script>
+const side=document.getElementById('side'),pop=document.getElementById('pop'),pb=document.getElementById('progBtn');
+document.getElementById('sbBtn').onclick=e=>{e.stopPropagation();side.classList.toggle('open')};
+pb.onclick=e=>{e.stopPropagation();pop.classList.toggle('open');pb.classList.toggle('open')};
+document.addEventListener('click',e=>{if(!pop.contains(e.target)){pop.classList.remove('open');pb.classList.remove('open')}});
+const pick=k=>document.querySelectorAll('.choice').forEach(c=>c.classList.toggle('picked',c.dataset.k===k));
+document.querySelectorAll('.choice').forEach(c=>c.onclick=()=>pick(c.dataset.k));
+document.querySelectorAll('#seg span').forEach(s=>s.onclick=()=>{document.querySelectorAll('#seg span').forEach(x=>x.classList.remove('on'));s.classList.add('on')});
+document.addEventListener('keydown',e=>{
+  if((e.metaKey||e.ctrlKey)&&e.key==='\\'){e.preventDefault();side.classList.toggle('open')}
+  else if(['1','2','3'].includes(e.key))pick(e.key);
+  else if(e.key==='Escape'){pop.classList.remove('open');pb.classList.remove('open')}
+});
+</script>
+</body>
+</html>

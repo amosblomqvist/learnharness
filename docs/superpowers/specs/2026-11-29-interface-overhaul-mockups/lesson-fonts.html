@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Computer Modern variants</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/computer-modern@0.1.2/cmu-serif.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/computer-modern@0.1.2/cmu-concrete.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sugina-dev/latin-modern-web@1.0.1/style/latinmodern-roman.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js" onload="renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false})"></script>
+<style>
+:root{--canvas:#2b2622;--soft:#383330;--hair:#3f3a36;--ink:#f7f5f0;--strong:#dad2c1;--body:#c9c0ad;--mute:#aea69c;--faint:#7d756c;--active:#423c37;--sunk:#24201d;--on-primary:#2b2622;
+  --ok:#8cbf7a;--bad:#e2816f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:28px;max-width:960px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.option{background:var(--canvas);border:1px solid var(--hair);border-radius:6px;cursor:pointer;overflow:hidden;transition:border-color .15s}
+.option:hover{border-color:var(--faint)}.option.selected{border-color:var(--ink)}
+.head{display:flex;align-items:baseline;gap:10px;padding:12px 16px;border-bottom:1px solid var(--hair)}
+.head .l{font:400 12px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:0 6px}
+.head .n{font-size:15px;font-weight:500}.head .w{margin-left:auto;font-size:12px;color:var(--faint)}
+.lesson{padding:22px 26px 22px}
+.eyebrow{font:400 12px 'DM Mono';color:var(--mute);margin-bottom:8px}
+.lesson h1{font-weight:400;font-size:30px;line-height:36px;margin-bottom:12px}
+.lesson p{font-size:18.5px;line-height:1.6;color:var(--strong);margin-bottom:14px}
+.q{background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:16px}
+.q .t{font-size:18px;line-height:26px;color:var(--ink);margin-bottom:10px}
+.ch{display:flex;align-items:center;gap:12px;padding:8px 12px;margin-bottom:6px;border:1px solid var(--hair);border-radius:4px;background:var(--canvas);font-size:16.5px;line-height:24px;color:var(--strong)}
+.ch .k{display:grid;place-items:center;width:22px;height:22px;font:400 12px 'DM Mono';color:var(--ink);background:var(--active);border:1px solid var(--faint);border-radius:3px;flex:none}
+.ch .tag{margin-left:auto;font:400 12px Inter;white-space:nowrap}
+.ch.right{border-color:var(--ok);color:var(--ink)}.ch.right .k{background:var(--ok);border-color:var(--ok);color:var(--on-primary)}.ch.right .tag{color:var(--ok)}
+.ch.wrong{border-color:var(--bad)}.ch.wrong .k{border-color:var(--bad);color:var(--bad);background:transparent}.ch.wrong .tag{color:var(--bad)}
+.ch.dim{opacity:.45}
+.res{display:flex;gap:14px;align-items:baseline;margin-top:12px;padding-top:12px;border-top:1px solid var(--hair)}
+.res .v{font:500 14px Inter;color:var(--bad)}.res .c{font-size:13px;color:var(--mute)}.res .c b{font-weight:400;color:var(--body)}
+.expl{font-size:17px;line-height:1.6;color:var(--strong);margin-top:8px}
+.notes{padding:12px 16px;border-top:1px solid var(--hair);font-size:13px;color:var(--body);line-height:20px}.notes span{color:var(--ink)}
+.f-katex .lesson h1,.f-katex .lesson p,.f-katex .q .t,.f-katex .ch,.f-katex .expl{font-family:KaTeX_Main,serif}
+.f-cmu .lesson h1,.f-cmu .lesson p,.f-cmu .q .t,.f-cmu .ch,.f-cmu .expl{font-family:'CMU Serif',serif}
+.f-lm .lesson h1,.f-lm .lesson p,.f-lm .q .t,.f-lm .ch,.f-lm .expl{font-family:'Latin Modern Roman',serif}
+.f-conc .lesson h1,.f-conc .lesson p,.f-conc .q .t,.f-conc .ch,.f-conc .expl{font-family:'CMU Concrete',serif}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="page-h">Computer Modern, four ways</div>
+<div class="page-sub">The same lesson and answered question in four builds of the LaTeX typeface. The math is the same in all four. The card also shows the new red and green for wrong and right. Click the one you like.</div>
+<div class="grid" id="grid"></div>
+</div>
+<template id="tpl">
+ <div class="lesson">
+  <div class="eyebrow">STEP 4 OF 9</div>
+  <h1>Minibatch gradients are unbiased</h1>
+  <p>Pick one of the 128 examples uniformly, so each has probability $1/N$. Its gradient $\hat{\mathbf g} = \nabla \ell_I(\mathbf x)$ satisfies $\mathbb E[\hat{\mathbf g}] = \mathbf g$: right on average, though one draw can be off by 40% or more.</p>
+  <div class="q">
+   <div class="t">Why do you think a bigger minibatch makes each step more reliable?</div>
+   <div class="ch wrong"><span class="k">1</span>It removes the bias of single-example gradients<span class="tag">×</span></div>
+   <div class="ch right"><span class="k">2</span>Averaging $B$ gradients shrinks the variance<span class="tag">✓</span></div>
+   <div class="ch dim"><span class="k">3</span>It makes the loss surface smoother<span class="tag"></span></div>
+   <div class="res"><span class="v">Incorrect</span><span class="c">You said <b>Certain</b></span></div>
+   <div class="expl">There was no bias to remove. The average of $B$ independent draws has variance $\sigma^2/B$, so each step lands closer to $\mathbf g$.</div>
+  </div>
+ </div>
+</template>
+<script>
+const OPTS=[
+ ['katex','Computer Modern (KaTeX)','What the last mockup used','<span>Exactly the font the math is drawn in.</span> Thinnest of the four; no medium weight, so it can look faint on the dark background.'],
+ ['cmu','CMU Serif','Computer Modern Unicode','<span>Same design, cleaner digital version</span> with full accents and symbols. Near identical to A on screen, marginally smoother.'],
+ ['lm','Latin Modern Roman','The modern LaTeX default','<span>The font today’s LaTeX documents use.</span> Same look as A and B; differences are in character coverage, not weight. Not sturdier on screen.'],
+ ['conc','CMU Concrete','Knuth’s heavier cousin','<span>Same family, drawn heavier and more even</span> (from the book Concrete Mathematics). Clearly the most readable on a dark screen while still looking like LaTeX. My pick if the others feel faint.'],
+];
+const tpl=document.getElementById('tpl').innerHTML;
+document.getElementById('grid').innerHTML=OPTS.map(([k,n,w,notes],i)=>`<div class="option f-${k}" data-choice="${k}" onclick="toggleSelect(this)"><div class="head"><span class="l">${String.fromCharCode(65+i)}</span><span class="n">${n}</span><span class="w">${w}</span></div>${tpl}<div class="notes">${notes}</div></div>`).join('');
+</script>
+</body>
+</html>
