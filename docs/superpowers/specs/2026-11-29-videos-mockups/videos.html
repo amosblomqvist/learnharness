@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Videos mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<style>
+:root{
+  --canvas:#2b2622; --soft:#383330; --hair:#3f3a36;
+  --ink:#f7f5f0; --strong:#dad2c1; --body:#c9c0ad; --mute:#aea69c;
+  --sunk:#24201d; --hover:#322d29; --active:#423c37; --faint:#7d756c; --track:#4a443f;
+  --on-primary:#2b2622; --ease:cubic-bezier(.32,.72,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1f1b18;color:var(--ink);font:14px/20px Inter,system-ui,sans-serif;padding:48px 32px 96px}
+.wrap{max-width:1240px;margin:0 auto}
+.page-h{font-size:32px;line-height:40px;font-weight:400;letter-spacing:-0.8px;margin-bottom:8px}
+.page-sub{color:var(--body);font-size:16px;line-height:24px;margin-bottom:40px;max-width:940px}
+.step-h{display:flex;gap:12px;align-items:baseline;margin:0 0 12px}
+.step-h .n{font:400 12px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 7px}
+.step-h .t{font-size:20px;font-weight:500;letter-spacing:-0.3px}
+.step-h .d{color:var(--body);font-size:14px}
+.win{background:var(--canvas);border:1px solid var(--hair);border-radius:6px;overflow:hidden;display:flex;flex-direction:column;margin-bottom:56px}
+.titlebar{height:42px;flex:none;display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--hair)}
+.lights{display:flex;gap:7px;margin-right:8px}.lights i{width:11px;height:11px;border-radius:50%;background:var(--active);display:block}
+.iconbtn{width:28px;height:28px;border-radius:3px;display:grid;place-items:center;color:var(--mute)}
+.iconbtn svg{width:16px;height:16px}
+.crumb{color:var(--mute);font-size:13px;margin-left:4px}.crumb b{color:var(--ink);font-weight:500}.crumb .sl{color:var(--faint);margin:0 6px}
+.spacer{flex:1}
+.kbd{font:400 11px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:1px 5px}
+.statusbar{height:26px;flex:none;border-top:1px solid var(--hair);display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 14px;font:400 11px 'DM Mono';color:var(--faint)}
+.btn{background:var(--ink);color:var(--on-primary);font-size:13px;font-weight:500;padding:7px 14px;border-radius:3px;cursor:pointer;white-space:nowrap;transition:background .12s,transform .1s;display:inline-block}
+.btn:hover{background:#fffdf8}.btn:active{transform:scale(.97)}
+.btn2{color:var(--ink);font-size:13px;padding:6px 13px;border-radius:3px;border:1px solid var(--hair);cursor:pointer;white-space:nowrap;transition:background .12s;display:inline-block}
+.btn2:hover{background:var(--hover)}
+.seg{display:inline-flex;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:2px}
+.seg span{font-size:13px;color:var(--mute);padding:4px 14px;border-radius:2px;cursor:pointer;transition:background .15s,color .15s}
+.seg span.on{background:var(--active);color:var(--ink)}
+.lbl{font-size:13px;color:var(--strong);margin:22px 0 8px;display:flex;justify-content:space-between}
+.lbl .opt{color:var(--faint);font-size:12px}
+.field{background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:8px 10px;font-size:14px;color:var(--ink);position:relative}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--active);border-radius:3px;padding:2px 4px 2px 8px;font-size:13px;color:var(--ink);margin:0 4px 4px 0}
+.chip .x{color:var(--mute);width:16px;text-align:center;cursor:pointer}
+.caret{display:inline-block;width:1px;height:16px;background:var(--ink);vertical-align:middle;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.sugg{position:absolute;left:-1px;right:-1px;top:calc(100% + 4px);background:var(--soft);border:1px solid var(--hair);border-radius:4px;padding:4px;z-index:3}
+.sugg div{display:flex;justify-content:space-between;gap:12px;padding:6px 8px;border-radius:3px;font-size:13px;color:var(--strong)}
+.sugg div.on{background:var(--active);color:var(--ink)}
+.sugg span{color:var(--faint);font-size:12px}
+.file{display:flex;align-items:center;gap:10px;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:8px 10px;font-size:13px}
+.file svg{width:16px;height:16px;color:var(--mute);flex:none}
+.file .m{color:var(--faint);font-size:12px}
+.file .r{margin-left:auto;color:var(--mute);font-size:12px;cursor:pointer}
+.drop{border:1px dashed var(--track);border-radius:4px;padding:18px;text-align:center;color:var(--mute);font-size:13px}
+.drop b{color:var(--ink);font-weight:500}
+.row3{display:flex;gap:12px}.row3>div{flex:1}
+.num{font:400 14px 'DM Mono';color:var(--ink)}
+.toggle{display:inline-block;width:28px;height:16px;border-radius:9999px;background:var(--ink);position:relative;vertical-align:middle;margin-right:8px}
+.toggle::after{content:'';position:absolute;right:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--canvas)}
+.radio{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--hair);border-radius:4px;margin-bottom:6px;cursor:pointer;background:var(--sunk)}
+.radio.on{border-color:var(--mute);background:var(--canvas)}
+.radio .o{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);flex:none;margin-top:3px}
+.radio.on .o{border:4px solid var(--ink)}
+.radio .t{color:var(--ink);font-size:14px}.radio .s{color:var(--mute);font-size:12.5px}
+.exam-only{transition:opacity .2s}
+.hide{display:none}
+
+.sw{display:inline-block;width:28px;height:16px;border-radius:9999px;background:var(--track);position:relative;vertical-align:middle;margin-right:10px;cursor:pointer;transition:background .15s;flex:none}
+.sw::after{content:'';position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--mute);transition:transform .2s var(--ease),background .15s}
+.sw.on{background:var(--ink)}.sw.on::after{transform:translateX(12px);background:var(--canvas)}
+.switchrow{display:flex;align-items:center;font-size:13px;color:var(--strong);margin-top:14px;cursor:pointer;user-select:none}
+.prefill{color:var(--faint);font-size:12px;margin-top:6px}.prefill b{color:var(--mute);font-weight:500}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--active);border-radius:3px;padding:2px 4px 2px 8px;font-size:13px;color:var(--ink);margin:0 4px 4px 0}
+.chip .x{color:var(--mute);width:16px;text-align:center}
+.chip .k{color:var(--faint);font-size:11.5px}
+.radios{display:flex;gap:6px;flex-wrap:wrap}
+.pick{padding:7px 12px;border:1px solid var(--hair);border-radius:4px;background:var(--sunk);font-size:13px;color:var(--strong);cursor:pointer;transition:border-color .12s,background .12s}
+.pick:hover{border-color:var(--faint)}
+.pick.on{border-color:var(--mute);background:var(--canvas);color:var(--ink)}
+.pick .s{color:var(--faint);font-size:11.5px;margin-left:6px}
+.alloc{margin-top:8px;font-size:12.5px;color:var(--mute)}
+.alloc b{color:var(--strong);font-weight:500}
+.hint{font-size:12px;color:var(--faint);margin-top:6px}
+.onerow{background:var(--sunk);border:1px solid var(--hair);border-radius:4px;padding:10px 12px;font-size:13px;color:var(--strong);margin-top:18px}
+.hide{display:none!important}
+/* script review */
+.outline{width:290px;flex:none;border-right:1px solid var(--hair);padding:16px 10px;overflow:auto}
+.part{font-size:12px;color:var(--faint);margin:14px 10px 6px}
+.part:first-child{margin-top:0}
+.scn{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:8px 10px;border-radius:3px;cursor:pointer;color:var(--strong);font-size:13px}
+.scn:hover{background:var(--hover)}.scn.on{background:var(--active);color:var(--ink)}
+.scn .tm{font:400 11.5px 'DM Mono';color:var(--faint);flex:none}
+.script{flex:1;padding:26px 40px 30px;overflow:auto}
+.scene-h{font-size:20px;letter-spacing:-0.3px;color:var(--ink);margin-bottom:4px}
+.scene-sub{font-size:12.5px;color:var(--faint);margin-bottom:18px}
+.sgm{padding:14px 0;border-top:1px solid var(--hair)}
+.sgm .sh{display:flex;justify-content:space-between;font:400 11.5px 'DM Mono';color:var(--faint);margin-bottom:6px}
+.sgm p{font-family:'CMU Concrete',Georgia,serif;font-size:17px;line-height:27px;color:var(--strong)}
+.cue{font:400 10.5px 'DM Mono';color:var(--mute);border:1px solid var(--hair);border-radius:3px;padding:0 4px;margin:0 3px;vertical-align:2px;white-space:nowrap}
+.sgm .vis{font-size:12.5px;color:var(--mute);margin-top:8px;padding-left:12px;border-left:1px solid var(--track)}
+.check{margin-top:18px;background:var(--sunk);border:1px solid var(--hair);border-radius:4px;padding:10px 12px;font:400 12.5px/19px 'DM Mono';color:var(--strong)}
+.check .l{color:var(--faint)}
+.ask{display:flex;gap:8px;align-items:center;margin-top:22px}
+.ask .field{flex:1;color:var(--faint);font-size:13px}
+/* making */
+.steps{width:520px}
+.stp{display:flex;align-items:baseline;gap:14px;padding:11px 0;border-bottom:1px solid var(--hair);font-size:14px;color:var(--faint)}
+.stp .st{margin-left:auto;font:400 12px 'DM Mono';color:var(--faint)}
+.stp.done{color:var(--strong)}.stp.done .st{color:var(--mute)}
+.stp.now{color:var(--ink)}.stp.now .st{color:var(--ink)}
+.stp .n{font:400 11.5px 'DM Mono';color:var(--faint);width:14px;text-align:right;flex:none}
+.bar{height:3px;background:var(--track);border-radius:2px;overflow:hidden;margin:6px 0 0 28px}
+.bar i{display:block;height:100%;background:var(--ink);width:57%}
+.thumbs{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:10px}
+.th{aspect-ratio:16/9;background:#0c0c0f;border:1px solid var(--hair);border-radius:2px;position:relative;overflow:hidden}
+.th svg{position:absolute;inset:0;width:100%;height:100%}
+/* watch */
+.player{background:#0c0c0f;border:1px solid var(--hair);border-radius:4px;overflow:hidden;position:relative}
+.player .frame{aspect-ratio:16/9;position:relative}
+.ctrl{display:flex;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--hair);background:var(--canvas);font:400 11.5px 'DM Mono';color:var(--mute)}
+.scrub{flex:1;height:3px;background:var(--track);border-radius:2px;position:relative}
+.scrub i{position:absolute;left:0;top:0;bottom:0;width:38%;background:var(--ink);border-radius:2px}
+.scrub b{position:absolute;top:-3px;width:1px;height:9px;background:var(--faint)}
+.cc{border:1px solid var(--hair);border-radius:3px;padding:0 5px;color:var(--strong)}
+.chap{display:flex;gap:12px;padding:8px 10px;border-radius:3px;cursor:pointer;font-size:13px;color:var(--strong)}
+.chap:hover{background:var(--hover)}.chap.on{background:var(--active);color:var(--ink)}
+.chap .tm{font:400 11.5px 'DM Mono';color:var(--faint);width:36px;flex:none}
+.trans{margin-top:18px;font-family:'CMU Concrete',Georgia,serif;font-size:17px;line-height:28px;color:var(--faint)}
+.trans .now{color:var(--ink)}
+.trans .past{color:var(--mute)}
+.dl{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.vert{width:250px;aspect-ratio:9/16;background:#0c0c0f;border:1px solid var(--hair);border-radius:6px;position:relative;overflow:hidden;flex:none}
+.capt{position:absolute;left:0;right:0;bottom:23%;text-align:center;font:700 22px Inter;color:#fff}
+.capt span{color:#FFFF00}
+@font-face{font-family:'CMU Concrete';src:url('../../../../public/fonts/cmu-concrete-500-roman.woff2') format('woff2');font-weight:400}
+
+</style></head>
+<body>
+<div class="wrap">
+<div class="page-h">Videos: create, review the script, making, watch</div>
+<div class="page-sub">Project 3, rebuilt from /notes-to-video. Four screens in order. The first is live: switch Full video and Short, change the length, and turn script review on or off (the button changes). The second and last are live too: pick a scene on the left, or a chapter on the right.</div>
+
+<!-- 1. CREATE -->
+<div class="step-h"><span class="n">1</span><span class="t">Create</span><span class="d">The skill's check-in, as a form: source, format, length, captions, voice</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Videos<span class="sl">/</span><b>New</b></span><span class="spacer"></span><span class="kbd">⌘K</span></div>
+  <div style="display:flex;justify-content:center;padding:36px 32px 40px">
+    <div style="width:620px">
+      <div style="font-size:32px;line-height:40px;letter-spacing:-0.8px;margin-bottom:18px">New video</div>
+      <div class="seg" id="vkind" style="display:inline-flex;background:var(--sunk);border:1px solid var(--hair);border-radius:3px;padding:2px"><span class="on" data-k="full">Full video</span><span data-k="short">Short</span></div>
+
+      <div class="lbl">From<span class="opt">A lesson, fields or claims, or your notes</span></div>
+      <div class="field"><span class="chip">Gradient descent <span class="k">Lesson</span><span class="x">×</span></span><span class="chip">Optimization <span class="k">Subfield</span><span class="x">×</span></span><span style="color:var(--faint);font-size:13px">Add more</span></div>
+      <div class="prefill">Started from the lesson <b>Gradient descent</b>, so it's filled in.</div>
+      <div class="file" style="margin-top:8px"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>Lecture 7 slides.pptx<span class="m">31 slides</span><span class="r">Remove</span></div>
+      <div class="drop" style="margin-top:6px;padding:12px">Add notes, slides or a paper (.pdf, .pptx, .tex, .md)</div>
+
+      <div id="fullOpts">
+        <div class="lbl">Length</div>
+        <div style="display:flex;align-items:center;gap:10px"><div class="field num" style="width:110px" id="len">12 min</div><span style="font-size:12px;color:var(--faint)">5 to 30 minutes</span></div>
+        <div class="alloc" id="alloc"><b>~12 min:</b> 2 motivation → 5 concepts → 4 worked example → 1 wrap. About 1,900 words.</div>
+
+        <div class="lbl">Resolution and frame rate</div>
+        <div class="radios" data-group="res"><span class="pick on">1080p, 24 fps</span><span class="pick">1440p, 30 fps</span><span class="pick">4K, 60 fps</span></div>
+
+        <div class="lbl">Captions</div>
+        <div class="radios" data-group="cap"><span class="pick on">Soft .srt</span><span class="pick">Burned in</span><span class="pick">Both</span></div>
+      </div>
+      <div id="shortOpts" class="hide">
+        <div class="onerow">A ~58 s vertical short, 1080×1920 at 30 fps, captions burned in, ending in a rewind loop. One real-world application, with the math.</div>
+        <div class="lbl">Concept<span class="opt">Optional: otherwise the most exam-relevant one</span></div>
+        <div class="field" style="color:var(--body)">Why the step size decides whether gradient descent converges</div>
+      </div>
+
+      <div class="lbl">Voice</div>
+      <div class="radios" data-group="voice"><span class="pick on">Kokoro, am_puck<span class="s">free, local</span></span><span class="pick">Your voice clone<span class="s">Fish, ~4× real time</span></span><span class="pick">Kokoro, af_heart</span></div>
+
+      <label class="switchrow" id="reviewRow"><span class="sw on" id="reviewSw"></span>Let me review the script before it renders</label>
+      <div class="hint" id="reviewHint">You'll see the outline and every line of narration, and can edit them before anything renders.</div>
+
+      <div style="margin-top:26px;display:flex;justify-content:flex-end;align-items:center;gap:14px"><span style="font-size:12px;color:var(--faint)" id="eta">Writing ~3 min, then rendering ~40 min</span><span class="btn" id="goBtn">Write the script</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span>claude-code:opus</span><span>high</span></div>
+</div>
+
+<!-- 2. SCRIPT REVIEW -->
+<div class="step-h"><span class="n">2</span><span class="t">Review the script</span><span class="d">Only when the switch was on. Concepts first, then the worked example</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Videos<span class="sl">/</span><b>Gradient descent, explained</b></span><span class="spacer"></span><span style="font:400 12px 'DM Mono';color:var(--mute);margin-right:12px">1,940 words · ~12:20</span><span class="btn">Render</span></div>
+  <div style="display:flex;height:560px">
+    <div class="outline" id="outline">
+      <div class="part">Concepts</div>
+      <div class="scn" data-s="0"><span>1. Why go downhill</span><span class="tm">1:40</span></div>
+      <div class="scn on" data-s="1"><span>2. The gradient points uphill</span><span class="tm">2:10</span></div>
+      <div class="scn" data-s="2"><span>3. One step of the update</span><span class="tm">2:05</span></div>
+      <div class="scn" data-s="3"><span>4. Step size: too small, too big</span><span class="tm">2:20</span></div>
+      <div class="part">Worked example</div>
+      <div class="scn" data-s="4"><span>5. Three steps on 2x²</span><span class="tm">3:15</span></div>
+      <div class="scn" data-s="5"><span>6. Wrap</span><span class="tm">0:50</span></div>
+    </div>
+    <div class="script">
+      <div class="scene-h" id="sceneTitle">2. The gradient points uphill</div>
+      <div class="scene-sub">3 segments · 312 words · ~2:10</div>
+      <div class="sgm"><div class="sh"><span>s2_seg1</span><span>104 words · 0:41</span></div>
+        <p>So which way is downhill? Picture standing on a hillside in fog. You can't see the valley, but you can feel the slope under your feet. <span class="cue">SLOPE</span>That feeling has a name: the gradient. It's an arrow that points in the direction the ground rises fastest, <span class="cue">ARROW</span>and its length tells you how steep it is.</p>
+        <div class="vis">On screen: the curve f(x) = 2x² with a dot on its side; an arrow grows along the tangent at SLOPE and turns yellow at ARROW.</div></div>
+      <div class="sgm"><div class="sh"><span>s2_seg2</span><span>98 words · 0:39</span></div>
+        <p>Here's the catch: the arrow points uphill, and we want to go down. So we just walk the other way. <span class="cue">NEG</span>Flip the arrow, and you have the direction that lowers the loss fastest.</p>
+        <div class="vis">On screen: the arrow flips with a rotate, not a fade; the header becomes −∇f.</div></div>
+      <div class="sgm"><div class="sh"><span>s2_seg3</span><span>110 words · 0:50</span></div>
+        <p>For our curve, the slope at any point is four x. <span class="cue">EQ</span>At x equals three, that's twelve: steep, and pointing up and to the right…</p>
+        <div class="vis">On screen: ∇f = 4x written under the header; 4·3 = 12 appears next to the dot.</div></div>
+      <div class="check"><span class="l">Python check (scene 5 uses these):</span><br>x0 = 3, η = 0.1 → x1 = 3 − 0.1·12 = 1.8 → x2 = 1.08 → x3 = 0.648</div>
+      <div class="ask"><div class="field">Ask for changes, like "slower in scene 4" or "use a hiker, not a hillside"</div><span class="btn2">Rewrite</span></div>
+    </div>
+  </div>
+  <div class="statusbar"><span>Click any line to edit it</span><span>claude-code:opus</span></div>
+</div>
+
+<!-- 3. MAKING -->
+<div class="step-h"><span class="n">3</span><span class="t">Making</span><span class="d">Runs on its own; the sidebar and Continue show where it is</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Videos<span class="sl">/</span><b>Gradient descent, explained</b></span><span class="spacer"></span><span class="btn2">Stop</span></div>
+  <div style="display:flex;justify-content:center;padding:30px 32px 34px"><div class="steps">
+    <div class="stp done"><span class="n">1</span>Script<span class="st">approved</span></div>
+    <div class="stp done"><span class="n">2</span>Animation code for 6 scenes<span class="st">2:48</span></div>
+    <div class="stp done"><span class="n">3</span>Layout check<span class="st">0 issues · 31 frames</span></div>
+    <div class="thumbs"><div class="th"><svg viewBox="0 0 160 90"><path d="M20 20 Q80 120 140 20" fill="none" stroke="#58C4DD" stroke-width="1.2"/><circle cx="44" cy="45" r="2.4" fill="#fff"/><circle cx="62" cy="58" r="2.4" fill="#fff" opacity=".6"/><circle cx="74" cy="64" r="2.4" fill="#fff" opacity=".35"/><text x="80" y="14" fill="#ece6d8" font-family="KaTeX_Main,serif" font-size="8" text-anchor="middle">f(x) = 2x²</text></svg></div><div class="th"><svg viewBox="0 0 160 90"><text x="80" y="38" fill="#ece6d8" font-family="KaTeX_Main,serif" font-size="9" text-anchor="middle">θ ← θ − η∇L</text><rect x="58" y="44" width="44" height="14" fill="none" stroke="#FFFF00" stroke-width=".6"/><text x="80" y="54" fill="#58C4DD" font-family="KaTeX_Main,serif" font-size="7" text-anchor="middle">η = 0.1</text></svg></div><div class="th"><svg viewBox="0 0 160 90"><ellipse cx="80" cy="48" rx="56" ry="26" fill="none" stroke="#5CD0B3" stroke-width=".7"/><ellipse cx="80" cy="48" rx="38" ry="17" fill="none" stroke="#5CD0B3" stroke-width=".7"/><ellipse cx="80" cy="48" rx="18" ry="8" fill="none" stroke="#5CD0B3" stroke-width=".7"/><path d="M128 30 L108 38 L94 43 L86 46" fill="none" stroke="#FFFF00" stroke-width="1"/><circle cx="86" cy="46" r="2" fill="#fff"/></svg></div><div class="th"><svg viewBox="0 0 160 90"><path d="M20 20 Q80 120 140 20" fill="none" stroke="#58C4DD" stroke-width="1.2"/><circle cx="44" cy="45" r="2.4" fill="#fff"/><circle cx="62" cy="58" r="2.4" fill="#fff" opacity=".6"/><circle cx="74" cy="64" r="2.4" fill="#fff" opacity=".35"/><text x="80" y="14" fill="#ece6d8" font-family="KaTeX_Main,serif" font-size="8" text-anchor="middle">f(x) = 2x²</text></svg></div><div class="th"><svg viewBox="0 0 160 90"><text x="80" y="38" fill="#ece6d8" font-family="KaTeX_Main,serif" font-size="9" text-anchor="middle">θ ← θ − η∇L</text><rect x="58" y="44" width="44" height="14" fill="none" stroke="#FFFF00" stroke-width=".6"/><text x="80" y="54" fill="#58C4DD" font-family="KaTeX_Main,serif" font-size="7" text-anchor="middle">η = 0.1</text></svg></div><div class="th"><svg viewBox="0 0 160 90"><ellipse cx="80" cy="48" rx="56" ry="26" fill="none" stroke="#5CD0B3" stroke-width=".7"/><ellipse cx="80" cy="48" rx="38" ry="17" fill="none" stroke="#5CD0B3" stroke-width=".7"/><ellipse cx="80" cy="48" rx="18" ry="8" fill="none" stroke="#5CD0B3" stroke-width=".7"/><path d="M128 30 L108 38 L94 43 L86 46" fill="none" stroke="#FFFF00" stroke-width="1"/><circle cx="86" cy="46" r="2" fill="#fff"/></svg></div></div>
+    <div class="stp done" style="margin-top:6px"><span class="n">4</span>Narration with Kokoro am_puck<span class="st">12:24 of speech</span></div>
+    <div class="stp now"><span class="n">5</span>Rendering scene 4 of 6<span class="st">19:02 · ~14 min left</span></div>
+    <div class="bar"><i></i></div>
+    <div class="stp"><span class="n">6</span>Joining audio and video</div>
+    <div class="stp"><span class="n">7</span>Captions</div>
+  </div></div>
+  <div class="statusbar"><span>Your Mac stays usable; rendering runs on the CPU</span></div>
+</div>
+
+<!-- 4. WATCH -->
+<div class="step-h"><span class="n">4</span><span class="t">Watch</span><span class="d">Chapters are the scenes; the transcript follows along</span></div>
+<div class="win">
+  <div class="titlebar"><div class="lights"><i></i><i></i><i></i></div><span class="crumb">Videos<span class="sl">/</span><b>Gradient descent, explained</b></span><span class="spacer"></span><span class="btn2" style="margin-right:6px">Make a short from this</span><span class="btn2">Practice this</span></div>
+  <div style="display:flex;gap:28px;padding:24px 28px 28px">
+    <div style="flex:1;min-width:0">
+      <div class="player"><div class="frame"><svg viewBox="0 0 160 90" style="position:absolute;inset:0;width:100%;height:100%"><text x="80" y="12" fill="#58C4DD" font-family="KaTeX_Main,serif" font-size="6" text-anchor="middle">−∇f = −4x</text><path d="M30 18 Q80 108 130 18" fill="none" stroke="#58C4DD" stroke-width=".8"/><circle cx="114" cy="38" r="1.8" fill="#fff"/><line x1="114" y1="38" x2="100" y2="50" stroke="#FFFF00" stroke-width=".8"/><text x="120" y="36" fill="#ece6d8" font-family="KaTeX_Main,serif" font-size="4.5">4·3 = 12</text><text x="80" y="84" fill="#fff" font-family="Arial" font-size="3.6" text-anchor="middle" opacity=".85">Flip the arrow, and you have the direction that lowers the loss fastest.</text></svg></div>
+        <div class="ctrl"><span style="color:var(--ink)">❚❚</span><span>4:41</span><div class="scrub"><i></i><b style="left:13.5%"></b><b style="left:31%"></b><b style="left:48%"></b><b style="left:67%"></b><b style="left:93%"></b></div><span>12:20</span><span class="cc">CC</span><span>1×</span></div></div>
+      <div class="trans"><span class="past">Here's the catch: the arrow points uphill, and we want to go down. So we just walk the other way.</span> <span class="now">Flip the arrow, and you have the direction that lowers the loss fastest.</span> For our curve, the slope at any point is four x…</div>
+      <div class="dl"><span class="btn2">Download MP4</span><span class="btn2">Download .srt</span><span class="btn2">Download captioned MP4</span></div>
+    </div>
+    <div style="width:300px;flex:none">
+      <div style="font-size:13px;color:var(--mute);margin:0 10px 6px">Chapters</div>
+      <div id="chaps">
+        <div class="chap"><span class="tm">0:00</span>Why go downhill</div>
+        <div class="chap on"><span class="tm">1:40</span>The gradient points uphill</div>
+        <div class="chap"><span class="tm">3:50</span>One step of the update</div>
+        <div class="chap"><span class="tm">5:55</span>Step size: too small, too big</div>
+        <div class="chap"><span class="tm">8:15</span>Three steps on 2x²</div>
+        <div class="chap"><span class="tm">11:30</span>Wrap</div>
+      </div>
+      <div style="font-size:13px;color:var(--mute);margin:22px 10px 8px">Covers these claims</div>
+      <div style="display:flex;flex-direction:column;gap:6px;padding:0 4px">
+        <div class="file" style="font-size:12.5px">The negative gradient is the direction of steepest descent<span class="m" style="margin-left:auto">Optimization</span></div>
+        <div class="file" style="font-size:12.5px">Too large a step size makes gradient descent diverge<span class="m" style="margin-left:auto">Optimization</span></div>
+      </div>
+      <div style="font-size:13px;color:var(--mute);margin:22px 10px 8px">The short version</div>
+      <div style="display:flex;gap:14px;padding:0 4px;align-items:flex-start">
+        <div class="vert" style="width:120px"><svg viewBox="0 0 90 160" style="position:absolute;inset:0;width:100%;height:100%"><text x="45" y="34" fill="#ece6d8" font-family="KaTeX_Main,serif" font-size="7" text-anchor="middle">x ← x − η∇f</text><path d="M12 60 Q45 150 78 60" fill="none" stroke="#58C4DD" stroke-width="1"/><circle cx="62" cy="86" r="2.2" fill="#fff"/></svg><div class="capt" style="font-size:9px">too <span>big</span> a step</div></div>
+        <div style="font-size:12.5px;color:var(--mute);line-height:19px">0:58 · vertical<br>Burned-in captions<br><span style="color:var(--ink)">Download</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="statusbar"><span>Made in 41:12</span><span>claude-code:opus</span><span>Kokoro am_puck</span></div>
+</div>
+</div>
+
+<script>
+const kind=document.getElementById('vkind');
+kind.querySelectorAll('span').forEach(s=>s.onclick=()=>{
+  kind.querySelectorAll('span').forEach(x=>x.classList.toggle('on',x===s));
+  const short=s.dataset.k==='short';
+  document.getElementById('fullOpts').classList.toggle('hide',short);
+  document.getElementById('shortOpts').classList.toggle('hide',!short);
+  updateEta();
+});
+document.querySelectorAll('.radios').forEach(g=>g.querySelectorAll('.pick').forEach(p=>p.onclick=()=>g.querySelectorAll('.pick').forEach(x=>x.classList.toggle('on',x===p))));
+const sw=document.getElementById('reviewSw');
+document.getElementById('reviewRow').onclick=(e)=>{e.preventDefault();sw.classList.toggle('on');updateEta();};
+const lens=[5,8,12,15,20,25,30];let li=2;
+document.getElementById('len').onclick=()=>{li=(li+1)%lens.length;updateEta();};
+function alloc(m){const mot=Math.max(1,Math.round(m*0.15)),ex=Math.round(m*0.33),wrap=1,con=m-mot-ex-wrap;return `<b>~${m} min:</b> ${mot} motivation → ${con} concepts → ${ex} worked example → ${wrap} wrap. About ${(m*158).toLocaleString()} words.`;}
+function updateEta(){
+  const short=kind.querySelector('.on').dataset.k==='short',m=lens[li],review=sw.classList.contains('on');
+  document.getElementById('len').textContent=m+' min';
+  document.getElementById('alloc').innerHTML=alloc(m);
+  document.getElementById('goBtn').textContent=review?'Write the script':(short?'Make short':'Make video');
+  document.getElementById('reviewHint').textContent=review?"You'll see the outline and every line of narration, and can edit them before anything renders.":'It writes, checks and renders on its own. You can still read the script on the video page.';
+  document.getElementById('eta').textContent=short?'About 8 minutes in all':`Writing ~3 min, then rendering ~${Math.round(m*3.3)} min`;
+}
+const titles=['1. Why go downhill','2. The gradient points uphill','3. One step of the update','4. Step size: too small, too big','5. Three steps on 2x²','6. Wrap'];
+document.querySelectorAll('#outline .scn').forEach(s=>s.onclick=()=>{document.querySelectorAll('#outline .scn').forEach(x=>x.classList.toggle('on',x===s));document.getElementById('sceneTitle').textContent=titles[+s.dataset.s];});
+document.querySelectorAll('#chaps .chap').forEach(c=>c.onclick=()=>document.querySelectorAll('#chaps .chap').forEach(x=>x.classList.toggle('on',x===c)));
+</script>
+</body></html>
