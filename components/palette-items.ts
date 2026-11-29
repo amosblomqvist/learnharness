@@ -1,4 +1,4 @@
-import { fuzzyScore, type ChatListItem } from "@/src/core";
+import { formatScore, fuzzyScore, type ChatListItem, type PracticeSummary } from "@/src/core";
 
 export type PaletteGroup = "Actions" | "Go to" | "Lessons" | "Practice" | "Plugins";
 
@@ -29,11 +29,14 @@ export function paletteItems(input: {
 	keys?: Partial<Record<"new" | "sidebar" | "settings" | "graph", string>>;
 	when?: (iso: string) => string;
 	plugins?: readonly PaletteItem[];
+	/** Quizzes and exams (project 2), shown with their scores. */
+	practice?: readonly PracticeSummary[];
 }): PaletteItem[] {
 	const chatId = /^\/chat\/([^/]+)$/.exec(input.pathname)?.[1];
 	const inSession = chatId !== undefined && chatId !== "new";
 	const items: PaletteItem[] = [
 		{ id: "new-lesson", group: "Actions", label: "New lesson", keys: input.keys?.new, effect: { kind: "navigate", href: "/chat/new" } },
+		{ id: "new-practice", group: "Actions", label: "New quiz or exam", effect: { kind: "navigate", href: "/practice/new" } },
 		...(inSession
 			? [{ id: "export-session", group: "Actions" as const, label: "Export this session as Markdown", effect: { kind: "download" as const, href: `/api/chats/${chatId}/markdown` } }]
 			: []),
@@ -43,6 +46,15 @@ export function paletteItems(input: {
 		{ id: "go-settings", group: "Go to", label: "Settings", keys: input.keys?.settings, effect: { kind: "settings" } },
 		{ id: "go-usage", group: "Go to", label: "Usage", effect: { kind: "settings", section: "usage" } },
 	];
+	for (const p of input.practice ?? []) {
+		items.push({
+			id: `practice-${p.id}`,
+			group: "Practice",
+			label: p.title,
+			meta: p.score !== null ? `${formatScore(p.score)} / ${formatScore(p.total)}` : input.when?.(p.updatedAt),
+			effect: { kind: "navigate", href: `/practice/${p.id}` },
+		});
+	}
 	for (const c of input.chats) {
 		items.push({
 			id: `chat-${c.id}`,

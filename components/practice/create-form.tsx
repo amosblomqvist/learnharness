@@ -15,6 +15,8 @@ import { useTopicSuggestions } from "./topic-suggestions";
 import { FileDrop, FileRow, NOTES_ACCEPT } from "./file-drop";
 import { takePracticeSeed } from "./practice-seed";
 import { createPractice } from "./practice-api";
+import { SetupDialog } from "@/components/setup-dialog";
+import { useModelSetup } from "@/components/setup-cta";
 
 const label = "mt-6 mb-2 flex items-baseline justify-between font-ui text-[13px] text-jlt-strong";
 const optional = <span className="text-xs text-jlt-faint">Optional</span>;
@@ -59,6 +61,8 @@ export function PracticeCreate() {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const seeded = useRef(false);
+	const { configured, zeroKeys } = useModelSetup(true);
+	const [setupOpen, setSetupOpen] = useState(false);
 
 	useEffect(() => {
 		if (seeded.current) return;
@@ -79,6 +83,7 @@ export function PracticeCreate() {
 
 	const generate = async () => {
 		if (blocker || busy) return;
+		if (!configured || zeroKeys) { setSetupOpen(true); return; }
 		setBusy(true);
 		setError(null);
 		try {
@@ -177,6 +182,7 @@ export function PracticeCreate() {
 				</form>
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />
+			<SetupDialog open={setupOpen} onClose={() => setSetupOpen(false)} onDone={() => setSetupOpen(false)} />
 		</div>
 	);
 }

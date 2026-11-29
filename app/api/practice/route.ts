@@ -1,10 +1,11 @@
-import { createPractice, listPractice } from "@/src/server";
+import { createPractice, listPractice, practiceUsage } from "@/src/server";
 import { parsePracticeConfig } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
 /** Every quiz and exam, newest activity first. */
-export async function GET() {
+export async function GET(request: Request) {
+	if (new URL(request.url).searchParams.has("usage")) return Response.json({ usage: practiceUsage() });
 	return Response.json({ sets: listPractice() });
 }
 

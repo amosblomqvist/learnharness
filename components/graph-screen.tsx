@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { PanelLeftIcon } from "lucide-react";
 import { SurfaceRegion, usePageSurfaceBoundary } from "./plugin-surfaces";
 import { useInteractionLayer } from "./interaction-layers";
@@ -15,7 +15,7 @@ import { GroupPanel } from "@/components/graph/group-panel";
 import { texPlain } from "@/components/graph/inline-tex";
 import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
 import { fieldBranches, fieldGroupOf, useFieldTags } from "@/components/graph/use-field-tags";
-import { usePracticeStart } from "@/components/graph/use-practice-start";
+import { usePracticeLaunch } from "@/components/practice/use-practice-launch";
 import { kbdEventForAction } from "@/src/core";
 
 const PANEL_KEY = "jlt:graph-fields-open";
@@ -34,7 +34,8 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 	const model = useMemo(() => (snapshot && (fields.view || fields.failed) ? buildGraphModel(snapshot, fields.view ? fieldGroupOf(fields.view) : undefined) : null), [snapshot, fields.view, fields.failed]);
 	const branches = useMemo(() => (fields.view ? fieldBranches(fields.view) : undefined), [fields.view]);
 	const api = useRef<GraphStageApi | null>(null);
-	const { practice, dialog } = usePracticeStart(model, initialConfigured);
+	const launch = usePracticeLaunch(initialConfigured);
+	const topicFor = (ids: string[], label: string) => [{ label, claimIds: ids }];
 
 	const [panelOpen, setPanelOpen] = useState(true);
 	useEffect(() => { setPanelOpen(readPanelOpen()); }, []);
@@ -76,6 +77,17 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 		api.current?.flyToClaim(id);
 	};
 
+	// /graph?claim=<id> (practice results' "Tests these claims") opens that claim.
+	const search = useSearchParams();
+	const linked = search?.get("claim") ?? null; // null outside the app router (tests)
+	const linkedDone = useRef<string | null>(null);
+	useEffect(() => {
+		if (!linked || !model || linkedDone.current === linked || !model.byId.has(linked)) return;
+		linkedDone.current = linked;
+		const t = window.setTimeout(() => openClaim(linked, true), 300); // after the first layout settles
+		return () => window.clearTimeout(t);
+	});
+
 	const empty = model !== null && model.claims.length === 0;
 	return (
 		<div className="flex h-dvh flex-col">
@@ -103,7 +115,8 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 				{panelOpen && model && !empty && (
 					<div ref={groupRef} className="h-full">
 						<GroupPanel model={model} group={group} title={fields.view ? "Fields" : "Sources"} branches={branches} onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
-							onPractice={(ids) => void practice(ids, group?.name ?? "these claims")} />
+							onPractice={(ids) => launch.openForm(topicFor(ids, group?.name ?? "These claims"), group ? `${group.name} in the Fields panel` : undefined)}
+							onQuiz={(ids) => void launch.quickQuiz(topicFor(ids, group?.name ?? "These claims"))} />
 					</div>
 				)}
 				<main data-testid="graph-main" className="relative min-w-0 flex-1">
@@ -127,7 +140,10 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 								setSelected(null);
 								window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { graphRevision } }));
 							}}
-							onPractice={(ids) => void practice(ids, model.byId.get(ids[0]!)?.name ?? "this claim")} />
+							onPractice={(ids) => {
+								const name = texPlain(model.byId.get(ids[0]!)?.name ?? "This claim");
+								launch.openForm(topicFor(ids, name), `the claim "${name}"`);
+							}} />
 					</div>
 				)}
 				<SurfaceRegion target={surfaceTarget} />
@@ -138,7 +154,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 					<span>{`${model.args.length} ${model.args.length === 1 ? "link" : "links"}`}</span>
 				</>}
 			</footer>
-			{dialog}
+			{launch.dialog}
 		</div>
 	);
 }

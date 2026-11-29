@@ -19,6 +19,7 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
 import type { TurnUsage } from "@/src/core";
+import { seedPractice } from "@/components/practice/practice-seed";
 
 /**
  * Home (Just Learn Things, option C): "What do you want to understand?",
@@ -38,6 +39,8 @@ export function Home({
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef });
 	const [topic, setTopic] = useState("");
+	/** Learn starts a lesson; Practice opens the quiz/exam form with the topic filled in. */
+	const [mode, setMode] = useState<"learn" | "practice">("learn");
 	/* The topic MIRROR ("nothing gets lost" round, 2026-10-01 — same
 	 * mechanics as the chat composer, owner's consistency ruling): a
 	 * dictation flush lands via setState, invisible to a closure that
@@ -110,6 +113,11 @@ export function Home({
 	const begin = async () => {
 		const t = topicRef.current.trim();
 		if (!t || startingRef.current) return;
+		if (mode === "practice") {
+			seedPractice({ topics: t.split(/\s*[,;\n]\s*/).filter(Boolean).slice(0, 12).map((label) => ({ label, claimIds: [] })) });
+			router.push("/practice/new");
+			return;
+		}
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -209,11 +217,19 @@ export function Home({
 										void start();
 									}
 								}}
-								placeholder="e.g. why stochastic gradient descent converges"
+								placeholder={mode === "practice" ? "e.g. eigenvalues, diagonalization" : "e.g. why stochastic gradient descent converges"}
 								autoFocus
 								className="field-sizing-content lh-input jlt-ui-input mb-3 max-h-48 min-h-7 w-full resize-none bg-transparent text-[17px] outline-none placeholder:text-jlt-mute"
 							/>
 							<div className="flex items-center gap-2">
+								<div role="radiogroup" aria-label="Learn or practice" className="inline-flex rounded-sm border border-border bg-jlt-sunk p-0.5">
+									{(["learn", "practice"] as const).map((m) => (
+										<button key={m} type="button" role="radio" aria-checked={mode === m} data-testid={`home-mode-${m}`} onClick={() => setMode(m)}
+											className={`rounded-[2px] px-2.5 py-0.5 font-ui text-xs transition-colors ${mode === m ? "bg-jlt-active text-foreground" : "text-jlt-mute hover:text-foreground"}`}>
+											{m === "learn" ? "Learn" : "Practice"}
+										</button>
+									))}
+								</div>
 								<AttachFilesButton editorRef={topicInputRef} />
 								<div className="w-32 min-w-0"><DictationBar dictation={dictation} /></div>
 								<button

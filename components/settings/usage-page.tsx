@@ -6,12 +6,32 @@ import { summarizeUsage, type UsageSummary } from "@/components/usage-summary";
 import { formatTokens, formatUsd } from "@/components/usage-format";
 
 type GraphCosts = { totalDollars?: number | null };
+type PracticeUsage = { at: string; cost: number | null; tokens: number };
+const DAY = 86_400_000;
+
+/** Quizzes and exams folded into the totals: one row, plus week/month. Pure, for tests. */
+export function withPracticeUsage(summary: UsageSummary, practice: readonly PracticeUsage[], now: Date): { summary: UsageSummary; row: { tokens: number; cost: number | null } | null } {
+	if (practice.length === 0) return { summary, row: null };
+	let { week, month } = summary;
+	let cost: number | null = null;
+	let tokens = 0;
+	for (const p of practice) {
+		tokens += p.tokens;
+		if (p.cost === null) continue;
+		cost = (cost ?? 0) + p.cost;
+		const age = now.getTime() - new Date(p.at).getTime();
+		if (age <= 7 * DAY) week = (week ?? 0) + p.cost;
+		if (age <= 30 * DAY) month = (month ?? 0) + p.cost;
+	}
+	return { summary: { ...summary, week, month }, row: { tokens, cost } };
+}
 
 /** Settings → Usage: estimated spend this week and month, and per session.
  *  Reads every session's stats once per visit (sequentially). */
 export function UsagePage() {
 	const [summary, setSummary] = useState<UsageSummary | null>(null);
 	const [graph, setGraph] = useState<number | null>(null);
+	const [practiceRow, setPracticeRow] = useState<{ tokens: number; cost: number | null } | null>(null);
 	useEffect(() => {
 		let live = true;
 		void (async () => {
@@ -25,7 +45,14 @@ export function UsagePage() {
 					} catch { /* one unreadable session does not hide the rest */ }
 					if (!live) return;
 				}
-				if (live) setSummary(summarizeUsage(rows, new Date()));
+				let base = summarizeUsage(rows, new Date());
+				try {
+					const { usage } = (await (await fetch("/api/practice?usage=1", { cache: "no-store" })).json()) as { usage?: PracticeUsage[] };
+					const folded = withPracticeUsage(base, usage ?? [], new Date());
+					base = folded.summary;
+					if (live) setPracticeRow(folded.row);
+				} catch { /* practice costs are optional */ }
+				if (live) setSummary(base);
 			} catch {
 				if (live) setSummary({ week: null, month: null, sessions: [] });
 			}
@@ -66,6 +93,13 @@ export function UsagePage() {
 							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{money(s.cost)}</td>
 						</tr>
 					))}
+					{practiceRow && (
+						<tr>
+							<td className="border-b border-border py-2.5 pr-4 text-jlt-strong">Quizzes and exams</td>
+							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{formatTokens(practiceRow.tokens)}</td>
+							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{money(practiceRow.cost)}</td>
+						</tr>
+					)}
 					{graph !== null && (
 						<tr>
 							<td className="border-b border-border py-2.5 pr-4 text-jlt-strong">Graph building</td>

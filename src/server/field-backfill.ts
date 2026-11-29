@@ -4,6 +4,8 @@ import { fieldTagging } from "../agent/subagents/extraction.ts";
 import { currentTaxonomy, fieldPathForId, tagClaims } from "./fields.ts";
 import { readFieldTags } from "../store/field-tags.ts";
 import { stores } from "./stores.ts";
+import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { piEngineForSpec } from "../agent/models.ts";
 
 /** Classify every live claim that has no field yet, in batches, with the
  *  Light model. Single-flight: a kick while one runs schedules one more
@@ -14,7 +16,14 @@ export const FIELD_BACKFILL_BATCH = 40;
 export const fieldBackfillDeps: {
 	classify: (claims: readonly ClaimToClassify[], fieldList: string) => Promise<Record<string, string>>;
 } = {
-	classify: (claims, fieldList) => classifyClaims({ claims, fieldList }),
+	// The engine is resolved per batch from the Light slot (the extractor
+	// role), as the chat handler does; without one the batch fails and the
+	// cooldown waits before trying again.
+	classify: (claims, fieldList) => {
+		const spec = resolveRoleSpec("extractor", stores.settingsStore.readSettings());
+		if (!spec) return Promise.reject(new Error("no Light model is set"));
+		return classifyClaims({ claims, fieldList, engine: piEngineForSpec(spec, true) });
+	},
 };
 
 function untaggedClaims(): ClaimToClassify[] {

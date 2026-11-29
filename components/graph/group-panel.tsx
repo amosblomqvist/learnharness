@@ -4,7 +4,6 @@ import Link from "next/link";
 import { groupLinks, type GraphModel, type GroupNode } from "./graph-model";
 import { Tex } from "./claim-panel";
 
-const PRACTICE_LIMIT = 12;
 
 /** The left panel: every group with its claim count, or one group's
  *  claims, what it builds on and what uses it, and its lessons. Plan 4
@@ -16,6 +15,7 @@ export function GroupPanel({
 	onSelectGroup,
 	onOpenClaim,
 	onPractice,
+	onQuiz,
 	branches,
 }: {
 	model: GraphModel;
@@ -23,6 +23,8 @@ export function GroupPanel({
 	onSelectGroup: (path: string[] | null) => void;
 	onOpenClaim: (id: string) => void;
 	onPractice: (ids: string[]) => void;
+	/** Generate a default quiz on these claims at once. */
+	onQuiz: (ids: string[]) => void;
 	/** What the groups are called ("Fields" once claims carry fields). */
 	title?: string;
 	/** Headings over the top-level groups, in order (Wikipedia's branches). */
@@ -30,7 +32,7 @@ export function GroupPanel({
 }) {
 	return (
 		<aside data-testid="group-panel" aria-label={title} className="jlt-slide-in-left flex h-full w-[280px] shrink-0 flex-col overflow-y-auto border-r border-border px-2.5 pt-3.5 pb-6">
-			{group ? <GroupView model={model} group={group} title={title} onSelectGroup={onSelectGroup} onOpenClaim={onOpenClaim} onPractice={onPractice} /> : <GroupTree model={model} title={title} branches={branches} onSelectGroup={onSelectGroup} />}
+			{group ? <GroupView model={model} group={group} title={title} onSelectGroup={onSelectGroup} onOpenClaim={onOpenClaim} onPractice={onPractice} onQuiz={onQuiz} /> : <GroupTree model={model} title={title} branches={branches} onSelectGroup={onSelectGroup} />}
 		</aside>
 	);
 }
@@ -83,13 +85,15 @@ function GroupTree({ model, title, branches, onSelectGroup }: {
 	);
 }
 
-function GroupView({ model, group, title, onSelectGroup, onOpenClaim, onPractice }: {
+function GroupView({ model, group, title, onSelectGroup, onOpenClaim, onPractice, onQuiz }: {
 	model: GraphModel;
 	title: string;
 	group: GroupNode;
 	onSelectGroup: (path: string[] | null) => void;
 	onOpenClaim: (id: string) => void;
 	onPractice: (ids: string[]) => void;
+	/** Generate a default quiz on these claims at once. */
+	onQuiz: (ids: string[]) => void;
 }) {
 	const claims = group.members.map((id) => model.byId.get(id)!).filter(Boolean);
 	const lessons = [...new Set(claims.flatMap((c) => c.sessions))].filter((s) => model.sessions[s] !== undefined);
@@ -110,10 +114,10 @@ function GroupView({ model, group, title, onSelectGroup, onOpenClaim, onPractice
 				{`${claims.length} ${claims.length === 1 ? "claim" : "claims"}`}{lessons.length > 0 && ` from ${lessons.length} ${lessons.length === 1 ? "lesson" : "lessons"}`}
 			</p>
 			<div className="flex gap-2 px-2 pt-3.5">
-				<button type="button" onClick={() => onPractice(group.members.slice(0, PRACTICE_LIMIT))}
+				<button type="button" onClick={() => onPractice(group.members)}
 					className="rounded-sm bg-primary px-3 py-1.5 font-ui text-[13px] font-medium text-primary-foreground transition-[opacity,transform] hover:opacity-90 active:scale-[0.97]">Practice</button>
-				<button type="button" disabled title="Coming with quizzes"
-					className="rounded-sm border border-border px-3 py-1.5 font-ui text-[13px] text-foreground disabled:opacity-40">Make a quiz</button>
+				<button type="button" data-testid="group-make-quiz" onClick={() => onQuiz(group.members)}
+					className="rounded-sm border border-border px-3 py-1.5 font-ui text-[13px] text-foreground transition-colors hover:bg-jlt-hover">Make a quiz</button>
 			</div>
 			<p className={section}>Claims</p>
 			<div className="flex flex-col gap-1.5 px-0.5">

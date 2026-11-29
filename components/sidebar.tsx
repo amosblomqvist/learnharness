@@ -6,7 +6,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { PracticeRows, usePracticeSummaries } from "@/components/practice/sidebar-practice";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { shortAgo } from "@/components/session-time";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -363,6 +364,9 @@ function SessionsSidebar() {
 	}, [chats]);
 	const lessons = useMemo(() => shown?.filter((c) => (c.kind ?? "teach") !== "practice") ?? null, [shown]);
 	const practice = useMemo(() => shown?.filter((c) => c.kind === "practice") ?? null, [shown]);
+	// Quizzes and exams (project 2) lead the Practice section; older
+	// conversational practice sessions follow them.
+	const practiceSets = usePracticeSummaries(open);
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -534,6 +538,10 @@ function SessionsSidebar() {
 							<span className="min-w-0 truncate">New lesson</span>
 						</button>
 						
+						<Link href="/practice/new" data-testid="nav-practice" className={navClass}>
+							<NotebookPenIcon className="size-4 shrink-0 text-jlt-mute" />
+							<span className="min-w-0 truncate">Practice</span>
+						</Link>
 						<Link href="/graph" data-testid="nav-graph" className={navClass}>
 							<WaypointsIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">Knowledge graph</span>
@@ -543,10 +551,15 @@ function SessionsSidebar() {
 
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-1 flex-col px-2">
 					{lessons && lessons.length > 0 && <SessionSection label="Lessons">{renderRows(lessons)}</SessionSection>}
-					{practice && practice.length > 0 && <SessionSection label="Practice">{renderRows(practice)}</SessionSection>}
+					{((practiceSets?.length ?? 0) > 0 || (practice?.length ?? 0) > 0) && (
+						<SessionSection label="Practice">
+							{practiceSets && <PracticeRows sets={practiceSets} />}
+							{practice && renderRows(practice)}
+						</SessionSection>
+					)}
 					{shown === null ? (
 						<div className="px-3 py-4 text-xs text-jlt-faint">Loading</div>
-					) : shown.length === 0 && (
+					) : shown.length === 0 && (practiceSets?.length ?? 0) === 0 && (
 						<div className="px-3 py-4 text-xs text-jlt-faint">No sessions yet</div>
 					)}
 				</OverlayScrollArea>

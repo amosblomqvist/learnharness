@@ -408,3 +408,13 @@ export function practiceDownload(id: string, ext: "pdf" | "tex", attachment: boo
 		},
 	});
 }
+
+/** Spend on quizzes and exams for Settings → Usage: each set's cost (null
+ *  when unpriced, like Claude Code) and tokens, dated by its last activity. */
+export function practiceUsage(): { id: string; title: string; at: string; cost: number | null; tokens: number }[] {
+	return listPracticeSets(root()).map((s) => {
+		let tokens = 0;
+		for (const u of Object.values(s.usage)) if (u) tokens += (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
+		return { id: s.id, title: s.title, at: s.updatedAt, cost: practiceCost(s), tokens };
+	});
+}

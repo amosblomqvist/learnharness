@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ChatListItem } from "@/src/core";
-import { continueMeta } from "@/components/continue-meta";
+import { continueMeta, practiceContinueMeta } from "@/components/continue-meta";
+import { usePracticeSummaries } from "@/components/practice/sidebar-practice";
 import { shortAgo } from "@/components/session-time";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 
@@ -30,22 +31,27 @@ export function ContinueList({ limit = 6, initial }: { limit?: number; initial?:
 	useServerEvent("turn-settled", () => void refresh());
 	useServerResync(() => void refresh());
 
-	const rows = (chats ?? []).slice(0, limit);
+	const practice = usePracticeSummaries(true);
+	type Row = { key: string; href: string; title: string; meta: string; at: string };
+	const rows: Row[] = [
+		...(chats ?? []).map((c) => ({ key: c.id, href: `/chat/${c.id}`, title: c.title, meta: continueMeta(c), at: c.updatedAt })),
+		...(practice ?? []).flatMap((p) => { const meta = practiceContinueMeta(p); return meta ? [{ key: p.id, href: `/practice/${p.id}`, title: p.title, meta, at: p.updatedAt }] : []; }),
+	].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 	if (rows.length === 0) return null;
 	return (
 		<div data-testid="continue-list" className="mt-8">
 			<div className="mb-1 font-ui text-xs text-jlt-mute">Continue</div>
 			{rows.map((c) => {
-				const meta = continueMeta(c);
+				const meta = c.meta;
 				return (
 					<Link
-						key={c.id}
-						href={`/chat/${c.id}`}
+						key={c.key}
+						href={c.href}
 						className="flex items-baseline gap-4 border-b border-border py-3 text-sm transition-colors duration-100 hover:text-foreground"
 					>
 						<span className="min-w-0 truncate text-foreground">{c.title}</span>
 						{meta && <span className="shrink-0 text-[13px] text-jlt-mute">{meta}</span>}
-						<span className="ml-auto shrink-0 font-mono text-[11px] text-jlt-faint">{shortAgo(c.updatedAt)}</span>
+						<span className="ml-auto shrink-0 font-mono text-[11px] text-jlt-faint">{shortAgo(c.at)}</span>
 					</Link>
 				);
 			})}
