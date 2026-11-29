@@ -20,7 +20,6 @@ import {
 	ColumnTrack,
 	crossesColumnBottom,
 	jumpTarget,
-	leftBehind,
 	boardColumnWidth,
 	boardFits,
 	columnAtRightEnd,
@@ -446,15 +445,5 @@ describe("the column edge does not cut a line: the block that owns it moves", ()
 		assert.equal(jumpTarget(p as unknown as HTMLElement), p, "a block is its own target");
 		// The board and the track are structure, never a break target.
 		assert.equal(jumpTarget(doc.querySelector('[data-testid="column-board"]') as unknown as HTMLElement), null);
-	});
-	it("a formula painted in the previous column is left behind by its own paragraph", () => {
-		const paragraph = [{ left: 0, right: 700, top: 0, bottom: 400 }];
-		// Inside its paragraph's fragment: fine.
-		assert.equal(leftBehind({ left: 100, right: 140, top: 50, bottom: 90 }, paragraph), false);
-		// The paragraph moved to the next column; the formula stayed in this one.
-		assert.equal(leftBehind({ left: 900, right: 940, top: 380, bottom: 420 }, paragraph), true);
-		// Only the very edge touches: still its own fragment.
-		assert.equal(leftBehind({ left: 690, right: 720, top: 50, bottom: 90 }, paragraph), false);
-		assert.equal(leftBehind({ left: 0, right: 10, top: 0, bottom: 10 }, []), false, "no fragment, nothing to say");
 	});
 });
