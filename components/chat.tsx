@@ -25,6 +25,7 @@ import {
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { RevealText } from "@/components/reveal-text";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -344,6 +345,14 @@ export function Chat({
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
+	// Text already on screen when the lesson opened renders as is; text that
+	// arrives while you watch eases in (RevealText). The first non-empty
+	// transcript is the "already there" snapshot, per chat.
+	const settledText = useRef<{ chatId: string; ids: Set<string> } | null>(null);
+	if (settledText.current?.chatId !== chatId) settledText.current = null;
+	if (settledText.current === null && messages.length > 0) {
+		settledText.current = { chatId, ids: new Set(messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "text" && p.id ? [p.id] : [])))) };
+	}
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
@@ -1871,7 +1880,7 @@ export function Chat({
 														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
 														return (
 															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
+																<RevealText text={part.text ?? ""} animate={m.role === "assistant" && !!part.id && settledText.current !== null && !settledText.current.ids.has(part.id)} />
 															</div>
 														);
 													}

@@ -83,7 +83,9 @@ export function FirstRunTour({ ready }: { ready: boolean }) {
 	const started = useRef(false);
 	useEffect(() => {
 		if (!ready || started.current) return;
-		const replay = new URLSearchParams(window.location.search).has(TOUR_QUERY);
+		const location = window.location as Location | undefined; // absent in some test windows
+		if (!location) return;
+		const replay = new URLSearchParams(location.search).has(TOUR_QUERY);
 		let timer: number | undefined;
 		let cancelled = false;
 		const begin = () => {
@@ -95,7 +97,7 @@ export function FirstRunTour({ ready }: { ready: boolean }) {
 			}, 500);
 		};
 		if (replay) {
-			window.history.replaceState(null, "", window.location.pathname);
+			window.history.replaceState(null, "", location.pathname);
 			begin();
 		} else {
 			fetch("/api/onboarding", { cache: "no-store" })
