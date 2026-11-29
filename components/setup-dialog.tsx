@@ -53,6 +53,7 @@ import { ProviderMenuList } from "@/components/settings/model-menu";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess, SubscriptionConnections } from "@/components/settings/subscription-connections";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+import { claudeDefaults } from "@/components/claude-defaults";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
@@ -244,6 +245,21 @@ function prefillLevels(body: ModelsBody | undefined): Partial<Record<ModelSlotNa
 	return levels;
 }
 
+/** Saved pins first; every unset slot opens on its Claude default. */
+function initialPicks(body: ModelsBody | undefined): Partial<Record<ModelSlotName, ModelSelection>> {
+	return { ...claudeDefaults(body?.models ?? []), ...prefillFromSlots(body?.models ?? [], body?.slots) };
+}
+
+function initialLevels(body: ModelsBody | undefined): Partial<Record<ModelSlotName, ThinkingLevel>> {
+	const levels = prefillLevels(body);
+	const defaults = claudeDefaults(body?.models ?? []);
+	for (const slot of SLOT_ORDER) {
+		const entry = defaults[slot];
+		if (levels[slot] === undefined && !body?.slots?.[slot] && entry) levels[slot] = prefillLevelFromPin(entry, undefined);
+	}
+	return levels;
+}
+
 interface SetupDialogProps {
 	open: boolean;
 	onClose: () => void;
@@ -262,8 +278,8 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const { catalog, failed, refresh } = useModelCatalog();
 	const providerStageSeen = useRef(false);
 	const connectionCloseRequested = useRef(false);
-	const [picked, setPicked] = useState(() => prefillFromSlots(catalog?.models ?? [], catalog?.slots));
-	const [levels, setLevels] = useState(() => prefillLevels(catalog));
+	const [picked, setPicked] = useState(() => initialPicks(catalog));
+	const [levels, setLevels] = useState(() => initialLevels(catalog));
 	const editedSlots = useRef(new Set<ModelSlotName>());
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -296,15 +312,20 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		let cancelled = false;
 		fetch("/api/keys")
 			.then((r) => r.json())
-			.then((b: { providers?: ProviderKeyInfo[] }) => { if (!cancelled) setKeyProviders(b.providers ?? []); })
+			.then((b: { providers?: ProviderKeyInfo[] }) => {
+				if (cancelled) return;
+				setKeyProviders(b.providers ?? []);
+				// Claude by default: the key form opens on Anthropic.
+				setKeyProvider((p) => p ?? b.providers?.find((x) => x.id === "anthropic") ?? null);
+			})
 			.catch(() => { if (!cancelled) setKeyProviders([]); });
 		return () => { cancelled = true; };
 	}, [keysTick]);
 
 	useEffect(() => {
 		if (!catalog) return;
-		const pre = prefillFromSlots(catalog.models, catalog.slots);
-		const preLevels = prefillLevels(catalog);
+		const pre = initialPicks(catalog);
+		const preLevels = initialLevels(catalog);
 		// Fresh metadata is always used, but a response cannot reset an
 		// edited slot, including a level chosen while the request was pending.
 		setPicked((prev) => {

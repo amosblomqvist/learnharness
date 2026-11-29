@@ -24,6 +24,7 @@ import type { ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { SearchMenuList } from "./search-menu-list";
+import { claudeRank } from "@/components/claude-defaults";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
 	if (!cost) return "Unpriced";
@@ -72,7 +73,7 @@ export function ModelMenuList({
 				items={visionItems}
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
-				compare={(a, b) => a.id.localeCompare(b.id)}
+				compare={(a, b) => claudeRank(a.provider) - claudeRank(b.provider) || a.id.localeCompare(b.id)}
 				prioritize={vision ? (m) => m.input.includes("image") : undefined}
 				isSelected={(m) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider)}
 				onPick={onPick}
@@ -174,7 +175,7 @@ export function ProviderMenuList({
 	const results = providers
 		.map((p) => ({ p, s: fuzzyScore(query, p.id, p.envVar, p.label) }))
 		.filter((r) => r.s !== null)
-		.sort((a, b) => b.s! - a.s! || a.p.id.localeCompare(b.p.id))
+		.sort((a, b) => b.s! - a.s! || claudeRank(a.p.id) - claudeRank(b.p.id) || a.p.id.localeCompare(b.p.id))
 		.map((r) => r.p);
 
 	return (

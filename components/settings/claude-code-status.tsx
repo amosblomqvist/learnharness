@@ -35,7 +35,7 @@ export function ClaudeCodeInstallationStatus() {
 			if (!response.ok) throw new Error("settings unavailable");
 			const body = await response.json() as { settings: UserSettings | null };
 			if (!controller.signal.aborted) {
-				setEnabled(body.settings?.claudeCode?.enabled === true);
+				setEnabled(body.settings?.claudeCode?.enabled !== false);
 				setLoaded(true);
 				setError(null);
 			}

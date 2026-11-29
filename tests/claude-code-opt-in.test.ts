@@ -51,12 +51,14 @@ test("opt-in parses strictly and malformed stored values never enable the CLI", 
 	assert.equal(sanitizeUserSettings({ version: 1 })?.claudeCode, undefined);
 });
 
-test("default off even with an installed binary; section writes toggle availability but preserve saved model pins and unrelated settings", async (t) => {
+test("on by default with an installed binary (Just Learn Things); section writes toggle availability but preserve saved model pins and unrelated settings", async (t) => {
 	setup(t);
 	const models = { strong: { model: { provider: "claude-code", id: "sonnet" } }, cheap: { model: { provider: "claude-code", id: "haiku" } } };
 	writeSettings({ version: 1, models, graph: { enabled: false }, futureSection: { keep: 1 } });
-	assert.equal(claudeCodeEnabled(), false); assert.equal(claudeCodeAvailable(), false);
-	assert.equal(providerKeyPresent("claude-code"), false);
+	assert.equal(claudeCodeEnabled(), true); assert.equal(claudeCodeAvailable(), true);
+	assert.equal(providerKeyPresent("claude-code"), true);
+	assert.equal((await save({ enabled: false })).status, 200);
+	assert.equal(claudeCodeEnabled(), false); assert.equal(providerKeyPresent("claude-code"), false);
 	assert(!modelCatalog().models.some((m) => m.provider === "claude-code"));
 	assert.equal((await save({ enabled: true })).status, 200);
 	assert.equal(claudeCodeEnabled(), true); assert.equal(claudeCodeAvailable(), true);
@@ -69,11 +71,12 @@ test("default off even with an installed binary; section writes toggle availabil
 	assert.deepEqual(readSettings()?.futureSection, { keep: 1 });
 	assert.equal(validateModelsSettings(models, models).ok, true, "saved unavailable pins remain repairable, not silently removed");
 	assert.equal((await save({ enabled: "true" })).status, 400); assert.equal(claudeCodeEnabled(), false);
-	assert.equal((await save({})).status, 200); assert.equal(claudeCodeEnabled(), false);
+	assert.equal((await save({})).status, 200); assert.equal(claudeCodeEnabled(), true, "unset means the default: on");
 });
 
 test("off cannot launch a version probe even through an otherwise authorized HTTP request", async (t) => {
 	setup(t);
+	writeSettings({ version: 1, claudeCode: { enabled: false } });
 	const request = new Request("http://test/api/claude-code", { headers: { "x-learnharness-claude-code": "1" } });
 	const response = await claudeCodeInstallationResponse(request, async () => assert.fail("disabled CLI must not execute"));
 	assert.equal(response.status, 403);
@@ -81,6 +84,7 @@ test("off cannot launch a version probe even through an otherwise authorized HTT
 
 test("a saved CLI background job is refused before model execution while opt-in is off", async (t) => {
 	setup(t);
+	writeSettings({ version: 1, claudeCode: { enabled: false } });
 	const chat = chatStore.createChat("CLI opt-in job fixture");
 	t.after(() => { jobStore.deleteJobsForChat(chat.id); chatStore.deleteChat(chat.id); });
 	const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "cli-off-job" });
