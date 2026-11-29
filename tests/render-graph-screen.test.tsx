@@ -19,6 +19,8 @@ async function mountGraph(n: number) {
 	const fetch = (async (url: string) => {
 		if (url === "/api/graph") return Response.json(snapshot(n));
 		if (url === "/api/graph/status") return Response.json({ runs: [] });
+		// No fields yet (an older server or a failed read): group by lesson.
+		if (url === "/api/graph/fields") return Response.json({ error: "unavailable" }, { status: 503 });
 		if (url === "/api/models") return Response.json({ models: [], slots: {}, providers: [] });
 		return Response.json({});
 	}) as typeof globalThis.fetch;

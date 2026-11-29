@@ -25,7 +25,10 @@ export function useFieldTags(): { view: FieldsView | null; failed: boolean; refr
 		const mine = ++seq.current;
 		fetch("/api/graph/fields", { cache: "no-store" })
 			.then((r) => (r.ok ? (r.json() as Promise<FieldsView>) : Promise.reject(new Error(String(r.status)))))
-			.then((v) => { if (mine === seq.current) { setView(v); setFailed(false); } })
+			.then((v) => {
+				if (!v || typeof v.tags !== "object" || !Array.isArray(v.tree)) throw new Error("malformed fields view");
+				if (mine === seq.current) { setView(v); setFailed(false); }
+			})
 			.catch(() => { if (mine === seq.current) setFailed(true); });
 	}, []);
 	useEffect(() => {
