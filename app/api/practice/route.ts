@@ -1,0 +1,18 @@
+import { createPractice, listPractice } from "@/src/server";
+import { parsePracticeConfig } from "@/src/core";
+
+export const dynamic = "force-dynamic";
+
+/** Every quiz and exam, newest activity first. */
+export async function GET() {
+	return Response.json({ sets: listPractice() });
+}
+
+/** Generate a quiz or exam from the create form. */
+export async function POST(request: Request) {
+	let body: unknown;
+	try { body = await request.json(); } catch { body = null; }
+	const parsed = parsePracticeConfig(body);
+	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+	return Response.json({ set: createPractice(parsed.config) }, { status: 201 });
+}

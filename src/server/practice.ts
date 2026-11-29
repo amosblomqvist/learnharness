@@ -3,7 +3,7 @@ import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import { PRACTICE_DIR } from "../../config.ts";
 import {
-	choiceLetter, practiceSummary, practiceTex, scoreChoice, totalPoints,
+	choiceLetter, downloadName, practiceSummary, practiceTex, scoreChoice, totalPoints,
 	type InAppAnswer, type PracticeConfig, type PracticeFile, type PracticeProblem, type PracticeResults, type PracticeSet, type PracticeSummary, type QuestionResult, type WorkLocation,
 } from "../core/practice.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
@@ -392,4 +392,19 @@ async function grade(id: string): Promise<void> {
 	} catch (error) {
 		fail(id, "grading", error);
 	}
+}
+
+/** The set's PDF or .tex as a response. */
+export function practiceDownload(id: string, ext: "pdf" | "tex", attachment: boolean): Response {
+	const set = read(id);
+	const file = set ? path.join(practiceDir(id, root()), `set.${ext}`) : null;
+	if (!set || !file || !fs.existsSync(file)) return Response.json({ error: "Not found." }, { status: 404 });
+	const name = downloadName(set.title, ext);
+	return new Response(new Uint8Array(fs.readFileSync(file)), {
+		headers: {
+			"Content-Type": ext === "pdf" ? "application/pdf" : "application/x-tex; charset=utf-8",
+			"Content-Disposition": `${attachment ? "attachment" : "inline"}; filename="${name.replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+			"Cache-Control": "no-store",
+		},
+	});
 }
