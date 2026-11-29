@@ -3330,9 +3330,16 @@ export function DockOverlay({
 					data-dock-width={adaptedW ?? undefined}
 					/* Same seat as the vertical layout, over the board too (owner,
 					   2026-11-29: "shell is in bottom left corner. adjust"): centred at
-					   its measure, not pinned to the left edge of the window. */
+					   its measure, not pinned to the left edge of the window.
+					   In the flow the dock's measure IS the transcript's measure
+					   (owner, 2026-11-29: "the card is narrower than the column"): the
+					   transcript can be full-bleed while the dock stayed on a flat
+					   46rem, so the user row, the thinking row and the question card
+					   stopped halfway across while the prose above ran to the edge.
+					   Over the board the dock is a floating plate and keeps its own
+					   narrow seat; a plain composer keeps the reading measure. */
 					className={cn("relative", DOCK)}
-					style={adaptedW ? { maxWidth: adaptedW } : undefined}
+					style={{ maxWidth: adaptedW ?? (overBoard || !pending ? undefined : containerMax) }}
 				>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
