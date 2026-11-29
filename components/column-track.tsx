@@ -213,6 +213,11 @@ export interface ColumnTrackProps {
 	 *  transcript width has to be clamped to keep two panes on screen. Unset
 	 *  = the stylesheet's --lh-column-width. */
 	columnWidthPx?: number;
+	/** An open question owns the screen (owner, 2026-11-29: "scrolling
+	 *  horizontally shouldnt be a thing when viewing question"): the board stops
+	 *  panning under it, by wheel and by bar. The columns stay laid out — nothing
+	 *  reflows — they just stop moving. */
+	lockHorizontal?: boolean;
 }
 
 /** The box a vertical wheel should scroll instead of the board: the nearest
@@ -253,9 +258,10 @@ export function verticalScrollerAt(
 	return null;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx, lockHorizontal = false }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
+	const endAirRef = useRef<HTMLDivElement | null>(null);
 	const [following, setFollowing] = useState(true);
 	const followingRef = useRef(following);
 	followingRef.current = following;
@@ -275,6 +281,33 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		if (track) track.scrollLeft = columnStickTarget(track);
 	}, []);
 
+	// The board ends in half a column of air (globals.css, data-testid=
+	// "column-end-air"): the spacer sits just past the last content column, and
+	// the last column moves on every reflow, so its left is measured, not
+	// styled. A fragmenting pane's box reports the union of its fragments,
+	// whose widest right edge IS the last column's right edge; the track's
+	// scroll is added back because the rects are viewport-relative. Writes
+	// only on change: this runs on every commit.
+	const syncEndAir = useCallback(() => {
+		const track = trackRef.current;
+		const air = endAirRef.current;
+		if (!track || !air || typeof getComputedStyle !== "function") return;
+		// Where the content ends is read from the SCROLLER, not from the panes'
+		// boxes (owner, 2026-11-29: "it happens when making board smaller ... started
+		// happening after messing around with animations"). Pane rects are
+		// viewport-relative and a resize leaves them reporting the previous layout
+		// for a frame; adding scrollLeft on top of that overshot, the spacer sat
+		// far right, and every later measurement read its own inflation back.
+		// Hiding the spacer for the read removes it from the number entirely: it is
+		// out of flow, so the columns do not move while it is hidden.
+		const inline = air.style.display;
+		air.style.display = "none";
+		const contentRight = track.scrollWidth - (Number.parseFloat(getComputedStyle(track).paddingRight) || 0);
+		air.style.display = inline;
+		const next = Math.max(0, Math.round(contentRight));
+		if ((Number.parseFloat(air.style.left) || 0) !== next) air.style.left = `${next}px`;
+	}, []);
+
 	// Keep the anchor where the learner left it. Reading the previous anchor's
 	// new position and correcting scrollLeft by that delta restores the view even
 	// though the fragment moved to a different column (or a different scroll
@@ -289,7 +322,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			if (Math.abs(delta) > 1) track.scrollLeft += delta;
 		}
 		anchorRef.current = columnAnchor(track);
-	});
+		syncEndAir();
+	}, [syncEndAir]);
 
 	// One pane, whichever shape it takes: the empty-session pane (which holds
 	// nothing but the live tail) and a group's pane share every attribute, so
@@ -326,12 +360,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		const track = trackRef.current;
 		const observer = new ResizeObserver(() => {
 			if (followingRef.current) pinToLatest();
+			syncEndAir();
 		});
 		if (track) observer.observe(track);
 		const newest = newestPaneRef.current;
 		if (newest) observer.observe(newest);
 		return () => observer.disconnect();
-	}, [pinToLatest, signature]);
+	}, [pinToLatest, signature, syncEndAir]);
 
 	// The scroll position IS the follow state: a scroll event that leaves the
 	// right end is the learner (or a reveal) moving into history.
@@ -355,6 +390,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 
 	// A vertical wheel pans the board horizontally. Native listener: React's
 	// onWheel is passive and could not prevent the page from scrolling instead.
+	const lockRef = useRef(lockHorizontal);
+	lockRef.current = lockHorizontal;
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
@@ -393,6 +430,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				event.preventDefault();
 				return;
 			}
+			// An open question owns the screen: the gesture belongs to its reading
+			// field, and the history behind it stays exactly where it is.
+			if (lockRef.current) return;
 			if (delta === 0 || track.scrollWidth <= track.clientWidth) return;
 			// The board's end is the scroller's own end: no limit, no snap, no
 			// transform, nothing to fight the scrollbar over (owner, 2026-11-29: "the
@@ -413,7 +453,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				data-testid="column-track"
 				role="log"
 				aria-label="Transcript"
-				className="lh-column-track"
+				className={lockHorizontal ? "lh-column-track overflow-x-hidden" : "lh-column-track"}
 				style={columnWidthPx ? ({ "--lh-column-width": `${Math.round(columnWidthPx)}px` } as CSSProperties) : undefined}
 			>
 				{/* The fragmented box is exactly ONE column wide, so the browser's
@@ -427,6 +467,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 						? pane("empty", null, true)
 						: groups.map((group, index) => pane(group.key, renderGroup(group), index === groups.length - 1))}
 				</div>
+				{/* The board's trailing air (see globals.css): placed by syncEndAir,
+				    sized by the stylesheet, invisible to the pointer. */}
+				<div data-testid="column-end-air" ref={endAirRef} aria-hidden="true" />
 			</div>
 			{/* The end of the board fades in from the right (owner, 2026-11-29:
 			    "gradient emanating from spacer to last last column horizontally

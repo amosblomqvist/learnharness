@@ -279,6 +279,9 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
  * never overlapping the transcript at rest, never covering the scrollbar —
  * and DockOverlay animates its height on variant changes.
  */
+/** The fade out half of a layout switch, in ms. The fade back in is CSS (500ms). */
+const FADE_OUT_MS = 500;
+
 export function Chat({
 	chatId,
 	title,
@@ -387,6 +390,38 @@ export function Chat({
 	// the board stays a board. Null = the stylesheet's own value.
 	const [columnWidthPx, setColumnWidthPx] = useState<number | null>(null);
 	const columnsMode = trackFits !== false;
+	/* The card that just arrived, settling into its column (owner, 2026-11-29:
+	   "a fast not jarring animation showing the question card answered snap to
+	   the board or move to its position"). It does not fly across the screen —
+	   the board pans right at the same moment, and two motions at once read as a
+	   glitch. Instead the answered card lands where it belongs and dissolves
+	   there in 500ms (app/globals.css .lh-answer-settle), while the dock folds away
+	   underneath it. Only in column mode: the vertical column has no snap to
+	   show, and its own card entrance already covers it. */
+	const [settlingAnswer, setSettlingAnswer] = useState<string | null>(null);
+	const answeredIds: string[] = messages
+		.flatMap(m => m.parts)
+		.map(part => (part.state === "output-available" && part.type.startsWith("tool-") && part.toolCallId ? part.toolCallId : null))
+		.filter((id): id is string => typeof id === "string" && id.length > 0);
+	const answeredKey = answeredIds.join("|");
+	const answeredRef = useRef<Set<string>>(new Set(answeredIds));
+	useEffect(() => {
+		const known = answeredRef.current;
+		const fresh = answeredIds.filter(id => !known.has(id));
+		answeredRef.current = new Set(answeredIds);
+		if (!columnsMode || fresh.length === 0) return;
+		const newest = fresh[fresh.length - 1];
+		if (!newest) return;
+		setSettlingAnswer(newest);
+		// Longer than the animation itself (app/globals.css: 620ms). Dropping the
+		// class early would cut the fade off in the middle and snap the card to
+		// full opacity — the animation only has to be present while it runs.
+		const done = setTimeout(() => setSettlingAnswer(current => (current === newest ? null : current)), 700);
+		return () => clearTimeout(done);
+		// answeredKey is the part list's identity; answeredIds is rebuilt every render.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [answeredKey, columnsMode]);
+
 	// Is the board parked at its right end? There the dock opens; anywhere else
 	// over the board it is out of the way and the pill stands in for it (owner,
 	// 2026-11-29: "arrow + mic pill not there anymore doesnt hide / expand").
@@ -396,6 +431,39 @@ export function Chat({
 	// a full-screen blink, with the vertical tree's own rows still blank for a
 	// frame. A latched decision needs a real width change to reverse.
 	const fitRef = useRef<boolean | null>(null);
+	const firstFitRef = useRef(true);
+	/* The layout swap dissolves rather than cuts (owner, 2026-11-29: "changing
+	   layout should have a have everything fading (fade out fade in)"): the two
+	   trees share no nodes, so the area fades out, is replaced, and fades back
+	   in. Set on every decision change and cleared after the beat; the first
+	   render is skipped so opening
+	   a session does not fade a layout that was never replaced. */
+	/** An open question owns the screen: the board behind it does not pan and
+	 *  the jump-to-latest dot does not offer to go anywhere. */
+	const [questionOpen, setQuestionOpen] = useState(false);
+	/* ONE global fade (owner, 2026-11-29: "simplify, to global fade not per
+	   element"). The tree fades down, is replaced, and fades back in — no scrim,
+	   no per-element waves, and the fade in starts in the same frame the new tree
+	   is on screen.
+	   It goes fully out and fully back in; the only way to make the swap itself
+	   cheap is to not be looking at it, so the two halves are short. */
+	const [layoutPhase, setLayoutPhase] = useState<"idle" | "out" | "in">("idle");
+	const layoutBeatRef = useRef<{ out?: number; done?: number }>({});
+	const startLayoutBeat = useCallback((apply: () => void) => {
+		const beat = layoutBeatRef.current;
+		window.clearTimeout(beat.out);
+		window.clearTimeout(beat.done);
+		setLayoutPhase("out");
+		beat.out = window.setTimeout(() => {
+			apply();
+			setLayoutPhase("in");
+			beat.done = window.setTimeout(() => setLayoutPhase("idle"), 900);
+		}, FADE_OUT_MS);
+	}, []);
+	useEffect(() => () => {
+		window.clearTimeout(layoutBeatRef.current.out);
+		window.clearTimeout(layoutBeatRef.current.done);
+	}, []);
 	const widthRef = useRef(0);
 	const columnRef = useRef(0);
 	useLayoutEffect(() => {
@@ -425,9 +493,24 @@ export function Chat({
 			// reads as a board from there on down — narrower setting, narrower
 			// columns, never under COLUMN_MIN_WIDTH.
 			const next = columnWidth !== null && boardFits(width, columnWidth, padding);
+			const previous = fitRef.current;
 			fitRef.current = next;
-			setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
-			setTrackFits(next);
+			// Only a real FLIP plays the beats (owner, 2026-11-29: "shouldnt play
+			// every time desktop is resized but only when switching from vertical to
+			// column and vice versa"). A resize that keeps the same layout still
+			// updates the measure — the column width is clamped to the window — and
+			// that has to land immediately, with no white screen and no waves.
+			const flips = previous !== null && previous !== next;
+			if (firstFitRef.current || !flips) {
+				firstFitRef.current = false;
+				setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
+				setTrackFits(next);
+				return;
+			}
+			startLayoutBeat(() => {
+				setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
+				setTrackFits(next);
+			});
 		};
 		measure();
 		// A panel opening resizes the host and a window resize does too; measure()
@@ -442,6 +525,7 @@ export function Chat({
 			window.removeEventListener("resize", onResize);
 		};
 	}, [appearance.transcriptMaxWidth]);
+
 
 	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
@@ -1979,7 +2063,7 @@ export function Chat({
 								// transcript; answered ones render as graded records.
 								if (part.state === "output-available") {
 									return (
-										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} />
+										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId} className={part.toolCallId && part.toolCallId === settlingAnswer ? "lh-answer-settle" : undefined} />
 									);
 								}
 								return null;
@@ -2004,7 +2088,17 @@ export function Chat({
 	// passes no plan (plan-block.tsx `compact`).
 	const dockOverlay = (
 		<DockOverlay
-			overBoard={columnsMode}
+			/* Floating in BOTH layouts (owner, 2026-11-29): in the vertical
+			   transcript the dock used to be a full-width band with a gradient
+			   across the whole bottom edge, and a pending question inherited it —
+			   "it has gradient everywhere at bottom and locks scrolling. this
+			   should be changed to behave like question dock". The pending
+			   question is the same card in both layouts, so it gets the same
+			   treatment: its own plate at the bottom centre, over the prose,
+			   with the page still free to scroll behind it. */
+			overBoard
+			onExpandedChange={setQuestionOpen}
+			hideWhenAway={columnsMode}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 			pending={pending}
@@ -2294,13 +2388,20 @@ export function Chat({
 				</TopBar>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+				<div ref={sessionFindScopeRef} className={cn(
+					"relative flex min-h-0 flex-1 transition-opacity ease-out",
+					// ONE global fade (owner, 2026-11-29: "forget it too complicated
+					// just use global fade"): the whole area fades out, the tree is
+					// replaced, and it fades back in. No per-element order.
+					layoutPhase === "idle" ? "opacity-100" : layoutPhase === "out" ? "opacity-0 duration-500" : "opacity-100 duration-500",
+				)}>
 				{columnsMode ? (
 					<>
 						<ColumnTrack
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
 							onTrackElement={setTranscriptElement}
+							lockHorizontal={questionOpen}
 							/* The board's document is the history and nothing else: no
 							   reserved column, no plan column, no spacer block (owner,
 							   2026-11-29: "drop custom pill, spacing columns and custom
@@ -2319,23 +2420,39 @@ export function Chat({
 						   arrow at the middle of the right edge — the board's forward
 						   direction — shown only while there is more board to the right.
 						   It lands on the same target the track itself sticks to. */}
-						{!boardAtEnd && (
-							<button
-								type="button"
-								data-testid="board-jump-latest"
-								aria-label="Jump to the latest"
-								title="Jump to the latest"
-								aria-hidden={!arrowNear}
-								tabIndex={arrowNear ? 0 : -1}
-								onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
-								className={cn(
-									"absolute top-1/2 right-4 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black text-white shadow-lg transition-[opacity,translate] duration-300 ease-out",
-									arrowNear ? "pointer-events-auto translate-x-0 opacity-100" : "pointer-events-none translate-x-2 opacity-0",
-								)}
-							>
-								<ArrowRightIcon className="size-4" />
-							</button>
-						)}
+						{/* Always mounted, whatever the board's end says (owner, 2026-11-29:
+						    the dot "should fade instant of instantly vanish"). Unmounted, it
+						    disappeared in one frame the moment the track reached its right
+						    end; mounted with opacity, it dissolves on the same 300ms curve
+						    as its own morph, so arriving at the latest is a state change
+						    rather than a pop. Hidden-at-the-end keeps the resting size and
+						    pointer-inert, so it costs nothing and cannot take a click. */}
+						<button
+							type="button"
+							data-testid="board-jump-latest"
+							aria-label="Jump to the latest"
+							title="Jump to the latest"
+							aria-hidden={!arrowNear || boardAtEnd || questionOpen}
+							tabIndex={arrowNear && !boardAtEnd && !questionOpen ? 0 : -1}
+							onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
+							/* At rest it is a quiet dot, not nothing (owner, 2026-11-29:
+							   "a thick black dot that expands (morph) into the circle and
+							   translates when hovered"): fully hidden, nothing said the
+							   edge was live. The pointer grows the same element into the
+							   40px disc and the white arrow fades in, so the morph is one
+							   box changing size. right-4 in both states: the dot sits
+							   where the disc sits, and the activation box is unchanged. */
+							className={cn(
+								"absolute top-1/2 right-4 z-20 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black text-white shadow-lg transition-[opacity,translate,width,height] duration-300 ease-out",
+								boardAtEnd || questionOpen
+									? "pointer-events-none size-3 translate-x-0 opacity-0"
+									: arrowNear
+										? "pointer-events-auto size-10 translate-x-0 opacity-100"
+										: "pointer-events-none size-3 translate-x-0 opacity-25",
+							)}
+						>
+							<ArrowRightIcon className={cn("size-4 transition-opacity duration-300 ease-out", arrowNear && !boardAtEnd && !questionOpen ? "opacity-100" : "opacity-0")} />
+						</button>
 						{/* The floating dock layer: inert everywhere except on the dock
 						    itself (DockOverlay is pointer-events-none at its root), so
 						    the board still pans and its cards still take clicks. */}
@@ -2597,6 +2714,8 @@ export function DockOverlay({
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
+	onExpandedChange,
+	hideWhenAway,
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
@@ -2623,10 +2742,12 @@ export function DockOverlay({
 	queuedSteers,
 	overBoard,
 }: {
-	/** The board layout (columns): the dock is drawn over the board, but with the
-	 *  very same geometry it has in the vertical transcript — a band across the
-	 *  bottom of the window (owner, 2026-11-29: "use exact same layount as
-	 *  vertical for the shell question and dock. so bottom center"). */
+	/** The dock floats over the transcript instead of sitting on a band across
+	 *  the window's foot. Always true now (owner, 2026-11-29): the band painted a
+	 *  gradient the width of the screen and held the page, and a pending question
+	 *  showed it in the vertical transcript — the question card must behave the
+	 *  same wherever the learner is reading. Kept as a prop because every rule
+	 *  below still reads it as "this is a floating dock". */
 	overBoard?: boolean;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -2661,6 +2782,19 @@ export function DockOverlay({
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
+	/** The dock folds away when the pointer leaves (owner, 2026-11-29: "can you
+	 *  dynamically hide it like macos dock"). Board only: over the board the
+	 *  composer is an overlay on reading, and the bottom edge brings it back.
+	 *  In the vertical transcript the composer is the page's foot and the one
+	 *  place to type, so it stays. The pending question never hides either way —
+	 *  it is being answered. */
+	hideWhenAway?: boolean;
+	/** Reports whether a question is open. The board and the jump-to-latest
+	 *  arrow live outside this component, and an open question is a modal
+	 *  reading surface: the board must not pan behind it (owner, 2026-11-29:
+	 *  "scrolling horizontally shouldnt be a thing when viewing question
+	 *  (expanded fully) and arrow shouldnt show up there either"). */
+	onExpandedChange?: (expanded: boolean) => void;
 	/** (commit, text) — the practice dock's two submit lanes. */
 	onSubmitThinking: (text: string) => void;
 	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
@@ -2723,6 +2857,14 @@ export function DockOverlay({
 	const pendingId = pluginQuestion ? pluginQuestionOccurrenceKey(pluginQuestion.occurrence) : unreadablePlugin ? "unreadable-plugin-question" : pending?.key ?? null;
 	const readingInputRef = useRef<HTMLDivElement>(null);
 	const ownsDock = !!pending || !!pluginQuestion || unreadablePlugin || !!practice;
+	// Only a QUESTION owning the dock counts as "open" (owner, 2026-11-29): the
+	// dock also sits expanded between an answer and the next question, and while
+	// an answer is failing (no credits, say) — no question, no reading surface,
+	// so the board behind it must stay pannable and the dot must keep offering
+	// the way forward.
+	useEffect(() => {
+		onExpandedChange?.(expanded && ownsDock);
+	}, [expanded, ownsDock, onExpandedChange]);
 	const initialPendingRef = useRef(pendingId);
 	// Stable reader objects with `changed` from the start (React's development
 	// server renderer seals useRef objects, so assigning `changed` onto refs
@@ -2970,7 +3112,7 @@ export function DockOverlay({
 	// where the dock floats: the vertical transcript's band is the page's foot and
 	// never goes away. A question that is OPEN never hides — it is being answered.
 	const [nearEdge, setNearEdge] = useState(true);
-	const dockAway = overBoard && !expanded && !nearEdge;
+	const dockAway = !!hideWhenAway && !expanded && !nearEdge;
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
 	/* The plate is the collapsed bar's small square over the board. An open question
@@ -2980,7 +3122,7 @@ export function DockOverlay({
 	const squareDock = overBoard && !expanded;
 
 	useEffect(() => {
-		if (!overBoard) return;
+		if (!hideWhenAway) return;
 		const onMove = (event: MouseEvent) => {
 			// Two boxes, not one (owner, 2026-11-29, in full: "cursor close to edge
 			// dock shows up, as long as cursor can interact with ANY parts of dock
@@ -3013,7 +3155,7 @@ export function DockOverlay({
 		};
 		window.addEventListener("mousemove", onMove, { passive: true });
 		return () => window.removeEventListener("mousemove", onMove);
-	}, [overBoard]);
+	}, [hideWhenAway]);
 
 	useEffect(() => {
 		const root = blockRef.current;
@@ -3024,7 +3166,7 @@ export function DockOverlay({
 			// 2026-11-29: "scrolling down while mouse is hovering dock answer field
 			// should expand it"): the collapsed dock is a single line and the wheel is
 			// the natural way to ask for more of it.
-			if (overBoard && ownsDock && !expanded && e.deltaY > 0) {
+			if (hideWhenAway && ownsDock && !expanded && e.deltaY > 0) {
 				const box = dockRef.current?.getBoundingClientRect();
 				const onDockField = !!box && e.clientX >= box.left && e.clientX <= box.right
 					&& e.clientY >= box.top && e.clientY <= box.bottom;
@@ -3042,7 +3184,7 @@ export function DockOverlay({
 			// layout's own scroll-away collapse uses, so the fold is the same fold. A
 			// scroller that can still move up keeps the wheel: the card is read to its
 			// top first, and only then does the dock close.
-			if (overBoard && ownsDock && expanded && e.deltaY < 0) {
+			if (hideWhenAway && ownsDock && expanded && e.deltaY < 0) {
 				let roomLeft = false;
 				for (let n = e.target as HTMLElement | null; n && n !== root; n = n.parentElement) {
 					if (!(n instanceof HTMLElement) || !/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
@@ -3062,7 +3204,7 @@ export function DockOverlay({
 		};
 		root.addEventListener("wheel", onWheel, { passive: false });
 		return () => root.removeEventListener("wheel", onWheel);
-	}, [scrollRef, overBoard, ownsDock, expanded]);
+	}, [scrollRef, hideWhenAway, ownsDock, expanded]);
 
 	// Esc leaves an expanded sheet too (board round): the same way out as the
 	// collapse button. A field keeps its own Esc (dictation cancel), so only
@@ -3288,18 +3430,33 @@ export function DockOverlay({
 			)}
 			<div
 				ref={blockRef}
-				className={cn("relative pb-5", !squareDock && "bg-background")}
+				/* The block paints the page colour only when a QUESTION holds the dock
+				   and is open. The ordinary state — before a session starts, between
+				   turns, after a send that did not land — is the same plate at the
+				   bottom centre as everything else, exactly the layout the animated
+				   dock uses (owner, 2026-11-29: "the background still covers the entire
+				   width of window though. so just make sure layout is the same as the
+				   state we animated and perfected"). As `!squareDock` it was true for
+				   every expanded dock, which is why a full-width sheet appeared in a
+				   state that has no question in it. */
+				className={cn("relative pb-5", expanded && ownsDock && "bg-background")}
 				/* The white stops abruptly at the top otherwise (owner, 2026-11-29: "top
 				   of background stop abruptly just add a grad there"): the block's own
 				   background starts transparent and reaches the page colour within the
 				   first 4rem, so it rises out of the history instead of starting on a
 				   line. The content is untouched — only the background is a gradient. */
-				style={overBoard && expanded ? { background: "var(--background)" } : undefined}
+				/* Only a QUESTION paints the block solid, not merely an expanded dock
+				   (owner, 2026-11-29): the ordinary state — before a session starts,
+				   between turns, after a send that did not go through — is not an
+				   error and must not look like one. It is the same plate at the
+				   bottom centre as everything else; a full-width sheet of page colour
+				   with a fade above it belongs to a question taking the screen. */
+				style={overBoard && expanded && ownsDock ? { background: "var(--background)" } : undefined}
 			>
 				{/* The fade lives ABOVE the block so the opaque frontier sits OPAQUE_LIFT
 				   higher up the page than the block's own top edge ("move opaque frontier
 				   up"). Its lower half is solid over the block's solid top: one surface. */}
-				{overBoard && expanded && (
+				{overBoard && expanded && ownsDock && (
 					<div
 						aria-hidden="true"
 						className="pointer-events-none absolute inset-x-0 mx-auto w-full"
@@ -3493,6 +3650,35 @@ export function DockOverlay({
 					/>
 				)}
 			</div>
+		</div>
+		{/* The handle: one quiet bar at the bottom edge, there only while the dock
+		    is away (owner, 2026-11-29: "add a handle, a simple bar"). A hidden dock
+		    with nothing on screen has no sign it exists; a bar reads as the edge of
+		    something that opens. It sits OUTSIDE the band so the band's own hide
+		    does not take it with it, and it stays pointer-inert: the bottom-edge
+		    hover that calls the dock back is the band's job, so the bar never
+		    swallows a wheel gesture or a click. */}
+		<div
+			aria-hidden="true"
+			className={cn(
+				"pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center transition-opacity duration-300 ease-out",
+				dockAway ? "opacity-100" : "opacity-0",
+			)}
+		>
+			{/* The bar is part of the dock's motion, not a static mark beside it
+			    (owner, 2026-11-29: "could we have the handle interact with the dock
+			    so it feels cohesive ... currently it's static and the dock fades from
+			    bottom but no animation"). It rides up and spreads as the dock rises:
+			    translate-y and scale-x on the SAME 300ms ease-out curve the dock's own
+			    hide uses, so the two are one gesture — the dock unfolds out of the
+			    bar, and folds back into it. Transform and opacity only: no layout,
+			    so nothing here can fight the dock's own geometry or its hover box. */}
+			<div
+				className={cn(
+					"h-1 w-40 origin-bottom rounded-full bg-foreground/25 transition-[translate,scale,opacity] duration-300 ease-out",
+					dockAway ? "translate-y-0 scale-x-100 opacity-100" : "-translate-y-6 scale-x-[2.6] opacity-0",
+				)}
+			/>
 		</div>
 		</>
 	);

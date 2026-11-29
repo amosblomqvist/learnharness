@@ -40,7 +40,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
+export function AnsweredCard({ answer: savedAnswer, input, toolCallId, className }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; /** One-shot entrance on the board (see chat.tsx, lh-answer-settle). */ className?: string }) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 	const [whyOpen, setWhyOpen] = useState(false); // the tucked explanation (predictions, owner 2026-10-03)
@@ -161,7 +161,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		    the bottom rhythm when a row ends the card. */}
 		<div
 			ref={cardRef}
-			className="rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0 [&_.lh-answered-card-body>*:last-child]:mb-0"
+			className={cn("rounded-xl border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0 [&_.lh-answered-card-body>*:last-child]:mb-0", className)}
 			data-testid="answered-card"
 			data-question-layout={columns ? "columns" : "stacked"}
 		>

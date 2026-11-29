@@ -922,12 +922,16 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	/* Shorter columns (owner, 2026-11-29: "make columns shorter"): 6rem of foot
-	 * below every column. Every cap that fills a column reads the same
-	 * --lh-column-fill, so cards and pictures end where the column ends. */
-	--lh-column-foot: 6rem;
-	--lh-column-fill: calc(100cqh - 1.5rem - var(--lh-column-foot));
-	padding: 1.5rem 2rem var(--lh-column-foot);
+	/* One edge on all four sides of a column (owner, 2026-11-29: "columns height
+	 * could be increased to use same margin as above"): the foot used to be 6rem
+	 * against a 1.5rem head, so every column stopped short of the bottom with a
+	 * margin four times as thick as the top one. Both are this number now, so
+	 * the columns are taller by the difference and end level with the head.
+	 * Every cap that fills a column reads --lh-column-fill, which subtracts the
+	 * edge twice, so cards and pictures end where the column ends. */
+	--lh-column-edge: 1.5rem;
+	--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge));
+	padding: var(--lh-column-edge) 2rem;
 
 	/* The room there is to display a block: this box's own height. A size
 	 * query container makes it readable from inside as 100cqh, so a cap can
@@ -974,17 +978,23 @@ body {
  * column: a column is always the full measure, so an empty one adds a whole
  * column of scroll range that JavaScript then has to trim — and a scrollbar drag
  * gives no signal for when it ended, so the trim fought the drag and the fling. */
-/* The air is the BOARD's, not the pane's (owner, 2026-11-29: "the card is
- * narrower than the column"). As padding on the last pane it shrank the box
- * every block in the newest turn lays out inside — the last pane is exactly
- * where the user row, the thinking row and the question card live — so the
- * newest turn painted at 0.55 of the measure (measured 387px inside a 704px
- * column) while the prose above stayed full width. Padding on the multicol
- * container adds the same breathing room after the last column without
- * touching the width any block is laid out in. */
-.lh-column-board {
-	box-sizing: content-box;
-	padding-right: calc(var(--lh-column-width, 68ch) * 0.45);
+/* The breathing room the board ends on (owner, 2026-11-29: "add a single column
+ * spacer at end of history for breathing room" -> "padding of half a column
+ * width"). Half a column of air to the right of the LAST column, placed by
+ * JavaScript (components/column-track.tsx, data-testid="column-end-air").
+ * Measurement, not stylesheet, because neither of the pure-CSS routes works:
+ * the board's own trailing padding does not extend the scroller's overflow,
+ * and a spacer COLUMN is always a full measure ("very wide"). 1px tall and
+ * pointer-transparent: it only extends the track's NATIVE scroll range, so the
+ * drag, the fling and the stick-to-right all end there with nothing to fight
+ * the scrollbar over. */
+.lh-column-track [data-testid="column-end-air"] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	height: 1px;
+	width: calc(var(--lh-column-width, 68ch) * 0.5);
+	pointer-events: none;
 }
 
 /* The board's last pane ends in the question's column: its bottom padding
@@ -1011,6 +1021,21 @@ body {
 	display: block;
 }
 
+/* The answered card dissolves into its column (owner, 2026-11-29: "animation of
+ * card should be it dissolves into it's spot so fades calmly"), at the same 500ms
+ * read as breathing in. Opacity only: the board pans right at the same moment,
+ * and anything more than a fade competes with that movement. */
+@keyframes lh-answer-settle {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.lh-answer-settle {
+		animation: lh-answer-settle 500ms cubic-bezier(0.4, 0, 0.2, 1) both;
+	}
+}
+
 /* Vertical mode skips off-screen older turns with content-visibility: auto.
  * Inside CSS multi-column, a skipped row becomes a single monolithic blank box
  * of its remembered block size, which turns history white and makes scrollWidth
@@ -1019,6 +1044,7 @@ body {
 	content-visibility: visible;
 	contain-intrinsic-block-size: none;
 }
+
 
 /* Wide math, code and tables keep their own horizontal scroll box in
  * column mode instead of panning the outer track (the same boxes the

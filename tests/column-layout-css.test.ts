@@ -74,10 +74,13 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		"overflow-x: auto",
 		"overflow-y: auto",
 		"overscroll-behavior-x: contain",
-		// Shorter columns: 6rem of foot below every column.
-		"--lh-column-foot: 6rem",
-		"--lh-column-fill: calc(100cqh - 1.5rem - var(--lh-column-foot))",
-		"padding: 1.5rem 2rem var(--lh-column-foot)",
+		// One edge on all four sides: the foot used to be 6rem against a 1.5rem
+		// head, so a column ended on a margin four times as thick as the one it
+		// started from (owner, 2026-11-29: "columns height could be increased to
+		// use same margin as above"). The fill cap subtracts it twice.
+		"--lh-column-edge: 1.5rem",
+		"--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge))",
+		"padding: var(--lh-column-edge) 2rem",
 		// The card cap is THIS box's height minus the card's own chrome.
 		"container-type: size",
 	]);
@@ -92,13 +95,6 @@ it("board: one column wide, so the used column width is the learner's measure", 
 		"column-width: var(--lh-column-width, 68ch)",
 		"column-gap: 3rem",
 		"column-fill: auto",
-		// The air after the last column is the board's own padding, and it is
-		// added OUTSIDE the measure (content-box): as border-box padding it
-		// would shrink the used column width, and as padding on the last pane it
-		// shrank every block of the newest turn to 0.55 of the column (owner,
-		// 2026-11-29: "the card is narrower than the column").
-		"box-sizing: content-box",
-		"padding-right: calc(var(--lh-column-width, 68ch) * 0.45)",
 	]);
 });
 
@@ -221,21 +217,29 @@ it("older rows stay painted in column mode: no content-visibility: auto oscillat
 	]);
 });
 
-it("the history ends on air that is padding, not a column", () => {
+it("the history ends on a half-column of air, not a column", () => {
 	// Owner, 2026-11-29: "add a single column spacer at end of history for
-	// breathing room", "reveal a little of spacer", "little more" — then, after the
-	// trimming that a spacer column forced: "holding the scroll bard at end still
-	// causes it to freak out". A column is always the full measure, so an empty one
-	// buys scroll range that only JavaScript can take back, and a bar drag gives no
-	// signal for when it ended. The air is the BOARD's padding, outside the
-	// measure, so it gives the same room and no range — and, unlike padding on the
-	// last pane, it never narrows the newest turn (owner, 2026-11-29: "the card is
-	// narrower than the column").
+	// breathing room" -> "padding of half a column width" (a whole spacer
+	// column read as "very wide"). The air is measured, not styled: the board's
+	// trailing padding does not extend the scroller's overflow at all, and a
+	// spacer column is always a full measure. So it is an absolutely placed,
+	// half-column-wide, 1px-tall strip just past the last content column
+	// (components/column-track.tsx places it): it only extends the track's
+	// NATIVE scroll range, so the drag, the fling and the stick-to-right all end
+	// there with nothing to fight the scrollbar over.
 	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="column-pane"]:last-child'),
 		["padding-bottom: 0"]);
+	assert.deepEqual(declarationsFor('.lh-column-track [data-testid="column-end-air"]'), [
+		"position: absolute",
+		"top: 0",
+		"left: 0",
+		"height: 1px",
+		"width: calc(var(--lh-column-width, 68ch) * 0.5)",
+		"pointer-events: none",
+	]);
 	assert.ok(
-		declarationsFor(".lh-column-board").includes("padding-right: calc(var(--lh-column-width, 68ch) * 0.45)"),
-		"the air is the board's padding, outside the measure",
+		!declarationsFor(".lh-column-board").some(decl => decl.startsWith("padding")),
+		"the air is not padding on the board: that does not extend the scroller",
 	);
 	assert.ok(
 		!styles.some(rule => selectorList(rule.selector).includes('.lh-column-track [data-testid="board-end-column"]')),
