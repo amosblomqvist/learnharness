@@ -193,7 +193,7 @@ test("pending → exact copy → submit → saved/answered copy never changes so
 		assert.equal(host.querySelectorAll(".katex").length, 0);
 		const yes = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent?.includes("Yes"))!;
 		await act(async () => yes.click());
-		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit"))!;
 		assert.equal(submit.disabled, false);
 		await act(async () => submit.closest("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
 		assert.ok(answer);

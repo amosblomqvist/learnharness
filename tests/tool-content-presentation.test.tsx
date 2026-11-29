@@ -123,7 +123,7 @@ test("answers snapshot source text, not recovered labels or identities", () => {
 	assert.equal(answer.explanation, doubled);
 	assert.equal(answer.correct, true);
 	const before = structuredClone(answer);
-	assert.deepEqual(tex(renderToStaticMarkup(<AnsweredCard answer={answer} input={source} />)), Array(2).fill(String.raw`\nabla f`));
+	assert.deepEqual(tex(renderToStaticMarkup(<AnsweredCard answer={answer} input={source} />)), Array(3).fill(String.raw`\nabla f`));
 	assert.deepEqual(answer, before);
 });
 
@@ -144,8 +144,8 @@ test("historical source join restores matrices while retaining recorded order, a
 	assert.equal(projection.correct, false);
 	assert.equal(projection.confidence, 70);
 	const html = renderToStaticMarkup(<AnsweredCard answer={answer} input={input} />);
-	assert.deepEqual(tex(html), [a.slice(1,-1), b.slice(1,-1), a.slice(1,-1)]);
-	assert.match(html, /incorrect/);
+	assert.deepEqual(tex(html), [a.slice(1,-1), b.slice(1,-1), a.slice(1,-1), a.slice(1,-1)]);
+	assert.match(html, /Incorrect/);
 	assert.deepEqual({ answer, input }, before);
 });
 

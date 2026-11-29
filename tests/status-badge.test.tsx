@@ -67,7 +67,7 @@ it("StatusBadge uses the supplied CSS color and exact 15% oklab background, safe
 	}
 });
 
-for (const file of ["answered-card.tsx", "practice-cards.tsx"]) {
+for (const file of ["practice-cards.tsx"]) {
 	it(`${file} adopts the shared StatusBadge instead of duplicating chip markup`, () => {
 		const source = readFileSync(new URL(`../components/${file}`, import.meta.url), "utf8");
 		assert.match(source, /import \{ StatusBadge \} from "@\/components\/ui\/status-badge"/);
@@ -88,18 +88,8 @@ function question(kind: QuestionData["kind"] = "quiz"): QuestionData {
 	};
 }
 
-const quizBadges: Array<[string, Parameters<typeof buildAnswer>[1], string | undefined]> = [
-	["correct", { values: ["a"] }, "var(--lh-success)"],
-	["incorrect", { values: ["b"] }, "var(--lh-error)"],
-	["didn't know", { dontKnow: true }, undefined],
-];
-for (const [label, submission, color] of quizBadges) {
-	it(`AnsweredCard preserves the ${label} badge label and color`, () => {
-		const answer = buildAnswer(question(), submission);
-		assertAppearance(badgeFrom(renderToStaticMarkup(<AnsweredCard answer={answer} />)), label, color);
-	});
-}
-
+// The answered quiz card speaks its verdict in words and green/red marks
+// (Just Learn Things), not a chip: covered by tests/render-answered-card.test.tsx.
 for (const kind of ["ask", "explain"] as const) {
 	it(`AnsweredCard keeps ${kind} answers free of verdict badges`, () => {
 		const answer = buildAnswer(question(kind), { text: "An answer", values: ["a"] });
@@ -111,7 +101,7 @@ for (const kind of ["ask", "explain"] as const) {
 it("AnsweredCard keeps dismissed questions as a skipped line without a badge", () => {
 	const answer = { ...buildAnswer(question(), { dontKnow: true }), dismissed: true };
 	const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
-	assert.match(html, /skipped/);
+	assert.match(html, /Skipped/);
 	assert.equal(parseHTML(html).document.querySelector(badgeSelector), null);
 });
 

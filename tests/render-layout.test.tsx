@@ -68,7 +68,7 @@ describe("first paint follows the theme", () => {
 });
 
 describe("status chrome speaks the theme tokens", () => {
-	it("an answered quiz's correct chip uses the success token", () => {
+	it("an answered quiz's correct verdict uses the success token", () => {
 		const out = renderToStaticMarkup(
 			<AnsweredCard
 				answer={{
@@ -78,7 +78,8 @@ describe("status chrome speaks the theme tokens", () => {
 				}}
 			/>,
 		);
-		assert.match(out, /data-slot="status-badge"[^>]*color:var\(--lh-success\);background-color:color-mix\(in oklab, var\(--lh-success\) 15%, transparent\)/);
+		assert.match(out, /text-ok">Correct</, "the verdict speaks the success token (green)");
+		assert.match(out, /border-ok/);
 		assert.doesNotMatch(out, /green-500/);
 	});
 });

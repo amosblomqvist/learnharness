@@ -95,7 +95,7 @@ it("Start expanded: three switches that write the appearance section and apply l
 		assert.ok(document.body.textContent?.includes("Start expanded"));
 		assert.deepEqual(rowLabels(), ["Your thinking", "Why explanations", "Agent thinking"]);
 		assert.deepEqual(["Your thinking", "Why explanations", "Agent thinking"].map(label => toggle(label).getAttribute("aria-checked")), ["true", "false", "false"]);
-		assert.ok(!document.body.textContent?.includes("Innermost orbit."));
+		assert.ok(document.body.textContent?.includes("Innermost orbit."), "answered cards always show the explanation");
 
 		await act(async () => toggle("Why explanations").click());
 		assert.deepEqual(writes.at(-1), { proseFontSize: 20, expandByDefault: { why: true } });

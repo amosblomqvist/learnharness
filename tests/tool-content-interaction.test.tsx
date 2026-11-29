@@ -13,7 +13,7 @@ const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element,
 	HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 
-test("actual select → submit → saved result → historical Why uses source data and presentation-only recovery", async () => {
+test("actual select → submit → saved result → historical explanation uses source data and presentation-only recovery", async () => {
 	const question = String.raw`Find $\\nabla f$ for $\begin{pmatrix}a&b\\c&d\end{pmatrix}$.`;
 	const label = String.raw`$\\nabla f$`;
 	const explanation = String.raw`First paragraph.\n\nThe matrix is $\begin{pmatrix}p&q\\r&s\end{pmatrix}$ and $\\nabla f$ is its gradient.`;
@@ -30,7 +30,7 @@ test("actual select → submit → saved result → historical Why uses source d
 		assert.ok(choice);
 		await act(async () => choice.click());
 		assert.equal(choice.getAttribute("aria-checked"), "true");
-		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit answer"))!;
+		const submit = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.includes("Submit"))!;
 		assert.equal(submit.disabled, false);
 		// linkedom does not implement the browser's default button→form
 		// action; dispatch its native submit event through React instead.
@@ -46,13 +46,9 @@ test("actual select → submit → saved result → historical Why uses source d
 		assert.equal(persisted.details.explanation, explanation);
 		const saved = structuredClone(persisted.details);
 		await act(async () => root.render(<AnsweredCard answer={persisted.details} input={input} />));
-		const why = [...host.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Why")!;
-		await act(async () => why.click());
-		assert.equal(katexMatrixRows(host), 4, "question and revealed explanation retain their rows");
-		const paragraphs = host.querySelectorAll('[data-testid="tucked-explanation"] p');
-		assert.equal(paragraphs.length, 2, "recovered paragraphs remain distinct in Why");
-		assert.ok(paragraphs[0]!.parentElement!.classList.contains("[&>p:first-child]:inline"));
-		assert.ok(!paragraphs[0]!.parentElement!.classList.contains("[&_p]:inline"));
+		assert.equal(katexMatrixRows(host), 4, "question and the always-visible explanation retain their rows");
+		const paragraphs = host.querySelectorAll('[data-testid="answered-explanation"] p');
+		assert.equal(paragraphs.length, 2, "recovered paragraphs remain distinct in the explanation");
 		const annotations = [...host.querySelectorAll('.katex[data-tex]')].map(n => n.getAttribute('data-tex'));
 		assert.equal(annotations.filter(t => t === String.raw`\nabla f`).length, 3);
 		assert.deepEqual(persisted.details, saved);
@@ -71,8 +67,7 @@ test("committed-answer reveals keep the first paragraph inline without flattenin
 		await act(async () => root.render(<AnsweredCard answer={answer} input={input} />));
 		const paragraphs = host.querySelectorAll("p");
 		assert.equal(paragraphs.length, 3, "question plus two committed-answer paragraphs");
-		assert.ok(paragraphs[1]!.parentElement!.classList.contains("[&>p:first-child]:inline"));
-		assert.ok(!paragraphs[1]!.parentElement!.classList.contains("[&_p]:inline"));
+		assert.equal(paragraphs[1]!.parentElement, paragraphs[2]!.parentElement, "both committed paragraphs stay in one reference-answer block");
 		assert.equal(host.querySelectorAll(".katex-error").length, 0);
 		assert.deepEqual(answer, before);
 	} finally { await act(async () => root.unmount()); host.remove(); }
