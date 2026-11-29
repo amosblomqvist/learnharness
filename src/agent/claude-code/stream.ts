@@ -25,7 +25,7 @@ import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messag
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
 import { externalCliEnv } from "../../core/auth-env.ts";
-import type { LhMessage } from "../../core/native-messages.ts";
+import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliUsage } from "./cli-events.ts";
@@ -151,6 +151,14 @@ class ClaudeTurn {
 	private readonly partialJson = new Map<number, string>();
 	private readonly toolBlocks = new Map<number, ToolCall>();
 	private readonly intents: ToolCall[] = [];
+	/**
+	 * (Just Learn Things) Display-only previews of `send_to_user` messages
+	 * while their arguments stream, keyed by CLI block index. Each is a plain
+	 * text block, never a tool call, so it can't become executable; all are
+	 * removed before any call is admitted and before the turn ends, so the
+	 * final message holds exactly what it did before (admitted calls only).
+	 */
+	private readonly previews = new Map<number, { type: "text"; text: string }>();
 	/** Where the current CLI message began, so an abandoned attempt can be rolled back. */
 	private messageStart: { content: number; intents: number; stopReason: StopReason } = { content: 0, intents: 0, stopReason: "pending" };
 	/** The current message called a harness tool by its bare name; the CLI rejects that call itself. */
@@ -218,6 +226,7 @@ class ClaudeTurn {
 				const partialJson = (this.partialJson.get(event.index) ?? "") + event.partialJson;
 				this.partialJson.set(event.index, partialJson);
 				block.arguments = parseStreamingJson(partialJson);
+				this.updatePreview(event.index, block.arguments);
 				return;
 			}
 
@@ -268,6 +277,7 @@ class ClaudeTurn {
 
 	admit(calls: ToolCall[]): void {
 		this.start();
+		this.removePreviews();
 		for (const call of calls) {
 			const contentIndex = this.output.content.length;
 			this.output.content.push(call);
@@ -281,6 +291,7 @@ class ClaudeTurn {
 	fail(message: string, reason: "aborted" | "error"): void {
 		if (this.finished) return;
 
+		this.removePreviews();
 		this.finished = true;
 		this.output.stopReason = reason;
 		this.output.errorMessage = message;
@@ -297,6 +308,7 @@ class ClaudeTurn {
 		this.contentIndexes.clear();
 		this.partialJson.clear();
 		this.toolBlocks.clear();
+		this.previews.clear(); // their blocks went with the content splice
 		this.awaitingRetry = true;
 	}
 
@@ -334,8 +346,35 @@ class ClaudeTurn {
 					return;
 				}
 				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: toolNameFromMcp(block.name), arguments: {} });
+				if (toolNameFromMcp(block.name) === SEND_TO_USER_TOOL) {
+					const preview = { type: "text" as const, text: "" };
+					this.previews.set(index, preview);
+					this.output.content.push(preview);
+					this.stream.push({ type: "text_start", contentIndex, partial: this.output });
+				}
 				return;
 		}
+	}
+
+	/** Show the streamed part of a `send_to_user` message in its preview. */
+	private updatePreview(index: number, args: unknown): void {
+		const preview = this.previews.get(index);
+		if (!preview || !args || typeof args !== "object") return;
+		const message = (args as { message?: unknown }).message;
+		if (typeof message !== "string" || message === preview.text) return;
+		const contentIndex = this.output.content.indexOf(preview);
+		if (contentIndex < 0) return;
+		const delta = message.startsWith(preview.text) ? message.slice(preview.text.length) : message;
+		preview.text = message;
+		this.stream.push({ type: "text_delta", contentIndex, delta, partial: this.output });
+	}
+
+	private removePreviews(): void {
+		for (const preview of this.previews.values()) {
+			const at = this.output.content.indexOf(preview);
+			if (at >= 0) this.output.content.splice(at, 1);
+		}
+		this.previews.clear();
 	}
 
 	private getBlock(index: number): { contentIndex: number; block: AssistantMessage["content"][number] } | null {
@@ -364,12 +403,19 @@ class ClaudeTurn {
 				this.stream.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: this.output });
 				return;
 
-			case "toolCall":
+			case "toolCall": {
 				Object.assign(block, parseToolCallArguments(this.partialJson.get(index) ?? ""));
 				this.partialJson.delete(index);
 				this.toolBlocks.delete(index);
 				this.intents.push(block);
+				const preview = this.previews.get(index);
+				if (preview) {
+					this.updatePreview(index, block.arguments);
+					const at = this.output.content.indexOf(preview);
+					if (at >= 0) this.stream.push({ type: "text_end", contentIndex: at, content: preview.text, partial: this.output });
+				}
 				return;
+			}
 		}
 	}
 
@@ -405,6 +451,7 @@ class ClaudeTurn {
 			return;
 		}
 
+		this.removePreviews();
 		this.finished = true;
 		this.stream.push({ type: "done", reason: stopReason, message: this.output });
 		this.stream.end();

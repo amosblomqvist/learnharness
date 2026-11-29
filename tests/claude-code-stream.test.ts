@@ -1618,3 +1618,65 @@ for (const sharedIdentity of [false, true]) test(`two concurrent stream owners k
 	assert.equal(one.calls.length, 1);
 	assert.equal(two.calls.length, 1);
 });
+
+// ─── (Just Learn Things) send_to_user previews ─────────────────────────────
+const SEND_TOOL: Tool = { name: "send_to_user", description: "Say something to the learner", parameters: { type: "object", properties: { message: { type: "string" } } } };
+
+async function runSendScenario(t: TestContext, scenario: string[]) {
+	const { runClaude } = createFakeRun(t, scenario);
+	const context = normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI], tools: [SEND_TOOL] });
+	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(getModel(), context, { sessionId: SESSION_ID }));
+	return { events };
+}
+
+function sendToUserStream(id: string, pieces: string[]): string[] {
+	return [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: "mcp__learnharness__send_to_user", input: {} } }),
+		...pieces.map((partial_json) => streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json } })),
+		streamEvent({ type: "content_block_stop", index: 0 }),
+	];
+}
+
+test("a send_to_user message streams as preview text; the final message holds only the admitted call", async (t) => {
+	const call: ToolUse = { id: "toolu_send", name: "send_to_user", arguments: { message: "Gradient descent steps downhill." } };
+	const { events } = await runSendScenario(t, [
+		...sendToUserStream(call.id, ['{"message": "Gradient', ' descent steps', ' downhill."}']),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+		callTool(call),
+		HOLD,
+	]);
+	assert.deepEqual(events.flatMap((e) => (e.type === "text_delta" ? [e.delta] : [])), ["Gradient", " descent steps", " downhill."], "the message streams in pieces");
+	assert.ok(events.some((e) => e.type === "text_start") && events.some((e) => e.type === "text_end"));
+	const done = getLastEvent(events);
+	assert.ok(done.type === "done");
+	assert.equal(done.reason, "toolUse");
+	assert.deepEqual(done.message.content, [{ type: "toolCall", id: call.id, name: "send_to_user", arguments: call.arguments }], "no preview text survives");
+});
+
+test("a send_to_user preview never survives a failed turn", async (t) => {
+	const { events } = await runSendScenario(t, [
+		...sendToUserStream("toolu_lost", ['{"message": "Half a thou']),
+		JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "boom" }] }, error: "unknown" }),
+		HOLD,
+	]);
+	const last = getLastEvent(events);
+	assert.ok(last.type === "error");
+	assert.equal(last.error.content.some((b) => b.type === "text" && b.text.includes("Half a thou")), false);
+});
+
+test("a send_to_user preview from an abandoned attempt is dropped with it", async (t) => {
+	const retried: ToolUse = { id: "toolu_again", name: "send_to_user", arguments: { message: "Second try." } };
+	const { events } = await runSendScenario(t, [
+		...abandonedAttempt(sendToUserStream("toolu_first", ['{"message": "First try"']).slice(1, -1), 0),
+		...sendToUserStream(retried.id, [JSON.stringify(retried.arguments)]),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+		callTool(retried),
+		HOLD,
+	]);
+	const done = getLastEvent(events);
+	assert.ok(done.type === "done");
+	assert.deepEqual(done.message.content.map((b) => b.type), ["toolCall"]);
+});
