@@ -34,6 +34,10 @@ export const PATHS = {
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
 } as const;
 
+/** Quizzes and exams (Just Learn Things, project 2): one folder per set,
+ *  plus uploads/ for files staged before a set claims them. */
+export const PRACTICE_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "practice");
+
 // ─── Models ────────────────────────────────────────────────────────────────
 // BYOK ALL THE WAY DOWN (owner, 2026-09-22): there are NO factory default
 // models. Every engine resolves from the user's model slots (settings.json
