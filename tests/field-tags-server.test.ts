@@ -20,6 +20,8 @@ const math = entries.find((e) => e.path.at(-1) === "Linear algebra")!.path;
 const music = entries.find((e) => e.path.at(-1) === "Music")!.path;
 const original = fieldBackfillDeps.classify;
 after(() => { fieldBackfillDeps.classify = original; });
+// Never reach a real model from these tests.
+fieldBackfillDeps.classify = async () => ({});
 
 it("the first tag wins, unknown paths and deleted claims are ignored", () => {
 	assert.equal(tagClaims({ n_a: math, n_gone: math, n_b: ["Not", "A", "Field"] }), 1);

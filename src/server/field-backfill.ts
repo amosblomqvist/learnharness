@@ -40,7 +40,8 @@ export async function runFieldBackfill(): Promise<number> {
 			picks = await fieldBackfillDeps.classify(batch, fieldPromptList(tree));
 		} catch (error) {
 			console.warn(`[fields] backfill batch failed: ${error instanceof Error ? error.message : String(error)}`);
-			break; // try again on the next kick
+			lastFailureAt = Date.now();
+			break; // try again on a later kick, after the cooldown
 		}
 		const entries: Record<string, string[]> = {};
 		for (const c of batch) {
@@ -55,9 +56,13 @@ export async function runFieldBackfill(): Promise<number> {
 
 let running: Promise<number> | null = null;
 let again = false;
+let lastFailureAt = 0;
+/** After a failed call (no key, provider error), wait before trying again. */
+export const FIELD_BACKFILL_COOLDOWN_MS = 60_000;
 
 /** Start a backfill if none is running; otherwise queue one more pass. */
 export function kickFieldBackfill(): Promise<number> {
+	if (!running && Date.now() - lastFailureAt < FIELD_BACKFILL_COOLDOWN_MS) return Promise.resolve(0);
 	if (running) {
 		again = true;
 		return running;

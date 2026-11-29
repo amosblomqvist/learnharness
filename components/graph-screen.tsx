@@ -14,6 +14,7 @@ import { ClaimPanel, Tex } from "@/components/graph/claim-panel";
 import { GroupPanel } from "@/components/graph/group-panel";
 import { texPlain } from "@/components/graph/inline-tex";
 import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
+import { fieldBranches, fieldGroupOf, useFieldTags } from "@/components/graph/use-field-tags";
 import { usePracticeStart } from "@/components/graph/use-practice-start";
 import { kbdEventForAction } from "@/src/core";
 
@@ -29,7 +30,9 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/graph", viewKey: "/graph", bodyRef });
 	const { snapshot, failed, refresh } = useGraphSnapshot();
-	const model = useMemo(() => (snapshot ? buildGraphModel(snapshot) : null), [snapshot]);
+	const fields = useFieldTags();
+	const model = useMemo(() => (snapshot && (fields.view || fields.failed) ? buildGraphModel(snapshot, fields.view ? fieldGroupOf(fields.view) : undefined) : null), [snapshot, fields.view, fields.failed]);
+	const branches = useMemo(() => (fields.view ? fieldBranches(fields.view) : undefined), [fields.view]);
 	const api = useRef<GraphStageApi | null>(null);
 	const { practice, dialog } = usePracticeStart(model, initialConfigured);
 
@@ -98,7 +101,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 			<div ref={bodyRef} className="relative flex min-h-0 flex-1">
 				{panelOpen && model && !empty && (
 					<div ref={groupRef} className="h-full">
-						<GroupPanel model={model} group={group} title="Sources" onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
+						<GroupPanel model={model} group={group} title={fields.view ? "Fields" : "Sources"} branches={branches} onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
 							onPractice={(ids) => void practice(ids, group?.name ?? "these claims")} />
 					</div>
 				)}

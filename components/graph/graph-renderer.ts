@@ -2,7 +2,7 @@ import { select } from "d3-selection";
 import { zoom, zoomIdentity, type ZoomBehavior, type ZoomTransform } from "d3-zoom";
 import type { Simulation } from "d3-force";
 import { degree, fadeFor, groupKey, hops, lineage, litArgs, OUT_OPACITY, type GraphModel, type GroupNode } from "./graph-model.ts";
-import { createSimulation, groupAnchors, layoutGraph, type LayoutLink, type LayoutNode } from "./graph-layout.ts";
+import { createSimulation, groupAnchors, hierarchicalAnchors, layoutGraph, type LayoutLink, type LayoutNode } from "./graph-layout.ts";
 import { placeClaimLabels, placeGroupLabels, type Rect } from "./label-placement.ts";
 import { texHtml } from "./inline-tex.ts";
 
@@ -76,6 +76,8 @@ export class GraphRenderer {
 
 	private nodeAlpha = new Float32Array(0);
 	private linkAlpha = new Float32Array(0);
+	/** 1 where a link crosses top-level groups (drawn fainter at rest). */
+	private crossLink = new Uint8Array(0);
 	private labels = new Map<string, LabelEl>();
 	private groupEls = new Map<string, GroupEl>();
 	private frame = 0;
@@ -119,9 +121,9 @@ export class GraphRenderer {
 		this.nodes = nodes;
 		this.links = links;
 		this.nodeById = new Map(nodes.map((n) => [n.id, n]));
-		const parents = new Set(model.groups.filter((g) => g.depth > 1).map((g) => groupKey(g.path.slice(0, -1))));
-		const leaves = model.groups.filter((g) => !parents.has(g.key));
-		const anchors = groupAnchors(leaves.map((g) => ({ key: g.key, size: g.members.length })), 0, 0);
+		const anchors = this.maxDepth > 1
+			? hierarchicalAnchors(model.groups)
+			: groupAnchors(model.groups.map((g) => ({ key: g.key, size: g.members.length })), 0, 0);
 		this.sim?.stop();
 		this.sim = createSimulation(nodes, links, anchors, first ? undefined : seed);
 		const reseeded = !first && nodes.every((n) => seed.has(n.id));
@@ -131,6 +133,8 @@ export class GraphRenderer {
 		if (first) this.sim.tick(Math.round(Math.min(200, Math.max(20, 30000 / Math.max(1, nodes.length)))));
 		this.nodeAlpha = new Float32Array(nodes.length).fill(1);
 		this.linkAlpha = new Float32Array(links.length).fill(1);
+		const top = (end: LayoutNode | string | number) => (typeof end === "object" ? end.group : String(end)).split("\u0000")[0];
+		this.crossLink = Uint8Array.from(links, (l) => (top(l.source) === top(l.target) ? 0 : 1));
 		this.syncLabelEls();
 		this.syncGroupEls();
 		if (this.selected && !model.byId.has(this.selected)) this.selected = null;
@@ -154,11 +158,12 @@ export class GraphRenderer {
 	fit(animated = true) {
 		const b = this.bounds(this.nodes.filter((n) => n.kind === "claim"));
 		if (!b || this.w === 0) return;
-		const pad = this.opts.preview ? 28 : 80;
+		const pad = this.opts.preview ? 28 : 100;
 		const k = Math.min(2, Math.max(0.02, Math.min(this.w / (b.w + pad * 2), this.h / (b.h + pad * 2))));
 		this.fitK = k;
 		this.zoomer?.scaleExtent([k * 0.4, k * 10]);
-		this.flyTo(b.cx, b.cy, k, animated);
+		// Leave room above the top cluster for its name.
+		this.flyTo(b.cx, b.cy - 16 / k, k, animated);
 		if (!animated) this.userMoved = false;
 	}
 
@@ -504,14 +509,14 @@ export class GraphRenderer {
 		return 1;
 	}
 
-	private targetLinkAlpha(l: LayoutLink): number {
+	private targetLinkAlpha(l: LayoutLink, index: number): number {
 		if (this.lit) { const d = this.lit.args.get(l.arg); return d === undefined ? OUT_OPACITY : fadeFor(d); }
 		if (this.spotlight) {
 			const s = (l.source as LayoutNode).id, t = (l.target as LayoutNode).id;
 			const inS = (id: string) => this.spotlight!.has(id) || id.startsWith("j:");
 			return inS(s) && inS(t) ? 0.9 : OUT_OPACITY;
 		}
-		return 1;
+		return this.crossLink[index] ? 0.4 : 1;
 	}
 
 	private easeAlphas(dt: number): boolean {
@@ -525,7 +530,7 @@ export class GraphRenderer {
 			moving = true;
 		}
 		for (let i = 0; i < this.links.length; i++) {
-			const target = this.targetLinkAlpha(this.links[i]!);
+			const target = this.targetLinkAlpha(this.links[i]!, i);
 			const cur = this.linkAlpha[i]!;
 			if (Math.abs(target - cur) < 0.005) { this.linkAlpha[i] = target; continue; }
 			this.linkAlpha[i] = cur + (target - cur) * f;

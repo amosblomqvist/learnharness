@@ -5,13 +5,15 @@ import Link from "next/link";
 import { buildGraphModel } from "@/components/graph/graph-model";
 import { GraphStage } from "@/components/graph/graph-stage";
 import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
+import { fieldGroupOf, useFieldTags } from "@/components/graph/use-field-tags";
 
 /** Home's right column: a small live preview of the knowledge graph,
  *  opening the full graph on click. Only the heading shows until there
  *  is something to preview. */
 export function HomeKnowledge() {
 	const { snapshot } = useGraphSnapshot();
-	const model = useMemo(() => (snapshot ? buildGraphModel(snapshot) : null), [snapshot]);
+	const fields = useFieldTags();
+	const model = useMemo(() => (snapshot && (fields.view || fields.failed) ? buildGraphModel(snapshot, fields.view ? fieldGroupOf(fields.view) : undefined) : null), [snapshot, fields.view, fields.failed]);
 	const hasClaims = !!model && model.claims.length > 0;
 	return (
 		<Link
