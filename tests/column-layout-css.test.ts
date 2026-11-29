@@ -111,6 +111,12 @@ it("board: display math and code keep their own scroll box inside the column", (
 	}
 });
 
+it("an expression the column edge cuts starts the next column", () => {
+	// Owner, 2026-11-29: "when an expression gets split, make it jump to next column
+	// instead". column-track.tsx marks the cut boxes; this is what a mark does.
+	assert.deepEqual(declarationsFor('.lh-column-track [data-column-jump]'), ["break-before: column"]);
+});
+
 it("pane: plain block flow; the dock is no longer a column", () => {
 	assert.deepEqual(declarationsFor(".lh-column-pane"), ["display: block"]);
 	// The dock floats over the board's bottom edge (a layer in chat.tsx), so it

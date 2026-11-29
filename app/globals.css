@@ -1094,6 +1094,16 @@ body {
 	overflow-y: auto;
 }
 
+/* AN EXPRESSION JUMPS, IT IS NEVER CUT (owner, 2026-11-29: "when an expression
+ * gets split, make it jump to next column instead"). `break-inside: avoid` asks the
+ * browser to keep a box whole, but a monolithic box — and display math is one, its
+ * own horizontal scroller — is placed where it falls and clipped by the column edge.
+ * components/column-track.tsx measures the boxes the edge actually cuts and marks
+ * them with data-column-jump; a marked box starts the next column. */
+.lh-column-track [data-column-jump] {
+	break-before: column;
+}
+
 /* An option row is atomic inside a card too, so the card never breaks
  * mid-answer even if it is ever allowed to fragment again. */
 .lh-column-track [data-kbdrow],

@@ -150,6 +150,23 @@ export function scrollbarAxisAt(el: ScrollbarBox, clientX: number, clientY: numb
 }
 
 /** The scrollLeft that pins the track to its newest (rightmost) pane. */
+/** What counts as an expression for the column-jump pass: the things that read as
+ *  one picture and are ruined by a cut. Display math and pictures are the owner's
+ *  list; a code block and a table are the same kind of object.
+ *
+ *  Inline formulas are deliberately absent: `break-before` only applies to
+ *  block-level boxes, so marking an inline formula would do nothing. */
+export const COLUMN_JUMP_SELECTOR = '.katex-display, img, svg, pre, [data-testid="md-table"]';
+
+/** Does this box get cut in two by the bottom edge of a column? Owner, 2026-11-29:
+ *  "when an expression gets split, make it jump to next column instead". A box whose
+ *  top is above the edge and whose bottom is below it is being cut. A box taller than
+ *  a whole column also satisfies this and is marked all the same; it can only sit at
+ *  the top of its own column then, which is as close to "whole" as a column allows. */
+export function crossesColumnBottom(rect: { top: number; bottom: number }, columnBottom: number): boolean {
+	return rect.top < columnBottom - 1 && rect.bottom > columnBottom + 1;
+}
+
 export function columnStickTarget(track: { scrollWidth: number; clientWidth: number }): number {
 	return Math.max(0, track.scrollWidth - track.clientWidth);
 }
@@ -352,6 +369,61 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		onTrackElement?.(trackRef.current);
 		return () => onTrackElement?.(null);
 	}, [onTrackElement]);
+
+	// An expression is never cut by a column edge: it jumps to the next column instead
+	// (owner, 2026-11-29: "when an expression gets split, make it jump to next column
+	// instead. ... add this and test it").
+	//
+	// This is a measurement, not a rule CSS can express: `break-inside: avoid` asks
+	// the browser to keep a box whole, and a box that is monolithic (a scroll
+	// container — display math is one) is placed where it falls and clipped by the
+	// fragment. So the pass finds the boxes the column edge actually cuts and marks
+	// them; the marked box starts the next column, which is the jump. Marks are only
+	// ever added: a box that no longer crosses keeps its `break-before` harmlessly,
+	// and an unmarked box that still crosses after moving (taller than a column)
+	// cannot be helped by moving it again.
+	useEffect(() => {
+		const track = trackRef.current;
+		if (!track || typeof getComputedStyle !== "function") return;
+		let frame = 0;
+		const sweep = () => {
+			frame = 0;
+			const style = getComputedStyle(track);
+			const box = track.getBoundingClientRect();
+			// The column's own bottom edge: the box's top plus everything the box has
+			// below its content (its bottom padding, and the bar of its own scroller,
+			// which clientHeight already leaves out and offsetHeight keeps).
+			const columnBottom = box.top + track.offsetHeight - (parseFloat(style.paddingBottom) || 0);
+			let marked = false;
+			for (const el of track.querySelectorAll<HTMLElement>(COLUMN_JUMP_SELECTOR)) {
+				if (el.hasAttribute("data-column-jump")) continue;
+				const rect = el.getBoundingClientRect();
+				if (!rect.height || !rect.width) continue;
+				if (!crossesColumnBottom(rect, columnBottom)) continue;
+				el.setAttribute("data-column-jump", "");
+				marked = true;
+			}
+			// Marking one box re-paginates the board, so the next sweep sees the new
+			// layout; a frame later, and once per frame until the board settles.
+			if (marked) frame = requestAnimationFrame(sweep);
+		};
+		frame = requestAnimationFrame(sweep);
+		// Content keeps arriving after the first paint (a streaming turn, KaTeX,
+		// an expanding block), and each arrival re-paginates the board: sweep again
+		// whenever the board's own box changes, not only on a new signature.
+		let observer: ResizeObserver | null = null;
+		if (typeof ResizeObserver !== "undefined") {
+			observer = new ResizeObserver(() => {
+				if (frame) return;
+				frame = requestAnimationFrame(sweep);
+			});
+			observer.observe(track);
+		}
+		return () => {
+			observer?.disconnect();
+			if (frame) cancelAnimationFrame(frame);
+		};
+	}, [signature]);
 
 	// A vertical wheel pans the board horizontally. Native listener: React's
 	// onWheel is passive and could not prevent the page from scrolling instead.
