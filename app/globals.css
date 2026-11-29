@@ -1112,6 +1112,13 @@ body {
  * another one — the column is all the room there is — so the browser slices
  * it. The card scrolls in itself instead.
  *
+ * The cap is the column MINUS the card's own chrome, not a flat 80% (owner,
+ * 2026-11-29: "text is still getting cut off"). At 80cqh a card scrolled while
+ * its column still had a fifth of its height free, and the line at the edge of
+ * that box was cut in half — the same card, and the same text, fitted whole
+ * once the box was allowed the room it had. 6rem is what the card spends on
+ * padding, border and its header line; the rest is text.
+ *
  * The scroll box is the card's OWN CHILD, never the card. `overflow-y: auto`
  * on the card would make it a scroll container, and the adaptive question
  * layout measures the card's clientWidth to decide its two columns — a card
@@ -1127,7 +1134,7 @@ body {
 	 * matches here too, and an element that generates no box has no height
 	 * to cap and nothing to scroll — the cards silently stopped scrolling. */
 	display: block;
-	max-height: 80cqh;
+	max-height: calc(100cqh - 6rem);
 	overflow-x: hidden;
 	overflow-y: auto;
 	overscroll-behavior-y: contain;
