@@ -8,7 +8,7 @@
  */
 
 import type { Usage } from "@earendil-works/pi-ai";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
 import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
@@ -55,6 +55,9 @@ export async function runSubmitAgent<T>(opts: {
 	fill: (input: any) => T;
 	systemPrompt: string;
 	prompt: string;
+	/** Instead of `prompt`: an opening transcript (Just Learn Things: page
+	 *  images for the practice grader). */
+	messages?: AgentMessage[];
 	engine: PiEngine | undefined;
 	signal: AbortSignal | undefined;
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
@@ -109,7 +112,7 @@ export async function runSubmitAgent<T>(opts: {
 			role: opts.role,
 			engine: opts.engine,
 			systemPrompt: opts.systemPrompt,
-			prompt: opts.prompt,
+			...(opts.messages ? { messages: opts.messages } : { prompt: opts.prompt }),
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
