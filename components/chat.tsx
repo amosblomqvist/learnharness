@@ -69,7 +69,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon, DumbbellIcon, MessageCircleQuestionIcon, MicIcon, SquareIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -156,14 +156,6 @@ const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
 // The dock overlay's gradient band (h-24) — part of the reserved tail.
 const GRADIENT_H = 96;
-/* The dock's overscroll, in px (owner, 2026-11-29: "give it strech (overscroll)",
- * then "scroll shouuld be other direction unintuitve currently, i want to scroll
- * up to get back to history"): past the TOP of the question's own scroll the card
- * stretches upwards against resistance; released short of the mark it springs
- * back, released past it the question folds away and the board's history is
- * there again. */
-const PULL_MAX_PX = 140;
-const PULL_COLLAPSE_PX = 100;
 /* The dock's fold is three fast steps with a hold between them (owner,
  * 2026-11-29: "start by expanding horizontally then vertically then translate"):
  * this is the one dial for those holds, in ms. */
@@ -2972,10 +2964,12 @@ export function DockOverlay({
 	const dockAway = overBoard && !expanded && !nearEdge;
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
-	/* The square is the dock's away state only: a collapsed bar over the board
-	   stands on its own small square, while an open question and the vertical
-	   transcript both paint the whole band. */
-	const squareDock = overBoard && !expanded;
+	/* Over the board the dock always stands on its own plate, open or shut (owner,
+	   2026-11-29: "background of question when expanded doesnt emit gradient"): the
+	   opaque square is the dock's own box and the glow radiates out of it, so an open
+	   question comes out of the page the same way the collapsed bar does. The
+	   vertical transcript keeps painting the whole band. */
+	const squareDock = overBoard;
 
 	useEffect(() => {
 		if (!overBoard) return;
@@ -3013,30 +3007,6 @@ export function DockOverlay({
 		return () => window.removeEventListener("mousemove", onMove);
 	}, [overBoard]);
 
-	// The stretch under the wheel, and the spring back when it rests (owner,
-	// 2026-11-29: "give it strech (overscroll)").
-	const pullRef = useRef(0);
-	const pullTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	const releasePull = () => {
-		const card = shellRef.current;
-		const pulled = pullRef.current;
-		pullRef.current = 0;
-		if (!card) return;
-		card.style.transform = "";
-		if (pulled <= -PULL_COLLAPSE_PX) {
-			setExpanded(false);
-			return;
-		}
-		if (pulled !== 0) {
-			card.animate(
-				[{ transform: `translateY(${-pulled}px)` }, { transform: "none" }],
-				{ duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-			);
-		}
-	};
-	const releasePullRef = useRef(releasePull);
-	releasePullRef.current = releasePull;
-	useEffect(() => () => clearTimeout(pullTimerRef.current), []);
 	useEffect(() => {
 		const root = blockRef.current;
 		const el = scrollRef.current;
@@ -3056,11 +3026,14 @@ export function DockOverlay({
 					return;
 				}
 			}
-			// Wheel-UP at the TOP OF THE QUESTION'S OWN SCROLL takes the question
-			// away and gives the history back (owner, 2026-11-29: "i want to scroll
-			// up to get back to history" — the down-scroll rule read backwards). A
-			// scroller that can still move up keeps the wheel: the card is read to
-			// its top first, and only then does the dock fold away.
+			// Wheel-UP past the top of the question folds it away and gives the
+			// history back (owner, 2026-11-29: "i want to scroll up to get back to
+			// history", then "lost closing using scrolling"). The stretch that used to
+			// sit in front of it is gone ("remove strech on question since nothing
+			// else is"); what closes is the same setExpanded(false) the vertical
+			// layout's own scroll-away collapse uses, so the fold is the same fold. A
+			// scroller that can still move up keeps the wheel: the card is read to its
+			// top first, and only then does the dock close.
 			if (overBoard && ownsDock && expanded && e.deltaY < 0) {
 				let roomLeft = false;
 				for (let n = e.target as HTMLElement | null; n && n !== root; n = n.parentElement) {
@@ -3072,18 +3045,8 @@ export function DockOverlay({
 					}
 				}
 				if (!roomLeft) {
-					// Over the top: the card stretches instead of scrolling, and the
-					// stretch decides whether it folds away once the wheel rests.
 					e.preventDefault();
-					pullRef.current = Math.max(-PULL_MAX_PX, pullRef.current + e.deltaY * 0.4);
-					// The card stretches AGAINST the wheel (owner, 2026-11-29: "strech
-					// should aslo be in opposite direction..."): scrolling up sinks it
-					// while the content is being pulled away, so the stretch reads as
-					// the dock being drawn off, not as the card following the finger.
-					const card = shellRef.current;
-					if (card) card.style.transform = `translateY(${-pullRef.current}px)`;
-					clearTimeout(pullTimerRef.current);
-					pullTimerRef.current = setTimeout(releasePull, 140);
+					setExpanded(false);
 					return;
 				}
 			}
@@ -3330,6 +3293,16 @@ export function DockOverlay({
 						boxShadow: "0 0 48px 24px var(--background)",
 					}}
 				/>
+				{/* The plate stays opaque; the gradient is the strip ABOVE it (owner,
+				   2026-11-29: "keep white background but at the top it should be
+				   gradient", then "? why is background transparent?"). Masking the plate
+				   itself let the history show through the question's own background; a
+				   strip outside its top edge softens the cut without uncovering anything. */}
+				<div
+					aria-hidden="true"
+					className="pointer-events-none absolute inset-x-0 -top-16 mx-auto h-16 w-full rounded-t-2xl bg-gradient-to-t from-background to-transparent"
+					style={{ maxWidth: (adaptedW ?? DOCK_W) - 32 }}
+				/>
 				<div
 					ref={dockRef}
 					data-dock-width={adaptedW ?? undefined}
@@ -3374,24 +3347,6 @@ export function DockOverlay({
 					<div ref={shellRef} data-attachment-composer="" className={cn(
 						"pointer-events-auto relative overflow-hidden rounded-2xl border bg-card shadow-lg transition-opacity duration-150",
 					)}>
-						{/* The button that pulls the question down (owner, 2026-11-29:
-						    "needs a button to pull down"): in the vertical transcript
-						    scrolling away folds the dock back to its bar, but a board of
-						    columns is not scrolled away like that — this is the visible
-						    way down, on the card's own corner, in both layouts. It sits
-						    inside the shell so it rides every height morph. */}
-						{ownsDock && expanded && mode !== "chat" && (
-							<button
-								type="button"
-								data-testid="dock-pull-down"
-								aria-label="Pull the question down"
-								title="Pull the question down"
-								onClick={() => setExpanded(false)}
-								className="absolute top-2 right-2 z-10 flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-							>
-								<ChevronDownIcon className="size-4" />
-							</button>
-						)}
 						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
