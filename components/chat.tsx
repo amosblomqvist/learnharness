@@ -2389,12 +2389,32 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className={cn(
-					"relative flex min-h-0 flex-1 transition-opacity ease-out",
-					// ONE global fade (owner, 2026-11-29: "forget it too complicated
-					// just use global fade"): the whole area fades out, the tree is
-					// replaced, and it fades back in. No per-element order.
-					layoutPhase === "idle" ? "opacity-100" : layoutPhase === "out" ? "opacity-0 duration-500" : "opacity-100 duration-500",
+					// The scrollbar keeps its room whether or not the area has content
+					// (owner, 2026-11-29: during the layout fade "the top line and chips
+					// stop following edge of window and after the layout loads in they
+					// snap to it"). Halfway through the fade the area is empty, its
+					// scrollbar goes, the content box widens by that width and the whole
+					// bar widens with it — then the content returns and everything snaps
+					// back. A stable gutter removes the variable, so nothing outside the
+					// transcript can move while it fades.
+					"[scrollbar-gutter:stable] relative flex min-h-0 flex-1",
 				)}>
+				{/* The fade is an OVERLAY, not the content's own opacity (owner,
+				    2026-11-29: "when switching layouts the bar stops following windows
+				    edge"). Animating the session area put the whole tree on a composited
+				    layer for the beat, and during that the bar outside it was painted
+				    from a stale tile — it froze at the old window edge and jumped when
+				    the layer was released. A page-coloured sheet over the area gives the
+				    same fade to white with nothing but the sheet animated, so the bar
+				    keeps following the window frame by frame. */}
+				<div
+					aria-hidden="true"
+					data-testid="layout-fade"
+					className={cn(
+						"pointer-events-none absolute inset-0 z-40 bg-background transition-opacity ease-out",
+						layoutPhase === "out" ? "opacity-100 duration-500" : layoutPhase === "in" ? "opacity-0 duration-500" : "opacity-0",
+					)}
+				/>
 				{columnsMode ? (
 					<>
 						<ColumnTrack
@@ -2443,7 +2463,7 @@ export function Chat({
 							   box changing size. right-4 in both states: the dot sits
 							   where the disc sits, and the activation box is unchanged. */
 							className={cn(
-								"absolute top-1/2 right-4 z-20 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black text-white shadow-lg transition-[opacity,translate,width,height] duration-300 ease-out",
+								"absolute top-1/2 right-4 z-20 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-foreground text-background shadow-lg transition-[opacity,translate,width,height] duration-300 ease-out",
 								boardAtEnd || questionOpen
 									? "pointer-events-none size-3 translate-x-0 opacity-0"
 									: arrowNear
