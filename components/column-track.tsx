@@ -441,7 +441,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 					/* The revealed end column plus a tail that reaches back over the
 					   last of the text: the fade has to start where text still is, or
 					   it falls on empty column and shows nothing. */
-					width: "calc(var(--lh-column-width, 68ch) * 0.45 + 10rem)",
+					width: "calc(var(--lh-column-width, 68ch) * 0.225 + 5rem)",
 					background: "linear-gradient(to left, var(--background) 45%, transparent)",
 				}}
 			/>
