@@ -9,7 +9,7 @@ import { AcpTransportError, isRecord } from "./acp-client.ts";
 import { AntigravityMessage } from "./constants.ts";
 import { withModeOverride } from "./models.ts";
 import { antigravityRuntime, antigravityTimeouts, rejectOnce, type AgentConnection, type AntigravityRuntime, type SessionListener } from "./runtime.ts";
-import type { TurnSession } from "./stream.ts";
+import type { PromptRun } from "./prompt-run.ts";
 import { agentToolName, ToolBridge, type EndpointHooks, type McpServerEntry, type SessionEndpoint } from "./tool-bridge.ts";
 import type { Part, SeenFingerprint } from "./transcript.ts";
 
@@ -240,7 +240,7 @@ export function saysSomething(update: Record<string, unknown>): boolean {
 class ConnectionRegistry {
 	readonly park = new SessionPark();
 	/** Prompts waiting for a held tool call's result, by chat key. */
-	readonly waiting = new Map<string, TurnSession>();
+	readonly waiting = new Map<string, PromptRun>();
 	/** The tool bridge, started for the process's first tool-carrying session and closed with it. */
 	private bridgeStart: Promise<ToolBridge> | undefined;
 	/** The tool bridge once it has started (tests). */
