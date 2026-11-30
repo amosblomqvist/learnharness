@@ -81,10 +81,12 @@ export class PromptRun {
 	private tools: readonly Tool[] = [];
 	/** A permission LearnHarness granted, for the one MCP call it allows. */
 	private allowance: { name: string; toolCallId: unknown } | undefined;
-	/** The MCP call the agent is blocked on, from its arrival until its result is handed over. */
-	private held: { call: HeldCall; toolCallId: unknown } | undefined;
-	/** Set while waiting: what the agent has seen, and the expiry timer. */
-	private waiting: { seen: SeenFingerprint; timer: NodeJS.Timeout } | undefined;
+	/**
+	 * Set while waiting, from the MCP call's arrival until its result is handed over (or the wait ends):
+	 * the held call and the tool call id its permission was granted for, what the agent has seen, and
+	 * the expiry timer.
+	 */
+	private waiting: { call: HeldCall; toolCallId: unknown; seen: SeenFingerprint; timer: NodeJS.Timeout } | undefined;
 	private expired = false;
 	/** Tool rounds this prompt has had (each ended a pi stream with "toolUse"). */
 	private toolRounds = 0;
@@ -149,7 +151,8 @@ export class PromptRun {
 			if (session) {
 				// Parked only after a clean "stop" with nothing unseen or held, on a live, unpoisoned session;
 				// anything else is closed. The last attached stream's request is what the session has seen.
-				if (park && this.turn.output.stopReason === "stop" && !this.unseenOutput && !this.held && !session.poisoned && !session.closed && connection.alive) {
+				// (A prompt that ended while waiting is never parked: its last stream ended with "toolUse".)
+				if (park && this.turn.output.stopReason === "stop" && !this.unseenOutput && !session.poisoned && !session.closed && connection.alive) {
 					const seen = [...this.input.messages, replayAssistant(this.turn.output.content)];
 					session.seen = { systemText: this.input.systemText, modelId: this.model.id, messages: seen.length, hash: fingerprintHash(seen), toolsHash: this.input.toolsHash, firstHash: firstMessageHash(seen) };
 					park.put(key!, session);
@@ -293,9 +296,8 @@ export class PromptRun {
 		onCall: (call) => this.onToolCall(call),
 		onAbort: (call) => {
 			// The agent gave up on the held call (its own limit, or a cancel): the round can't complete.
-			if (this.held?.call.id !== call.id) return;
-			this.held = undefined;
-			if (this.waiting) this.expire();
+			if (this.waiting?.call.id !== call.id) return;
+			this.expire();
 		},
 		onInvalid: () => this.refuseCall(),
 	};
@@ -353,7 +355,7 @@ export class PromptRun {
 	}
 
 	private onUpdate(update: Record<string, unknown>, frame: number): void {
-		if (this.waiting) { this.whileWaiting(update, frame); return; }
+		if (this.waiting) { this.whileWaiting(this.waiting, update, frame); return; }
 		if (this.turn.finished) return;
 		const content = isRecord(update.content) ? update.content : undefined;
 		switch (update.sessionUpdate) {
@@ -417,7 +419,7 @@ export class PromptRun {
 	 * besides usage reports means the round can't be trusted to resume: expire. Updates for the held
 	 * call itself may still arrive (stdout and the MCP request are separate channels).
 	 */
-	private whileWaiting(update: Record<string, unknown>, frame: number): void {
+	private whileWaiting(held: NonNullable<PromptRun["waiting"]>, update: Record<string, unknown>, frame: number): void {
 		switch (update.sessionUpdate) {
 			case "agent_message_chunk":
 			case "agent_thought_chunk":
@@ -426,9 +428,8 @@ export class PromptRun {
 			case "tool_call":
 			case "tool_call_update": {
 				// Only the held call's own status updates: its id AND its exact tool name.
-				const held = this.held;
 				const endpoint = this.agent?.tools?.endpoint;
-				const own = held !== undefined && endpoint !== undefined && isCallId(held.toolCallId) && update.toolCallId === held.toolCallId
+				const own = endpoint !== undefined && isCallId(held.toolCallId) && update.toolCallId === held.toolCallId
 					&& update.name === agentToolName(endpoint.serverName, held.call.name) && (update.status === "pending" || update.status === "in_progress");
 				if (!own) this.expire();
 				return;
@@ -469,7 +470,7 @@ export class PromptRun {
 	private onPermission(params: Record<string, unknown>): unknown {
 		const call = isRecord(params.toolCall) ? params.toolCall : {};
 		if (this.waiting) { this.expire(); return rejectOnce(params); }
-		if (this.prompt && !this.turn.finished && !this.held && !this.allowance && this.agent?.isOurs(call.name) && isCallId(call.toolCallId)) {
+		if (this.prompt && !this.turn.finished && !this.allowance && this.agent?.isOurs(call.name) && isCallId(call.toolCallId)) {
 			const options = Array.isArray(params.options) ? params.options : [];
 			const allow = options.find((option) => isRecord(option) && option.kind === "allow_once" && typeof option.optionId === "string") as { optionId: string } | undefined;
 			if (allow) {
@@ -498,11 +499,10 @@ export class PromptRun {
 	private onToolCall(call: HeldCall): boolean {
 		const allowance = this.allowance;
 		this.allowance = undefined;
-		if (this.waiting || this.held || !this.prompt || this.turn.finished || this.done || allowance?.name !== call.name) {
+		if (this.waiting || !this.prompt || this.turn.finished || this.done || allowance?.name !== call.name) {
 			this.refuseCall();
 			return false;
 		}
-		this.held = { call, toolCallId: allowance.toolCallId };
 		clearTimeout(this.inactivity);
 		this.toolRounds++;
 		// This stream's message carries only the context size it saw: never a sum over model rounds.
@@ -514,7 +514,7 @@ export class PromptRun {
 		const seen = [...this.input.messages, replayAssistant(this.turn.output.content)];
 		const timer = setTimeout(() => this.expire(), this.lesson ? antigravityTimeouts.toolWaitMs : antigravityTimeouts.helperToolWaitMs);
 		timer.unref();
-		this.waiting = { seen: { systemText: this.input.systemText, modelId: this.model.id, messages: seen.length, hash: fingerprintHash(seen), toolsHash: this.input.toolsHash, firstHash: firstMessageHash(seen) }, timer };
+		this.waiting = { call, toolCallId: allowance.toolCallId, seen: { systemText: this.input.systemText, modelId: this.model.id, messages: seen.length, hash: fingerprintHash(seen), toolsHash: this.input.toolsHash, firstHash: firstMessageHash(seen) }, timer };
 		const registry = registryOf(this.connection).waiting;
 		const other = registry.get(this.key!);
 		if (other && other !== this) other.expire();
@@ -546,8 +546,7 @@ export class PromptRun {
 	 */
 	resume(turn: PiStreamAdapter, model: Model<Api>, messages: AgentMessages, plan: TurnPlan, admitted?: AntigravityInput): boolean {
 		const waiting = this.waiting;
-		const held = this.held;
-		if (!waiting || !held || this.done || !this.connection.alive) { this.expire(); return false; }
+		if (!waiting || this.done || !this.connection.alive) { this.expire(); return false; }
 		const input = admitted ?? toAntigravityInput(messages, plan.tools);
 		const conversation = messages.filter((message) => message.role !== "system");
 		const assistant = conversation[waiting.seen.messages - 1];
@@ -558,16 +557,15 @@ export class PromptRun {
 		const matches = model.id === this.model.id
 			&& input.systemText === waiting.seen.systemText && input.toolsHash === waiting.seen.toolsHash
 			&& conversation.length >= waiting.seen.messages + 1 && followers
-			&& ids.length === 1 && ids[0] === held.call.id
-			&& result?.role === "toolResult" && result.toolCallId === held.call.id
+			&& ids.length === 1 && ids[0] === waiting.call.id
+			&& result?.role === "toolResult" && result.toolCallId === waiting.call.id
 			&& fingerprintHash(input.messages.slice(0, waiting.seen.messages)) === waiting.seen.hash;
 		if (!matches || result?.role !== "toolResult") { this.expire(); return false; }
 		// A helper's pictures (in the result or what follows it) are seeable here: admission refused any it couldn't see.
 		// The answer must really go out on a live response; otherwise the ordinary path replays it (never lost).
 		const endpoint = this.agent?.tools?.endpoint;
-		if (!endpoint?.canResolve(held.call.id)) { this.expire(); return false; }
+		if (!endpoint?.canResolve(waiting.call.id)) { this.expire(); return false; }
 		this.leaveWaiting();
-		this.held = undefined;
 		// Attach, then answer, in one synchronous step: the agent's next updates find the new stream.
 		this.signals.detachAll();
 		this.turn = turn;
@@ -576,7 +574,7 @@ export class PromptRun {
 		this.streamUsed = undefined;
 		this.touch();
 		const extra = after.flatMap((message) => (message.role !== "user" ? [] : typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content));
-		endpoint.resolve(held.call.id, extra.length ? { ...result, content: [...result.content, ...extra] } : result);
+		endpoint.resolve(waiting.call.id, extra.length ? { ...result, content: [...result.content, ...extra] } : result);
 		return true;
 	}
 
@@ -613,7 +611,6 @@ export class PromptRun {
 		this.expired = true;
 		this.leaveWaiting();
 		this.allowance = undefined;
-		this.held = undefined;
 		this.cancel();
 		this.agent?.tools?.endpoint.failHeld("The tool call expired.");
 	}
