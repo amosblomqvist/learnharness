@@ -135,3 +135,63 @@ Homebrew. A fresh machine has none of it. The 2026-11-30 coder failure (the sand
   falling back to the repo root when git isn't available).
 - How the progress events plug into the existing events channel.
 - Migration of tests that fake `~/tools` paths, and of `smoke-server.mjs`.
+
+---
+
+## Amendment 1 (owner, 2026-11-30, after the final review)
+
+Supersedes "everything on first open" above. Everything else stands.
+
+### When things download
+- **On first open:** TeX only (~300 MB): practice needs it.
+- **Dictation:** Whisper (~1.6 GB, plus its env) downloads the first time dictation is turned on.
+- **Videos:** nothing downloads until the user chooses on a setup card (below).
+- Pieces still install pinned, verified and resumable into `runtime/`; only the trigger changes. Re-opening the app still repairs (and re-verifies) only pieces the user has already asked for.
+
+### Videos setup card
+Shown on the Videos page while videos aren't set up:
+
+```
+Videos need about 2.1 GB of tools
+(Python, Manim, ffmpeg, a voice model).
+
+[ Download tools ]
+
+Already have them?
+  Use my own tools…
+```
+
+- **Download tools** installs uv, Python, the video env, Kokoro and ffmpeg (TeX is already there), with progress on the card and in the sidebar line.
+- **Use my own tools…** asks for three paths and checks them before accepting:
+  ```
+  Python:  [ /path/to/python ]
+  ffmpeg:  [ /path/to/ffmpeg ]
+  LaTeX:   [ /Library/TeX/texbin ]
+  [ Check & use ]
+  ```
+  - Python must import manim, kokoro, pydub, soundfile, fitz, pptx (same check as the video-env piece); ffmpeg must have libass (`ass`/`subtitles`); the LaTeX folder must have `latex`, `dvisvgm`, `kpsewhich`.
+  - On success, videos use those three (narration, render, captions, joins) and the sandbox reads exactly those installs (each path's realpath'd install root). The Kokoro voice model still downloads into `runtime/` (~330 MB, pinned), so narration stays offline and pinned.
+  - Narration stays Kokoro-only (owner). No "own voice" option.
+  - Saved in settings; changeable later in Settings → Videos ("Use downloaded tools" switches back and starts the download).
+- This replaces the "no fallback" rule for videos only: own tools are an explicit, checked choice, never a silent fallback.
+
+### Practice
+- Practice's create button is gated like Videos: disabled with `Setting up… (n%)` until TeX is ready; `Setup failed · Retry` if TeX failed. The model is never called until TeX works.
+
+### Failure reasons
+- Under every `Setup failed · Retry`, one short muted line with the reason (sidebar, Videos, practice, dictation).
+- Reason copy (proposed, owner to confirm):
+  - network errors → `No internet connection.`
+  - disk full / not enough space → `Not enough disk space.`
+  - macOS too old → `Videos need macOS 14 or later.`
+  - anything else → `Couldn't install {piece label}.` (labels: LaTeX, uv, Python, Video tools, Voice model, ffmpeg, Dictation model)
+
+### Disk space
+- No up-front gate: the large downloads now only happen on request. Before each piece, if free space is below its size × 2 + 2 GB, that piece fails with `Not enough disk space.` instead of filling the disk.
+
+### Also fixed in this round (no owner decision needed)
+- A setup lock left by a quit/crash can no longer stall setup (stale after reboot or when its process is gone/reused; released before re-raising signals).
+- Installer children get secrets scrubbed and no user `UV_*`/`PIP_*`/`PYTHON*` overrides (`UV_LINK_MODE=clone`).
+- Sandbox on Apple silicon also denies the rest of `/usr/local` and python.org's `Python.framework` (except paths the user chose as own tools).
+- Old video projects whose scene header points at `~/tools` get their header rewritten at render.
+- Small fixes from the review: relative worktree gitdir, realpath'd sandbox read list, whisper lock in the build check, `CI=1` in `smoke-plan-labels.mjs`, stale pip hint, dictation button text/aria-label while setting up, Settings → Dictation refresh, CI/test machines show no setup line.
