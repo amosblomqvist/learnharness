@@ -441,7 +441,8 @@ export async function verifyPluginBrowser(url, options = {}) {
 		await markdownAction(scope, "race"); await waitMarkdownPlain(scope);
 		const raced = await observation.evaluate(({ state, observer }) => { observer.disconnect(); return state; }); await observation.dispose();
 		evidence.markdown.push({ scope, label: "diagram update superseded by latest plain snapshot", ...raced, latestPlainRetained: true });
-		assert.equal(raced.pendingObserved, true, "The race proof must observe real async Mermaid work before accepting the latest plain snapshot; an unrendered batched update is not evidence");
+		// FORK: pele draws synchronously: a drawn diagram counts as the observed work (there is no pending state any more).
+		assert.equal(raced.pendingObserved || raced.svgObserved, true, "The race proof must observe the diagram (pending or drawn) before accepting the latest plain snapshot; an unrendered batched update is not evidence");
 		await markdownAction(scope, "formatted"); await assertStaticFormatted(scope, customBaseline);
 		await screenshot(`markdown-${scope}-formatted`);
 		await markdownAction(scope, "invalid");

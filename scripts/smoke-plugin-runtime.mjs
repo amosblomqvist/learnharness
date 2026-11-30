@@ -314,7 +314,8 @@ export function mountMarkdownProof(ctx, container, signal, scope, mountCount, cu
     race() {
       const owner = handle; clearTimeout(raceTimer); raceObserver?.disconnect();
       const retirePending = () => {
-        if (!output.querySelector('[aria-busy="true"]')) return;
+        // FORK: pele draws synchronously, so there is no pending state to wait for: the drawn diagram is what the latest plain snapshot must replace.
+        if (!output.querySelector('[aria-busy="true"], [data-testid="md-mermaid"] svg')) return;
         raceObserver.disconnect(); raceTimer = setTimeout(() => owner.update({ text: "Static latest plain proof." }), 0);
       };
       raceObserver = new MutationObserver(retirePending); raceObserver.observe(output, { subtree: true, childList: true, attributes: true });
