@@ -266,6 +266,17 @@ test("stage: needs-choice until something will download it, setting-up while it 
 	assert.equal(runtimeStatus().stage.videos, "failed");
 });
 
+test("first open: Videos still need a choice while only TeX downloads", async () => {
+	const tex = gate();
+	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(), { tex: tex.promise })));
+	await until(() => runtimeStatus().pieces[0]?.state === "installing");
+	const s = runtimeStatus();
+	assert.equal(s.stage.practice, "setting-up");
+	assert.equal(s.stage.videos, "needs-choice");
+	tex.open();
+	await runtimeSetupIdle();
+});
+
 test("failure names the first failed wanted piece; Videos count TeX's failure as theirs", async () => {
 	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(["kokoro"]))));
 	requestFeature("videos");

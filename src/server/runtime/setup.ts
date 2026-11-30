@@ -400,12 +400,14 @@ function summarize(j: Job): RuntimeStatus {
 	const installing = new Set(pieces.map((p) => p.id));
 	const stage = {} as Record<Feature, FeatureStage>;
 	for (const feature of Object.keys(FEATURES) as Feature[]) {
-		const uses = feature === "videos" ? ["tex", ...featurePieces(feature, own)] : featurePieces(feature, own);
-		const lacking = statuses.filter((s) => uses.includes(s.id) && !own.has(s.id) && s.state !== "ready");
+		// Its own pieces decide; Videos' borrowed TeX only once their own pieces are all there.
+		const lackingOf = (ids: PieceId[]) => statuses.filter((s) => ids.includes(s.id) && !own.has(s.id) && s.state !== "ready");
+		const lacking = lackingOf(featurePieces(feature, own));
+		const waiting = lacking.length > 0 ? lacking : feature === "videos" ? lackingOf(["tex"]) : [];
 		stage[feature] = !j.supported || j.skip ? "unavailable"
 			: failure[feature] ? "failed"
 			: ready[feature] ? "ready"
-			: lacking.some((s) => installing.has(s.id)) ? "setting-up"
+			: waiting.some((s) => installing.has(s.id)) ? "setting-up"
 			: "needs-choice";
 	}
 	const counted = statuses.filter((s) => pieces.some((p) => p.id === s.id));
