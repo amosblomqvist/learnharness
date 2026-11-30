@@ -82,7 +82,7 @@ test("one render at a time: a second video waits, queued, then runs", async () =
 	let first = true;
 	videoDeps.render = async (name: string) => { log.push(`render:${name}`); if (first) { first = false; await gate.p; } return `/x/${name}.mp4`; };
 	const a = createVideo(settings());
-	await waitFor(() => getVideo(a.id)?.progress === "Rendering scene 1 of 2");
+	await waitFor(() => getVideo(a.id)?.progress?.startsWith("Rendering scenes") ?? false);
 	const b = createVideo(settings());
 	await waitFor(() => getVideo(b.id)?.status === "queued");
 	assert.equal(getVideo(b.id)!.progress, "Waiting for another video to finish");
@@ -91,6 +91,52 @@ test("one render at a time: a second video waits, queued, then runs", async () =
 	await videoIdle(b.id);
 	assert.equal(getVideo(a.id)!.status, "ready");
 	assert.equal(getVideo(b.id)!.status, "ready");
+});
+
+test("scenes render at the same time, each in its own folder; progress counts the finished ones", async () => {
+	const gate = deferred();
+	const opts: unknown[] = [];
+	videoDeps.renderSlots = () => 2;
+	videoDeps.render = async (name: string, _p: unknown, _s: unknown, o: { own?: boolean } = {}) => { log.push(`render:${name}`); opts.push(o.own); await gate.p; return `/x/${name}.mp4`; };
+	const v = createVideo(settings());
+	await waitFor(() => log.filter((l) => l.startsWith("render:")).length === 2);
+	assert.equal(getVideo(v.id)!.progress, "Rendering scenes: 0 of 2 done", "both started before either finished");
+	gate.resolve();
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+	assert.deepEqual(opts, [true, true]);
+});
+
+test("one slot renders the scenes one after another", async () => {
+	const gate = deferred();
+	videoDeps.renderSlots = () => 1;
+	videoDeps.render = async (name: string) => { log.push(`render:${name}`); await gate.p; return `/x/${name}.mp4`; };
+	const v = createVideo(settings());
+	await waitFor(() => log.includes("render:Scene1_Why"));
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(log.includes("render:Scene2_Ex"), false);
+	gate.resolve();
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+});
+
+test("a scene that fails while others render is repaired after they finish, one at a time", async () => {
+	const events: string[] = [];
+	videoDeps.renderSlots = () => 2;
+	let failures = 1;
+	videoDeps.render = async (name: string) => {
+		events.push(`start:${name}`);
+		await new Promise((r) => setTimeout(r, name === "Scene2_Ex" ? 30 : 1));
+		if (name === "Scene1_Why" && failures-- > 0) { events.push(`fail:${name}`); throw new Error("NameError"); }
+		events.push(`done:${name}`);
+		return `/x/${name}.mp4`;
+	};
+	videoDeps.code = async (o: { repair?: { scene: string } }) => { if (o.repair) events.push(`repair:${o.repair.scene}`); return { rounds: 0 }; };
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+	assert.ok(events.indexOf("repair:Scene1_Why") > events.indexOf("done:Scene2_Ex"), events.join(","));
+	assert.equal(events.at(-1), "done:Scene1_Why");
 });
 
 test("calibration: off by more than 15 % rewrites once when nobody reviewed; never when reviewed", async () => {
@@ -150,7 +196,7 @@ test("Stop kills the running step; Try again resumes at render without new narra
 		return `/x/${name}.mp4`;
 	};
 	const v = createVideo(settings());
-	await waitFor(() => getVideo(v.id)?.progress === "Rendering scene 1 of 2");
+	await waitFor(() => getVideo(v.id)?.progress?.startsWith("Rendering scenes") ?? false);
 	stopVideo(v.id);
 	await videoIdle(v.id);
 	assert.equal(killed, true);
@@ -229,7 +275,7 @@ test("a video waiting for the render lock records the step it waits for, so a re
 	let first = true;
 	videoDeps.render = async (name: string) => { if (first) { first = false; await gate.p; } return `/x/${name}.mp4`; };
 	const a = createVideo(settings());
-	await waitFor(() => getVideo(a.id)?.progress === "Rendering scene 1 of 2");
+	await waitFor(() => getVideo(a.id)?.progress?.startsWith("Rendering scenes") ?? false);
 	const b = createVideo(settings());
 	await waitFor(() => getVideo(b.id)?.status === "queued");
 	assert.equal(getVideo(b.id)!.step, "narration");

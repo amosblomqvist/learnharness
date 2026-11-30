@@ -64,6 +64,34 @@ test("render: sandboxed Manim at 1080p 30 fps for full videos; shorts let vertic
 	assert.match(vert, /1920p30\/Scene1_A\.mp4$/);
 });
 
+test("render alongside others: each scene gets its own Manim folder (LaTeX files can't collide) and lands where join looks", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	mediaDeps.sandboxed = async (args: string[], o: { cwd: string }) => {
+		calls.push({ kind: "sandboxed", args, cwd: o.cwd });
+		const own = path.join(o.cwd, args[args.indexOf("--media_dir") + 1]!, "videos", "video_gd", "1080p30");
+		fs.mkdirSync(own, { recursive: true });
+		fs.writeFileSync(path.join(own, "Scene1_A.mp4"), "mp4");
+		return ok;
+	};
+	const out = await renderScene("Scene1_A", p, settings("full"), { own: true });
+	assert.deepEqual(calls[0]!.args.slice(calls[0]!.args.indexOf("--media_dir"), calls[0]!.args.indexOf("--media_dir") + 2), ["--media_dir", "media/scenes/Scene1_A"]);
+	assert.equal(out, path.join(p.intermediate, "media", "videos", "video_gd", "1080p30", "Scene1_A.mp4"));
+	assert.equal(fs.readFileSync(out, "utf8"), "mp4");
+});
+
+test("render alongside others: a link where the scene's video should be is refused", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	const outside = path.join(root, "outside.mp4");
+	fs.writeFileSync(outside, "secret");
+	mediaDeps.sandboxed = async (args: string[], o: { cwd: string }) => {
+		const own = path.join(o.cwd, args[args.indexOf("--media_dir") + 1]!, "videos", "video_gd", "1080p30");
+		fs.mkdirSync(own, { recursive: true });
+		fs.symlinkSync(outside, path.join(own, "Scene1_A.mp4"));
+		return ok;
+	};
+	await assert.rejects(renderScene("Scene1_A", p, settings("full"), { own: true }), /Scene1_A/);
+});
+
 test("join: each scene muxed with its audio then concatenated; shorts rewind, then pad the narration", async () => {
 	const p = projectPaths("vid_abc123", "gd", root);
 	const full = await joinVideo(["Scene1_A", "Scene2_B"], p, settings("full"));

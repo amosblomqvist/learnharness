@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
-import type { ProjectPaths } from "../store/videos.ts";
+import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
 import { killTree, runSandboxed, scrubbedEnv, toolsRoot, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython, videoToolsDeps } from "./video-tools.ts";
 
@@ -153,12 +153,23 @@ export function renderedPath(name: string, paths: ProjectPaths, settings: Pick<V
 	return path.join(paths.intermediate, "media", "videos", `video_${slugOf(paths)}`, res, `${name}.mp4`);
 }
 
-export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh" } = {}): Promise<string> {
+/** Render one scene. `own`: in its own Manim folder, for rendering beside other
+ *  scenes (Manim's shared LaTeX cache isn't safe for two at once); the video is
+ *  then moved to where join looks for it. */
+export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh"; own?: boolean } = {}): Promise<string> {
+	const ownDir = `media/scenes/${name}`;
 	// vertical() in the scene file sets 1080×1920 @ 30 for shorts; full videos are 1080p at 30 fps.
-	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", `src/${path.basename(paths.sceneFile)}`, name];
+	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(o.own ? ["--media_dir", ownDir] : []), `src/${path.basename(paths.sceneFile)}`, name];
 	const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild });
 	check(r, `Rendering ${name}`);
-	return renderedPath(name, paths, settings);
+	const out = renderedPath(name, paths, settings);
+	if (o.own) {
+		const made = path.join(paths.intermediate, ownDir, path.relative(path.join(paths.intermediate, "media"), out));
+		if (!plainFileInside(made, paths.intermediate)) throw new Error(`Rendering ${name} made no plain video file. Try again rewrites the scene code.`);
+		fs.mkdirSync(path.dirname(out), { recursive: true });
+		fs.renameSync(made, out);
+	}
+	return out;
 }
 
 // ─── Join ──────────────────────────────────────────────────────────────────

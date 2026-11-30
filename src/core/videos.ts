@@ -25,6 +25,28 @@ export const SHORT_WORD_TARGET = 155;
 export const SHORT_MAX_WORDS = 160;
 export const LAYOUT_ROUNDS = 6;
 
+/** How many scenes to render at once (owner: "use whatever's fastest").
+ *  Manim draws on one core and pipes frames to an ffmpeg that uses another,
+ *  so about one scene per two cores, with ~2 GB of memory each, at most five. */
+export function renderSlots(cores: number, memoryBytes: number): number {
+	return Math.max(1, Math.min(5, Math.floor(cores / 2), Math.floor(memoryBytes / 2 ** 31)));
+}
+
+/** Run `fn` over `items`, at most `limit` at a time. Every started call is
+ *  allowed to finish; then the first error (if any) is thrown. */
+export async function inParallel<T>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<void>): Promise<void> {
+	let next = 0;
+	let failure: { error: unknown } | null = null;
+	const worker = async () => {
+		while (next < items.length && !failure) {
+			const i = next++;
+			try { await fn(items[i]!, i); } catch (error) { failure ??= { error }; }
+		}
+	};
+	await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+	if (failure) throw (failure as { error: unknown }).error;
+}
+
 export interface VideoFile {
 	id: string;
 	name: string;

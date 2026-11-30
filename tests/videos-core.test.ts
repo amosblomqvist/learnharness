@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	allocation, chaptersFrom, estimateSeconds, parseVideoSettings, scriptWords, segmentWords, slugify, transcriptFrom, ttsScenes, validateScript, wordTarget,
+	allocation, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentWords, slugify, transcriptFrom, ttsScenes, validateScript, wordTarget,
 	type VideoScript, type VideoSettings,
 } from "../src/core/videos.ts";
 
@@ -109,4 +109,38 @@ test("settings parsing", () => {
 test("slugs", () => {
 	assert.equal(slugify("Gradient descent, explained!"), "gradient_descent_explain");
 	assert.equal(slugify("!!!"), "video");
+});
+
+test("scenes render several at once: about one per two cores, at most five, and 2 GB of memory each", () => {
+	const GB = 1024 ** 3;
+	assert.equal(renderSlots(11, 18 * GB), 5, "an M3 Pro");
+	assert.equal(renderSlots(16, 64 * GB), 5);
+	assert.equal(renderSlots(16, 5 * GB), 2, "memory limits it");
+	assert.equal(renderSlots(2, 8 * GB), 1);
+	assert.equal(renderSlots(1, 1 * GB), 1, "never zero");
+});
+
+test("inParallel runs at most `limit` at once and visits everything", async () => {
+	let running = 0;
+	let peak = 0;
+	const seen: number[] = [];
+	await inParallel([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+		running++;
+		peak = Math.max(peak, running);
+		await new Promise((r) => setTimeout(r, 5 * (8 - n)));
+		seen.push(n);
+		running--;
+	});
+	assert.equal(peak, 3);
+	assert.deepEqual([...seen].sort(), [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test("inParallel lets the others finish before it rethrows the first error", async () => {
+	const done: number[] = [];
+	await assert.rejects(inParallel([1, 2, 3], 3, async (n) => {
+		if (n === 1) throw new Error("boom");
+		await new Promise((r) => setTimeout(r, 10));
+		done.push(n);
+	}), /boom/);
+	assert.deepEqual(done.sort(), [2, 3]);
 });

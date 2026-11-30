@@ -1,10 +1,11 @@
 import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import { VIDEOS_DIR } from "../../config.ts";
 import {
-	VIDEO_STEPS, chaptersFrom, scriptWords, videoSummary, wordTarget,
+	VIDEO_STEPS, chaptersFrom, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
 	type VideoRecord, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
 } from "../core/videos.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
@@ -37,7 +38,7 @@ export const PROGRESS = {
 	narration: "Generating narration",
 	code: "Writing animation code",
 	layout: (n: number) => `Checking layout (round ${n} of 6)`,
-	render: (i: number, n: number) => `Rendering scene ${i} of ${n}`,
+	render: (done: number, n: number) => `Rendering scenes: ${done} of ${n} done`,
 	join: "Joining audio and video",
 	captions: "Adding captions",
 } as const;
@@ -60,6 +61,8 @@ export const videoDeps = {
 	code: codeScenes,
 	narrate: generateNarration,
 	render: renderScene,
+	/** Scenes rendered at once: about one per two cores (see renderSlots). */
+	renderSlots: () => renderSlots(os.availableParallelism(), os.totalmem()),
 	join: joinVideo,
 	captions: addCaptions,
 	coderTools: (record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools => makeCoderTools(record, paths, ctx),
@@ -375,19 +378,42 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				await holdLock(ctx, step);
 				const scenes = read(id)!.script!.scenes;
 				begin(id, step);
-				for (const [i, sc] of scenes.entries()) {
-					update(id, (r) => ({ ...r, progress: PROGRESS.render(i + 1, scenes.length) }));
+				// Several scenes render at once, each in its own Manim folder. A scene that
+				// fails waits: the coder repairs one at a time, after the others finish,
+				// because every scene lives in one code file.
+				let done = 0;
+				const progress = () => update(id, (r) => ({ ...r, progress: PROGRESS.render(done, scenes.length) }));
+				const renderOne = (name: string) => videoDeps.render(name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, own: true });
+				const failed = new Map<string, unknown>();
+				progress();
+				await inParallel(scenes, videoDeps.renderSlots(), async (sc) => {
+					try {
+						await renderOne(sc.name);
+						done++;
+						progress();
+					} catch (e) {
+						if (ctx.signal.aborted) throw e;
+						failed.set(sc.name, e);
+					}
+				});
+				for (const sc of scenes) {
+					if (!failed.has(sc.name)) continue;
+					let error = failed.get(sc.name);
 					for (let attempt = 0; ; attempt++) {
+						if (attempt >= 2) throw error;
+						durations ??= readDurations(paths);
+						await videoDeps.code({
+							record: read(id)!, paths, durations, repair: { scene: sc.name, error: error instanceof Error ? error.message : String(error) },
+							tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(), engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
+						});
 						try {
-							await videoDeps.render(sc.name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild });
+							await renderOne(sc.name);
+							done++;
+							progress();
 							break;
 						} catch (e) {
-							if (ctx.signal.aborted || attempt >= 2) throw e;
-							durations ??= readDurations(paths);
-							await videoDeps.code({
-								record: read(id)!, paths, durations, repair: { scene: sc.name, error: e instanceof Error ? e.message : String(e) },
-								tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(), engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
-							});
+							if (ctx.signal.aborted) throw e;
+							error = e;
 						}
 					}
 				}
