@@ -82,6 +82,14 @@ test("popup is portaled into its modal host; focused leaf Escape precedes menu t
 	assert.equal(document.querySelector('[data-testid="parent"]'), null);
 }));
 
+test("a placed menu says which side and edge it opened from, so its pop-in grows from the trigger", async () => withDom(async (_controller, render) => {
+	await render(<ModalMenu />);
+	await click('[data-testid="trigger"]');
+	const menu = document.querySelector<HTMLElement>('[data-testid="test-menu"]')!;
+	assert.equal(menu.dataset.side, "down");
+	assert.equal(menu.dataset.align, "right");
+}));
+
 test("popup keeps arrow wrapping and consumes blocked Escape without native Tab loops", async () => withDom(async (controller, render) => {
 	await render(<ModalMenu blocked />);
 	await click('[data-testid="trigger"]');

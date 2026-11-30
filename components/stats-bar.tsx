@@ -147,7 +147,7 @@ export function StatsBar({
 						ref={panelRef}
 						data-testid="stats-detail"
 						style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-						className="lh-pop absolute bottom-full right-0 mb-1.5 w-72 origin-bottom-right rounded-lg border bg-card p-3 font-ui text-xs"
+						className="lh-pop-up absolute bottom-full right-0 mb-1.5 w-72 origin-bottom-right rounded-lg border bg-card p-3 font-ui text-xs"
 					>
 						<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 							Session stats

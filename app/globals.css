@@ -87,6 +87,8 @@
 	--jlt-body: #c9c0ad;
 	--jlt-mute: #aea69c;
 	--jlt-ease: cubic-bezier(0.32, 0.72, 0, 1);
+	/* A strong ease-out for things that enter (animation audit, 2026-11-29). */
+	--jlt-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
 	   var()-linked: @theme inline inlines literals into utilities without
 	   emitting runtime vars — so this is the one documented duplication:
@@ -350,7 +352,7 @@ body {
 }
 
 .dock-variant {
-	animation: dock-variant-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	animation: dock-variant-in 120ms var(--jlt-ease-out);
 }
 
 /* ============================================================
@@ -730,7 +732,7 @@ body {
 }
 
 .settings-dialog-pop {
-	animation: settings-pop 150ms ease-out;
+	animation: settings-pop 150ms var(--jlt-ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -754,7 +756,7 @@ body {
 }
 
 .graph-chrome-fade-in {
-	animation: chrome-fade-in 200ms ease-out;
+	animation: chrome-fade-in 200ms var(--jlt-ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -889,7 +891,7 @@ body {
 }
 
 .lh-card-enter {
-	animation: lh-card-enter 120ms ease-out;
+	animation: lh-card-enter 120ms var(--jlt-ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -929,9 +931,37 @@ body {
 .lh-pop {
 	animation: jlt-pop 160ms var(--jlt-ease);
 }
+/* Popovers that open ABOVE their trigger rise out of it (2px up, not down). */
+@keyframes jlt-pop-up {
+	from {
+		opacity: 0;
+		transform: scale(0.97) translateY(2px);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+.lh-pop-up {
+	animation: jlt-pop-up 160ms var(--jlt-ease);
+}
+/* Menus (components/menu-shell.tsx) say where they opened: grow from that
+   side and edge of the trigger, and rise when they open upward. */
+[data-lh-menu][data-side="up"].lh-pop {
+	animation-name: jlt-pop-up;
+}
+[data-lh-menu][data-side="down"][data-align="right"] { transform-origin: top right; }
+[data-lh-menu][data-side="down"][data-align="left"] { transform-origin: top left; }
+[data-lh-menu][data-side="up"][data-align="right"] { transform-origin: bottom right; }
+[data-lh-menu][data-side="up"][data-align="left"] { transform-origin: bottom left; }
 @media (prefers-reduced-motion: reduce) {
-	.lh-pop {
+	.lh-pop,
+	.lh-pop-up {
 		animation: none;
+	}
+	/* The sidebar's width slide (components/sidebar.tsx). */
+	.sidebar-motion {
+		transition: none !important;
 	}
 }
 
@@ -1109,7 +1139,7 @@ body {
 	from { opacity: 0; transform: translateY(4px); }
 	to { opacity: 1; transform: none; }
 }
-.jlt-reveal-in { animation: jlt-reveal-in 220ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.jlt-reveal-in { animation: jlt-reveal-in 220ms var(--jlt-ease) both; }
 @media (prefers-reduced-motion: reduce) {
 	.jlt-reveal-in { animation: none; }
 }

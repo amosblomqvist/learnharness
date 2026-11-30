@@ -44,7 +44,7 @@ export function BackgroundWorkLine({ feed: feedProp }: { feed?: ActivityFeed }) 
 				<span
 					ref={listRef}
 					role="list"
-					className="lh-pop absolute bottom-full left-0 mb-2 flex w-64 flex-col gap-0.5 rounded-lg border bg-card p-1.5"
+					className="lh-pop-up absolute bottom-full left-0 origin-bottom-left mb-2 flex w-64 flex-col gap-0.5 rounded-lg border bg-card p-1.5"
 				>
 					{work.map((w) => (
 						<span role="listitem" key={w.id} className="rounded-sm px-2 py-1 font-ui text-xs text-jlt-strong">

@@ -203,7 +203,7 @@ function FindClaim({ model, onPick }: { model: ReturnType<typeof buildGraphModel
 				}}
 				className="h-7 w-56 rounded-sm border border-border bg-jlt-sunk px-2.5 font-ui text-xs text-foreground placeholder:text-jlt-faint focus:border-jlt-faint focus:outline-none" />
 			{open && matches.length > 0 && (
-				<div ref={listRef} role="listbox" aria-label="Matching claims" className="lh-pop absolute top-full right-0 z-30 mt-1.5 flex w-96 flex-col gap-0.5 rounded-lg border bg-card p-1">
+				<div ref={listRef} role="listbox" aria-label="Matching claims" className="absolute top-full right-0 z-30 mt-1.5 flex w-96 flex-col gap-0.5 rounded-lg border bg-card p-1">
 					{matches.map((m, i) => (
 						<button key={m.id} type="button" role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onClick={() => pick(m.id)}
 							className={`rounded-sm px-2 py-1.5 text-left ${i === active ? "bg-jlt-active" : ""}`}>

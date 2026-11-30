@@ -83,7 +83,7 @@ export function CommandPalette() {
 			aria-label="Command palette"
 			initialFocusRef={inputRef}
 			backdropProps={{ className: "fixed inset-0 flex items-start justify-center bg-[rgba(20,17,15,0.45)] pt-[12vh]", "data-testid": "palette-backdrop" }}
-			frame={<div data-testid="command-palette" className="lh-pop mx-4 w-full max-w-[600px] overflow-hidden rounded-lg border border-border bg-card text-card-foreground" />}
+			frame={<div data-testid="command-palette" className="mx-4 w-full max-w-[600px] overflow-hidden rounded-lg border border-border bg-card text-card-foreground" />}
 		>
 			<Command shouldFilter={false} loop label="Command palette">
 				<Command.Input
