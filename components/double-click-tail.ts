@@ -26,8 +26,9 @@ export function swallowDoubleClickTail() {
  *  No control in the app gives a double click its own meaning, so drop that
  *  click app-wide, in capture, before any handler sees it. Plain text keeps
  *  its double-click selection, and `dblclick` itself (the panel resize handle)
- *  is untouched. A stepping control whose fast repeat IS the intent (zoom,
- *  Find next) opts out with `data-lh-repeat`. */
+ *  is untouched. A control whose fast repeat IS the intent (zoom, Find next,
+ *  a chat row's Archive / Restore: clicking down the list archives each row
+ *  as it slides in) opts out with `data-lh-repeat`. */
 const CONTROL = "button, a[href], summary, [role=button], [role=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox]";
 export function useDoubleClickGuard() {
 	useEffect(() => {
