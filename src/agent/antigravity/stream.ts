@@ -24,7 +24,7 @@ import {
 import { AcpTransportError, isRecord, stripUrls } from "./acp-client.ts";
 import { AntigravityMessage, breachMessage, toolBreachMessage } from "./constants.ts";
 import { antigravityHost, type AntigravityHost } from "./host.ts";
-import { findConfigOption, levelsFrom, modelsFromOptions } from "./models.ts";
+import { canUsePromptImages, findConfigOption, levelsFrom, modelsFromOptions } from "./models.ts";
 import { antigravityRuntime, antigravityTimeouts, describeAgentError, isValueRefusal, rejectOnce, type AgentConnection, type AntigravityRuntime, type SessionListener } from "./runtime.ts";
 import { AgentSession, openRawSession, registryOf, saysSomething, setSessionOption, type SessionPark } from "./session.ts";
 import { antigravityReuseOn, antigravityToolsOn } from "../../core/fork-config.ts";
@@ -32,7 +32,7 @@ import { ANTIGRAVITY_LESSONS_ONLY } from "../../core/contracts/antigravity.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 
 import { agentToolName, type EndpointHooks, type HeldCall, type SessionEndpoint } from "./tool-bridge.ts";
-import { declaredTools, fingerprintHash, firstMessageHash, hashStrings, replayAssistant, reuseTailParts, toAntigravityInput, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
+import { declaredTools, fingerprintHash, firstMessageHash, hashStrings, messagesHaveImages, replayAssistant, reuseTailParts, toAntigravityInput, toolsHash, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
 
 export { expireWaitingTurns, MAX_PARKED_SESSIONS, parkedSessionCount, toolBridgeOf, waitingTurnCount } from "./session.ts";
 
@@ -314,7 +314,7 @@ export class TurnSession {
 		// Learner images go out as image blocks only with the tools switch on and an agent that takes them.
 		const images = antigravityToolsOn() && connection.handshake.promptImages;
 		// A helper that hands over pictures must have them seen (a vision task on a placeholder would be half-working).
-		if (!this.lesson && !(images && model.input.includes("image")) && input.messages.some((message) => message.images?.length)) throw new StopTurn(AntigravityMessage.HelperNeedsImages);
+		if (!this.lesson && !canUsePromptImages(model, connection.handshake) && input.messages.some((message) => message.images?.length)) throw new StopTurn(AntigravityMessage.HelperNeedsImages);
 		this.checkpoint();
 		const reused = reuse?.park.take(reuse.key, (session) => this.fits(session, input, model.id, reasoning));
 		let prompt: PromptBlock[];
@@ -690,11 +690,11 @@ export class TurnSession {
 	 * visual maker deliver rendered pages that way. Their content goes out with the call's result,
 	 * so the round still resumes. A lesson's result must stand alone (a steer after it replays).
 	 */
-	resume(turn: PiStreamAdapter, model: Model<Api>, messages: AgentMessages, plan: ToolPlan): boolean {
+	resume(turn: PiStreamAdapter, model: Model<Api>, messages: AgentMessages, plan: ToolPlan, admitted?: AntigravityInput): boolean {
 		const waiting = this.waiting;
 		const held = this.held;
 		if (!waiting || !held || this.done || !this.connection.alive) { this.expire(); return false; }
-		const input = toAntigravityInput(messages, plan.tools);
+		const input = admitted ?? toAntigravityInput(messages, plan.tools);
 		const conversation = messages.filter((message) => message.role !== "system");
 		const assistant = conversation[waiting.seen.messages - 1];
 		const [result, ...after] = conversation.slice(waiting.seen.messages);
@@ -708,9 +708,7 @@ export class TurnSession {
 			&& result?.role === "toolResult" && result.toolCallId === held.call.id
 			&& fingerprintHash(input.messages.slice(0, waiting.seen.messages)) === waiting.seen.hash;
 		if (!matches || result?.role !== "toolResult") { this.expire(); return false; }
-		// A helper's pictures (in the result or what follows it) must be seeable; otherwise the replay path refuses it.
-		const pictures = [result, ...after].some((message) => typeof message.content !== "string" && message.content.some((block) => block.type === "image"));
-		if (!this.lesson && pictures && !(antigravityToolsOn() && this.connection.handshake.promptImages && model.input.includes("image"))) { this.expire(); return false; }
+		// A helper's pictures (in the result or what follows it) are seeable here: admission refused any it couldn't see.
 		// The answer must really go out on a live response; otherwise the ordinary path replays it (never lost).
 		const endpoint = this.agent?.tools?.endpoint;
 		if (!endpoint?.canResolve(held.call.id)) { this.expire(); return false; }
@@ -939,12 +937,62 @@ function toolPlanTools(messages: AgentMessages, key: string | undefined, toolCho
  */
 function helperRefusal(plan: ToolPlan, messages: AgentMessages, model: Model<Api>, host: AntigravityHost, live: AgentConnection | undefined): string | undefined {
 	if (plan.lesson) return undefined;
-	const pictures = messages.some((message) => (message.role === "user" || message.role === "toolResult") && typeof message.content !== "string" && message.content.some((block) => block.type === "image"));
+	const pictures = messagesHaveImages(messages);
 	if ((host.helpersOn?.() ?? true) === false && (plan.tools.length > 0 || pictures)) return ANTIGRAVITY_LESSONS_ONLY;
 	if (!pictures) return undefined;
-	const known = live ?? undefined;
-	if (!antigravityToolsOn() || !model.input.includes("image") || (known && !known.handshake.promptImages)) return AntigravityMessage.HelperNeedsImages;
+	// The agent's handshake counts only once it is known (a running process).
+	if (!canUsePromptImages(model, live?.handshake)) return AntigravityMessage.HelperNeedsImages;
 	return undefined;
+}
+
+/** What a stream call may do: refused (expiring a prompt waiting under its key), or admitted as `plan`. */
+type Admission =
+	| { kind: "refuse"; message: string; reason: "error" | "aborted"; waiting: TurnSession | undefined }
+	| {
+		kind: "admit";
+		/** The prompt waiting under the call's key, which this call continues or expires. */
+		waiting: TurnSession | undefined;
+		plan: ToolPlan;
+		/** The call's input, when admission already built it for `plan.tools` (else built when it is needed). */
+		input: AntigravityInput | undefined;
+	};
+
+/**
+ * Every door a stream call passes before anything starts, in order: lesson or helper (decided once:
+ * a waiting prompt keeps its own classification), a foreign call under a lesson's key moved to its
+ * own private key, availability, an aborted signal, the tools it may use, the helper rules. `live` is
+ * the running process, looked up only for a keyed call.
+ */
+function admitTurn(model: Model<Api>, messages: AgentMessages, options: SimpleStreamOptions | undefined, currentHost: AntigravityHost, live: AgentConnection | undefined): Admission {
+	let key = options?.sessionId ? options.sessionId : undefined;
+	const registry = live ? registryOf(live) : undefined;
+	let waiting = key !== undefined ? registry?.waiting.get(key) : undefined;
+	let lesson = waiting ? waiting.isLesson : classify(currentHost, key);
+	let input: AntigravityInput | undefined;
+	// A call under a lesson's key that is not that lesson runs under its own private key and never
+	// touches the lesson's waiting or parked session.
+	if (lesson && key !== undefined && registry) {
+		const shape = toAntigravityInput(messages, toolPlanTools(messages, key, options?.toolChoice));
+		// A lesson's waiting prompt is what the agent has seen; otherwise the lesson's parked session.
+		const lessonSeen = waiting ? waiting.waitingSeen : registry.park.peek(key);
+		if (foreignTo(lessonSeen, shape)) {
+			key = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
+			lesson = false;
+			waiting = registry.waiting.get(key);
+		}
+		input = shape;
+	}
+	const refuse = (message: string, reason: "error" | "aborted" = "error"): Admission => ({ kind: "refuse", message, reason, waiting });
+	// The last door: nothing starts unless the server says this provider is available now.
+	if (!currentHost.available()) return refuse(AntigravityMessage.Off);
+	if (options?.signal?.aborted) return refuse(AntigravityMessage.Aborted, "aborted");
+	// What this call may use; a helper that needs tools it can't have is refused before anything starts.
+	const plan = toolPlan(messages, key, options?.toolChoice, lesson);
+	if ("refusal" in plan) return refuse(plan.refusal);
+	const refusal = helperRefusal(plan, messages, model, currentHost, live);
+	if (refusal) return refuse(refusal);
+	// The shape built above is this call's input when it was built for the same tools.
+	return { kind: "admit", waiting, plan, input: input && input.toolsHash === toolsHash(plan.tools) ? input : undefined };
 }
 
 export interface StreamDeps {
@@ -962,32 +1010,12 @@ export function createAntigravityStreamFunction({ runtime = antigravityRuntime, 
 		const onAbort = () => { if (session) session.abortFrom(turn); else turn.fail(AntigravityMessage.Aborted, "aborted"); };
 		void (async () => {
 			const currentHost = host();
-			let key = options?.sessionId ? options.sessionId : undefined;
-			const live = key !== undefined ? runtime().connection : undefined;
-			let waiting = live ? registryOf(live).waiting.get(key!) : undefined;
-			// Lesson or helper, decided once: a waiting prompt keeps its own classification.
-			let lesson = waiting ? waiting.isLesson : classify(currentHost, key);
-			// A call under a lesson's key that is not that lesson runs under its own private key and never
-			// touches the lesson's waiting or parked session.
-			if (lesson && key !== undefined && live) {
-				const shape = toAntigravityInput(context.messages, toolPlanTools(context.messages, key, options?.toolChoice));
-				const lessonSeen = waiting?.isLesson ? waiting.waitingSeen : waiting ? undefined : registryOf(live).park.peek(key);
-				if (foreignTo(lessonSeen, shape)) {
-					key = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
-					lesson = false;
-					waiting = registryOf(live).waiting.get(key);
-				}
-			}
-			// The last door: nothing starts unless the server says this provider is available now.
-			if (!currentHost.available()) { waiting?.expire(); turn.fail(AntigravityMessage.Off); return; }
-			if (signal?.aborted) { waiting?.expire(); turn.fail(AntigravityMessage.Aborted, "aborted"); return; }
-			// What this call may use; a helper that needs tools it can't have is refused before anything starts.
-			const plan = toolPlan(context.messages, key, options?.toolChoice, lesson);
-			if ("refusal" in plan) { waiting?.expire(); turn.fail(plan.refusal); return; }
-			const refusal = helperRefusal(plan, context.messages, model, currentHost, live);
-			if (refusal) { waiting?.expire(); turn.fail(refusal); return; }
+			const live = options?.sessionId ? runtime().connection : undefined;
+			const admission = admitTurn(model, context.messages, options, currentHost, live);
+			if (admission.kind === "refuse") { admission.waiting?.expire(); turn.fail(admission.message, admission.reason); return; }
+			const { waiting, plan } = admission;
 			// A prompt of this chat is waiting for a tool result: this request continues it, or it expires.
-			if (waiting?.resume(turn, model, context.messages, plan)) {
+			if (waiting?.resume(turn, model, context.messages, plan, admission.input)) {
 				session = waiting;
 				signal?.addEventListener("abort", onAbort, { once: true });
 				const remove = () => signal?.removeEventListener("abort", onAbort);
