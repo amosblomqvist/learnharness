@@ -102,3 +102,13 @@
 - [ ] **Step 2:** Fresh clone (scratch, node_modules via `cp -cR`, plugins copied, data/settings.json + onboarding.json copied, port 3010, disk rule: stop under 3 GB free): first open downloads only TeX (check `runtime/` contents and `/api/runtime`); the Videos page shows the card (screenshot); **Download tools** via the API; make one short video to `ready` (needs the Claude Code CLI under its spend limit; if the limit blocks it, report and stop there); practice PDF works; dictation request downloads Whisper (or skip if disk is short — report). Delete the clone.
 - [ ] **Step 3:** In the main checkout, point LaTeX at `/Library/TeX/texbin` and Video Python at `~/tools/.venv/bin/python` via `/api/tools`, run one short video's render (or report what a check refused), make a practice PDF with the own LaTeX, then switch both back.
 - [ ] **Step 4:** Report; no commit unless a fix was needed (then a separate reviewed fix).
+
+### Task 6: Unsigned Mac app for testers (owner, 2026-11-30)
+
+**Goal:** an Apple Silicon `.dmg` a friend can install without Apple signing (they use System Settings → Privacy & Security → "Open Anyway" once).
+
+**Files:** `package.json` (add `"desktop:dist:unsigned"` that runs the same steps as `desktop:dist` but packages with ad-hoc signing and no notarization, e.g. `electron-builder --mac --arm64 -c.mac.identity=- -c.mac.notarize=false` with `CSC_IDENTITY_AUTO_DISCOVERY=false`), `docs/desktop-release.md` (one short "Unsigned tester build" section with the friend's install steps).
+
+- [ ] **Step 1:** Add the script; run it. Expected: `dist/*.dmg` (arm64) exists.
+- [ ] **Step 2:** Smoke on this Mac (one pass, no extensive tests): install the built app to a scratch folder, launch it, confirm the window loads, `GET /api/runtime` from the app's server shows TeX downloading or ready into `~/Library/Application Support/<app>/runtime` (not the repo), and the Videos page shows the setup card. Quit and remove the scratch install (leave the app's data folder; report its path and size).
+- [ ] **Step 3: Commit** `build(desktop): unsigned Apple silicon build for testers`. Report the `.dmg` path and size.
