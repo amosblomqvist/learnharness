@@ -8,6 +8,8 @@ process.env.LH_DATA_DIR = root; process.env.LH_AUTH_FILE = path.join(root, "auth
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const { POST } = await import("../app/api/graph/import/route.ts");
 const { extraction, stores } = await import("../src/server/index.ts");
+const { createExtractionPipeline, NotesImportError } = await import("../src/agent/subagents/extraction.ts");
+const { ProviderKeyMissingError } = await import("../src/core/settings.ts");
 const original = extraction.importNotes;
 after(() => { extraction.importNotes = original; });
 function request(names: string[], paths?: unknown[]) {
@@ -45,4 +47,38 @@ it("all unsafe/mismatched paths are refused before the pipeline or organizationa
 		assert.equal((await POST(request(["notes.md"], paths))).status, 400, String(paths));
 	}
 	assert.equal(calls, 0); assert.deepEqual(stores.sourceOrganizationStore.read(), before);
+});
+
+it("refused or busy imports do not persist phantom sources or organization folders", async () => {
+	const beforeSources = stores.graphStore.readSources();
+	const beforeOrg = stores.sourceOrganizationStore.read();
+
+	const unconfigured = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore });
+	extraction.importNotes = unconfigured.importNotes;
+	const r1 = await POST(request(["notes.md"], ["Refused/Unconfigured/notes.md"]));
+	assert.equal(r1.status, 200);
+	const body1 = await r1.json();
+	assert.equal(body1.results[0].code, "models_not_configured");
+	assert.deepEqual(stores.graphStore.readSources(), beforeSources);
+	assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
+
+	extraction.importNotes = async () => { throw new ProviderKeyMissingError("openai", ["cheap"]); };
+	const r2 = await POST(request(["notes.md"], ["Refused/Keyless/notes.md"]));
+	assert.equal((await r2.json()).results[0].code, "provider_key_missing");
+	assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
+
+	extraction.importNotes = async () => { throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "busy"); };
+	const r3 = await POST(request(["notes.md"], ["Refused/Busy/notes.md"]));
+	assert.equal((await r3.json()).results[0].outcome, "busy");
+	assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
+
+	// When extraction fails after source registration (e.g., partial merge), placement IS retained.
+	extraction.importNotes = async ({ filePath }) => {
+		stores.graphStore.upsertSource({ id: "src_partial_case", filePath, importedAt: "2026-10-30T00:00:00Z" });
+		throw new NotesImportError("partial", { nodes: 1, chains: 0 }, "chunk 2 failed");
+	};
+	const r4 = await POST(request(["notes.md"], ["Partial/Sub/notes.md"]));
+	assert.equal((await r4.json()).results[0].outcome, "partial");
+	assert.ok(stores.sourceOrganizationStore.read().folders.some((f) => f.importPath === "Partial/Sub"));
+	assert.ok(!stores.sourceOrganizationStore.read().folders.some((f) => f.importPath?.startsWith("Refused")));
 });
