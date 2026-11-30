@@ -63,6 +63,26 @@ for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]
 	}
 }
 
+// 2d) Safety: git metadata (history, packfiles) must never ride along; it also
+// breaks codesign on read-only pack files. Checked at any depth.
+const findGit = (dir) => {
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.name === ".git") return full;
+		if (entry.isDirectory() && !entry.isSymbolicLink()) {
+			const found = findGit(full);
+			if (found) return found;
+		}
+	}
+	return null;
+};
+const leakedGit = findGit(STANDALONE);
+if (leakedGit) {
+	console.error(`[build-server] REFUSING: standalone contains a .git entry (${path.relative(STANDALONE, leakedGit)}) — git history would ship in the app.`);
+	console.error("             Mark the path with /* turbopackIgnore: true */ and check outputFileTracingExcludes in next.config.ts.");
+	process.exit(1);
+}
+
 // Assemble plugin assets only after refusing unsafe traced data/credentials.
 // Runtime native plugin loader is deliberately outside Next's module graph.
 // Copy it explicitly: external plugin entries must be loaded by native Node,

@@ -195,6 +195,17 @@ describe("desktop standalone payload", () => {
 		}
 	});
 
+	it("refuses a .git entry at any depth in the standalone payload", () => {
+		for (const leaked of [".git/HEAD", "node_modules/x/.git/config"]) {
+			withPayload(({ write, run }) => {
+				write(path.join(STANDALONE, leaked));
+				const result = run();
+				assert.equal(result.status, 1, leaked);
+				assert.match(String(result.stderr), /REFUSING.*\.git/);
+			});
+		}
+	});
+
 	it("refuses user data accidentally placed inside a Core plugin", () => {
 		withPayload(({ write, run }) => {
 			write(path.join("core-plugins", "flashcards", "data", "private.json"));

@@ -15,7 +15,7 @@ export function runtimeSupported(platform = process.platform, arch = process.arc
  *  runtime folder is shared, so it lives in the main checkout. No git process. */
 export function mainCheckoutRoot(repoRoot: string): string {
 	try {
-		const text = fs.readFileSync(path.join(repoRoot, ".git"), "utf8");
+		const text = fs.readFileSync(path.join(/* turbopackIgnore: true */ repoRoot, ".git"), "utf8");
 		const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1];
 		const match = gitdir ? /^(.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(path.resolve(repoRoot, gitdir)) : null;
 		if (match?.[1]) return match[1];
