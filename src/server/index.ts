@@ -78,3 +78,4 @@ export * from "./video-media.ts";
 export * from "./videos.ts";
 export * from "./video-files.ts";
 export * from "./video-read.ts";
+export { startRuntimeSetup, retryRuntimeSetup, runtimeStatus, type RuntimeStatus } from "./runtime/setup.ts";

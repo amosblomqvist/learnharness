@@ -7,5 +7,10 @@ export async function register() {
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+		// Background download of every tool; never awaited, never fatal.
+		try {
+			const { startRuntimeSetup } = await import("./src/server/runtime/setup.ts");
+			startRuntimeSetup();
+		} catch (error) { console.error("[runtime] Could not start setup:", error); }
 	}
 }
