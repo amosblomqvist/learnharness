@@ -1,6 +1,6 @@
 # Voice cloning with ZONOS3-Mini
 
-Status: for owner approval (2026-11-30)
+Status: approved by the owner (2026-11-30)
 
 ## Intent
 
@@ -60,7 +60,12 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
 - Consent: a required checkbox per voice — `This is my voice, or I have this person's permission to clone it.`;
   **Save voice** stays disabled until it is ticked.
 
-## Proposed (my calls — correct any)
+- Clips are **60 seconds or less** (minimum 10 s, my call).
+- **Up to 4 voices** for now.
+- **No personal voices ship:** the owner's recordings or fingerprints are never added to the repo, the app, its tests or
+  fixtures. The app starts with no cloned voices; tests use synthetic audio or the model's own sample voices.
+
+## Proposed (my calls — owner approved the rest as written)
 
 - **Settings → Voice page** (section id `voice`, after Tools):
   ```
@@ -70,7 +75,7 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
 
   Add a voice
     Name: [            ]
-    [ Upload a 60-second mp3… ]   (mp3, wav or m4a; 10 s – 2 min; the first 60 s are used)
+    [ Upload a 60-second mp3… ]   (mp3, wav or m4a; 10–60 seconds)
     ☐ This is my voice, or I have this person's permission to clone it.
     [ Save voice ]
   ```
@@ -79,10 +84,10 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
   yet, `(plus the 1.6 GB dictation model, used to time the words)`.
 - **Video form:** Voice row = `Kokoro, male`, `Kokoro, female`, then one button per saved voice (its name). With no
   saved voices: a muted `Your voice` button that opens Settings → Voice.
-- **Errors (copy):** clip too short/long → `Use a clip between 10 seconds and 2 minutes.`; unreadable file →
+- **Errors (copy):** clip too short/long → `Use a clip between 10 and 60 seconds.`; unreadable file →
   `That file isn't audio we can read.`; duplicate name → `You already have a voice called {name}.`
 - **Storage:** `<data>/voices/<id>.json` = `{ id, name, embedding: number[192], createdAt, consentedAt }` (id = slug + short random).
-- **Limits:** up to 20 voices; names 1–30 characters, trimmed; duplicates checked case-insensitively.
+- **Limits (owner):** up to 4 voices (adding a fifth → `You can keep up to 4 voices. Delete one first.`); names 1–30 characters, trimmed; duplicates checked case-insensitively.
 - **Deleting a voice** deletes its file; videos store only `clone:<id>` (no fingerprint copy), so re-narrating a video
   whose voice was deleted fails with the message below — deletion really deletes.
   The upload is written to a temp file, converted to 44.1 kHz mono WAV with the runtime's ffmpeg, embedded, then both
