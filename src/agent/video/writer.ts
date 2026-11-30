@@ -7,6 +7,7 @@ import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
+import { SHORT_CLARITY_RULING } from "./clarity.ts";
 import { allocation, slugify, validateScript, type GatheredSources, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
 
 /** The script writer (videos, project 3): the skill's narration rules,
@@ -17,7 +18,7 @@ const PROMPTS = path.join(/* turbopackIgnore: true */ ROOT, "src", "agent", "vid
 const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8").replace(/^<!--[\s\S]*?-->\n/, "");
 
 export function writerSystem(kind: VideoKind): string {
-	const base = kind === "short" ? `${read("writer.md")}\n\n${read("writer-short.md")}` : read("writer.md");
+	const base = kind === "short" ? `${read("writer.md")}\n\n${read("writer-short.md")}\n\n${SHORT_CLARITY_RULING}` : read("writer.md");
 	// The rule that matters most goes last, so the visual rules never bury it.
 	const start = base.indexOf("- **Explain it like a normal person");
 	const end = base.indexOf("- **Bridge every segment", start);

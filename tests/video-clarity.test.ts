@@ -56,3 +56,12 @@ test("problems on edited lines or unknown keys are dropped", async () => {
 	] }, { id: "r1" })], { stopReason: "toolUse" })]);
 	assert.deepEqual(await reviewClarity({ script, kind: "full", engine }), []);
 });
+
+test("shorts: clarity wins over math in the narration (owner), for the writer and the editor", () => {
+	const writer = writerSystem("short");
+	const ruling = writer.indexOf("Clarity wins in shorts");
+	assert.ok(ruling > writer.indexOf("The user's short format"), "the ruling comes after the skill's short format, so it overrides it");
+	assert.match(writer, /never reads a symbol, a variable name or a formula aloud/);
+	assert.doesNotMatch(writerSystem("full"), /Clarity wins in shorts/);
+	assert.match(claritySystem("short"), /any symbol, variable name or formula read aloud/);
+});

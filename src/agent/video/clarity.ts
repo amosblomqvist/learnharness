@@ -34,11 +34,21 @@ function shortNarrationRules(): string {
 	return start < 0 ? "" : text.slice(start, end > start ? end : undefined).trim();
 }
 
+/** The owner's ruling for shorts, overriding the skill's "the math must be in the short". */
+export const SHORT_CLARITY_RULING = [
+	"# Clarity wins in shorts (the owner's ruling)",
+	"This overrides the short format's \"If the topic has math, the math must be in the short\" and its spoken-model steps. A short has about 155 words: spend them on making the idea clear, not on reciting the model.",
+	"- The narration never reads a symbol, a variable name or a formula aloud (no \"x i j\", \"eta\", \"f of x\", \"sum of p times x\"), and never derives anything.",
+	"- Say what things are and do in everyday words: \"the step size\", \"how far off the guess is\", \"the chance she stays housed\". Every number is said with its unit and meaning.",
+	"- The math still appears on screen: the header can carry the formula as it builds up (describe it in on_screen), so a viewer who wants it sees it while the voice explains the idea.",
+	"- Name the method at the end, as before.",
+].join("\n");
+
 export function claritySystem(kind: VideoKind): string {
 	return [
 		"You are the clarity editor for a narrated explainer video. The script was written for a learner; a voice will read it aloud. Your one job is the owner's top rule, below: every sentence must be clear to a friend with no background, on first hearing.",
 		topRule(),
-		...(kind === "short" ? [shortNarrationRules()] : []),
+		...(kind === "short" ? [shortNarrationRules(), SHORT_CLARITY_RULING, "In this short, also report any symbol, variable name or formula read aloud, even if it was explained: the owner's ruling above forbids it."] : []),
 		"Read the narration aloud in your head as that viewer. For every sentence that breaks the rule, report it: a symbol, formula or term used before it's explained in words; a number said without what it means; a sentence that doesn't follow from the one before; a missing \"why\"; cramming several new ideas into one sentence; a segment that starts cold. Quote the sentence exactly, say why a listener would get lost, and say how to fix it in plain words.",
 		"Don't report style preferences, and don't report sentences that are already clear. If the whole script reads clearly, submit an empty list.",
 		"Submit with one submit_review call.",
