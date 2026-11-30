@@ -129,3 +129,5 @@ Packaged apps check at startup and every 24 hours by default (unsigned macOS bui
 Sources: [`electron/main.cjs`](../electron/main.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 
 After stable publication, [`notify-website.yml`](../.github/workflows/notify-website.yml) dispatches the tag to the website using `WEBSITE_DISPATCH_TOKEN`. Drafts/prereleases do not trigger it. HTTP 204 means the website update was queued, not deployed or publicly verified. It runs only on `amosblomqvist/learnharness`; `npm run release:mac` releases on `bbMisk/learnharness` notify nothing, and their permanent DMG link needs no update.
+
+The separately configured [Discord public progress feed](discord-progress.md) listens for public merged-main PRs and published releases (including labeled prereleases). It does not publish releases or change this pipeline; see its owner-only setup, human-publication trigger caveat, and rerun/duplicate limitations before rollout.

@@ -64,6 +64,8 @@ import {
 	type PluginSubmission,
 	type PluginSubmissionTarget,
 	type QuestionData,
+	DISCLOSURE_KINDS,
+	DISCLOSURES,
 	type ChatInput,
 	type EnabledTools,
 	type LhMessage,
@@ -112,7 +114,8 @@ import { SideTutor, useSideTutor } from "@/components/side-tutor";
 // FORK: side questions through the switch seam (components/side-questions.ts), not side-thread/use-side-thread directly.
 import { createSideQuestionActions, sideEntryPoints, SideThreadBody, SideThreadPanel, SideThreadPopover, useSideThread, type SideThreadOpenArgs } from "@/components/side-questions";
 import { useReadingThinkingResync } from "@/components/reading-thinking-resync";
-import { currentUserThinkingOpen, setAllUserThinkingOpen } from "@/components/thinking-block";
+import { toggleAllDisclosures } from "@/components/disclosure-store";
+import { useAppearance } from "@/components/settings/appearance";
 import { isComposing } from "@/components/ime";
 import { FACTORY_SETTINGS } from "@/src/core";
 import { useReadingThinkingRefresh } from "@/components/reading-thinking-refresh";
@@ -549,16 +552,22 @@ export function Chat({
 	useReadingThinkingResync(showReadingThinking, readingThinkingRef, setReadingThinkingSeed);
 	const { sideTutor, toggleSideTutor, closeSideTutor } = useSideTutor();
 
-	// ⌘T (toggle-user-thinking, owner round 2026-10-07): set EVERY user
-	// thinking row to one state — transcript rows default open, so the
-	// first press collapses everything, the second re-expands.
+	const { expandByDefault } = useAppearance().appearance;
 	useEffect(() => {
-		const onToggle = () => {
-			if (isInteractionScopeEligible(sessionFindScopeRef.current, controller)) setAllUserThinkingOpen(!currentUserThinkingOpen());
+		const unsubscribes = DISCLOSURE_KINDS.map((kind) => {
+			const event = kbdEventForChat(DISCLOSURES[kind].action);
+			const onToggle = (request: Event) => {
+				if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+				request.preventDefault();
+				toggleAllDisclosures(kind, expandByDefault[kind]);
+			};
+			window.addEventListener(event, onToggle);
+			return () => window.removeEventListener(event, onToggle);
+		});
+		return () => {
+			for (const unsubscribe of unsubscribes) unsubscribe();
 		};
-		window.addEventListener(kbdEventForChat("toggle-user-thinking"), onToggle);
-		return () => window.removeEventListener(kbdEventForChat("toggle-user-thinking"), onToggle);
-	}, [controller]);
+	}, [controller, expandByDefault]);
 	const pendingKeyRef = useRef<string | null>(null);
 	pendingKeyRef.current = pending?.key ?? null;
 	const applyReadingThinking = useCallback((v: string) => {

@@ -8,7 +8,7 @@ import { afterEach, describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import type { Root } from "react-dom/client";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
-import { actionForBinding, eventBinding, loadOverrides } from "../src/core/keyboard.ts";
+import { actionForBinding, eventBinding, formatBinding, loadOverrides } from "../src/core/keyboard.ts";
 import { useDoubleClickGuard } from "../components/double-click-tail.ts";
 import { windowCaptureClicks } from "./helpers/window-capture-click.ts";
 
@@ -168,7 +168,7 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 });
 
 describe("⌥ bindings saved by older builds", () => {
-	it("load in the recorder's physical-key spelling, and a dead key reads as not bound", async () => {
+	it("load in the recorder's physical-key spelling, and a dead key reads as unbound", async () => {
 		storage.set("lh:keymap", JSON.stringify({
 			"toggle-sidebar": "alt+÷", "new-session": "alt+¡", "toggle-dictation": "alt+ ",
 			"jump-graph": "mod+alt+≥", "find": "alt+shift+¿", "cheat-sheet": "alt+dead",
@@ -186,7 +186,7 @@ describe("⌥ bindings saved by older builds", () => {
 		assert.equal(actionForBinding(binding({ key: "Dead", code: "KeyE", altKey: true })), undefined);
 		assert.equal(actionForBinding("?"), undefined, "the dead-key action doesn't fall back to its default");
 		const host = await mount();
-		assert.equal(host.querySelector('[data-testid="kbd-row-cheat-sheet"] kbd')?.textContent, "Not bound");
+		assert.equal(host.querySelector('[data-testid="kbd-row-cheat-sheet"] kbd')?.textContent, "Unbound");
 	});
 });
 
@@ -206,5 +206,19 @@ describe("rebind and reset keep focus on the row", () => {
 		Object.defineProperty(document, "activeElement", { get: () => reset, configurable: true });
 		await click(host, "kbd-reset-find");
 		assert.ok(focused === rebind, "Reset's removal hands focus to the row's Rebind");
+	});
+
+	it("an unbound core action reads Unbound, takes a binding on Rebind, and Reset unbinds it again", async () => {
+		const host = await mount();
+		const shown = () => host.querySelector('[data-testid="kbd-row-toggle-agent-thinking"] kbd')?.textContent;
+		assert.equal(shown(), "Unbound");
+		await click(host, "kbd-rebind-toggle-agent-thinking");
+		await press({ key: "u", code: "KeyU", ctrlKey: true, altKey: true });
+		assert.deepEqual(loadOverrides(), { "toggle-agent-thinking": "mod+alt+u" });
+		assert.equal(actionForBinding("mod+alt+u"), "toggle-agent-thinking");
+		assert.equal(shown(), formatBinding("mod+alt+u"));
+		await click(host, "kbd-reset-toggle-agent-thinking");
+		assert.equal(shown(), "Unbound");
+		assert.equal(actionForBinding("mod+alt+u"), undefined);
 	});
 });

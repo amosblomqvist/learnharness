@@ -23,9 +23,11 @@ import type { CloseOutcome } from "@/components/interaction-layers";
 import { focusComposer, useFocusReturn } from "@/components/focus-return";
 import {
 	CURRENT_SETTINGS_VERSION,
+	resolveExpandByDefault,
 	type GeneralSettings,
 	type AppearanceSettings,
 	type CompactionSettings,
+	type DisclosureKind,
 	type GraphSettings,
 	type UserSettings,
 } from "@/src/core";
@@ -39,7 +41,7 @@ import { notifySettingsSaved } from "@/components/settings-signal";
 import { useOptionalServerEvent, useOptionalServerResync } from "@/components/server-events";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
-import { AppearanceSection, GraphSection } from "./appearance-section.tsx";
+import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { SettingsRow, ThinSelect, Toggle } from "./controls";
 import { SessionModeChips } from "./session-mode-chips";
 import { ConnectionSettings } from "./connection-settings";
@@ -322,6 +324,18 @@ export function SettingsDialogBody({
 		}
 	}
 
+	// Each click flips the last acknowledged value. Keep the queue on the
+	// Settings host so closing and reopening the dialog cannot reorder saves.
+	function toggleDisclosure(kind: DisclosureKind) {
+		const authority = writeOrder.current;
+		const save = async () => {
+			const appearance = authority.record?.appearance;
+			const open = resolveExpandByDefault(appearance?.expandByDefault)[kind];
+			await write("appearance", { ...appearance, expandByDefault: { ...appearance?.expandByDefault, [kind]: !open } });
+		};
+		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save);
+	}
+
 	// General PUTs replace the section: retain sibling choices and serialize saves.
 	const writeGeneral = async (next: GeneralSettings) => {
 		if (savingGeneral) return;
@@ -596,6 +610,7 @@ export function SettingsDialogBody({
 											write("appearance", next)
 										}
 									/>
+									<StartExpandedSwitches onToggle={toggleDisclosure} />
 								</SettingsSection>
 							)}
 							{active === "graph" && (

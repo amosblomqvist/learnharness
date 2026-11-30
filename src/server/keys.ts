@@ -96,7 +96,7 @@ export function initAuthEnv(): void {
 		// Provider env vars are managed names too (provider-keys interlude):
 		// an env-exported OPENAI_API_KEY with a file copy gets honest shadow
 		// semantics, exactly like the curated vars.
-		...AUTH_PROVIDER_KEYS.map((p) => p.envVar),
+		...AUTH_PROVIDER_ENV_VARS,
 		CUSTOM_PROVIDER.envVar,
 	]);
 	if (envKeysIgnored()) {
@@ -205,12 +205,16 @@ export function providerKeyPresent(provider: string): boolean {
 	// pi-ai reads only a non-blank process.env value. A key another process
 	// saved to the shared file is reflected here, so the gate and the engine
 	// agree instead of the turn failing after its input is saved.
-	const value = keyValue(info.envVar)?.trim();
-	if (value && !process.env[info.envVar]?.trim()) {
-		process.env[info.envVar] = value;
-		boot().fillGap.add(info.envVar);
+	for (const envVar of info.legacyEnvVar === undefined ? [info.envVar] : [info.envVar, info.legacyEnvVar]) {
+		const value = keyValue(envVar)?.trim();
+		if (!value) continue;
+		if (!process.env[envVar]?.trim()) {
+			process.env[envVar] = value;
+			boot().fillGap.add(envVar);
+		}
+		return true;
 	}
-	return !!value;
+	return false;
 }
 
 /**

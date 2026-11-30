@@ -261,7 +261,7 @@ describe("the shortcut cheat sheet is a modal", () => {
 		assert.ok(sheet.contains(document.activeElement), "focus moves into the sheet");
 		assertSameNode(document.body.lastElementChild, sheet.closest("[data-interaction-layer]"), "portaled after the update band and the offline strip");
 		const row = [...sheet.querySelectorAll("div")].find((d) => d.firstElementChild?.textContent === "Toggle dictation")!;
-		assert.equal(row.querySelector("kbd")?.textContent, "Not bound");
+		assert.equal(row.querySelector("kbd")?.textContent, "Unbound");
 		await act(async () => { pressFocused({ key: "Escape", code: "Escape" }); });
 		assertSameNode(document.querySelector('[data-testid="cheat-sheet"]'), null);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); // HostDialog returns focus after its close commits
