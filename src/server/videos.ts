@@ -316,13 +316,17 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				}), previous);
 				let next = await write(feedback, record.script);
 				// The skill's "read it aloud before TTS": an editor reads it as a listener with no background.
+				// A rewrite can come out worse, so the clearest version read so far is the one that goes on.
+				let best = { script: next, problems: Number.POSITIVE_INFINITY };
 				for (let round = 1; round <= CLARITY_READS; round++) {
 					update(id, (r) => ({ ...r, progress: PROGRESS.clarity }));
 					const problems = await videoDeps.clarity({ script: next, kind: record.settings.kind, engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer") });
+					if (problems.length < best.problems) best = { script: next, problems: problems.length };
 					if (problems.length === 0 || round === CLARITY_READS) break;
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
 					next = await write(clarityFeedback(problems), next);
 				}
+				next = best.script;
 				update(id, (r) => ({ ...r, title: next.title, script: next }));
 				end(id, step);
 				if (record.settings.review) {

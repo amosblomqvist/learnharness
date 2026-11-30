@@ -256,3 +256,15 @@ test("the clarity editor sends hard sentences back to the writer until it passes
 	assert.equal(getVideo(w.id)!.status, "review", "after the last round the script goes on as it is");
 	assert.equal(reviews, 3, "three reads at most");
 });
+
+test("when the reads run out, the clearest version seen goes on, not the last one", async () => {
+	let n = 0;
+	videoDeps.write = async () => { n++; return script(`Version ${n} {EQ} of the idea.`); };
+	const counts = [3, 1, 5];
+	let reads = 0;
+	videoDeps.clarity = async () => Array.from({ length: counts[reads++] ?? 0 }, () => ({ key: "s1_seg1", sentence: "x", why: "y", fix: "z" }));
+	const v = createVideo(settings({ review: true }));
+	await videoIdle(v.id);
+	assert.equal(reads, 3);
+	assert.match(getVideo(v.id)!.script!.scenes[0]!.segments[0]!.text, /^Version 2 /, "version 2 had 1 hard sentence; version 3 had 5");
+});
