@@ -19,7 +19,6 @@ The current local release code **prepares but never publishes**:
 
 - [`release.yml`](../.github/workflows/release.yml) creates/reuses a draft through `actions/github-script` (default repository `GITHUB_TOKEN`). Packaging steps pass `secrets.GITHUB_TOKEN` as `GH_TOKEN` to Electron Builder.
 - [`electron-builder.yml`](../electron-builder.yml) specifies `releaseType: draft`. The final verification job is read-only.
-- The [release runbook](desktop-release.md#release-runbook) requires explicit owner publication after checking the draft.
 
 A human publishing the completed draft in GitHub's UI can trigger this `release: published` listener, even though `GITHUB_TOKEN` originally created the **draft**. Draft creation and final publication are different actions. Local configuration establishes the intended owner-publication mechanism, not the credential used in a particular past publication; no live publication/auth audit was performed as part of offline preparation.
 

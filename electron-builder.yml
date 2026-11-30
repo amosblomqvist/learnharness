@@ -6,9 +6,9 @@
 #     because native .node/dylib can't dlopen from a read-only archive and
 #     server.js process.chdir()s into its own dir;
 #   - the asar holds only the shell (electron/main.cjs + package.json);
-#   - signed + notarized since 2026-10-08 (Developer ID Application cert in
-#     the login keychain; notary credentials in the LH_NOTARY keychain
-#     profile; the profile + team env vars are baked into desktop:dist).
+#   - this fork ships unsigned (ad-hoc) macOS builds from version tags via
+#     .github/workflows/release.yml; desktop:dist signs + notarizes only
+#     for a maintainer with a Developer ID (LH_NOTARY keychain profile).
 appId: com.justlearnthings.app
 productName: Just Learn Things
 directories:
@@ -20,7 +20,7 @@ directories:
 #         capped at 256px, which scripts/after-pack.cjs swaps for the
 #         hand-packed full-res build/icon.icns (pre-Tahoe keeps 16→1024).
 #         Requires actool ≥ 26: desktop:dist injects DEVELOPER_DIR locally;
-#         the release workflow's mac job runs setup-xcode.
+#         the tag release workflow (.github/workflows/release.yml) runs setup-xcode.
 #   win   build/icon.ico  — generated (16→256) from the flat design by
 #         scripts/make-icons.mjs.
 #   linux build/icon.png  — 512×512, same script. Rounded squircle with
@@ -128,7 +128,8 @@ mac:
     NSMicrophoneUsageDescription: "Just Learn Things uses the microphone only for on-device speech-to-text input into your sessions."
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
-  # Signing + notarization (flipped 2026-10-08): identity auto-detects the
+  # Signing + notarization (maintainer with a Developer ID only; this fork's
+  # tag builds use desktop:dist:unsigned instead): identity auto-detects the
   # Developer ID Application certificate from the login keychain;
   # notarize: true makes electron-builder sign → submit to Apple's notary
   # service → staple the ticket, all inside this one build (credentials
