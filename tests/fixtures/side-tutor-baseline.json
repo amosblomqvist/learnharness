@@ -141,7 +141,7 @@
 			"id": "toggle-why",
 			"label": "Toggle all Why",
 			"scope": "chat",
-			"binding": "mod+y"
+			"binding": ""
 		},
 		{
 			"id": "toggle-agent-thinking",

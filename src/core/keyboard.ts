@@ -98,6 +98,8 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 ];
 // FORK: only the switched-on side conversation keeps its shortcut (core/fork-config.ts).
 (KEYBOARD_ACTIONS as KeyActionDef[]).splice(KEYBOARD_ACTIONS.findIndex((a) => a.id === (sideQuestionsEnabled ? "toggle-side-tutor" : "toggle-question-thread")), 1);
+// FORK: answered cards have no Why block, so Toggle all Why ships unbound and Mod+Y stays the composer's redo.
+KEYBOARD_ACTIONS.find((a) => a.id === "toggle-why")!.binding = "";
 
 export type KeymapAction = KeyAction | `plugin:${string}:${string}`;
 export type KeymapOverrides = Partial<Record<KeymapAction, string>>;

@@ -221,7 +221,7 @@ test("native typing, token insertion/deletion and undo/redo share one history", 
 	assert.equal(f.value, "ab");
 });
 
-test("the focused composer offers Mod+Y to chat and keeps redo available", async () => {
+test("the focused composer offers Mod+Y to chat and keeps redo available", { skip: "FORK: Toggle all Why has no default key, so Mod+Y is always redo" }, async () => {
 	const f = await fixture("");
 	await f.nativeText("draft");
 	await f.event("keydown", { key: "z", ctrlKey: true });
