@@ -115,4 +115,17 @@ for (const asset of [
 	}
 }
 
+// 4) Sanity: the self-contained runtime reads video_utils and the pinned env
+//    lock from disk (render + installer), so the trace must carry them.
+for (const asset of [
+	path.join("python", "video_utils", "manim_helpers.py"),
+	path.join("python", "video-requirements.lock"),
+]) {
+	if (!exists(path.join(STANDALONE, asset))) {
+		console.error(`[build-server] runtime asset missing from the trace: ${asset}`);
+		console.error("             Check outputFileTracingIncludes in next.config.ts.");
+		process.exit(1);
+	}
+}
+
 console.log("[build-server] server payload ready:", STANDALONE);
