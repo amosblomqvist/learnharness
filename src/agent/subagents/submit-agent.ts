@@ -61,7 +61,9 @@ export async function runSubmitAgent<T>(opts: {
 	engine: PiEngine | undefined;
 	signal: AbortSignal | undefined;
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void;
-	neverSubmitted: string;
+	/** The error when the run ends without a submit; a function gets the
+	 *  model's final text (the scene coder quotes it). */
+	neverSubmitted: string | ((finalText: string) => string);
 	/** Extra tools beside the submit call (the auditor's graph-exploration
 	 *  set, 2026-09-27): a small agentic loop instead of a bare retry. */
 	extraTools?: Record<string, AgentTool<any>>;
@@ -130,7 +132,6 @@ export async function runSubmitAgent<T>(opts: {
 			shouldStop: (_message, toolResults) => toolResults.some((r) => r.toolName === opts.toolName && !r.isError),
 		},
 	);
-	void result;
-	if (!submitted) throw new Error(opts.neverSubmitted);
+	if (!submitted) throw new Error(typeof opts.neverSubmitted === "function" ? opts.neverSubmitted(result.text) : opts.neverSubmitted);
 	return submitted;
 }

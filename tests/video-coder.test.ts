@@ -35,6 +35,7 @@ function fakeTools(validations: number[]): CoderTools & { written: string[]; scr
 		validate: async () => { const n = validations.shift() ?? 0; return { issues: n, report: n ? `TOTAL: ${n} issues across 1 scenes` : "✓ No issues found" }; },
 		screenshots: async () => { t.screenshotsTaken++; return "No problems."; },
 		renderCheck: async () => ({ ok: true }),
+		loadCheck: async () => null as string | null,
 	};
 	return t;
 }
@@ -128,4 +129,28 @@ test("a sandbox denial stops the coder at once with the blocked path, instead of
 	const tools = fakeTools([1]);
 	tools.validate = async () => { throw new FatalToolError("the sandbox blocked /Library/Fonts/Weird.ttf"); };
 	await assert.rejects(codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/t" }), (e: Error) => !(e instanceof LayoutCapError) && /sandbox blocked \/Library\/Fonts\/Weird\.ttf/.test(e.message));
+});
+
+test("the scene header must load before the model is called; a failed load stops the run with the Python error", async () => {
+	let modelCalls = 0;
+	const engine = fauxEngine([() => { modelCalls++; return call("submit", {}, "s1"); }]);
+	const tools = fakeTools([0]);
+	tools.loadCheck = async () => "ModuleNotFoundError: No module named 'video_utils'";
+	await assert.rejects(
+		codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/t" }),
+		(e: Error) => e instanceof FatalToolError && e.message === "The video tools can't load in the sandbox: ModuleNotFoundError: No module named 'video_utils'",
+	);
+	assert.equal(modelCalls, 0);
+	await assert.rejects(codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/t", repair: { scene: "Scene1_Why", error: "x" } }), FatalToolError);
+	assert.equal(modelCalls, 0, "the repair path checks too");
+});
+
+test("a coder that stops without submitting fails with the first paragraph of what it said", async () => {
+	const engine = fauxEngine([fauxAssistantMessage([fauxText("I couldn't check the scene: the import fails.\n\nMore detail here.")])]);
+	await assert.rejects(
+		codeScenes({ record: record(), paths, durations, tools: fakeTools([0]), engine, toolsRoot: "/t" }),
+		(e: Error) => e.message === "The scene coder stopped without submitting: I couldn't check the scene: the import fails.",
+	);
+	const silent = fauxEngine([fauxAssistantMessage([fauxText("  ")])]);
+	await assert.rejects(codeScenes({ record: record(), paths, durations, tools: fakeTools([0]), engine: silent, toolsRoot: "/t" }), (e: Error) => e.message === "The scene coder never submitted.");
 });

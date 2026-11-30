@@ -13,7 +13,7 @@ import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { keepEdits, writeScript } from "../agent/video/writer.ts";
 import { clarityFeedback, reviewClarity } from "../agent/video/clarity.ts";
-import { FatalToolError, LayoutCapError, codeScenes, type CoderTools } from "../agent/video/coder.ts";
+import { FatalToolError, LayoutCapError, codeScenes, sceneHeader, type CoderTools } from "../agent/video/coder.ts";
 import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
@@ -539,6 +539,13 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			const vision = videoDeps.engine("pdfReader");
 			if (!vision || !vision.model.input.includes("image")) return `${pngs.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
 			return reviewScreenshots(pngs, { engine: vision, kind: record.kind, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
+		},
+		loadCheck: async () => {
+			const header = sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind: record.kind });
+			const r = await sandbox([videoPython(), "-c", header], 2 * 60_000);
+			if (r.code === 0) return null;
+			if (r.timedOut) return "loading the scene header timed out";
+			return r.stderr.trim().split("\n").at(-1) || `python exited with code ${r.code}`;
 		},
 		renderCheck: async (scene) => {
 			try {

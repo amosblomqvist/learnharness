@@ -35,6 +35,8 @@ export interface CoderTools {
 	/** Runs the validator's --screenshots and returns the reviewer's findings. */
 	screenshots(): Promise<string>;
 	renderCheck(scene: string): Promise<{ ok: boolean; error?: string }>;
+	/** Loads the scene header alone in the sandbox: null when it loads, else the Python error. */
+	loadCheck(): Promise<string | null>;
 }
 
 /** The fixed top of every scene file (the skill's Step 4a). */
@@ -91,6 +93,9 @@ export async function codeScenes(o: {
 	onRound?: (n: number) => void;
 }): Promise<{ rounds: number }> {
 	const header = sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind });
+	// A header that can't load fails every check before the model's code runs: stop before spending a model run.
+	const loadError = await o.tools.loadCheck();
+	if (loadError) throw new FatalToolError(`The video tools can't load in the sandbox: ${loadError}`);
 	let lastClean = false;
 	// The skill's step 4b: the screenshots must be read after the last change, too.
 	let reviewed = true;
@@ -150,7 +155,10 @@ export async function codeScenes(o: {
 			engine: o.engine,
 			signal: stop.signal,
 			onStep: (usage, model) => o.onStep?.(usage, model),
-			neverSubmitted: "The scene coder never submitted.",
+			neverSubmitted: (text) => {
+				const first = text.trim().split(/\n\s*\n/)[0]?.trim();
+				return first ? `The scene coder stopped without submitting: ${first}` : "The scene coder never submitted.";
+			},
 			extraTools: tools,
 			maxTurns: 80,
 		});

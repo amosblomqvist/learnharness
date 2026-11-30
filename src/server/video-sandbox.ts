@@ -36,8 +36,10 @@ export function scrubbedEnv(env: Env, tmpDir: string): Env {
 
 const q = (p: string) => JSON.stringify(p);
 
-/** The SBPL profile: deny by default; read system and rendering paths; write only `writable`. */
-export function sandboxProfile(o: { writable: string[]; readable: string[] }): string {
+/** The SBPL profile: deny by default; read system and rendering paths; write only `writable`.
+ *  A `listable` folder's names may be listed but none of its files read (Python lists
+ *  ~/tools to find video_utils; the rest of ~/tools stays private). */
+export function sandboxProfile(o: { writable: string[]; readable: string[]; listable?: string[] }): string {
 	const read = [
 		"/usr", "/bin", "/sbin", "/System", "/Library/Frameworks", "/Library/Fonts", "/Library/TeX", "/usr/local/texlive",
 		"/private/etc", "/private/var/db/timezone", "/private/var/db/dyld", "/etc", "/var/db/timezone", "/dev",
@@ -56,6 +58,7 @@ export function sandboxProfile(o: { writable: string[]; readable: string[] }): s
 		"(allow iokit-open)",
 		"(allow file-read-metadata)",
 		`(allow file-read* (literal "/") ${read.map((p) => `(subpath ${q(p)})`).join(" ")})`,
+		...(o.listable?.length ? [`(allow file-read-data ${o.listable.map((p) => `(literal ${q(p)})`).join(" ")})`] : []),
 		`(allow file-read* file-write* ${o.writable.map((p) => `(subpath ${q(p)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))`,
 	].join("\n");
 }
@@ -98,7 +101,7 @@ export function killTree(child: ChildProcess): void {
  *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder. */
 export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[] }): Promise<SandboxResult> {
 	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
-	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: [...sandboxReadable(), ...(o.readable ?? [])] });
+	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: [...sandboxReadable(), ...(o.readable ?? [])], listable: [toolsRoot()] });
 	return new Promise((resolve) => {
 		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);

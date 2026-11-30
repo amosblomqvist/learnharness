@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "node:test";
 import { runSandboxed, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
+import { sceneHeader } from "../src/agent/video/coder.ts";
 import { videoToolsDeps, videoToolsStatus } from "../src/server/video-tools.ts";
 
 const original = { ...videoToolsDeps };
@@ -98,6 +99,34 @@ test("reads are narrow: the toolchain's venv and video_utils, never the whole to
 	assert.equal(r.includes("/x/tools"), false, "not ~/tools/private or voices");
 	assert.equal(r.some((p) => p.includes(".cache/huggingface")), false);
 	assert.equal(r.some((p) => p === "/" || p === os.homedir()), false);
+});
+
+test("a listable folder may be listed, never read: a literal file-read-data rule, not a subpath", () => {
+	const p = sandboxProfile({ writable: ["/tmp/v1"], readable: [], listable: ["/x/tools"] });
+	assert.match(p, /\(allow file-read-data \(literal "\/x\/tools"\)\)/);
+	assert.doesNotMatch(p, /\(subpath "\/x\/tools"\)/);
+});
+
+test("live: the scene header loads in the sandbox, and the rest of ~/tools stays unreadable", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
+	const durations = path.join(videoDir, "durations.json");
+	fs.writeFileSync(durations, "{}");
+	// A file in ~/tools outside the two readable folders (voices/, private/, ...), if any exists.
+	const outside = fs.readdirSync(toolsRoot(), { recursive: true, encoding: "utf8" })
+		.filter((n) => !/^(\.venv|video_utils)(\/|$)/.test(n))
+		.map((n) => path.join(toolsRoot(), n))
+		.find((p) => fs.statSync(p).isFile());
+	const code = `${sceneHeader({ toolsRoot: toolsRoot(), durations, kind: "full" })}
+print("header: ok")
+${outside ? `try:
+    open(${JSON.stringify(outside)}).read(1); print("outside: ALLOWED")
+except Exception: print("outside: blocked")` : 'print("outside: blocked")'}
+`;
+	fs.writeFileSync(path.join(videoDir, "scene.py"), code);
+	const r = await runSandboxed([python, "scene.py"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 120_000 });
+	assert.match(r.stdout, /header: ok/, `stderr: ${r.stderr.slice(-1500)}`);
+	assert.match(r.stdout, /outside: blocked/);
+	assert.equal(r.code, 0);
 });
 
 test("the profile refuses to launch apps or scripts outside the sandbox", () => {
