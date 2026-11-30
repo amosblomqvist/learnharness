@@ -1,0 +1,855 @@
+@import "tailwindcss";
+/* The bare .container utility is unused. Its viewport breakpoints still
+   trigger document-wide style/layout work on long transcripts. */
+@source not inline("container");
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * THE SKIN — wave 5. Design tokens, the single place to restyle the app.
+ *
+ * Mathematical soundness, per the owner's brief:
+ *   - Tailwind's built-in 0.25rem (4px) spacing scale IS the rhythm — every
+ *     padding/margin/gap in the app uses whole units of a 4px base.
+ *   - The type scale below is a declared modular ladder (each --text-* token
+ *     carries its own line-height); components never invent pixel sizes.
+ *   - Radii ladder is 4 / 8 / 12 / 16px multiples of the 4px base.
+ *   - Emphasis colors live in tokens (--lh-ink-strong / --lh-ink-italic) so a
+ *     future settings UI reassigns them (configurable per the owner).
+ */
+
+/* The no-ring law (owner, UI round 2026-10-01): the browser's default
+   focus/focus-visible outline appears NOWHERE in the app. Pointer focus
+   never showed it; any keypress while a clicked element still held focus
+   DID (:focus-visible re-evaluates on key input — a clicked sidebar
+   session lit up when the quiz's ←/→ were pressed). Surfaces carry their
+   own hover/active/selected affordances; the dock's keyboard walk uses
+   its own ring utilities, unaffected by an outline reset. */
+*:focus,
+*:focus-visible {
+	outline: none;
+}
+
+/* Palette (owner's hexes): main #141414, raised #1C1C1C, edges #434343.
+   Mono chrome = JetBrains Mono; prose = Source Sans 3; titles = CMU Serif.
+   Dark is the default variant (:root) and the `.dark` class on <html>.
+   THEMES (theme wave, 2026-11-04): the active theme's colors land as
+   inline variables on <html> (app/layout.tsx first paint, then the
+   appearance provider), so these literals are the Default theme's —
+   themeVars(DEFAULT_THEME) in src/core/themes.ts; tests/themes.test.ts
+   pins the two equal. */
+:root,
+.dark {
+	color-scheme: dark;
+	--radius: 8px;
+	--background: #141414;
+	--foreground: #e6e6e6;
+	--card: #1c1c1c;
+	--card-foreground: #e6e6e6;
+	--popover: #1c1c1c;
+	--popover-foreground: #e6e6e6;
+	--primary: #e6e6e6;
+	--primary-foreground: #141414;
+	--secondary: #1c1c1c;
+	--secondary-foreground: #e6e6e6;
+	--muted: #1c1c1c;
+	--muted-foreground: #8d8d8d;
+	--accent: #2a2a2a;
+	--accent-foreground: #e6e6e6;
+	--destructive: #ef4444;
+	--border: #434343;
+	--input: #434343;
+	--ring: #8d8d8d;
+	/* The theme accent (rings, toggles, the selected theme card). The
+	   shadcn --accent above is the HOVER surface, not this. */
+	--lh-accent: #8d8d8d;
+	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
+	--lh-line-strong: #e6e6e6;
+	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
+	   appearance wave 2026-09-26); themes give them their own colors. */
+	--lh-ink-strong: #e6e6e6;
+	--lh-ink-italic: #e6e6e6;
+	--lh-ink-code: #e6e6e6;
+	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
+	--lh-error: #ef4444;
+	--lh-success: #22c55e;
+	--lh-warning: #f59e0b;
+	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
+	   var()-linked: @theme inline inlines literals into utilities without
+	   emitting runtime vars — so this is the one documented duplication:
+	   change one, change both. (owner, typography round 4: snapped from
+	   the reskin's hand-tuned 16.5 to the ladder's 16.) */
+	--lh-prose-size: 16px;
+	--lh-prose-leading: 1.5;
+	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
+	--lh-heading-weight: 900;
+	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
+	   themes cascade into SVGs without re-rendering. */
+	--pele-bg: var(--background);
+	--pele-fg: var(--foreground);
+	--pele-muted: var(--muted-foreground);
+	--pele-line: var(--lh-line-strong);
+	--pele-surface: var(--card);
+	--pele-surface-alt: var(--accent);
+	--pele-border: var(--border);
+	--pele-accent: var(--lh-accent);
+	--pele-font: var(--font-prose);
+	--pele-font-mono: var(--font-mono);
+	--pele-radius: var(--radius);
+}
+
+/* The light variant: the colors come from the active light theme (inline
+   on <html>); the class only flips the UA color scheme and the `.light`
+   rules below. Must follow the block above: :root still matches
+   <html class="light">, and with equal specificity the later rule wins. */
+.light {
+	color-scheme: light;
+}
+
+/* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
+@font-face {
+	font-family: "lh-cmu";
+	src: url("/fonts/cmunbx.ttf") format("truetype");
+	font-weight: 700;
+	font-style: normal;
+	font-display: swap;
+}
+
+@theme inline {
+	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
+	   (Source Sans 3 by default). The loading-face variables attach in
+	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
+	   not the loading face, so font-sans also honors Appearance changes. */
+	--font-ui: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	--font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+	--font-sans: var(--font-prose);
+	/* The modular type ladder — each size carries its own line-height.
+	   Component sizes must pull from this ladder. (owner, typography
+	   round 4: the 10px rung is merged into 11 — one pixel apart was a
+	   distinction with no visible difference, and 10px sits at the mono
+	   legibility floor; quiet labels get their quiet from color +
+	   tracking, not a notch of size. Reading prose = the 16px rung via
+	   --lh-prose-size.) */
+	/* --font-prose and --font-title live in the NON-inline @theme below:
+	   their utilities must read the runtime variables, not bake in the
+	   defaults and bypass the Appearance reading-font/serif overrides. */
+	--text-xs: 11px;
+	--text-xs--line-height: 1.4;
+	--text-sm: 12.5px;
+	--text-sm--line-height: 1.4;
+	--text-base: 14px;
+	--text-base--line-height: 1.45;
+	--text-lg: 16px;
+	--text-lg--line-height: 1.45;
+	--text-xl: 20px;
+	--text-xl--line-height: 1.4;
+	--text-2xl: 25px;
+	--text-2xl--line-height: 1.3;
+	--text-3xl: 32px;
+	--text-3xl--line-height: 1.25;
+	/* Radii ladder — 4/8/12/16 multiples of the 4px base. */
+	--radius-sm: 4px;
+	--radius-md: 8px;
+	--radius-lg: 12px;
+	--radius-xl: 16px;
+	--radius: 8px;
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-line-strong: var(--lh-line-strong);
+	--color-error: var(--lh-error);
+	--color-success: var(--lh-success);
+	--color-warning: var(--lh-warning);
+}
+
+* {
+	border-color: var(--color-border);
+}
+
+body {
+	background: var(--color-background);
+	color: var(--color-foreground);
+	font-family: var(--font-ui);
+}
+
+/* Teaching prose (the markdown renderer's container gets .lh-prose):
+   Source Sans 3 with the size/leading tokens; emphasis color bound to
+   the settings-ready tokens. */
+.lh-prose {
+	font-family: var(--font-prose);
+	font-size: var(--lh-prose-size);
+	line-height: var(--lh-prose-leading);
+}
+
+/* Transcript width (Appearance → Transcript width; session pages). The
+   setting X (rem, on <html> as --lh-transcript-max) is a DOCK-container
+   width: at X the transcript's text column lines up with the edges of a
+   bottom-region card X wide (its px-4 + borders), so the column box is
+   X - 2rem of content plus its own px-6 (3rem). Unset = Full: the calc is
+   invalid at computed-value time and max-width falls back to none. */
+.lh-transcript-column {
+	max-width: calc(var(--lh-transcript-max) + 1rem);
+}
+
+/* Session-name weight (owner, fix wave round 3): with the serif toggle
+   OFF, --font-title resolves to the prose font — Source Sans 3 is loaded
+   as a VARIABLE font, and without an explicit weight the titles render at
+   400, a whisper next to CMU's bold-only face. Request 900: the variable
+   font takes it, and CMU (a single 700 face) snaps to its nearest
+   available weight — the same rendering it already had. */
+.font-title {
+	font-weight: 900;
+}
+
+.lh-prose :where(strong, b) {
+	color: var(--lh-ink-strong);
+	font-weight: 700;
+}
+
+.lh-prose :where(em, i) {
+	color: var(--lh-ink-italic);
+}
+
+/* Markdown lists indent from the prose edge (owner ask, 2026-09-24):
+   streamdown ships list-inside with no container padding (top-level
+   markers sit ON the text edge — nested lists get their pl-6 only via
+   [li_&]). 24px — the same measure as that nested-case pl-6 — pulls
+   the whole list right as a block. Unlayered CSS beats the utility
+   layer; :where keeps specificity zero. */
+.lh-prose :where(ul, ol) {
+	padding-left: 1.5rem;
+}
+
+/* Markdown headings render at the font's BLACK weight (owner ask,
+   2026-09-19) — 900, not streamdown's font-semibold 600. The variable
+   Source Sans 3 axis spans 200–900 (next/font loads the full range), so
+   900 draws the real Black cut. Unlayered CSS beats the utility layer;
+   :where keeps specificity zero. Chrome titles (CMU Serif) don't live
+   under .lh-prose and stay untouched. */
+.lh-prose :where(h1, h2, h3, h4, h5, h6) {
+	font-weight: var(--lh-heading-weight, 900);
+}
+
+/* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
+   makes typing carets tower over the glyphs — the caret fills the line
+   box (24px at 16px text, ~2× the glyph height). Inputs are not
+   paragraphs: a tighter 1.25 leading brings the caret to the font-metric
+   floor (~20px, as close to the glyphs as Chromium will draw it) while
+   wrapped lines in growing textareas still read fine. Rendered prose keeps
+   1.5 — the two share family and size, they differ only in leading. */
+.lh-input {
+	font-family: var(--font-prose);
+	font-size: var(--lh-prose-size);
+	line-height: 1.25;
+}
+
+/* Thin dark native scrollbar (app-wide): dark thumb, transparent track. */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--color-border) transparent;
+}
+
+::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	background: var(--color-border);
+	border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+	background: var(--color-muted-foreground);
+}
+
+/* Dock variant swap — quick fade/rise on content change; the shell's HEIGHT
+   morph is separate (WAAPI in DockOverlay). Re-applied via class toggling, no
+   remount, so collapsed-question state survives. */
+@keyframes dock-variant-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.dock-variant {
+	animation: dock-variant-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ============================================================
+ * W3 — presentation fixes (appended 2026-08-22)
+ * ============================================================ */
+
+/* Streamdown's internal UI chrome (code blocks, tables, mermaid containers,
+   copy/download buttons) is styled with Tailwind utilities living in its dist
+ * bundle. Tailwind v4 never scans node_modules, so without this line those
+ * classes are dead — code blocks and mermaid containers rendered unstyled.
+ * (Streamdown README, "Tailwind CSS setup".) */
+@source "../node_modules/streamdown/dist/*.js";
+
+/* Token the streamdown utilities reference (code-block/mermaid chrome uses
+ * bg-sidebar / border-sidebar): map it onto the app's card surface. */
+@theme inline {
+	--color-sidebar: var(--card);
+}
+
+/* Chat diagrams (Pele): fill the em-capped holder so Reading sizes above 16px
+ * scale diagrams proportionally while narrow columns still shrink via max-width.
+ * Re-declare --pele-font locally so nested .lh-prose scopes cascade accurately. */
+[data-streamdown="mermaid"],
+[data-lh-overlay-chart] {
+	--pele-font: var(--font-prose);
+}
+[data-streamdown="mermaid"] svg {
+	max-width: 100% !important;
+	height: auto !important;
+}
+[data-streamdown="mermaid"] svg.pele {
+	width: 100% !important;
+}
+
+/* TeX math inside Pele diagrams (Temml MathML Core): scoped strictly under
+ * .pele-math so nothing leaks to global <math> elements. Uses OS OpenType
+ * MATH fonts and inherits --pele-fg via currentColor. */
+.pele-math math {
+	font-family: "Cambria Math", "STIXTwoMath-Regular", "STIX Two Math", "NotoSansMath-Regular", math;
+	font-style: normal;
+	font-weight: normal;
+	line-height: normal;
+	font-size-adjust: none;
+	color: inherit;
+	text-indent: 0;
+	text-transform: none;
+	letter-spacing: normal;
+	word-wrap: normal;
+	direction: ltr;
+	font-feature-settings: "dtls" off;
+}
+.pele-math math * {
+	border-color: currentColor;
+}
+.pele-math mfrac > :nth-child(2),
+.pele-math msqrt,
+.pele-math mover > :first-child {
+	math-shift: compact;
+}
+.pele-math .menclose {
+	display: inline-block;
+	position: relative;
+	padding: 0.5ex 0;
+}
+.pele-math .tml-right {
+	text-align: right;
+}
+.pele-math .tml-left {
+	text-align: left;
+}
+.pele-math mtable.tml-jot > mtr > mtd {
+	padding-top: 0.7ex;
+	padding-bottom: 0.7ex;
+}
+.pele-math mtable.tml-small mtd {
+	padding-top: 0.35ex;
+	padding-bottom: 0.35ex;
+}
+@supports (not (-moz-appearance: none)) {
+	.pele-math .tml-sml-pad { padding-left: 0.05em; }
+	.pele-math .tml-med-pad { padding-left: 0.1em; }
+	.pele-math .tml-lrg-pad { padding-left: 0.15em; }
+}
+@supports (-moz-appearance: none) {
+	.pele-math .tml-vec { transform: scale(0.75); }
+}
+@supports (-webkit-backdrop-filter: blur(1px)) {
+	.pele-math .wbk-acc { transform: translate(0, 0.431em); }
+	.pele-math .wbk-sml { transform: translate(0.07em, 0); }
+	.pele-math .wbk-sml-acc { transform: translate(0.07em, 0.431em); }
+	.pele-math .wbk-sml-vec { transform: scale(0.75) translate(0.07em, 0); }
+	.pele-math .wbk-med { transform: translate(0.14em, 0); }
+	.pele-math .wbk-med-acc { transform: translate(0.14em, 0.431em); }
+	.pele-math .wbk-med-vec { transform: scale(0.75) translate(0.14em, 0); }
+	.pele-math .wbk-lrg { transform: translate(0.21em, 0); }
+	.pele-math .wbk-lrg-acc { transform: translate(0.21em, 0.431em); }
+	.pele-math .wbk-lrg-vec { transform: scale(0.75) translate(0.21em, 0); }
+}
+/* Chromium-only Temml fallbacks (MathML Core dropped <menclose> and accent sizing;
+ * gating avoids double-drawn borders/lines in Safari and Firefox). */
+@supports (not (-webkit-backdrop-filter: blur(1px))) and (not (-moz-appearance: none)) {
+	.pele-math .chr-sml { transform: translate(0.07em, 0); }
+	.pele-math .chr-sml-vec { transform: scale(0.75) translate(0.07em, 0); }
+	.pele-math .chr-med { transform: translate(0.14em, 0); }
+	.pele-math .chr-med-vec { transform: scale(0.75) translate(0.14em, 0); }
+	.pele-math .chr-lrg { transform: translate(0.21em, 0); }
+	.pele-math .chr-lrg-vec { transform: scale(0.75) translate(0.21em, 0); }
+	.pele-math menclose { position: relative; padding: 0.5ex 0; }
+	.pele-math .tml-fbox { padding: 3pt; border: 1px solid; }
+	.pele-math .tml-overline { padding-top: 0.1em; border-top: 0.065em solid; }
+	.pele-math .tml-underline { padding-bottom: 0.1em; border-bottom: 0.065em solid; }
+	.pele-math .tml-cancel {
+		display: inline-block;
+		position: absolute;
+		left: 0.5px;
+		bottom: 0;
+		width: 100%;
+		height: 100%;
+		background-color: currentColor;
+	}
+	.pele-math .upstrike { clip-path: polygon(0.05em 100%, 0 calc(100% - 0.05em), calc(100% - 0.05em) 0, 100% 0.05em); }
+	.pele-math .downstrike { clip-path: polygon(0 0.05em, 0.05em 0, 100% calc(100% - 0.05em), calc(100% - 0.05em) 100%); }
+	.pele-math .sout { clip-path: polygon(0 calc(55% + 0.0333em), 0 calc(55% - 0.0333em), 100% calc(55% - 0.0333em), 100% calc(55% + 0.0333em)); }
+	.pele-math .tml-xcancel { clip-path: polygon(0.05em 0, 0 0.05em, calc(50% - 0.05em) 50%, 0 calc(100% - 0.05em), 0.05em 100%, 50% calc(50% + 0.05em), calc(100% - 0.05em) 100%, 100% calc(100% - 0.05em), calc(50% + 0.05em) 50%, 100% 0.05em, calc(100% - 0.05em) 0, 50% calc(50% - 0.05em)); }
+	.pele-math .tml-tilde-2 { transform: scale(2.0, 1.1); }
+	.pele-math .tml-tilde-3 { transform: scale(3.0, 1.1); }
+	.pele-math .tml-tilde-4 { transform: scale(4.0, 1.1); }
+	.pele-math .tml-hat-1 { transform: scale(1.9, 1.0); }
+	.pele-math .tml-hat-2 { transform: scale(3.9, 1.0); }
+	.pele-math .tml-hat-3 { transform: scale(5.8, 1.0); }
+	.pele-math .tml-hat-4 { transform: scale(7.8, 1.0); }
+	.pele-math .tml-right { text-align: -webkit-right; }
+	.pele-math .tml-left { text-align: -webkit-left; }
+}
+
+/* Display math: long equations scroll instead of overflowing the column. */
+.katex-display {
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+/* Inline code and inline math never wrap on the session page (owner,
+ * session-appearance-layout): a split box or formula reads badly. A span
+ * moves to the next line whole; one wider than its column scrolls sideways
+ * as the last resort (the adaptive question layout widens the card first).
+ * inline-block + baseline-source:first keeps the text on the line's
+ * baseline; a scroller's baseline would otherwise drop to its bottom edge.
+ * (KaTeX's glyph room: below.) */
+[data-session-surface] [data-streamdown="inline-code"],
+[data-session-surface] :not(.katex-display) > .katex {
+	display: inline-block;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	white-space: nowrap;
+	vertical-align: baseline;
+	baseline-source: first;
+}
+/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
+ * (the padding above) may reach past the last row by a fraction of a pixel,
+ * which would otherwise make the wrapper scroll vertically. */
+[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
+	overflow-y: hidden;
+}
+
+/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
+ * a line may otherwise break between an inline-block and a comma. The glued
+ * GROUP is then the unit that moves and, when wider than its column,
+ * scrolls — the punctuation included, never clipped outside it. Inside a
+ * group the spans themselves neither scroll nor cap their width. */
+[data-session-surface] .lh-nobreak {
+	display: inline-block;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	white-space: nowrap;
+	vertical-align: baseline;
+	baseline-source: first;
+}
+[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
+[data-session-surface] .lh-nobreak .katex {
+	max-width: none;
+	overflow: visible;
+}
+/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
+ * margin, so lines keep their height) keeps the clip and the scroller off
+ * them — on the formula's own scroller, or on its group's. */
+[data-session-surface] :not(.katex-display) > .katex,
+[data-session-surface] .lh-nobreak:has(.katex) {
+	padding: 0.5em 0.2em;
+	margin: -0.5em -0.2em;
+	/* The side margins shrink a shrink-to-fit parent (an option label) by
+	   0.4em; the cap gives that back so a formula never scrolls in its own
+	   label. The margin box still never exceeds the column. */
+	max-width: calc(100% + 0.4em);
+}
+/* (Display math is a block, never glued: every formula in a group is inline.) */
+[data-session-surface] .lh-nobreak .katex {
+	padding: 0;
+	margin: 0;
+}
+
+/* ============================================================
+ * Chrome melt (owner wave, 2026-09-19) — tables and code blocks stop
+ * being boxes: blocks read as part of the message. These rules override
+ * streamdown's Tailwind utilities (utilities live in a cascade LAYER;
+ * unlayered author CSS wins regardless of order).
+ * ============================================================ */
+
+/* Code blocks: no header bar — one quiet rounded tint so code reads as a
+   unit. The tint is DARKER than the page (muted #1c1c1c was LIGHTER than the
+   background #141414 and read as raised — owner note, chrome-melt tweaks
+   2026-09-19) plus a subtle hairline outline. (md-blocks renders its own
+   hover copy corner.) */
+/* Shared code-only policy. font-variant-ligatures survives Tailwind's
+   code/pre font-feature-settings reset; prose and rendered diagrams do not
+   consume this token. The fallback also disables code ligatures before the
+   Appearance provider loads an existing profile. */
+[data-streamdown="inline-code"],
+[data-streamdown="code-block"] :is(pre, code) {
+	font-variant-ligatures: var(--lh-code-ligatures, none);
+}
+/* Inline code shares only the block surface, keeping its inline geometry. */
+[data-streamdown="inline-code"],
+[data-streamdown="code-block"] {
+	border: 1px solid var(--border);
+	background: color-mix(in oklab, var(--background) 86%, black);
+}
+[data-streamdown="code-block"] {
+	border-radius: 0.75rem;
+	padding: 0.375rem;
+}
+/* The same well on the light page, gentler: 14% black over #f5f5f3 reads as
+   a heavy gray slab, 4% keeps it just darker than the page. Inline code
+   shares the well, so it takes the gentler tint too. */
+.light [data-streamdown="inline-code"],
+.light [data-streamdown="code-block"] {
+	background: color-mix(in oklab, var(--background) 96%, black);
+}
+[data-streamdown="code-block-header"] {
+	display: none;
+}
+[data-streamdown="code-block-body"] {
+	border: 0;
+	background: transparent;
+	padding: 0.75rem 1rem;
+}
+
+/* Tables: hairline row rules + header underline, and a full outer border
+   — actual RECTANGLES outlined on all four sides (owner note, chrome-melt
+   tweaks 2026-09-19: the melt left the shape missing its left/right/top
+   edges). border-collapse merges the outer border with the row rules, so
+   no edge doubles. (md-blocks supplies the wrapper + the copy corner.) */
+[data-streamdown="table"] {
+	border: 1px solid var(--border);
+	/* Tables HUG their contents (owner, callout round 2026-10-07): no more
+	   full-width stretch with dead space. fit-content = min(max-content,
+	   max(min-content, column)): a narrow table hugs its cells exactly as
+	   max-content did, a wide one wraps its body text to the column instead
+	   of being clipped at the edge (macOS hides the scrollbar, so clipped
+	   read as cut off). Only a table whose min-content still exceeds the
+	   column (long unbreakable code/URLs) falls to the md-blocks overflow-x
+	   scroller. No max-width cap — that would squish columns below their
+	   min-content. */
+	width: fit-content;
+	/* Tables run at the SESSION prose size (owner note, 2026-09-19: they
+	   visibly lagged the 16px chat text at streamdown's 12.5px text-sm).
+	   Unlayered CSS beats the cells' own utility-layer text-sm, and the
+	   :where keeps specificity zero — the override wins on layering alone. */
+	font-size: var(--lh-prose-size);
+}
+[data-streamdown="table"] :where(th, td) {
+	font-size: inherit;
+}
+/* Column separators: a hairline left rule on every cell but the first in
+   its row (owner ask, 2026-09-19) — border-collapse merges it with the row
+   rules and the outer border, no doubled lines anywhere. */
+[data-streamdown="table"] :where(th, td):not(:first-child) {
+	border-left: 1px solid var(--border);
+}
+[data-streamdown="table-header"] {
+	background: transparent;
+	border-bottom: 1px solid var(--border);
+}
+[data-streamdown="table-body"] [data-streamdown="table-row"] {
+	border-bottom: 1px solid var(--border);
+}
+
+/* The mermaid focus overlay's chart wrapper: the svg fills the wrapper
+   (which is sized to the chart's viewBox — pan-zoom.ts math centers on it),
+   overriding mermaid's inline max-width cap. Later + same-specificity
+   than the column rule above, so the !important tie breaks our way; the
+   overlay's svg never sits under [data-streamdown="mermaid"] anyway. */
+[data-lh-overlay-chart] svg {
+	max-width: none !important;
+	width: 100% !important;
+	height: auto !important;
+}
+
+/* Keep glyph advances (including fallback emoji) consistent between the
+   scaled plan and its unscaled label probe. Leave the HTML line breaker
+   and other SVGs alone. */
+:is(svg[aria-label="Plan diagram"], svg[data-plan-probe]) text {
+	text-rendering: geometricPrecision;
+}
+
+/* ============================================================
+ * Session status — the braille spinner (the one working indicator)
+ * ============================================================ */
+
+/* (owner, minimal-color round) Phase color-coding is RETIRED: phases only
+   advance (every session ends in Teaching), so phase-as-signal was
+   decoration; the --phase-* tokens and every phase-dot state are gone.
+   What state deserved — "a turn is in flight" — is carried by MOTION
+   alone: the terminal braille spinner (components/braille-spinner.tsx),
+   monochrome, existing only while true. */
+
+/* One keyframes, all ten frames: each frame <g> holds opacity 1 for its
+   10% slice of the 800ms cycle and 0 elsewhere; frames stagger via
+   positive animation-delay (frame k starts at k×80ms). Static contexts
+   (SSR, reduced motion) show frame 0 — see the base rules below. */
+@keyframes braille-frame {
+	0%,
+	10% {
+		opacity: 1;
+	}
+
+	10.001%,
+	100% {
+		opacity: 0;
+	}
+}
+
+.braille-frame {
+	animation: braille-frame 800ms linear infinite;
+	opacity: 0;
+}
+
+/* Static fallback: frame 0 (⠋) is the glyph a non-animated context shows. */
+.braille-frame[data-frame="0"] {
+	opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.braille-frame {
+		animation: none;
+	}
+}
+
+/* Settings dialog pop (settings-app wave, 2026-09-20): a short fade +
+   2% settle-scale — understated by design, the app's motion taste
+   (200ms sidebar, 150ms here); honors reduced-motion by appearing. */
+@keyframes settings-pop {
+	from {
+		opacity: 0;
+		scale: 0.98;
+	}
+	to {
+		opacity: 1;
+		scale: 1;
+	}
+}
+
+.settings-dialog-pop {
+	animation: settings-pop 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.settings-dialog-pop {
+		animation: none;
+	}
+}
+
+/* Graph chrome fade-in (empty-graph chrome wave, owner 2026-09-25): the
+   search + settings controls appear ONCE, as the first nodes land —
+   Import Notes always renders (the empty graph's entry point), the other
+   two mount only when the snapshot has nodes. Same understated register
+   as settings-pop (a plain fade); reduced-motion appears instantly. */
+@keyframes chrome-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+.graph-chrome-fade-in {
+	animation: chrome-fade-in 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.graph-chrome-fade-in {
+		animation: none;
+	}
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Electron merged chrome (owner, 2026-09-17). The system title bar is
+   hidden (macOS hiddenInset; Windows/Linux hidden + native controls
+   overlay in electron/main.cjs); the app's 60px bands are the drag surface.
+   Everything here is inert in the plain browser — it keys off <html class="lh-electron">, which
+   SidebarProvider sets after mount when it detects the Electron shell.
+
+   - .lh-drag        window-drag region — on a dedicated mask div in
+                       home.tsx placed FIRST in the page DOM (the mask
+                       resolves by DOM order, not z-index: no-drag subtracts
+                       only regions added earlier in the tree)
+   - .lh-no-drag     carve-out for interactive elements inside a drag band
+                       (native interactive elements carve out AUTOMATICALLY —
+                       see the auto carve-out rule below; manual use is for
+                       clickable non-natives only)
+   - .lh-lights-gutter  the sidebar LH band's traffic-light gutter: lights
+                       end at x≈68, the wordmark starts at 80px (5rem)
+   - .lh-closed-toggle  same gutter for the sidebar toggle when the sidebar
+                       is closed — the lights are static, the toggle moves
+   ───────────────────────────────────────────────────────────────────────── */
+.lh-electron .lh-drag {
+	-webkit-app-region: drag;
+}
+.lh-electron .lh-no-drag {
+	-webkit-app-region: no-drag;
+}
+/* THE AUTO CARVE-OUT (owner standardization ruling, 2026-09-29 night):
+   inside a drag band, every NATIVE interactive element is automatically
+   a no-drag island — "draggable anywhere that is not a clickable
+   element" becomes structural, not per-child discipline. TopBar
+   contents can differ arbitrarily; buttons/inputs/links always stay
+   clickable with zero opt-out bookkeeping. Manual .lh-no-drag remains
+   only for clickable NON-native elements (spans/divs with onClick —
+   e.g. the graph chrome's control column). */
+.lh-electron .lh-drag :is(button, input, textarea, select, a, summary, [contenteditable]) {
+	-webkit-app-region: no-drag;
+}
+/* 92px = measured lights' right edge (~75pt) + the lights' own 16px
+   inset from the window edge — comfortable, symmetric air (owner).
+   PHYSICAL-CONSTANT under zoom (owner round 7, 2026-10-05): ⌘±/⌘0 scale
+   every CSS px by the zoomFactor while the native lights never move —
+   so these lengths DIVIDE by --lh-zoom (published by the renderer from
+   the lh:zoom IPC) to render at the same physical size at every zoom.
+   The graph button stays glued next to the lights zoomed in; nothing
+   slides under them zoomed out. Default 1 until the first push lands. */
+.lh-electron {
+	--lh-zoom: 1;
+}
+.lh-electron[data-lh-platform="darwin"] {
+	/* Shared with floating-panel clearance; physical dimensions, before zoom. */
+	--lh-traffic-lights-width: 92px;
+	--lh-traffic-lights-height: 60px;
+}
+.lh-electron[data-lh-platform="darwin"] .lh-lights-gutter {
+	padding-left: calc(var(--lh-traffic-lights-width) / var(--lh-zoom));
+}
+.lh-electron[data-lh-platform="darwin"] .lh-closed-toggle {
+	margin-left: calc(var(--lh-traffic-lights-width) / var(--lh-zoom));
+}
+/* Picker headers have no sidebar-reopen control. Clear only the portion of
+   the physical traffic-light gutter that actually overlaps their pane;
+   an open sidebar already moves the main pane beyond the native buttons. */
+.lh-electron[data-lh-platform="darwin"] .lh-native-window-clearance {
+	padding-left: calc(0.75rem + max(0px, calc(92px / var(--lh-zoom) - var(--lh-header-left, 0px))));
+}
+
+/* Windows/Linux Window Controls Overlay: Chromium publishes the usable
+   titlebar rectangle in CSS coordinates (including resize/zoom changes).
+   Reserve the native buttons' actual right-side extent, no fixed width
+   and no second zoom division. The env fallbacks make fullscreen/absent
+   overlay a zero gutter. Keep this independent of .lh-drag: rename mode
+   still needs to clear the native buttons when dragging is disabled. */
+.lh-electron:is([data-lh-platform="win32"], [data-lh-platform="linux"]) {
+	--lh-wco-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
+.lh-electron .lh-wco-gutter {
+	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
+}
+.lh-electron .lh-wco-floating {
+	right: calc(0.5rem + var(--lh-wco-right, 0px));
+	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
+}
+
+/* A closed graph rail starts below the floating toggle/native lights band.
+   Like the existing light gutter, its physical clearance survives desktop zoom. */
+.lh-electron[data-lh-platform="darwin"] .lh-plugin-graph-closed {
+	top: max(2.75rem, calc(44px / var(--lh-zoom)));
+}
+
+/* Plugin action lists scroll without adding visible chrome to the graph rail. */
+.lh-plugin-scroll {
+	scrollbar-width: none;
+	overscroll-behavior: contain;
+}
+.lh-plugin-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+/* Overlay scroller (components/overlay-scroll.tsx): the native bar is hidden
+   so rows, rules and highlights run to the edge; a thin bar draws on top. */
+.lh-overlay-scroll {
+	scrollbar-width: none;
+}
+.lh-overlay-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+/* Runtime font contracts: Appearance overrides the reading family and,
+   independently, whether titles use serif or the reading family. Non-inline
+   utilities read these vars; Source Sans 3 remains the default/loading face. */
+@theme {
+	--font-prose: var(--font-sans3), ui-sans-serif, system-ui, sans-serif;
+	--font-title: "lh-cmu", serif;
+}
+
+/* Card enter (owner round, 2026-10-05): the transcript cards' one-shot
+   mount — a subtle fade + 4px rise, the app's motion register (150ms,
+   dock-variant/settings-pop taste). Nothing on update, nothing on
+   unmount. Applied by the unified ThinkingBlock and the practice
+   cards; honors reduced-motion by appearing. */
+@keyframes lh-card-enter {
+	from {
+		opacity: 0;
+		transform: translateY(4px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.lh-card-enter {
+	animation: lh-card-enter 120ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.lh-card-enter {
+		animation: none;
+	}
+}
+
+/* Preview estimate: Chromium remembers the measured height once a row is
+   shown. Don't contain the newest turn or the question dock. */
+[data-older-transcript-row] {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto 800px;
+}
+
+/* Source-message arrival: a brief, static theme-colored spotlight. */
+.lh-source-passage {
+	scroll-margin-top: 1rem;
+}
+.lh-source-highlight {
+	background-color: var(--accent);
+	outline: 1px solid var(--border);
+	border-radius: 0.25rem;
+}

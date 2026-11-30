@@ -1,0 +1,179 @@
+name: Discord public progress
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+  release:
+    types: [published]
+
+# No GitHub API calls, checkout, actions, artifacts, or dependency installation.
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      github.repository == 'amosblomqvist/learnharness' &&
+      github.event.repository.private == false &&
+      github.event.repository.fork == false &&
+      ((github.event_name == 'pull_request_target' && github.event.pull_request.merged == true) ||
+       (github.event_name == 'release' && github.event.release.draft == false))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Notify public progress
+        env:
+          DISCORD_GITHUB_WEBHOOK_URL: ${{ secrets.DISCORD_GITHUB_WEBHOOK_URL }}
+        shell: bash
+        # Privileged trigger: NEVER execute code from any ref. Metadata is JSON
+        # data only; the quoted heredoc prevents shell interpolation as well.
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import unicodedata
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          REPOSITORY = "amosblomqvist/learnharness"
+          GITHUB = "https://github.com/" + REPOSITORY
+
+          def official(repo):
+              return (
+                  isinstance(repo, dict)
+                  and repo.get("full_name") == REPOSITORY
+                  and repo.get("name") == "learnharness"
+                  and isinstance(repo.get("owner"), dict)
+                  and repo["owner"].get("login") == "amosblomqvist"
+                  and repo.get("private") is False
+                  and repo.get("fork") is False
+                  and repo.get("visibility") == "public"
+              )
+
+          def link(label, url):
+              # Bound the visible label in UTF-16 units, remove controls, and
+              # escape metadata so it cannot change the link destination or layout.
+              clean = " ".join("".join(
+                  c if not unicodedata.category(c).startswith("C") else " "
+                  for c in label
+              ).split())
+              result = []
+              units = 0
+              for c in clean:
+                  units += 2 if ord(c) > 0xFFFF else 1
+                  if units > 255:
+                      result.append("…")
+                      break
+                  result.append(c)
+              escaped = re.sub(r"([\\\[\]()*_~`|<>])", r"\\\1", "".join(result))
+              return f"[{escaped}]({url})"
+
+          def notification(event_name, event):
+              if not isinstance(event, dict) or not official(event.get("repository")):
+                  return None
+              if event_name == "pull_request_target" and event.get("action") == "closed":
+                  pr = event.get("pull_request")
+                  if not isinstance(pr, dict):
+                      return None
+                  base = pr.get("base")
+                  if (pr.get("merged") is not True or pr.get("state") != "closed"
+                      or pr.get("draft") is not False or not isinstance(base, dict)
+                      or base.get("ref") != "main" or not official(base.get("repo"))):
+                      return None
+                  head = pr.get("head")
+                  head_repo = head.get("repo") if isinstance(head, dict) else None
+                  # Public fork contributions are welcome; never relay private metadata.
+                  if isinstance(head_repo, dict) and head_repo.get("private") is not False:
+                      return None
+                  number = pr.get("number")
+                  title = pr.get("title")
+                  user = pr.get("user")
+                  login = user.get("login") if isinstance(user, dict) else None
+                  if (type(number) is not int or not 0 < number <= 2147483647
+                      or event.get("number") != number or not isinstance(title, str)
+                      or not isinstance(login, str)
+                      or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?", login)):
+                      return None
+                  pull = link(f"#{number} {title}", f"{GITHUB}/pull/{number}")
+                  description = f"Merged: {pull}\nBy {login}"
+              elif event_name == "release" and event.get("action") == "published":
+                  release = event.get("release")
+                  if (not isinstance(release, dict) or release.get("draft") is not False
+                      or type(release.get("prerelease")) is not bool
+                      or not isinstance(release.get("published_at"), str)
+                      or not release["published_at"]):
+                      return None
+                  tag = release.get("tag_name")
+                  if not isinstance(tag, str) or not tag or tag in (".", "..") or any(
+                      unicodedata.category(c).startswith("C") for c in tag
+                  ):
+                      return None
+                  url = GITHUB + "/releases/tag/" + urllib.parse.quote(tag, safe="")
+                  if len(url) > 2048:
+                      return None
+                  label = "Prerelease" if release["prerelease"] else "Released"
+                  version = link(f"LearnHarness {tag}", url)
+                  description = f"{label}: {version}\n[Download](https://learnharness.ai/download/)"
+              else:
+                  return None
+              # Only the inline labels are links; prefixes stay plain text.
+              return {"embeds": [{"description": description}], "allowed_mentions": {"parse": []}}
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def send(payload, webhook):
+              if not webhook:
+                  print("::error::Missing DISCORD_GITHUB_WEBHOOK_URL.")
+                  return 1
+              # Native endpoint only, no /github suffix, query, fragment, or redirects.
+              if not re.fullmatch(r"https://discord\.com/api/webhooks/[0-9]+/[A-Za-z0-9._-]+", webhook):
+                  print("::error::Invalid native Discord webhook configuration.")
+                  return 1
+              try:
+                  request = urllib.request.Request(
+                      webhook, data=json.dumps(payload, ensure_ascii=True).encode("utf-8"),
+                      headers={"Content-Type": "application/json", "User-Agent": "LearnHarness-progress"},
+                      method="POST",
+                  )
+                  # Do not forward webhook credentials through ambient proxies/redirects.
+                  opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+                  with opener.open(request, timeout=10) as response:
+                      if not 200 <= response.status < 300:
+                          print("::error::Discord notification failed (unexpected HTTP status); not retried.")
+                          return 1
+              except urllib.error.HTTPError as error:
+                  # Do not print response bodies, exception text, headers, or the URL.
+                  status = error.code if type(error.code) is int else "unknown"
+                  error.close()
+                  print(f"::error::Discord notification failed (HTTP {status}); not retried.")
+                  return 1
+              except Exception:
+                  print("::error::Discord notification transport failed; delivery uncertain, not retried.")
+                  return 1
+              print("Discord notification accepted. Reruns can duplicate messages.")
+              return 0
+
+          def main():
+              if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY:
+                  print("Ignored event outside the official repository.")
+                  return 0
+              try:
+                  with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as source:
+                      event = json.load(source)
+                  payload = notification(os.environ.get("GITHUB_EVENT_NAME"), event)
+              except Exception:
+                  print("::error::Could not read public progress event.")
+                  return 1
+              if payload is None:
+                  print("Ignored event outside the public progress filters.")
+                  return 0
+              return send(payload, os.environ.get("DISCORD_GITHUB_WEBHOOK_URL", ""))
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PY
