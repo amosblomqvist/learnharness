@@ -113,7 +113,9 @@ function writtenRecord(stamped: ChatRecord, json: string, previous: ChatRecord |
  *  freely; everything deeper is shared and must be copied before it is
  *  changed. Tests deep-freeze the cached copy so a deep change fails loudly. */
 const recordCache = new Map<string, { signature: string; bytes: number; record: ChatRecord }>();
-const RECORD_CACHE_BYTES = 32 * 1024 * 1024;
+// 128 MiB: a chat with many pasted images passes 32 MiB, and one that does not fit is parsed again on
+// every read (measured: ~72 ms per read of a 33 MB chat, several reads per message; 0 ms once cached).
+const RECORD_CACHE_BYTES = 128 * 1024 * 1024;
 const FREEZE_CACHED_RECORDS = process.env.NODE_ENV === "test";
 let recordCacheBytes = 0;
 
