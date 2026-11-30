@@ -1,0 +1,185 @@
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
+import type { ProjectPaths } from "../store/videos.ts";
+import { runSandboxed, scrubbedEnv, toolsRoot, type SandboxResult } from "./video-sandbox.ts";
+import { videoPython, videoToolsDeps } from "./video-tools.ts";
+
+/**
+ * The mechanical steps of a video (project 3), through the skill's own
+ * video_utils: narration (Kokoro), rendering (sandboxed Manim), joining
+ * (ffmpeg, plus the rewind for shorts) and captions (always on, burned in,
+ * in CMU Concrete — the lessons' academic font — with an .srt alongside).
+ */
+
+export type RunOpts = { cwd?: string; input?: string; signal?: AbortSignal; onChild?(c: ChildProcess): void; timeoutMs?: number };
+type RunResult = Pick<SandboxResult, "code" | "stdout" | "stderr">;
+
+function run(cmd: string, args: string[], o: RunOpts, env: NodeJS.ProcessEnv): Promise<RunResult> {
+	return new Promise((resolve) => {
+		const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+		o.onChild?.(child);
+		let stdout = "";
+		let stderr = "";
+		child.stdout.setEncoding("utf8").on("data", (c: string) => { stdout = (stdout + c).slice(-100_000); });
+		child.stderr.setEncoding("utf8").on("data", (c: string) => { stderr = (stderr + c).slice(-100_000); });
+		const kill = () => { try { child.kill("SIGKILL"); } catch { /* gone */ } };
+		o.signal?.addEventListener("abort", kill, { once: true });
+		const timer = o.timeoutMs ? setTimeout(kill, o.timeoutMs) : undefined;
+		child.on("error", (e) => { clearTimeout(timer); resolve({ code: null, stdout, stderr: `${stderr}\n${e.message}` }); });
+		child.on("close", (code) => { clearTimeout(timer); o.signal?.removeEventListener("abort", kill); resolve({ code, stdout, stderr }); });
+		child.stdin.end(o.input ?? "");
+	});
+}
+
+/** Server-owned processes: no secrets, but the network is allowed (Kokoro's first download). */
+const serverEnv = () => {
+	const env = scrubbedEnv(process.env, process.env.TMPDIR ?? "/tmp") as NodeJS.ProcessEnv;
+	delete env.MPLCONFIGDIR;
+	return env;
+};
+
+export const mediaDeps = {
+	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), args, o, serverEnv()),
+	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(videoToolsDeps.which("ffmpeg") ?? "ffmpeg", args, o, serverEnv()),
+	sandboxed: runSandboxed,
+	/** The folder holding CMU Concrete's OTF files (TeX Live's cm-unicode). */
+	captionFontsDir: (): string => {
+		const fallback = "/usr/local/texlive/2026/texmf-dist/fonts/opentype/public/cm-unicode";
+		const kpse = videoToolsDeps.which("kpsewhich");
+		if (!kpse) return fallback;
+		try {
+			const out = execFileSync(kpse, ["cmunorm.otf"], { encoding: "utf8" });
+			return out.trim() ? path.dirname(out.trim()) : fallback;
+		} catch { return fallback; }
+	},
+};
+
+export type StepOpts = { signal?: AbortSignal; onChild?(c: ChildProcess): void };
+
+const lastLine = (s: string) => s.trim().split("\n").filter(Boolean).at(-1) ?? "";
+function check(r: RunResult & { denied?: string[]; timedOut?: boolean }, what: string): void {
+	if (r.code === 0) return;
+	if (r.denied?.length) throw new Error(`${what} failed: the sandbox blocked ${r.denied[0]}`);
+	if (r.timedOut) throw new Error(`${what} took too long and was stopped.`);
+	throw new Error(`${what} failed: ${lastLine(r.stderr) || `exit ${r.code}`}`);
+}
+
+const py = (lines: string[]) => ["-c", lines.join("\n")];
+
+// ─── Narration ─────────────────────────────────────────────────────────────
+
+const TTS_PROGRAM = [
+	"import json, sys",
+	"cfg = json.load(sys.stdin)",
+	"sys.path.insert(0, cfg['root'])",
+	"from video_utils.tts import generate_and_save",
+	"generate_and_save(cfg['scenes'], cfg['audio_dir'], short=cfg['short'], voice=cfg['voice'])",
+];
+
+export async function generateNarration(script: Pick<VideoScript, "scenes">, paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<unknown> {
+	fs.rmSync(paths.audio, { recursive: true, force: true }); // never append to old audio
+	fs.mkdirSync(paths.audio, { recursive: true });
+	const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice });
+	const r = await mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.intermediate, timeoutMs: 3 * 60 * 60_000 });
+	check(r, "Narration");
+	return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown;
+}
+
+// ─── Render ────────────────────────────────────────────────────────────────
+
+const slugOf = (paths: ProjectPaths) => path.basename(paths.sceneFile).replace(/^video_|\.py$/g, "");
+
+/** Where Manim writes a scene: media/videos/video_<slug>/<res>/<Scene>.mp4 */
+export function renderedPath(name: string, paths: ProjectPaths, settings: Pick<VideoSettings, "kind">): string {
+	const res = settings.kind === "short" ? "1920p30" : `1080p${VIDEO_FPS}`;
+	return path.join(paths.intermediate, "media", "videos", `video_${slugOf(paths)}`, res, `${name}.mp4`);
+}
+
+export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh" } = {}): Promise<string> {
+	// vertical() in the scene file sets 1080×1920 @ 30 for shorts; full videos are 1080p at 30 fps.
+	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", `src/${path.basename(paths.sceneFile)}`, name];
+	const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, videoDir: paths.root, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild });
+	check(r, `Rendering ${name}`);
+	return renderedPath(name, paths, settings);
+}
+
+// ─── Join ──────────────────────────────────────────────────────────────────
+
+const REWIND_PROGRAM = [
+	"import json, sys",
+	"cfg = json.load(sys.stdin)",
+	"sys.path.insert(0, cfg['root'])",
+	"from video_utils.rewind import add_rewind",
+	"add_rewind(cfg['video'], cfg['output'], duration=cfg['duration'])",
+];
+
+export async function joinVideo(sceneNames: string[], paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<{ video: string; cover?: string }> {
+	const slug = slugOf(paths);
+	fs.mkdirSync(paths.output, { recursive: true });
+	fs.mkdirSync(paths.final, { recursive: true });
+	const listFile = (name: string, files: string[]) => {
+		const f = path.join(paths.output, name);
+		fs.writeFileSync(f, files.map((x) => `file '${x.replace(/'/g, "'\\''")}'`).join("\n"));
+		return f;
+	};
+	if (settings.kind === "full") {
+		const muxed: string[] = [];
+		for (const name of sceneNames) {
+			const out = path.join(paths.output, `${name}.mp4`);
+			check(await mediaDeps.ffmpeg(["-y", "-i", renderedPath(name, paths, settings), "-i", path.join(paths.audio, `${name}.mp3`), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", out], o), `Joining ${name}`);
+			muxed.push(out);
+		}
+		const video = path.join(paths.final, `${slug}.mp4`);
+		check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", muxed), "-c", "copy", video], o), "Joining the scenes");
+		return { video };
+	}
+	// Short: the picture, then its rewind; the narration padded with silence under the rewind.
+	const raw = path.join(paths.output, `${slug}_scenes.mp4`);
+	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("scenes.txt", sceneNames.map((n) => renderedPath(n, paths, settings))), "-c", "copy", raw], o), "Joining the scenes");
+	const rewound = path.join(paths.output, `${slug}_rewound.mp4`);
+	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.intermediate, input: JSON.stringify({ root: toolsRoot(), video: raw, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
+	const narration = path.join(paths.output, `${slug}_narration.mp3`);
+	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("audio.txt", sceneNames.map((n) => path.join(paths.audio, `${n}.mp3`))), "-c", "copy", narration], o), "Joining the narration");
+	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
+	check(await mediaDeps.ffmpeg(["-y", "-i", rewound, "-i", narration, "-c:v", "copy", "-filter:a", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
+	const cover = path.join(paths.final, `${slug}_cover.png`);
+	check(await mediaDeps.ffmpeg(["-y", "-ss", "1", "-i", video, "-frames:v", "1", cover], o), "The cover frame");
+	return { video, cover };
+}
+
+// ─── Captions ──────────────────────────────────────────────────────────────
+
+/** The skill's SRT look (small, bottom-hugging, semi-transparent box) in CMU Concrete. */
+export const CAPTION_FONT = "CMU Concrete";
+
+function captionProgram(kind: "full" | "short"): string[] {
+	return [
+		"import json, subprocess, sys",
+		"cfg = json.load(sys.stdin)",
+		"sys.path.insert(0, cfg['root'])",
+		"from video_utils.captions import SRT_STYLE, ffmpeg_with_libass, generate_ass_words, generate_srt",
+		"generate_srt(cfg['durations'], cfg['srt'])",
+		...(kind === "short"
+			? [`generate_ass_words(cfg['durations'], cfg['ass'], font="${CAPTION_FONT}")`, "vf = f\"ass='{cfg['ass_name']}':fontsdir='{cfg['fonts']}'\""]
+			: [`style = SRT_STYLE.replace('FontName=Arial', 'FontName=${CAPTION_FONT}')`, "vf = f\"subtitles='{cfg['srt_name']}':fontsdir='{cfg['fonts']}':force_style='{style}'\""]),
+		"subprocess.run([ffmpeg_with_libass(), '-y', '-i', cfg['video'], '-vf', vf, '-c:a', 'copy', cfg['output']], cwd=cfg['dir'], check=True, capture_output=True)",
+	];
+}
+
+export async function addCaptions(paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { video?: string } = {}): Promise<{ srt: string; captioned: string }> {
+	const slug = slugOf(paths);
+	const short = settings.kind === "short";
+	const srt = path.join(paths.final, short ? `${slug}_short.srt` : `${slug}.srt`);
+	const ass = path.join(paths.output, `${slug}_short.ass`);
+	const captioned = path.join(paths.final, short ? `${slug}_short.mp4` : `${slug}_captioned.mp4`);
+	const video = o.video ?? (short ? path.join(paths.output, `${slug}_short_raw.mp4`) : path.join(paths.final, `${slug}.mp4`));
+	const input = JSON.stringify({
+		root: toolsRoot(), durations: paths.durations, srt, ass, video, output: captioned, fonts: mediaDeps.captionFontsDir(),
+		// Filter arguments use names relative to `dir`, so paths never need filter escaping.
+		dir: short ? paths.output : paths.final, ass_name: path.basename(ass), srt_name: path.basename(srt),
+	});
+	check(await mediaDeps.python(py(captionProgram(short ? "short" : "full")), { ...o, cwd: paths.intermediate, input }), "Captions");
+	return { srt, captioned };
+}

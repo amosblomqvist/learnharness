@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { addCaptions, generateNarration, joinVideo, mediaDeps, renderScene } from "../src/server/video-media.ts";
+import { projectPaths } from "../src/store/videos.ts";
+import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+
+const original = { ...mediaDeps };
+type Call = { kind: "python" | "ffmpeg" | "sandboxed"; args: string[]; input?: string; cwd?: string };
+let calls: Call[] = [];
+let root = "";
+/** Everything a call ran: its program (arguments) and its input. */
+const body = (c: Call) => `${c.args.join(" ")}\n${c.input ?? ""}`;
+const ok = { code: 0, stdout: "", stderr: "", denied: [], timedOut: false };
+
+beforeEach(() => {
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-media-"));
+	calls = [];
+	Object.assign(mediaDeps, {
+		python: async (args: string[], o: { input?: string; cwd?: string }) => {
+			calls.push({ kind: "python", args, input: o.input, cwd: o.cwd });
+			if (o.input?.includes('"audio_dir"')) {
+				const cfg = JSON.parse(o.input) as { audio_dir: string };
+				fs.mkdirSync(cfg.audio_dir, { recursive: true });
+				fs.writeFileSync(path.join(cfg.audio_dir, "durations.json"), JSON.stringify({ Scene1_A: { scene_duration: 3 }, segments: {} }));
+			}
+			return ok;
+		},
+		ffmpeg: async (args: string[], o: { cwd?: string }) => { calls.push({ kind: "ffmpeg", args, cwd: o.cwd }); return ok; },
+		sandboxed: async (args: string[], o: { cwd: string }) => { calls.push({ kind: "sandboxed", args, cwd: o.cwd }); return ok; },
+	});
+});
+afterEach(() => { Object.assign(mediaDeps, original); });
+
+const script: VideoScript = { title: "GD", slug: "gd", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "Hi {X} there.", onScreen: "" }] }, { name: "Scene2_B", title: "B", part: "example", segments: [{ key: "s2_seg1", text: "Bye.", onScreen: "" }] }] };
+const settings = (kind: "full" | "short" = "full", voice: "am_puck" | "af_heart" = "am_puck"): VideoSettings => ({ kind, sources: [], minutes: kind === "short" ? 1 : 5, voice, review: false, concept: "" });
+
+test("narration: Kokoro with the chosen voice and short pacing; the old audio is deleted first", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	fs.mkdirSync(p.audio, { recursive: true });
+	fs.writeFileSync(path.join(p.audio, "stale.mp3"), "x");
+	const durations = await generateNarration(script, p, settings("short", "af_heart"));
+	assert.equal(fs.existsSync(path.join(p.audio, "stale.mp3")), false, "never append to old audio");
+	const cfg = JSON.parse(calls[0]!.input!) as { scenes: Record<string, unknown>; short: boolean; voice: string; audio_dir: string };
+	assert.equal(cfg.short, true);
+	assert.equal(cfg.voice, "af_heart");
+	assert.deepEqual(Object.keys(cfg.scenes), ["Scene1_A", "Scene2_B"]);
+	assert.match(calls[0]!.args.join(" "), /generate_and_save/);
+	assert.deepEqual(durations, { Scene1_A: { scene_duration: 3 }, segments: {} });
+});
+
+test("render: sandboxed Manim at 1080p 30 fps for full videos; shorts let vertical() set the format", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	const out = await renderScene("Scene1_A", p, settings("full"));
+	assert.deepEqual(calls[0]!.args.slice(1), ["-m", "manim", "render", "-qh", "--fps", "30", "--disable_caching", "src/video_gd.py", "Scene1_A"]);
+	assert.equal(calls[0]!.cwd, p.intermediate);
+	assert.equal(out, path.join(p.intermediate, "media", "videos", "video_gd", "1080p30", "Scene1_A.mp4"));
+	calls = [];
+	const vert = await renderScene("Scene1_A", p, settings("short"));
+	assert.equal(calls[0]!.args.includes("--fps"), false);
+	assert.match(vert, /1920p30\/Scene1_A\.mp4$/);
+});
+
+test("join: each scene muxed with its audio then concatenated; shorts rewind, then pad the narration", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	const full = await joinVideo(["Scene1_A", "Scene2_B"], p, settings("full"));
+	assert.equal(full.video, path.join(p.final, "gd.mp4"));
+	const mux = calls.filter((c) => c.kind === "ffmpeg" && c.args.includes("-shortest"));
+	assert.equal(mux.length, 2);
+	assert.ok(mux[0]!.args.includes(path.join(p.audio, "Scene1_A.mp3")));
+	assert.ok(calls.some((c) => c.kind === "ffmpeg" && c.args.includes("concat")));
+	calls = [];
+	const short = await joinVideo(["Scene1_A"], p, settings("short"));
+	const order = calls.map((c) => (c.kind === "python" && body(c).includes("add_rewind") ? "rewind" : c.args.includes("apad") ? "apad" : c.args.includes("-frames:v") ? "cover" : "other"));
+	assert.ok(order.indexOf("rewind") < order.indexOf("apad"), order.join(","));
+	assert.match(body(calls.find((c) => body(c).includes("add_rewind"))!), /"duration": 1\.2/);
+	assert.ok(short.cover?.endsWith("gd_cover.png"));
+});
+
+test("captions are always on: full videos get the .srt and a burned-in copy; shorts get word captions burned in", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	const full = await addCaptions(p, settings("full"));
+	const prog = body(calls[0]!);
+	assert.match(prog, /generate_srt/);
+	assert.match(prog, /ffmpeg_with_libass/, "burned with a libass ffmpeg, like the skill's burn_captions");
+	assert.match(prog, /FontName=CMU Concrete/, "captions use the lessons' academic font");
+	assert.match(prog, /fontsdir=/);
+	assert.equal(full.srt, path.join(p.final, "gd.srt"));
+	assert.equal(full.captioned, path.join(p.final, "gd_captioned.mp4"));
+	calls = [];
+	const short = await addCaptions(p, settings("short"));
+	assert.match(body(calls[0]!), /generate_ass_words/);
+	assert.match(body(calls[0]!), /font="CMU Concrete"/);
+	assert.equal(short.captioned, path.join(p.final, "gd_short.mp4"));
+	assert.equal(short.srt, path.join(p.final, "gd_short.srt"));
+});
+
+test("a failing step surfaces its last error line", async () => {
+	mediaDeps.sandboxed = async () => ({ code: 1, stdout: "", stderr: "Traceback...\nNameError: name 'Arow' is not defined\n", denied: [], timedOut: false });
+	await assert.rejects(renderScene("Scene1_A", projectPaths("vid_abc123", "gd", root), settings()), /Scene1_A.*NameError: name 'Arow' is not defined/);
+	mediaDeps.sandboxed = async () => ({ code: 1, stdout: "", stderr: "PermissionError", denied: ["/Users/x/Library/Fonts/Weird.ttf"], timedOut: false });
+	await assert.rejects(renderScene("Scene1_A", projectPaths("vid_abc123", "gd", root), settings()), /sandbox blocked \/Users\/x\/Library\/Fonts\/Weird\.ttf/);
+});
