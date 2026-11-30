@@ -91,6 +91,14 @@ Repository Actions secrets:
 
 The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing credentials reach packaging only, not the Next build. The built-in `GITHUB_TOKEN` supplies scoped `GH_TOKEN`; no separate release token is needed. Never commit keys, certificates, passwords, or environment-secret files.
 
+## Unsigned releases on GitHub
+
+The fork ships an unsigned Apple Silicon build through [`release.yml`](../.github/workflows/release.yml); it has no signing secrets, notarization or in-app updates (no publish block in `electron-builder.yml`).
+
+To cut one: bump `version` in `package.json`, commit, `git tag v<version>`, and push the tag. The workflow fails if the tag is not `v` plus the package version, builds on `macos-26` (Xcode 26), ad-hoc signs, and attaches the `.dmg` to a GitHub Release. `npm run desktop:dist:unsigned` runs the same packaging locally.
+
+Testers download the `.dmg` from Releases, drag the app to Applications, then open System Settings → Privacy & Security and click **Open Anyway** once. New versions are downloaded from Releases again.
+
 ## Release runbook
 
 1. Agree scope/version and complete relevant gates and human functional acceptance. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.

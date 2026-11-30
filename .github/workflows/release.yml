@@ -1,0 +1,62 @@
+name: Release (unsigned Mac)
+
+# Pushing a tag v<package.json version> builds an unsigned Apple Silicon DMG
+# and attaches it to a GitHub Release. No notarization, no auto-update.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  mac-unsigned:
+    name: Unsigned macOS arm64 DMG
+    # macos-26 is Apple Silicon and carries Xcode 26 (needed for build/icon.icon).
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag matches package.json version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version v$VERSION" >&2
+            exit 1
+          fi
+      - name: Select Xcode 26
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$XCODE" ]; then
+            echo "No Xcode 26 found on this runner; build/icon.icon cannot be compiled." >&2
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - run: npm run plugins:setup
+      - run: npm run build
+      - run: node scripts/smoke-provider-runtime.mjs
+      - run: node scripts/build-server.mjs
+      - run: node scripts/smoke-server.mjs --electron
+      - name: Package (ad-hoc signed, not notarized)
+        run: npx electron-builder --mac --arm64 --publish never -c.mac.identity=- -c.mac.notarize=false
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Apple Silicon Macs (macOS 14+). Download the .dmg, drag the app to Applications. The first time, macOS blocks it: open System Settings → Privacy & Security and click Open Anyway. The app downloads its tools (LaTeX first, video and dictation tools when you use them) into its own folder.
+          NOTES
+          sed -i '' 's/^ *//' notes.md
+          gh release create "$TAG" dist/*.dmg --title "$TAG" --notes-file notes.md
