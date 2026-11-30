@@ -27,6 +27,7 @@ import { PluginWidgets } from "@/components/plugins";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { RuntimeSetupLine } from "@/components/runtime-status";
 import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 
 /**
@@ -571,6 +572,7 @@ function SessionsSidebar() {
 					)}
 				</OverlayScrollArea>
 
+				<RuntimeSetupLine />
 				<div className="px-2 pb-3 pt-1">
 					<Hint label="Settings" action="open-settings" side="right">
 						<button type="button" onClick={() => openSettings()} data-testid="settings-entry" className={navClass}>

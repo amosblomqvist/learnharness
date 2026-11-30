@@ -2,15 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 import { runSandboxed, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
 import { sceneHeader } from "../src/agent/video/coder.ts";
-import { videoPython, videoToolsDeps, videoToolsStatus } from "../src/server/video-tools.ts";
+import { videoPython } from "../src/server/video-tools.ts";
 import { runtimePaths } from "../src/server/runtime/paths.ts";
 import { ROOT } from "../config.ts";
 
-const original = { ...videoToolsDeps };
-afterEach(() => { Object.assign(videoToolsDeps, original); });
 
 test("the profile denies by default, has no network, and writes only where told", () => {
 	const p = sandboxProfile({ writable: ["/tmp/v1"], readable: ["/Users/x/tools"] });
@@ -45,26 +43,6 @@ test("Apple silicon: the profile refuses MacTeX and Homebrew, even under the /us
 	assert.equal(lines.at(-1), '(deny file-read* (subpath "/usr/local/texlive") (subpath "/Library/TeX") (subpath "/opt/homebrew"))', "last, so it wins over the allows");
 	// Elsewhere (no deny list): today's profile.
 	assert.match(sandboxProfile({ writable: ["/tmp/v1"], readable: [] }), /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
-});
-
-test("the tools check names what's missing with its install line", async () => {
-	Object.assign(videoToolsDeps, {
-		root: () => "/fake/tools",
-		exists: (p: string) => p === videoPython() || p.endsWith("video_utils/manim_helpers.py"),
-		run: async () => ({ code: 0, stdout: "", stderr: "" }),
-		which: (name: string) => (name === "latex" ? "/Library/TeX/texbin/latex" : null),
-	});
-	const status = await videoToolsStatus();
-	assert.equal(status.ready, false);
-	assert.deepEqual(status.missing, [{ what: "ffmpeg", install: "brew install ffmpeg" }]);
-	Object.assign(videoToolsDeps, { run: async (_cmd: string, args: string[]) => (args.join(" ").includes("ffmpeg_with_libass") ? { code: 1, stdout: "", stderr: "RuntimeError: No ffmpeg with libass found" } : { code: 0, stdout: "", stderr: "" }), which: () => "/x" });
-	const noLibass = await videoToolsStatus();
-	assert.deepEqual(noLibass.missing.map((m) => m.what), ["An ffmpeg that can burn captions (libass)"]);
-	assert.match(noLibass.missing[0]!.install, /pip install imageio-ffmpeg/);
-	Object.assign(videoToolsDeps, { run: async () => ({ code: 1, stdout: "", stderr: "ModuleNotFoundError: No module named 'kokoro'" }), which: () => "/x" });
-	const noKokoro = await videoToolsStatus();
-	assert.deepEqual(noKokoro.missing.map((m) => m.what).slice(0, 1), ["Python packages (manim, kokoro, pydub, soundfile)"]);
-	assert.match(noKokoro.missing[0]!.install, /pip install manim pydub "kokoro>=0\.9\.4" soundfile/);
 });
 
 const python = videoPython();

@@ -5,13 +5,14 @@ import { bindingForAction, formatBinding } from "@/src/core";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { SettingsGroup, SettingsRow } from "./controls";
 
-type Status = { model: string; state: string; message?: string };
+type Status = { model: string; state: string; message?: string; percent?: number };
 
 /** What each worker state means to the person reading Settings. */
 export function dictationStatusLine(status: Status | null): string {
 	if (!status) return "Checking";
 	switch (status.state) {
 		case "ready": return "Ready, running on this Mac";
+		case "setting-up": return `Setting up… (${status.percent ?? 0}%)`;
 		case "starting": return "Loading the model";
 		case "idle": return "Runs on this Mac; loads when you first dictate";
 		default: return status.message ?? "Unavailable";

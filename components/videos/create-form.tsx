@@ -13,7 +13,8 @@ import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/c
 import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocation, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
-import { createVideo, uploadVideoFile, videoTools, type VideoTools } from "./video-api";
+import { VideoSetupNote, useRuntimeStatus, videosBlocked } from "@/components/runtime-status";
+import { createVideo, uploadVideoFile } from "./video-api";
 
 const label = "mt-6 mb-2 flex items-baseline justify-between font-ui text-[13px] text-jlt-strong";
 const NOTES_ACCEPT = ".pdf,.pptx,.tex,.md,.markdown,.txt,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -90,13 +91,12 @@ export function VideoCreate() {
 	const suggestions = useSourceSuggestions();
 	const { configured, zeroKeys } = useModelSetup(true);
 	const [setupOpen, setSetupOpen] = useState(false);
-	const [tools, setTools] = useState<VideoTools | null>(null);
+	const runtime = useRuntimeStatus();
 	const [s, setS] = useState<VideoSettings>({ kind: "full", sources: [], minutes: 12, voice: "am_puck", review: true, concept: "" });
 	const [from, setFrom] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const seeded = useRef(false);
-	useEffect(() => { videoTools().then(setTools).catch(() => setTools(null)); }, []);
 	useEffect(() => {
 		if (seeded.current) return;
 		seeded.current = true;
@@ -108,7 +108,7 @@ export function VideoCreate() {
 	const set = <K extends keyof VideoSettings>(k: K, v: VideoSettings[K]) => setS((c) => ({ ...c, [k]: v }));
 	const files = s.sources.filter((x) => x.kind === "file");
 	const a = allocation(s.minutes);
-	const blocked = s.sources.length === 0 || (tools !== null && !tools.ready);
+	const blocked = s.sources.length === 0 || videosBlocked(runtime);
 	const go = async () => {
 		if (blocked || busy) return;
 		if (!configured || zeroKeys) { setSetupOpen(true); return; }
@@ -170,12 +170,7 @@ export function VideoCreate() {
 					</label>
 					<p className="mt-1.5 font-ui text-xs text-jlt-faint">{s.review ? "You'll see the outline and every line of narration, and can edit them before anything renders." : "It writes, checks and renders on its own. You can still read the script on the video page."}</p>
 
-					{tools && !tools.ready && (
-						<div role="alert" className="mt-5 rounded-md border border-border px-3 py-2.5 font-ui text-[13px] text-foreground">
-							<p className="mb-1">Videos need a few tools on this Mac:</p>
-							{tools.missing.map((m) => <p key={m.what} className="text-jlt-mute">{m.what}: <code className="font-mono text-xs">{m.install}</code></p>)}
-						</div>
-					)}
+					<VideoSetupNote status={runtime} />
 					{error && <p role="alert" className="mt-4 font-ui text-sm text-error">{error}</p>}
 					<div className="mt-8 flex items-center justify-end gap-3">
 						<span className="font-ui text-xs text-jlt-faint">{s.kind === "short" ? "About 8 minutes in all" : `Writing ~3 min, then rendering ~${Math.round(s.minutes * 3.3)} min`}</span>

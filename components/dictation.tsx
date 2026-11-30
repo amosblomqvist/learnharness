@@ -7,6 +7,7 @@ import { Hint } from "@/components/ui/hint";
 import { type DictationLanguage } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
+import { useRuntimeStatus } from "@/components/runtime-status";
 import { Segmenter } from "@/components/dictation-segmenter";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
@@ -152,8 +153,9 @@ async function transcribeSegment(pcm: Int16Array, language: DictationLanguage): 
 async function warmDictation(language: DictationLanguage): Promise<string | null> {
 	try {
 		const res = await fetch(`/api/dictation/status?language=${encodeURIComponent(language)}`, { method: "POST" });
-		const data = (await res.json()) as { state?: string; message?: string };
-		return data.state === "unsupported" || data.state === "missing-uv" ? data.message ?? "On-device dictation is unavailable." : null;
+		const data = (await res.json()) as { state?: string; message?: string; percent?: number };
+		if (data.state === "setting-up") return `Setting up… (${data.percent ?? 0}%)`;
+		return data.state === "unsupported" ? data.message ?? "On-device dictation is unavailable." : null;
 	} catch {
 		return null; // the first segment reports a real failure
 	}
@@ -650,6 +652,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked } = dictation;
 	const { open: openSettings } = useSettingsDialog();
+	const runtime = useRuntimeStatus();
+	const settingUp = !!runtime && runtime.supported && runtime.checked && !runtime.ready.dictation;
 	/** When this machine cannot run on-device dictation, the errored button
 	 *  opens Settings → Dictation (which says why); any other error retries. */
 	const unavailable = !!error && error.startsWith("On-device dictation");
@@ -698,8 +702,8 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		return (
 			<Hint
 				// The error line truncates in the button; its tooltip reveals it.
-				label={error ?? "Dictate"}
-				action={error ? undefined : "toggle-dictation"}
+				label={settingUp ? `Setting up… (${runtime?.percent.dictation}%)` : error ?? "Dictate"}
+				action={error || settingUp ? undefined : "toggle-dictation"}
 				side="top"
 			>
 				<button
@@ -712,7 +716,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 							toggle();
 						}
 					}}
-					disabled={disabled || blocked}
+					disabled={disabled || blocked || settingUp}
 					aria-label={error ? `Dictation failed: ${error}` : "Start dictation"}
 					data-testid="dictation-toggle"
 					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-sm border border-border font-ui text-xs text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground"

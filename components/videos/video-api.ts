@@ -33,11 +33,6 @@ export async function uploadVideoFile(file: File): Promise<VideoFile> {
 	return (await json<{ file: VideoFile }>(await fetch("/api/videos/uploads", { method: "POST", body: form }))).file;
 }
 
-export type VideoTools = { ready: boolean; missing: { what: string; install: string }[] };
-export async function videoTools(): Promise<VideoTools> {
-	return json<VideoTools>(await fetch("/api/videos/tools", { cache: "no-store" }));
-}
-
 export const videoActions = {
 	edit: async (id: string, edits: { key: string; text: string }[]) => json<VideoResponse>(await fetch(`/api/videos/${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ edits }) })),
 	revise: async (id: string, feedback: string) => json<{ video: VideoRecord }>(await post(`/api/videos/${id}/revise`, { feedback })),
