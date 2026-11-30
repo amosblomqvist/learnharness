@@ -314,28 +314,23 @@ async function clickIcon(detail: number) {
 	await act(async () => archiveIcon().dispatchEvent(event));
 }
 
-it("a double click on a row's archive icon archives only that row, however slow", async () => {
+// Owner, 2026-11-30: clicking Archive down the list must archive every row in turn, without
+// pausing between clicks. The app-wide double-click guard used to drop every click after the
+// first (click count > 1), so only one chat was archived until the pointer rested.
+it("rapid clicks on the archive icon archive each row as it slides under the pointer", async () => {
 	puts.length = 0;
 	// An earlier test's menu tail (swallowDoubleClickTail, 500 ms) lapses first: only AppShell's guard is under test.
 	await new Promise((resolve) => setTimeout(resolve, 500));
-	const realNow = Date.now;
-	try {
-		await clickIcon(1);
-		// The row hid at once; the next row's icon now sits under the pointer.
-		// A slow double click (the OS setting) is still click count 2.
-		const later = realNow() + 800;
-		Date.now = () => later;
-		await clickIcon(2);
-	} finally {
-		Date.now = realNow;
-	}
+	await clickIcon(1);
+	// The row hid at once; the next row's icon now sits under the pointer, and the browser counts this as click 2.
+	await clickIcon(2);
 	await settle();
 	await settle();
-	assert.deepEqual(puts, ["/api/chats/chat_a"]);
+	assert.deepEqual(puts, ["/api/chats/chat_a", "/api/chats/chat_b"]);
 });
 
 it("two quick single clicks on two rows' archive icons archive both", async () => {
-	await settle(); // the failed PUT above put Alpha back
+	await settle(); // the failed PUTs above put the rows back
 	puts.length = 0;
 	await clickIcon(1);
 	await clickIcon(1);
