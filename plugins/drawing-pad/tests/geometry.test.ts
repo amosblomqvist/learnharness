@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { exportBounds, exportRaster, inkBounds, referenceBounds, viewOrigin } from "../src/geometry.ts";
+import { ZOOM_STEPS, exportBounds, snapZoom, zoomStep, exportRaster, inkBounds, referenceBounds, viewOrigin, zoomAt } from "../src/geometry.ts";
 import type { Stroke } from "../src/strokes.ts";
 const pen = (x: number, y: number, pressure = .5): Stroke => ({ tool: "pen", points: [{ x, y, pressure }] });
 it("resize changes translation, never world scale; widening reveals both sides", () => {
@@ -59,4 +59,24 @@ it("erased distant strokes do not expand the crop and Undo restores their bounds
   assert.ok(exportBounds(0, 0, [far, near])!.width > 100000);
   assert.equal(exportBounds(600, 200, [far, erase]), undefined);
   assert.equal(inkBounds([]), undefined);
+});
+it("zoomStep moves to the neighbouring level from any zoom; zoomAt keeps the cursor's world point fixed and clamps", () => {
+  assert.equal(zoomStep(1, -1), 1.1); assert.equal(zoomStep(1, 1), .9);
+  assert.equal(zoomStep(1.03, -1), 1.1); assert.equal(zoomStep(1.03, 1), 1);
+  assert.equal(zoomStep(2, -1), 2); assert.equal(zoomStep(.5, 1), .5);
+  const cursor = { x: 120, y: -80 };
+  let camera = { pan: { x: -300, y: 50 }, zoom: 1 };
+  const world = { x: (cursor.x - camera.pan.x) / camera.zoom, y: (cursor.y - camera.pan.y) / camera.zoom };
+  for (const target of [1.1, 1.37, 1.9, 3]) {
+    camera = zoomAt(camera.pan, camera.zoom, target, cursor);
+    assert.equal(camera.zoom, Math.min(2, target));
+    assert.ok(Math.abs(camera.pan.x + camera.zoom * world.x - cursor.x) < 1e-9 && Math.abs(camera.pan.y + camera.zoom * world.y - cursor.y) < 1e-9);
+  }
+  camera = zoomAt(camera.pan, camera.zoom, 1, cursor);
+  assert.ok(Math.abs(camera.pan.x + 300) < 1e-9 && Math.abs(camera.pan.y - 50) < 1e-9, "back to 100% returns to the exact view");
+  assert.equal(zoomAt(camera.pan, camera.zoom, .1, cursor).zoom, ZOOM_STEPS[0]);
+});
+it("snapZoom lands a zoom within 2% of a step on it and leaves others alone", () => {
+  assert.equal(snapZoom(.997), 1); assert.equal(snapZoom(1.016), 1); assert.equal(snapZoom(1.23), 1.25); assert.equal(snapZoom(.495), .5);
+  assert.equal(snapZoom(1.05), 1.05); assert.equal(snapZoom(1.37), 1.37);
 });

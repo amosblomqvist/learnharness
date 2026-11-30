@@ -25,6 +25,7 @@ export interface SessionSheet {
   draft?: Draft;
   tool: Tool;
   pan: { x: number; y: number };
+  zoom: number;
   readonly seenPoses: Set<string>;
   sentSignature: string;
   readTicket: number;
@@ -47,7 +48,7 @@ export class Sheets {
   session(id: string, kind: SessionSheet["kind"]): SessionSheet {
     let state = this.sessions.get(id);
     if (!state) {
-      state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
+      state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, zoom: 1, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
       this.sessions.set(id, state);
     }
     if (state.kind !== kind) throw new Error("Drawing session kind changed.");
@@ -92,7 +93,7 @@ export class Sheets {
   create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">): Draft {
     const draft = { ...sheet, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
     state.draft = draft;
-    state.pan = { x: 0, y: 0 };
+    state.pan = { x: 0, y: 0 }; state.zoom = 1;
     this.publish("sheet");
     return draft;
   }
@@ -103,7 +104,7 @@ export class Sheets {
   }
   setTool(state: SessionSheet, tool: Tool): void { state.tool = tool; this.publish("tool"); }
   /** Camera movement is not a content edit and cannot invalidate an acceptance. */
-  setPan(state: SessionSheet, pan: SessionSheet["pan"]): void { state.pan = pan; this.publish("camera"); }
+  setCamera(state: SessionSheet, pan: SessionSheet["pan"], zoom = state.zoom): void { state.pan = pan; state.zoom = zoom; this.publish("camera"); }
   undo(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, state.draft.strokes.slice(0, -1)); }
   clear(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, []); }
   dropUntouched(state: SessionSheet): void {
@@ -149,7 +150,7 @@ export class Sheets {
     state.draft = undefined;
     state.sentSignature = "";
     state.tool = "pen";
-    state.pan = { x: 0, y: 0 };
+    state.pan = { x: 0, y: 0 }; state.zoom = 1;
     this.newProblem(state);
     this.publish("sheet");
     return true;

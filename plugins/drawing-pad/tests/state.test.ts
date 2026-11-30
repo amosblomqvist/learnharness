@@ -56,10 +56,10 @@ it("off-screen ink remains eligible regardless of the current viewport", () => {
 });
 it("panning never changes content, revision, resend detection, or acceptance ownership", () => {
   const { sheets, state } = fixture("practice"); sheets.update(state, [stroke()]); const captured = sheets.capture(state)!;
-  const draft = state.draft; sheets.setTool(state, "hand"); sheets.setPan(state, { x: -10000, y: 5000 });
+  const draft = state.draft; sheets.setTool(state, "hand"); sheets.setCamera(state, { x: -10000, y: 5000 });
   assert.equal(state.draft, draft); assert.equal(sheets.signature(state), captured.signature);
   sheets.accepted(captured); assert.equal(sheets.pending(state), false);
-  sheets.setPan(state, { x: 3, y: -40 }); assert.equal(sheets.capture(state)!.sendImage, false);
+  sheets.setCamera(state, { x: 3, y: -40 }); assert.equal(sheets.capture(state)!.sendImage, false);
 });
 it("export scale is frozen per attempt and does not edit ink or force unchanged practice resends", () => {
   const { sheets, state } = fixture("practice"); sheets.update(state, [stroke()]); const captured = sheets.capture(state)!;
@@ -70,16 +70,18 @@ it("export scale is frozen per attempt and does not edit ink or force unchanged 
 });
 it("teaching acceptance still clears after a camera-only change", () => {
   const { sheets, state } = fixture(); sheets.update(state, [stroke()]); const captured = sheets.capture(state)!;
-  sheets.setPan(state, { x: 100, y: -500 }); sheets.accepted(captured);
+  sheets.setCamera(state, { x: 100, y: -500 }); sheets.accepted(captured);
   assert.equal(state.draft!.strokes.length, 0); assert.deepEqual(state.pan, { x: 100, y: -500 });
 });
 it("camera position belongs to each session and resets only with a new sheet/problem", () => {
   const { sheets, state } = fixture("practice"); sheets.observePoses(state, ["p1"], true); sheets.update(state, [stroke()]);
-  sheets.setPan(state, { x: -800, y: 1200 });
-  assert.deepEqual(sheets.session("b", "practice").pan, { x: 0, y: 0 });
+  sheets.setCamera(state, { x: -800, y: 1200 }, 2);
+  assert.deepEqual(sheets.session("b", "practice").pan, { x: 0, y: 0 }); assert.equal(sheets.session("b", "practice").zoom, 1);
+  sheets.setCamera(state, { x: -800, y: 1200 }); assert.equal(state.zoom, 2);
   assert.deepEqual(sheets.session("a", "practice").pan, { x: -800, y: 1200 });
   sheets.setTool(state, "hand"); sheets.observePoses(state, ["p1", "p2"]);
-  assert.deepEqual(state.pan, { x: 0, y: 0 }); assert.equal(state.tool, "pen");
+  assert.deepEqual(state.pan, { x: 0, y: 0 }); assert.equal(state.zoom, 1); assert.equal(state.tool, "pen");
+  sheets.setCamera(state, { x: 1, y: 1 }, .5); sheets.create(state, blank); assert.equal(state.zoom, 1);
 });
 it("color changes recolor all held sheets and count as practice changes", () => {
   const { sheets, state } = fixture("practice"); sheets.update(state, [stroke()]); sheets.accepted(sheets.capture(state)!);
@@ -122,7 +124,7 @@ it("closing a fully erased sheet preserves its undo history", () => {
 it("palette replacement merges into the newest strokes and preserves reference geometry, camera and attempt snapshots", () => {
   const { sheets, state } = fixture(); sheets.update(state, [stroke()]);
   const before = sheets.capture(state)!, old = state.draft!;
-  sheets.setPan(state, { x: 42, y: -17 }); sheets.update(state, [...old.strokes, stroke(80)]);
+  sheets.setCamera(state, { x: 42, y: -17 }); sheets.update(state, [...old.strokes, stroke(80)]);
   sheets.setPalette("#000000", "light", new Map([[state, { id: old.id, background: "light-reference", backgroundColor: "#ffffff" }]]));
   const next = sheets.capture(state)!;
   assert.equal(next.draft.background, "light-reference"); assert.equal(next.color, "#000000");
@@ -185,7 +187,7 @@ it("publishes the reason for every change: ink for strokes, camera for pan, tool
   sheets.create(state, blank); assert.deepEqual(reasons, ["sheet"]); reasons.length = 0;
   for (let i = 0; i < 5; i++) sheets.update(state, [...state.draft!.strokes, stroke(i * 20)]);
   assert.deepEqual(reasons, ["ink", "ink", "ink", "ink", "ink"]); reasons.length = 0;
-  sheets.setPan(state, { x: 5, y: 6 }); assert.deepEqual(reasons, ["camera"]); reasons.length = 0;
+  sheets.setCamera(state, { x: 5, y: 6 }); assert.deepEqual(reasons, ["camera"]); reasons.length = 0;
   sheets.setTool(state, "eraser"); assert.deepEqual(reasons, ["tool"]); reasons.length = 0;
   sheets.undo(state); sheets.clear(state); assert.deepEqual(reasons, ["ink", "ink"]); reasons.length = 0;
   sheets.setColor("#ff0000"); sheets.dropUntouched(state); assert.deepEqual(reasons, ["sheet", "sheet"]);

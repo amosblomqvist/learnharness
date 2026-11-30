@@ -31,18 +31,28 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   dock column minus outer padding, shell borders, and question padding. It does not
   use the window width, even when first opened in a narrow window. Height includes
   the complete content. The reference center defines the world origin; the camera
-  places it bottom-center with a 24px gap. Resizing retains that bottom-center anchor
-  and the saved Hand-pan offset without scaling or rewrapping the reference or ink.
+  places it bottom-center with a 24px gap at 100% zoom. Resizing retains that anchor
+  and the saved pan and zoom without rewrapping the reference or ink.
   Pen and Eraser work over the whole surface, including beyond the reference.
   Blank sheets retain their centered origin.
-- **Hand** drags the view at fixed scale, moving reference and ink together. Camera
-  position is retained with each held session sheet across closing/navigation/remounts.
+- **Hand** drags the view, moving reference and ink together. Camera position and
+  zoom are retained with each held session sheet across closing/navigation/remounts,
+  and reset with a new sheet or problem.
   Off-screen ink remains eligible for export; camera movement is not a content edit
   or an Undo entry. Holding the **right mouse button** and dragging temporarily
   pans with any selected tool; release or cancellation ends that gesture without
   switching tools, drawing/erasing, or adding an Undo entry. Pointer capture keeps
   panning/release working outside the canvas. Stylus-eraser behavior is unchanged.
-  No zoom or Redo.
+  No Redo.
+- **Ctrl+wheel** zooms the camera around the cursor, from 50% to 200%. A mouse-wheel
+  notch moves one step (50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200%), always
+  passing through exactly 100%. A trackpad pinch zooms smoothly and, when it pauses
+  within 2% of a step, settles onto it. A small label shows the level while it
+  changes. Plain wheel does not zoom, and wheel input is ignored during a stroke or pan.
+  Cmd/Ctrl+0, + and - remain the app's own zoom; the pad has no zoom shortcut.
+  Strokes keep their width in drawing coordinates, so they look thicker zoomed in,
+  and export ignores zoom. The 200% cap keeps ink written while zoomed in large
+  enough to stay readable in the exported image.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
   handwriting contribution's pressure-sensitive pen/mouse mechanics. Touch is ignored.
   Pen, Eraser, Hand, and Undo are icon-only controls with accessible names and tooltips;
@@ -214,7 +224,7 @@ The fixture uses actual host Markdown/math/Mermaid and action/shortcut/Keyboard
 components. Surface shells, preference fields, submission acceptance and event
 transport remain adapters, not an installed app. It inspects canvas pixels and
 composite PNGs, export limits, camera-independent geometry, practice image suppression,
-remount/cancellation cleanup, fonts, shortcuts and right-drag/pen gestures. `--built`
+remount/cancellation cleanup, fonts, shortcuts, zoom and right-drag/pen gestures. `--built`
 loads `dist/main.js`; source-mode tests do not regenerate the bundle.
 
 Use disposable data and loopback fixtures, not real learning profiles or paid providers.

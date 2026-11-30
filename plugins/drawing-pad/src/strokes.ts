@@ -150,11 +150,11 @@ export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, c
 /** Full repaint of already-resolved visible strokes. Leaves the world
  * transform set, so later segments can be painted on top incrementally. */
 export function paintStrokes(context: CanvasRenderingContext2D, width: number, height: number, visible: readonly Stroke[], color: string,
-  origin: { x: number; y: number } = { x: 0, y: 0 }): void {
+  origin: { x: number; y: number } = { x: 0, y: 0 }, zoom = 1): void {
   const canvas = context.canvas;
   context.resetTransform();
   context.clearRect(0, 0, canvas.width, canvas.height);
-  context.setTransform(canvas.width / width, 0, 0, canvas.height / height, origin.x * canvas.width / width, origin.y * canvas.height / height);
+  context.setTransform(zoom * canvas.width / width, 0, 0, zoom * canvas.height / height, origin.x * canvas.width / width, origin.y * canvas.height / height);
   for (const stroke of visible) paintStroke(context, stroke, color);
 }
 export function paintInk(canvas: HTMLCanvasElement, width: number, height: number, strokes: readonly Stroke[], color: string,
