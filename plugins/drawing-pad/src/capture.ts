@@ -75,6 +75,9 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
     } finally { observer.disconnect(); }
     const image = new Image(); image.src = svg!;
     await abortable(image.decode(), signal);
+    // decode() resolves before the SVG's embedded fonts apply. Drawn now, uncached
+    // glyphs lay out wider and wrap labels the clone froze to their exact width.
+    await frame(signal);
     // Freeze the reference at its rendered CSS-pixel size. Never fit it to a viewport.
     width = frozenSize?.width ?? root.clientWidth; height = frozenSize?.height ?? root.scrollHeight;
     canvas.width = Math.max(1, Math.round(width * pixelRatio));
