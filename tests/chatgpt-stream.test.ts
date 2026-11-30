@@ -146,7 +146,9 @@ test("account-offered GPT-6.2 models use the ChatGPT lease, not the configured A
 	try {
 		await refreshConnectionCatalog("chatgpt");
 		for (const { id } of models) {
-			requests = []; responseEvents = [complete()];
+			// FORK: an empty completed reply is an error here (chatgpt-stream.ts), so the scratch reply has text.
+			const reply = { type: "message", id: "msg_scratch", role: "assistant", status: "completed", content: [{ type: "output_text", text: "Visible reply", annotations: [] }] };
+			requests = []; responseEvents = [{ type: "response.output_item.added", output_index: 0, item: reply }, { type: "response.output_item.done", output_index: 0, item: reply }, complete([reply])];
 			const engine = piEngineForSpec({ provider: "chatgpt", id });
 			const result = await engine.streamFn(engine.model, context()).result();
 			assert.equal(result.stopReason, "stop");

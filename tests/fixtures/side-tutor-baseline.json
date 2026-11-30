@@ -138,6 +138,18 @@
 			"binding": "mod+shift+s"
 		},
 		{
+			"id": "toggle-why",
+			"label": "Toggle all Why",
+			"scope": "chat",
+			"binding": "mod+y"
+		},
+		{
+			"id": "toggle-agent-thinking",
+			"label": "Toggle all agent thinking",
+			"scope": "chat",
+			"binding": ""
+		},
+		{
 			"id": "find",
 			"label": "Find",
 			"scope": "global",

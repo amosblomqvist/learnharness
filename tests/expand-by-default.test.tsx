@@ -62,7 +62,7 @@ it("Start expanded: three switches that write the appearance section and apply l
 	const globals = globalThis as Record<string, unknown>;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
-		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, // FORK: the fork's Settings writer signals other surfaces with a window CustomEvent
 		fetch: async (url: string, init?: RequestInit) => {
 			if (init?.method === "PUT") {
 				const next = JSON.parse(String(init.body)) as AppearanceSettings;
