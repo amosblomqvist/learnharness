@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { runSandboxed, sandboxDenied, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
 import { sceneHeader } from "../src/agent/video/coder.ts";
 import { videoPython } from "../src/server/video-tools.ts";
@@ -48,27 +48,56 @@ test("Apple silicon: the profile refuses to read or run /usr/local, MacTeX, Home
 	assert.match(sandboxProfile({ writable: ["/tmp/v1"], readable: [], closing: [] }), /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
 });
 
+/** Throwaway folders the install-root rules can accept: below the home folder, not in system temp,
+ *  the repo, the data or the runtime. Removed when the tests end. */
+const fixtures: string[] = [];
+after(() => { for (const f of fixtures) fs.rmSync(f, { recursive: true, force: true }); });
+function fixtureDir(base = path.join(os.homedir(), ".cache")): string {
+	fs.mkdirSync(base, { recursive: true });
+	const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(base, "jlt-sbx-root-")));
+	fixtures.push(dir);
+	return dir;
+}
+/** A fake install: each of `files` (relative) is written, executable unless it ends in "!". */
+function fakeInstall(files: string[], base?: string): string {
+	const dir = fixtureDir(base);
+	for (const f of files) {
+		const plain = f.endsWith("!");
+		const file = path.join(dir, plain ? f.slice(0, -1) : f);
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.writeFileSync(file, "x", { mode: plain ? 0o644 : 0o755 });
+	}
+	return dir;
+}
+
 test("Apple silicon: install roots the user chose are re-allowed after the deny, and only those", () => {
-	const closing = sandboxDenied(["/usr/local/texlive/2026", "/opt/homebrew/Cellar/ffmpeg/8.0"], true);
+	const py = fakeInstall(["bin/python3"]);
+	const lib = fakeInstall(["lib/libass.9.dylib!"]);
+	const closing = sandboxDenied([py, lib], true);
 	const launchers = sandboxProfile({ writable: ["/tmp/v1"], readable: [] }).split("\n").find((l) => l.startsWith("(deny process-exec"));
 	assert.deepEqual(closing, [
 		'(deny file-read* process-exec (subpath "/usr/local") (subpath "/Library/TeX") (subpath "/opt/homebrew") (subpath "/Library/Frameworks/Python.framework"))',
-		'(allow file-read* process-exec (subpath "/usr/local/texlive/2026") (subpath "/opt/homebrew/Cellar/ffmpeg/8.0"))',
+		`(allow file-read* process-exec (subpath ${JSON.stringify(py)}) (subpath ${JSON.stringify(lib)}))`,
 		launchers,
 	]);
 	const lines = sandboxProfile({ writable: ["/tmp/v1"], readable: [], closing }).split("\n");
 	assert.deepEqual(lines.slice(-3), closing, "the re-allow comes after the deny (SBPL's last matching rule wins); the launcher block after both");
 });
 
-/** As the sandbox sees a path (sandboxDenied names the realpath'd root). */
-const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); } };
+/** As the sandbox sees a path: resolved with the on-disk case (sandboxDenied names it so). */
+const real = (p: string): string => { try { return fs.realpathSync.native(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); } };
 
-test("an install root that would open the system, the user's files, the app or a denied tree is refused, by name", () => {
+test("an install root that would open the system, the user's files, the app or a denied tree is refused, by name, in any letter case", () => {
 	const home = os.homedir();
+	const me = path.basename(home);
+	const good = fakeInstall(["bin/python3"]);
+	const tools = ["bin/python3"];
 	const refused = [
 		"/", home, "/usr", "/usr/local", "/bin", "/sbin", "/System", "/Library", "/private", "/opt", "/opt/homebrew", "/Applications", "/Users", "/Volumes",
 		"/Library/TeX", "/Library/Frameworks", "/Library/Frameworks/Python.framework",
 		ROOT, path.dirname(ROOT), runtimeRoot(), PATHS.data,
+		// The disk and the sandbox ignore letter case.
+		"/USR/LOCAL", `/users/${me}`, `/USERS/${me}`, "/USERS", "/OPT/HOMEBREW", "/PRIVATE/VAR/folders",
 		// A folder right in the home folder holds the user's files, not one tool.
 		path.join(home, "Documents"), path.join(home, "Desktop"), path.join(home, "Downloads"), path.join(home, "Library"), path.join(home, ".ssh"), path.join(home, "tools"),
 		// System temp and config (each lands under /private once realpath'd), and every run's temp folder.
@@ -76,17 +105,30 @@ test("an install root that would open the system, the user's files, the app or a
 		// Nothing below system temp either: real installs never live there.
 		"/private/tmp/tools/ffmpeg", "/tmp/tools/ffmpeg", "/private/var/db/tools", "/var/tools/python", path.join(os.tmpdir(), "jlt-run-x", "tools"), path.dirname(os.tmpdir()),
 		// Other users' files.
-		"/Users/Shared", "/Users/Shared/tools/.venv", path.join("/Users", `not-${path.basename(home)}`, "tools", ".venv"),
+		"/Users/Shared", "/Users/Shared/tools/.venv", path.join("/Users", `not-${me}`, "tools", ".venv"),
+		// Inside the app's own folders, even when it looks like a tool install.
+		fakeInstall(tools, path.join(ROOT, "node_modules", ".cache")), fakeInstall(tools, PATHS.data), ...(fs.existsSync(runtimePaths().videoEnv) ? [runtimePaths().videoEnv] : []),
+		// Not a folder; a folder that doesn't exist.
+		path.join(good, "bin", "python3"), path.join(good, "missing"),
+		// A folder that holds no tool (like ~/.ssh): not an install.
+		fakeInstall(["config!", "id_ed25519!", "known_hosts!"]),
+		// The tools are too deep, a "python3" that can't run, a library too deep.
+		fakeInstall(["a/b/c/d/python3"]), fakeInstall(["bin/python3!"]), fakeInstall(["a/b/c/libx.dylib!"]),
 	];
 	for (const root of refused) {
 		for (const supported of [true, false]) {
-			assert.throws(() => sandboxDenied([root], supported), (e: Error) => e.message.includes(real(root)), root);
-			assert.throws(() => sandboxDenied(["/usr/local/texlive/2026", root], supported), Error, `${root} among good roots`);
+			assert.throws(() => sandboxDenied([root], supported), (e: Error) => e.message.startsWith("The sandbox won't open ") && e.message.toLowerCase().includes(real(root).toLowerCase()), root);
+			assert.throws(() => sandboxDenied([good, root], supported), Error, `${root} among good roots`);
 		}
 	}
-	for (const root of ["/usr/local/texlive/2026", "/opt/homebrew/Cellar/ffmpeg/8.0", path.join(home, "tools", ".venv"), path.join(home, "Library", "TinyTeX"), "/usr/bin"]) {
-		assert.doesNotThrow(() => sandboxDenied([root], true), root);
-	}
+	const texlive = fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").filter((y) => /^\d{4}$/.test(y)).sort() : [];
+	const accepted = [
+		good, fakeInstall(["bin/python3.12"]), fakeInstall(["a/b/c/ffmpeg"]), fakeInstall(["bin/kpsewhich", "bin/latex", "bin/dvisvgm"]), fakeInstall(["bin/ffprobe"]),
+		fakeInstall(["lib/libass.9.dylib!"]), fakeInstall(["a/b/_x.cpython-312-darwin.so!"]),
+		// This Mac's real installs, when it has them.
+		...[path.join(home, "tools", ".venv"), ...(texlive.length ? [path.join("/usr/local/texlive", texlive.at(-1)!)] : []), "/usr/bin"].filter((d) => fs.existsSync(d)),
+	];
+	for (const root of accepted) assert.doesNotThrow(() => sandboxDenied([root], true), root);
 });
 
 test("no install root can reopen the launchers: their exec block is repeated after the re-allow", () => {
@@ -96,15 +138,11 @@ test("no install root can reopen the launchers: their exec block is repeated aft
 });
 
 test("install roots are realpath'd before they go in the profile (the sandbox matches real paths)", () => {
-	// Not in the system temp folder: install roots may not be there.
-	const cache = path.join(ROOT, "node_modules", ".cache");
-	fs.mkdirSync(cache, { recursive: true });
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(cache, "jlt-sbx-root-")));
-	try {
-		fs.mkdirSync(path.join(dir, "real"));
-		fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
-		assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-2), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
-	} finally { fs.rmSync(dir, { recursive: true, force: true }); }
+	const dir = fakeInstall(["real/bin/python3"]);
+	fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
+	assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-2), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
+	// Typed in another letter case, it goes in with the case on disk.
+	assert.deepEqual(sandboxDenied([path.join(dir, "REAL")], true).at(-2), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
 });
 
 const python = videoPython();
@@ -266,21 +304,16 @@ test("live: Apple silicon refuses all of /usr/local, MacTeX, Homebrew and python
 	const texlive = fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").filter((y) => /^\d{4}$/.test(y)).sort() : [];
 	const factory = "/Library/TeX/Distributions/.FactoryDefaults";
 	const macTeX = fs.existsSync(factory) ? fs.readdirSync(factory).sort() : [];
-	// The newest TeX Live under each tree is the "chosen" install; the older ones and the rest stay blocked.
-	const chosen = [
-		...(texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive.at(-1)!)] : []),
-		...(macTeX.length >= 2 ? [path.join(factory, macTeX.at(-1)!)] : []),
-	];
-	const allowed = [
-		...(texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive.at(-1)!, "texmf-dist", "ls-R")] : []),
-		...(macTeX.length >= 2 ? [path.join(factory, macTeX.at(-1)!, "Contents", "TeXDistVersion")] : []),
-	].filter((f) => fs.existsSync(f));
+	// The newest TeX Live is the "chosen" install (MacTeX's /Library/TeX/texbin leads into it);
+	// the older one and the rest of /Library/TeX stay blocked.
+	const chosen = texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive.at(-1)!)] : [];
+	const allowed = (texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive.at(-1)!, "texmf-dist", "ls-R")] : []).filter((f) => fs.existsSync(f));
 	const blocked = [
 		firstExisting("/usr/local/bin/gs-noX11", "/usr/local/bin/gs"),
 		firstExisting(...filesIn("/usr/local/bin")),
 		firstExisting(...filesIn("/usr/local/lib")),
 		...(texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive[0]!, "texmf-dist", "ls-R")] : []),
-		...(macTeX.length >= 2 ? [path.join(factory, macTeX[0]!, "Contents", "TeXDistVersion")] : []),
+		...macTeX.map((y) => path.join(factory, y, "Contents", "TeXDistVersion")),
 		"/Library/TeX/Distributions/TeXDist-description.rtf",
 		firstExisting(...filesIn("/Library/Frameworks/Python.framework/Versions").map((v) => path.join(v, "Python"))),
 		"/opt/homebrew/bin/brew",
@@ -291,6 +324,7 @@ test("live: Apple silicon refuses all of /usr/local, MacTeX, Homebrew and python
 	const kpse = (year: string) => path.join("/usr/local/texlive", year, "bin", "universal-darwin", "kpsewhich");
 	const runs = texlive.length >= 2 && fs.existsSync(kpse(texlive.at(-1)!)) ? kpse(texlive.at(-1)!) : "";
 	const refused = texlive.length >= 2 && fs.existsSync(kpse(texlive[0]!)) ? kpse(texlive[0]!) : "";
+	const texbin = runs && fs.existsSync("/Library/TeX/texbin/kpsewhich") && fs.realpathSync("/Library/TeX/texbin/kpsewhich") === runs ? "/Library/TeX/texbin/kpsewhich" : "";
 	const code = `
 import subprocess
 for f in ${JSON.stringify(allowed)}:
@@ -309,6 +343,7 @@ def run(label, program):
 run("gs:", ${JSON.stringify(gs ?? "")})
 run("chosen tex:", ${JSON.stringify(runs)})
 run("other tex:", ${JSON.stringify(refused)})
+run("texbin:", ${JSON.stringify(texbin)})
 `;
 	const r = await runSandboxed([python, "-c", code], { cwd: videoDir, writeDir: videoDir, timeoutMs: 60_000, allowRoots: chosen });
 	assert.equal(r.code, 0, r.stderr.slice(-1500));
@@ -318,6 +353,7 @@ run("other tex:", ${JSON.stringify(refused)})
 	if (gs) assert.match(r.stdout, /^gs: blocked$/m, r.stdout);
 	if (runs) assert.match(r.stdout, /^chosen tex: ran$/m, r.stdout);
 	if (refused) assert.match(r.stdout, /^other tex: blocked$/m, r.stdout);
+	if (texbin) assert.match(r.stdout, /^texbin: ran$/m, r.stdout);
 });
 
 test("live: a full Manim render with MathTex and Text still works under the tighter profile", { skip: !live && "no sandbox-exec or runtime video env", timeout: 5 * 60_000 }, async () => {
@@ -336,7 +372,7 @@ class Probe(Scene):
 
 test("live: no install root reopens the sandbox: /, system temp, /etc and other users are refused before anything runs; the launchers stay blocked under an allowed parent", { skip: (!live || !runtimeSupported()) && "no sandbox-exec, runtime video env or Apple silicon" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
-	for (const bad of ["/", "/tmp", "/etc", os.tmpdir(), "/Users/Shared"]) {
+	for (const bad of ["/", "/tmp", "/etc", os.tmpdir(), "/Users/Shared", "/USR/LOCAL", `/users/${path.basename(os.homedir())}`, "/USERS", "/OPT/HOMEBREW", "/PRIVATE/VAR/folders"]) {
 		assert.throws(() => runSandboxed([python, "-c", "print(1)"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 30_000, allowRoots: [bad] }), /won't open/, bad);
 	}
 	assert.deepEqual(fs.readdirSync(videoDir), [], "no run folder left behind");

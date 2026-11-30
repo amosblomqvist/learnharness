@@ -28,11 +28,11 @@ const SYSTEM_BIN = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
  *  code may not read (or run) these, even where they sit under the /usr and /Library/Frameworks it reads. */
 export const FOREIGN_TOOLS = ["/usr/local", "/Library/TeX", "/opt/homebrew", "/Library/Frameworks/Python.framework"];
 
-/** A path as the sandbox sees it: symlinks resolved, through the nearest existing parent
- *  for a path that doesn't exist yet. */
+/** A path as the sandbox sees it: symlinks resolved and the letter case as on disk, through
+ *  the nearest existing parent for a path that doesn't exist yet. */
 function realish(p: string): string {
 	try {
-		return fs.realpathSync(p);
+		return fs.realpathSync.native(p);
 	} catch {
 		const parent = path.dirname(p);
 		return parent === p ? p : path.join(realish(parent), path.basename(p));
@@ -80,22 +80,65 @@ const PROTECTED = () => [
 	...FOREIGN_TOOLS, ROOT, runtimeRoot(), PATHS.data,
 ];
 
-const inside = (p: string, dir: string) => p === dir || p.startsWith(dir === "/" ? "/" : `${dir}/`);
+/** Folders no install root may be inside, either: system temp (/private/tmp, /private/var, the
+ *  temp folder where every sandboxed run's own temp folder lives) and the app's own folders. */
+const NOT_INSIDE = () => [os.tmpdir(), "/private/tmp", "/private/var", ROOT, runtimeRoot(), PATHS.data];
 
-/** An install root the sandbox may re-allow, realpath'd; throws for one that would open up far
- *  more than a tool: a protected folder or one holding it, a folder right in the home folder,
- *  anything in another user's home folder or /Users/Shared, or anything in system temp
- *  (/private/tmp, /private/var, the temp folder where every sandboxed run's own temp folder
- *  lives): real installs never live there. */
+/** `p` is `dir` or inside it, ignoring letter case as the disk and the sandbox do. */
+const inside = (p: string, dir: string) => {
+	const a = p.toLowerCase(), b = dir.toLowerCase();
+	return a === b || a.startsWith(b === "/" ? "/" : `${b}/`);
+};
+
+const TOOL = /^(python3|python3\..+|ffmpeg|ffprobe|latex|kpsewhich|dvisvgm)$/;
+const LIBRARY = /\.(dylib|so)$/;
+
+/** Does `root` look like a tool install: a program the videos use (Python, ffmpeg, TeX) within
+ *  3 folder levels, or a library within 2 (a Homebrew library's install)? Folder links aren't
+ *  followed; the search gives up after a few thousand names. */
+function holdsTools(root: string): boolean {
+	let level = [root];
+	let budget = 20_000;
+	for (let depth = 0; depth <= 3 && level.length; depth++) {
+		const next: string[] = [];
+		for (const dir of level) {
+			let entries: fs.Dirent[] = [];
+			try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+			for (const e of entries) {
+				if (--budget < 0) return false;
+				const p = path.join(dir, e.name);
+				if (e.isDirectory()) { next.push(p); continue; }
+				const program = TOOL.test(e.name);
+				const library = depth <= 2 && LIBRARY.test(e.name);
+				if (!program && !library) continue;
+				try {
+					const st = fs.statSync(p);
+					if (st.isFile() && (library || (st.mode & 0o111) !== 0)) return true;
+				} catch { /* a broken link */ }
+			}
+		}
+		level = next;
+	}
+	return false;
+}
+
+/** An install root the sandbox may re-allow, resolved (on-disk case); throws for anything but an
+ *  existing folder that holds a tool (holdsTools), and for one that would open up far more than
+ *  a tool: a protected folder or one holding it, a folder right in the home folder, anything in
+ *  another user's home folder or /Users/Shared, in system temp or in the app's own folders.
+ *  Every comparison ignores letter case, as the disk and the sandbox do. */
 function installRoot(root: string): string {
 	const real = realish(root);
 	const refuse = () => new Error(`The sandbox won't open ${real} to your tools: point at the tool's own install folder instead.`);
 	for (const p of PROTECTED()) if (inside(p, real) || inside(realish(p), real)) throw refuse();
+	for (const p of NOT_INSIDE()) if (inside(real, p) || inside(real, realish(p))) throw refuse();
 	const home = realish(os.homedir());
-	if (inside(real, home) && path.relative(home, real).split(path.sep).length < 2) throw refuse();
-	const user = inside(real, "/Users") ? path.relative("/Users", real).split(path.sep)[0] : undefined;
-	if (user !== undefined && (user === "Shared" || !inside(real, home))) throw refuse();
-	if ([os.tmpdir(), realish(os.tmpdir()), "/private/tmp", "/private/var"].some((t) => inside(real, t))) throw refuse();
+	if (inside(real, home) && path.relative(home.toLowerCase(), real.toLowerCase()).split(path.sep).length < 2) throw refuse();
+	const user = inside(real, "/Users") ? path.relative("/users", real.toLowerCase()).split(path.sep)[0] : undefined;
+	if (user !== undefined && (user === "shared" || !inside(real, home))) throw refuse();
+	let folder = false;
+	try { folder = fs.statSync(real).isDirectory(); } catch { /* missing */ }
+	if (!folder || !holdsTools(real)) throw refuse();
 	return real;
 }
 
