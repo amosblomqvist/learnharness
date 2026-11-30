@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
+import { runPieces } from "../src/server/runtime/engine.ts";
 import { PIECES, PINS, TEX_PACKAGES } from "../src/server/runtime/manifest.ts";
+import { runtimePaths } from "../src/server/runtime/paths.ts";
+import { kokoroPiece } from "../src/server/runtime/pieces/kokoro.ts";
 import { texRepository } from "../src/server/runtime/pieces/tex.ts";
 import { assertMacos14 } from "../src/server/runtime/pieces/video-env.ts";
 
@@ -60,4 +66,47 @@ test("the video env refuses macOS before 14 with a readable message", () => {
 	assert.throws(() => assertMacos14("22.6.0"), { message: "Videos need macOS 14 or later." });
 	assert.doesNotThrow(() => assertMacos14("23.0.0"));
 	assert.doesNotThrow(() => assertMacos14("25.6.0"));
+});
+
+/** Every `.incomplete` file under `dir`. */
+function incomplete(dir: string): string[] {
+	if (!fs.existsSync(dir)) return [];
+	return fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".incomplete"));
+}
+
+test("a killed model download never leaves an .incomplete file in the model cache", async () => {
+	const paths = runtimePaths(fs.mkdtempSync(path.join(os.tmpdir(), "lh-runtime-")));
+	// A stand-in for the env's python + huggingface_hub: args are -I -c <script> <repo> <revision> <hub>.
+	// It starts a file the way huggingface_hub does (<etag>.<uuid8>.incomplete) and, when told to,
+	// dies there the way a SIGKILL would leave it.
+	fs.mkdirSync(path.dirname(paths.videoPython), { recursive: true });
+	fs.writeFileSync(paths.videoPython, [
+		"#!/bin/sh",
+		'dir="$6/models--$(echo "$4" | sed "s|/|--|g")"',
+		'mkdir -p "$dir/blobs" "$dir/snapshots/$5"',
+		'echo partial > "$dir/blobs/c1.0a1b2c3d.incomplete"',
+		'if [ "$LH_FAKE_HF" = die ]; then echo "connection reset" >&2; exit 1; fi',
+		'rm "$dir/blobs/c1.0a1b2c3d.incomplete"',
+		'echo config > "$dir/blobs/c1"; echo weights > "$dir/blobs/w1"',
+		'ln -s ../../blobs/c1 "$dir/snapshots/$5/config.json"',
+		'ln -s ../../blobs/w1 "$dir/snapshots/$5/kokoro-v1_0.pth"',
+		"",
+	].join("\n"), { mode: 0o755 });
+	const model = { repo: "hexgrad/Kokoro-82M", revision: "a".repeat(40), bytes: 100 };
+	const run = () => runPieces([kokoroPiece(model)], { paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0] });
+
+	process.env.LH_FAKE_HF = "die";
+	try {
+		assert.equal((await run())[0]!.state, "failed");
+	} finally {
+		delete process.env.LH_FAKE_HF;
+	}
+	assert.deepEqual(incomplete(paths.hfHome), []);
+	assert.equal(incomplete(paths.staging).length, 1, "the leftover stays in the stage");
+
+	assert.equal((await run())[0]!.state, "ready");
+	assert.deepEqual(incomplete(paths.root), [], "the next run empties the stage");
+	const folder = path.join(paths.hfHome, "hub", "models--hexgrad--Kokoro-82M");
+	assert.equal(fs.readFileSync(path.join(folder, "refs", "main"), "utf8"), model.revision);
+	assert.equal(fs.readFileSync(path.join(folder, "snapshots", model.revision, "config.json"), "utf8"), "config\n");
 });

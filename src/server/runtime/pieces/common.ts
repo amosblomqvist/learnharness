@@ -65,36 +65,38 @@ export function hfSnapshot(p: RuntimePaths, model: HfModel): string {
 	return path.join(hfModelDir(path.join(p.hfHome, "hub"), model.repo), "snapshots", model.revision);
 }
 
-// Anonymous (runtimeEnv drops tokens); no xet chunk cache, so the weights exist once.
+// Anonymous (runtimeEnv drops tokens); no xet chunk cache, so the weights exist
+// once; no cache-wide blob store, so the model's folder holds its own files.
 const SNAPSHOT_PY = `
 import os, sys
 os.environ["HF_XET_CHUNK_CACHE_SIZE_BYTES"] = "0"
+os.environ["HF_HUB_DISABLE_SHARED_BLOBS"] = "1"
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 from huggingface_hub import snapshot_download
-snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2])
+snapshot_download(repo_id=sys.argv[1], revision=sys.argv[2], cache_dir=sys.argv[3])
 `;
 
-/** Downloads a model at its pinned commit into the runtime's Hugging Face cache
- *  with `python`'s huggingface_hub. Not staged: the cache keeps one blob store
- *  for every model (hub/blobs, linked from each model's folder), so a model's
- *  folder cannot move on its own; huggingface_hub writes each file whole
- *  (".incomplete", then rename) and resumes, and the piece only counts as ready
- *  after its check. `refs/main` names the pinned commit, so loading the model
- *  by name offline finds this snapshot. */
-export async function downloadSnapshot(ctx: InstallCtx, python: string, model: HfModel, doneBefore = 0): Promise<void> {
-	const hub = path.join(ctx.paths.hfHome, "hub");
-	const blobs = path.join(hub, "blobs");
-	const start = folderBytes(blobs);
-	const timer = setInterval(() => ctx.progress(doneBefore + Math.min(folderBytes(blobs) - start, model.bytes)), 1000);
+/** Downloads a model at its pinned commit with `python`'s huggingface_hub into
+ *  `<stage>/hub` and moves its folder into the runtime's Hugging Face cache.
+ *  Shared blobs are off, so the folder is self-contained (its snapshot links
+ *  point into its own blobs/) and can move. huggingface_hub downloads each file
+ *  to a uniquely named ".incomplete" file it never reuses; those stay in the
+ *  stage, which the next try empties, so a killed download leaves nothing in
+ *  the cache. `refs/main` names the pinned commit, so loading the model by name
+ *  offline finds this snapshot. */
+export async function installSnapshot(ctx: InstallCtx, python: string, model: HfModel, doneBefore = 0): Promise<void> {
+	const hub = path.join(ctx.stage, "hub");
+	const dir = hfModelDir(hub, model.repo);
+	const timer = setInterval(() => ctx.progress(doneBefore + Math.min(folderBytes(dir), model.bytes)), 1000);
 	try {
-		await ctx.run(python, ["-I", "-c", SNAPSHOT_PY, model.repo, model.revision]);
+		await ctx.run(python, ["-I", "-c", SNAPSHOT_PY, model.repo, model.revision, hub]);
 	} finally {
 		clearInterval(timer);
 	}
-	const refs = path.join(hfModelDir(hub, model.repo), "refs");
-	fs.mkdirSync(refs, { recursive: true });
-	fs.writeFileSync(path.join(refs, "main"), model.revision);
+	fs.mkdirSync(path.join(dir, "refs"), { recursive: true });
+	fs.writeFileSync(path.join(dir, "refs", "main"), model.revision);
 	ctx.progress(doneBefore + model.bytes);
+	moveIntoPlace(dir, hfModelDir(path.join(ctx.paths.hfHome, "hub"), model.repo));
 }
 
 /** Bytes of the regular files under `dir` (0 when it does not exist yet). */

@@ -39,6 +39,7 @@ test("runtimePaths lays everything out under the root", () => {
 	assert.equal(p.videoPython, "/r/envs/video/bin/python");
 	assert.equal(p.texBin, "/r/tex/bin/universal-darwin");
 	assert.equal(p.hfHome, "/r/hf");
+	assert.equal(p.cache, "/r/cache");
 	assert.equal(p.uv, "/r/bin/uv");
 	assert.equal(p.state, "/r/state.json");
 	assert.equal(p.lock, "/r/setup.lock");
@@ -50,6 +51,7 @@ test("runtimeEnv confines tools to the runtime folder", () => {
 	assert.ok(env.PATH?.endsWith(":/usr/bin"));
 	assert.equal(env.HF_HOME, "/r/hf");
 	assert.equal(env.UV_CACHE_DIR, "/r/uv-cache");
+	assert.equal(env.XDG_CACHE_HOME, "/r/cache");
 	assert.equal(env.UV_PYTHON_INSTALL_DIR, "/r/python");
 	assert.equal(env.HF_HUB_DISABLE_TELEMETRY, "1");
 	assert.ok(env.TEXMFVAR?.startsWith("/r/tex/"));
@@ -58,9 +60,9 @@ test("runtimeEnv confines tools to the runtime folder", () => {
 	assert.equal(env.HUGGING_FACE_HUB_TOKEN, undefined);
 });
 
-test("runtimeEnv drops cache overrides that point outside the runtime folder", () => {
+test("runtimeEnv replaces cache overrides that point outside the runtime folder", () => {
 	const env = runtimeEnv({ NODE_ENV: "test", HF_HUB_CACHE: "/c/hub", HUGGINGFACE_HUB_CACHE: "/c/hf", XDG_CACHE_HOME: "/c" }, runtimePaths("/r"));
 	assert.equal(env.HF_HUB_CACHE, undefined);
 	assert.equal(env.HUGGINGFACE_HUB_CACHE, undefined);
-	assert.equal(env.XDG_CACHE_HOME, undefined);
+	assert.equal(env.XDG_CACHE_HOME, "/r/cache"); // dvisvgm's font cache and the like
 });

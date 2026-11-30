@@ -44,6 +44,8 @@ export type RuntimePaths = {
 	whisperEnv: string;
 	whisperPython: string;
 	hfHome: string;
+	/** XDG_CACHE_HOME for the tools (dvisvgm's font cache and the like). */
+	cache: string;
 	uvCache: string;
 	uv: string;
 	ffmpeg: string;
@@ -69,6 +71,7 @@ export function runtimePaths(root = runtimeRoot()): RuntimePaths {
 		whisperEnv,
 		whisperPython: path.join(whisperEnv, "bin", "python"),
 		hfHome: path.join(root, "hf"),
+		cache: path.join(root, "cache"),
 		uvCache: path.join(root, "uv-cache"),
 		uv: path.join(bin, "uv"),
 		ffmpeg: path.join(bin, "ffmpeg"),
@@ -84,6 +87,7 @@ export function runtimeEnv(base: NodeJS.ProcessEnv, p = runtimePaths()): NodeJS.
 		HF_HOME: p.hfHome,
 		HF_HUB_DISABLE_TELEMETRY: "1",
 		UV_CACHE_DIR: p.uvCache,
+		XDG_CACHE_HOME: p.cache,
 		UV_PYTHON_INSTALL_DIR: p.pythonInstalls,
 		TEXMFVAR: path.join(p.texRoot, "texmf-var"),
 		TEXMFCONFIG: path.join(p.texRoot, "texmf-config"),
@@ -93,6 +97,5 @@ export function runtimeEnv(base: NodeJS.ProcessEnv, p = runtimePaths()): NodeJS.
 	// These would send downloads outside the runtime folder.
 	delete env.HF_HUB_CACHE;
 	delete env.HUGGINGFACE_HUB_CACHE;
-	delete env.XDG_CACHE_HOME;
 	return env;
 }

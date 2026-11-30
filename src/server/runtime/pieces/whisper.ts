@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
-import { buildEnv, downloadSnapshot, type HfModel, hfSnapshot, managedPython, moveIntoPlace, output, PYTHON_DIR, shortDigest } from "./common.ts";
+import { buildEnv, type HfModel, hfSnapshot, installSnapshot, managedPython, moveIntoPlace, output, PYTHON_DIR, shortDigest } from "./common.ts";
 
 /** Dictation: the mlx-whisper env from python/whisper-requirements.lock and the
  *  Whisper model at a pinned commit. */
@@ -21,7 +21,7 @@ export function whisperPiece(pin: WhisperPin): Piece {
 			const env = path.join(ctx.stage, "whisper");
 			await buildEnv(ctx, { python: managedPython(ctx.paths, pin.python), lock: LOCK, target: env });
 			ctx.progress(pin.envBytes);
-			await downloadSnapshot(ctx, path.join(env, "bin", "python"), pin.model, pin.envBytes);
+			await installSnapshot(ctx, path.join(env, "bin", "python"), pin.model, pin.envBytes);
 			moveIntoPlace(env, ctx.paths.whisperEnv);
 		},
 		async verify(p) {

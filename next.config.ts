@@ -102,11 +102,12 @@ const nextConfig: NextConfig = {
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
 			"node_modules/@earendil-works/pi-agent-core/dist/**/*.json",
 			// Self-contained runtime: video_utils, the hash-pinned Python locks and the
-			// wheels the video env installs are read from disk at run time
+			// wheels the video env installs (with their libraries' licenses) are read from disk at run time
 			// (installer + render), never imported.
 			"python/video_utils/**/*.py",
 			"python/*.lock",
 			"python/wheels/*.whl",
+			"python/wheels/LICENSES/**/*",
 			// Next 16.3.2 native Turbopack applies unanchored excludes while
 			// traversing modules; **/data/**/* still prunes gcp-metadata and
 			// its private runtime chain. Includes are applied after traversal.

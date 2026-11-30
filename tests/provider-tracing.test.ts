@@ -57,6 +57,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"python/video_utils/**/*.py",
 			"python/*.lock",
 			"python/wheels/*.whl",
+			"python/wheels/LICENSES/**/*",
 			"node_modules/gcp-metadata/**/*",
 			"node_modules/json-bigint/**/*",
 			"node_modules/bignumber.js/**/*",

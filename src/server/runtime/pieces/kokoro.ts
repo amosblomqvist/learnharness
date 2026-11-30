@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
-import { downloadSnapshot, type HfModel, hfSnapshot } from "./common.ts";
+import { type HfModel, hfSnapshot, installSnapshot } from "./common.ts";
 
 /** Kokoro-82M, the narration voice, at a pinned commit in the runtime's
  *  Hugging Face cache (misaki's spaCy model comes with the video env). */
@@ -14,7 +14,7 @@ export function kokoroPiece(model: HfModel): Piece {
 		bytes: model.bytes,
 		needs: ["video-env"],
 		async install(ctx) {
-			await downloadSnapshot(ctx, ctx.paths.videoPython, model);
+			await installSnapshot(ctx, ctx.paths.videoPython, model);
 		},
 		async verify(p) {
 			const snapshot = hfSnapshot(p, model);
