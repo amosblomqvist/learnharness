@@ -193,3 +193,13 @@ test("the in-progress marker: set before any work, cleared on a synchronous thro
 	fail(new Error("late"));
 	assert.equal((await stale).problem, undefined);
 });
+
+test("a sign-in holds its own process: an idle stop shorter than the browser wait does not end it", async (t) => {
+	antigravityTimeouts.idleMs = 50;
+	t.after(() => { antigravityTimeouts.idleMs = DEFAULTS.idleMs; });
+	const h = harness(t, { authenticate: "browser", browserMs: 500 });
+	await runtime.signIn();
+	assert.ok(h.log().some((e) => e.kind === "browser-opened"));
+	runtime.shutdown();
+	await h.assertNoChildren();
+});

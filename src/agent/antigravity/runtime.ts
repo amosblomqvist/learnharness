@@ -587,12 +587,15 @@ export class AntigravityRuntime {
 	async signIn(): Promise<void> {
 		const connection = this.spawn();
 		this.signingIn = connection;
+		// Held for the whole sign-in, so the idle stop never ends it while the browser sign-in runs.
+		const release = connection.hold();
 		try {
 			await connection.initialize(this.appVersion);
 			await connection.signIn();
 		} finally {
 			if (this.signingIn === connection) this.signingIn = undefined;
 			connection.kill();
+			release();
 		}
 	}
 
