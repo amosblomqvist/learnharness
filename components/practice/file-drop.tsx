@@ -8,14 +8,18 @@ import { uploadPracticeFile } from "./practice-api";
 export const NOTES_ACCEPT = ".pdf,.txt,.md,.markdown,.tex,application/pdf,text/plain,text/markdown";
 export const WORK_ACCEPT = ".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg";
 
-export function pagesLabel(f: Pick<PracticeFile, "kind" | "pages">): string {
+/** Any uploaded file the pickers show (practice files and video sources). */
+type Uploaded = { id: string; name: string; kind: string; pages: number };
+
+export function pagesLabel(f: Pick<Uploaded, "kind" | "pages">): string {
 	if (f.kind === "image") return "Photo";
 	if (f.kind === "text") return "Text";
+	if (f.kind === "pptx") return `${f.pages} ${f.pages === 1 ? "slide" : "slides"}`;
 	return `${f.pages} ${f.pages === 1 ? "page" : "pages"}`;
 }
 
 /** One attached file: name, pages, and Remove (or Replace). */
-export function FileRow({ file, onRemove, action = "Remove" }: { file: PracticeFile; onRemove?: () => void; action?: string }) {
+export function FileRow({ file, onRemove, action = "Remove" }: { file: Uploaded; onRemove?: () => void; action?: string }) {
 	const Icon = file.kind === "image" ? ImageIcon : FileTextIcon;
 	return (
 		<div data-testid="practice-file" className="flex items-center gap-2.5 rounded-sm border border-border bg-jlt-sunk px-2.5 py-2 font-ui text-[13px]">
@@ -28,17 +32,20 @@ export function FileRow({ file, onRemove, action = "Remove" }: { file: PracticeF
 }
 
 /** Pick, drop or paste files; each is uploaded (staged) as it arrives. */
-export function FileDrop({
+export function FileDrop<T extends Uploaded = PracticeFile>({
 	accept,
 	multiple = true,
 	onAdded,
 	label,
 	paste = false,
 	testid,
+	upload = uploadPracticeFile as unknown as (file: File) => Promise<T>,
 }: {
 	accept: string;
 	multiple?: boolean;
-	onAdded: (file: PracticeFile) => void;
+	onAdded: (file: T) => void;
+	/** Where files go (default: practice uploads). */
+	upload?: (file: File) => Promise<T>;
 	label: React.ReactNode;
 	/** Also take images pasted anywhere on the page. */
 	paste?: boolean;
@@ -55,10 +62,10 @@ export function FileDrop({
 		setError(null);
 		setUploading((n) => n + list.length);
 		for (const f of list) {
-			try { onAdded(await uploadPracticeFile(f)); } catch (e) { setError(`${f.name}: ${e instanceof Error ? e.message : "upload failed"}`); }
+			try { onAdded(await upload(f)); } catch (e) { setError(`${f.name}: ${e instanceof Error ? e.message : "upload failed"}`); }
 			setUploading((n) => n - 1);
 		}
-	}, [multiple, onAdded]);
+	}, [multiple, onAdded, upload]);
 
 	useEffect(() => {
 		if (!paste) return;

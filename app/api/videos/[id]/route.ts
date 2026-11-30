@@ -1,6 +1,5 @@
-import { deleteVideo, getVideo, reviewFrames, updateScript, videoCost } from "@/src/server";
+import { deleteVideo, getVideo, readVideoDurations, reviewFrames, updateScript, videoCost } from "@/src/server";
 import { transcriptFrom } from "@/src/core";
-import { readVideoDurations } from "@/src/server/video-read";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
