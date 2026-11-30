@@ -2,6 +2,7 @@ import { toSvg } from "html-to-image";
 import { abortable, frame } from "./abort.ts";
 import { paintInk } from "./strokes.ts";
 import { referenceFontCSS } from "./fonts.ts";
+import { cloneStyleProperties } from "./clone-styles.ts";
 import { exportBounds, exportRaster, referenceBounds } from "./geometry.ts";
 import type { Capture, Draft } from "./state.ts";
 
@@ -70,6 +71,7 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
         const fontEmbedCSS = await referenceFontCSS(root, signal);
         const width = frozenSize?.width ?? root.clientWidth, height = frozenSize?.height ?? root.scrollHeight;
         svg = await abortable(toSvg(root, { fontEmbedCSS, width, height,
+          includeStyleProperties: cloneStyleProperties(window.getComputedStyle(document.documentElement)),
           style: { position: "static", left: "0", top: "0", width: `${width}px`, height: `${height}px`, maxHeight: "none", overflow: "visible" } }), signal);
       } while (changed);
     } finally { observer.disconnect(); }
