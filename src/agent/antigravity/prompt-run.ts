@@ -304,6 +304,8 @@ export class PromptRun {
 		onUpdate: (update, frame) => this.onUpdate(update, frame),
 		onPermissionRequest: (params) => this.onPermission(params),
 		onClosed: (error) => this.turn.fail(error.message),
+		// Said before this turn's prompt, between session/new's answer and the watch: as for any text before the prompt.
+		onEarlySpeech: () => { if (this.reusing) this.abandonReuse = true; else this.unseenOutput = true; },
 	};
 
 	/** This turn's routing for its session's MCP endpoint. */

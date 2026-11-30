@@ -105,6 +105,7 @@ export class AgentSession {
 			onUpdate: (update, frame) => this.target?.onUpdate(update, frame),
 			onPermissionRequest: (params) => (this.target ? this.target.onPermissionRequest(params) : rejectOnce(params)),
 			onClosed: (error) => this.target?.onClosed(error),
+			onEarlySpeech: () => this.target?.onEarlySpeech?.(),
 		});
 	}
 

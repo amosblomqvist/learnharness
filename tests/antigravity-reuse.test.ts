@@ -351,3 +351,11 @@ test("a reused session's prompt is not sent on a connection that died during set
 	assert(!sent.includes("session/prompt"), `no prompt sent to the dying process (sent: ${sent.join(", ")})`);
 	await h.assertNoChildren();
 });
+
+test("text the agent writes in the same chunk as its session/new answer still keeps that session from being parked", async (t) => {
+	const s = setup(t, { chunkAfterNew: "unseen " });
+	const { replies } = await lesson(s.turn, ["first question"]);
+	assert.equal(replies[0]!.stopReason, "stop", replies[0]!.errorMessage);
+	assert.equal(replies[0]!.content.map((b) => (b.type === "text" ? b.text : "")).join(""), "Hello world", "never shown");
+	assert.equal(parkedSessionCount(s.runtime.connection!), 0, "not parked: the agent said something no transcript holds");
+});

@@ -96,15 +96,19 @@ export interface SessionListener {
 	onPermissionRequest(params: Record<string, unknown>): unknown;
 	/** The process is gone; `error.message` is one of ours. */
 	onClosed(error: AcpTransportError): void;
+	/** The agent wrote message or thought content for this session before it was watched (none of it is kept). */
+	onEarlySpeech?(): void;
 }
 
 /**
  * What is remembered for a session before anyone watches it: no message or
- * thought text, only whether a breach happened (sticky), the latest config
- * options and the latest mode.
+ * thought text, only whether the agent said anything, whether a breach
+ * happened (sticky), the latest config options and the latest mode.
  */
 type Early = {
 	breach?: { kind: "tool" | "permission"; title?: string; toolKind?: string };
+	/** A message or thought chunk with anything in it (non-empty text, or content that isn't text) arrived. */
+	spoke?: true;
 	/** Each with the frame it arrived in, so the replay keeps their order. */
 	configOptions?: { value: unknown[]; frame: number };
 	modeId?: { value: string; frame: number };
@@ -346,6 +350,7 @@ export class AgentConnection {
 		if (early?.modeId) replay.push({ frame: early.modeId.frame, update: { sessionUpdate: "current_mode_update", currentModeId: early.modeId.value } });
 		if (early?.malformed) replay.push(early.malformed);
 		for (const { frame, update } of replay.sort((a, b) => a.frame - b.frame)) this.dispatch(() => listener.onUpdate(update, frame));
+		if (early?.spoke && this.listeners.get(sessionId) === listener) this.dispatch(() => listener.onEarlySpeech?.());
 		const breach = early?.breach;
 		if (breach && this.listeners.get(sessionId) === listener) {
 			const call = { title: breach.title, kind: breach.toolKind };
@@ -462,8 +467,15 @@ export class AgentConnection {
 				if (typeof update.currentModeId === "string") this.earlyFor(sessionId).modeId = { value: update.currentModeId.slice(0, 200), frame: this.peer.frame };
 				else this.earlyFor(sessionId).malformed ??= { update: { sessionUpdate: "current_mode_update", currentModeId: null }, frame: this.peer.frame };
 				return;
+			case "agent_message_chunk":
+			case "agent_thought_chunk": {
+				// Never its content: only that the agent said something the turn won't see.
+				const content = isRecord(update.content) ? update.content : undefined;
+				if (!(content?.type === "text" && content.text === "")) this.earlyFor(sessionId).spoke = true;
+				return;
+			}
 			default:
-				return; // chunks and everything else: nothing is kept
+				return; // everything else: nothing is kept
 		}
 	}
 
