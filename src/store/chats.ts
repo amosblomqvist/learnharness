@@ -113,7 +113,9 @@ function writtenRecord(stamped: ChatRecord, json: string, previous: ChatRecord |
  *  freely; everything deeper is shared and must be copied before it is
  *  changed. Tests deep-freeze the cached copy so a deep change fails loudly. */
 const recordCache = new Map<string, { signature: string; bytes: number; record: ChatRecord }>();
-const RECORD_CACHE_BYTES = 32 * 1024 * 1024;
+// 128 MiB: a chat with many pasted images passes 32 MiB, and one that does not fit is parsed again on
+// every read (measured: ~72 ms per read of a 33 MB chat, several reads per message; 0 ms once cached).
+const RECORD_CACHE_BYTES = 128 * 1024 * 1024;
 const FREEZE_CACHED_RECORDS = process.env.NODE_ENV === "test";
 let recordCacheBytes = 0;
 
@@ -464,6 +466,33 @@ const organization = createChatOrganizationStore(CHAT_ORGANIZATION_FILE);
 function organizedChat(id: string): ChatRecord | null {
 	const record = getChat(id);
 	return record && withOrganization(record, organization.entry(id));
+}
+
+/** Hanson's fork: title, archive state and cram style for the open chat's light
+ *  re-checks (every chats-changed event triggers them), from the list's summary
+ *  cache. A re-check never parses the record again: a 33 MB record costs ~75 ms
+ *  per parse and is too big for the record cache. Falls back to the record when
+ *  its summary cannot be projected. */
+export function chatHeader(id: string): { title: string; archived: boolean; style: "cram" | null } | null {
+	let signature: string;
+	try {
+		signature = signatureOf(fs.statSync(chatFile(id)));
+	} catch {
+		return null;
+	}
+	const name = `${id}.json`;
+	let cached = summaryCache.get(name);
+	if (cached?.signature !== signature) {
+		const fresh = summaryOf(id);
+		if (fresh) summaryCache.set(name, (cached = { signature, ...fresh }));
+		else {
+			summaryCache.delete(name);
+			cached = undefined;
+		}
+	}
+	const row: { title: string; archived?: boolean; style?: "cram" } | null = cached ? cached.summary : getChat(id);
+	if (!row) return null;
+	return { title: row.title, archived: (organization.entry(id)?.archived ?? row.archived) === true, style: row.style ?? null };
 }
 
 /** Whether the chat's record file exists, without reading it. */

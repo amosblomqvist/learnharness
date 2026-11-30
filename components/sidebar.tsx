@@ -465,7 +465,8 @@ export function SessionRow({
 			)}
 		</button>
 		{onArchive && <Hint label={archiveLabel} side="right">
-			<button type="button" aria-label={archiveLabel} disabled={archiving} aria-busy={archiving}
+			{/* data-lh-repeat: clicking Archive down a list is the intent, so the double-click guard lets every click through. */}
+			<button type="button" data-lh-repeat aria-label={archiveLabel} disabled={archiving} aria-busy={archiving}
 				onClick={event => { event.stopPropagation(); if (archiving) return; setArchiving(true); void onArchive().finally(() => setArchiving(false)); }}
 				className={cn("absolute right-1.5 flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-card hover:text-foreground group-hover/session:opacity-100 group-focus-within/session:opacity-100 [@media(hover:none)]:opacity-100 disabled:opacity-40", compact ? "top-0.5" : "top-1.5")}>
 				{chat.archived ? <ArchiveRestoreIcon className="size-3.5"/> : <ArchiveIcon className="size-3.5"/>}

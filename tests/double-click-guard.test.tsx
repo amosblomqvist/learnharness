@@ -37,3 +37,18 @@ it("drops a click with detail > 1 on controls only, and only while mounted", asy
 		await act(async () => root.unmount());
 	}
 });
+
+it("a chat row's Archive / Restore button opts out, so rapid clicks down the list archive every row; opening a row does not", async () => {
+	const { renderToStaticMarkup } = await import("react-dom/server");
+	const { SessionRow } = await import("../components/sidebar.tsx");
+	const chat = { id: "chat_a", title: "Lesson", createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-01T00:00:00.000Z", kind: "teach", messageCount: 2, phase: "teaching", pendingQuestion: false, pendingProblem: false, busy: false, compacting: false } as never;
+	for (const archived of [false, true]) {
+		const html = renderToStaticMarkup(<SessionRow chat={{ ...(chat as object), archived } as never} active={false} onOpen={() => {}} onArchive={async () => {}} />);
+		const buttons = html.match(/<button[^>]*>/g) ?? [];
+		const archive = buttons.find((tag) => tag.includes(archived ? 'aria-label="Restore chat"' : 'aria-label="Archive chat"'));
+		assert.ok(archive, "the row has its archive button");
+		assert.match(archive, /data-lh-repeat/);
+		const open = buttons.find((tag) => tag.includes("data-chat-id"));
+		assert.ok(open && !open.includes("data-lh-repeat"), "the row itself still drops a double click's second click");
+	}
+});

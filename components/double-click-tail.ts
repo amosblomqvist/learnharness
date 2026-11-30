@@ -21,13 +21,16 @@ export function swallowDoubleClickTail() {
 	}, DOUBLE_CLICK_TAIL_MS);
 }
 
-/** Controls that change under the pointer (an armed confirm, Send → Stop, the
- *  next row sliding in) must never take the second click of a double click.
- *  No control in the app gives a double click its own meaning, so drop that
- *  click app-wide, in capture, before any handler sees it. Plain text keeps
- *  its double-click selection, and `dblclick` itself (the panel resize handle)
- *  is untouched. A stepping control whose fast repeat IS the intent (zoom,
- *  Find next) opts out with `data-lh-repeat`. */
+/** Controls that change under the pointer (an armed confirm, Send → Stop)
+ *  must never take the second click of a double click. No control in the app
+ *  gives a double click its own meaning, so drop that click app-wide, in
+ *  capture, before any handler sees it. Plain text keeps its double-click
+ *  selection, and `dblclick` itself (the panel resize handle) is untouched.
+ *  A control whose fast repeat IS the intent opts out with `data-lh-repeat`:
+ *  zoom, Find next, and a chat row's Archive / Restore (owner, 2026-11-30:
+ *  clicking down the list archives each row as it slides in; the cost is
+ *  that an accidental double click there archives two chats, undone with
+ *  Restore). Opening a row keeps the guard. */
 const CONTROL = "button, a[href], summary, [role=button], [role=menuitem], [role=option], [role=tab], [role=switch], [role=checkbox]";
 export function useDoubleClickGuard() {
 	useEffect(() => {
