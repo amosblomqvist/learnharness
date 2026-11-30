@@ -206,3 +206,33 @@ test("missing tools fail the video at its step, naming what to install", async (
 	assert.equal(r.error?.step, "sources");
 	assert.match(r.error!.message, /ffmpeg \(brew install ffmpeg\)/);
 });
+
+test("a planted link stops the video before the app's own steps touch the folder", async () => {
+	const { projectPaths } = await import("../src/store/videos.ts");
+	const v = createVideo(settings({ review: true }));
+	await videoIdle(v.id);
+	const p = projectPaths(v.id, getVideo(v.id)!.script!.slug, root);
+	fs.mkdirSync(p.output, { recursive: true });
+	fs.symlinkSync(path.join(os.homedir(), ".zshrc"), path.join(p.output, "list.txt"));
+	approveVideo(v.id);
+	await videoIdle(v.id);
+	const r = getVideo(v.id)!;
+	assert.equal(r.status, "failed");
+	assert.equal(r.error?.step, "narration");
+	assert.match(r.error!.message, /output\/list\.txt is a link or special file/);
+	assert.deepEqual(log, ["write"], "narration never ran");
+});
+
+test("a video waiting for the render lock records the step it waits for, so a restart resumes there", async () => {
+	const gate = deferred();
+	let first = true;
+	videoDeps.render = async (name: string) => { if (first) { first = false; await gate.p; } return `/x/${name}.mp4`; };
+	const a = createVideo(settings());
+	await waitFor(() => getVideo(a.id)?.progress === "Rendering scene 1 of 2");
+	const b = createVideo(settings());
+	await waitFor(() => getVideo(b.id)?.status === "queued");
+	assert.equal(getVideo(b.id)!.step, "narration");
+	gate.resolve();
+	await videoIdle(a.id);
+	await videoIdle(b.id);
+});

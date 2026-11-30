@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Readable } from "node:stream";
-import { projectPaths } from "../store/videos.ts";
+import { plainFileInside, projectPaths } from "../store/videos.ts";
 import { getVideo, videoDeps } from "./videos.ts";
 
 /** Serving a video's files: its outputs (with Range for seeking), the
@@ -42,7 +42,9 @@ export async function videoFileResponse(id: string, rawName: string, range: stri
 	} else {
 		file = outputs.find((p) => path.basename(p) === name) ?? null;
 	}
-	if (!file || !fs.existsSync(file)) return notFound();
+	// Only plain files inside this video's folder: never a link, never anywhere else.
+	file = file ? plainFileInside(file, paths.root) : null;
+	if (!file) return notFound();
 	const type = TYPES[vtt ? ".vtt" : path.extname(file)] ?? "application/octet-stream";
 	const disposition: Record<string, string> = download ? { "content-disposition": `attachment; filename="${path.basename(file).replace(/"/g, "")}"` } : {};
 	if (vtt) return new Response(srtToVtt(fs.readFileSync(file, "utf8")), { headers: { "content-type": type, "cache-control": "no-store" } });

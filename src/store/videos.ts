@@ -4,6 +4,9 @@ import { randomBytes } from "node:crypto";
 import { VIDEOS_DIR } from "../../config.ts";
 import type { ProjectPaths, VideoFile, VideoRecord } from "../core/videos.ts";
 export type { ProjectPaths } from "../core/videos.ts";
+
+/** A slug names files and folders inside the video; it can never contain a path. */
+export const SLUG = /^[a-z0-9_]{1,24}$/;
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /**
@@ -28,6 +31,7 @@ export function videoDir(id: string, root = VIDEOS_DIR): string {
 
 /** The skill's project layout for one video, named by its slug. */
 export function projectPaths(id: string, slug: string, root = VIDEOS_DIR): ProjectPaths {
+	if (!SLUG.test(slug)) throw new Error(`bad video slug ${JSON.stringify(slug)}`);
 	const base = videoDir(id, root);
 	const intermediate = path.join(base, "intermediate");
 	const src = path.join(intermediate, "src");
@@ -52,6 +56,7 @@ export function readVideo(id: string, root = VIDEOS_DIR): VideoRecord | null {
 	if (!isVideoId(id)) return null;
 	try {
 		const r = JSON.parse(fs.readFileSync(recordFile(id, root), "utf8")) as VideoRecord;
+		if (r?.script && !SLUG.test(r.script.slug)) return null;
 		return r && r.version === 1 && r.id === id ? r : null;
 	} catch {
 		return null;
@@ -135,4 +140,43 @@ export function claimVideoFiles(videoId: string, files: readonly VideoFile[], ro
 		kept.push({ ...file, name });
 	}
 	return kept;
+}
+
+// ─── Never follow what sandboxed code could plant ──────────────────────────
+
+/** Throw when `dir` holds a symlink or anything that isn't a plain file or folder
+ *  (a FIFO, a socket): sandboxed code writes intermediate/, and the app's own
+ *  unsandboxed steps must never be steered through such entries. */
+export function assertPlainTree(dir: string): void {
+	const walk = (d: string) => {
+		let names: string[] = [];
+		try { names = fs.readdirSync(d); } catch { return; }
+		for (const n of names) {
+			const p = path.join(d, n);
+			const st = fs.lstatSync(p);
+			if (st.isDirectory()) walk(p);
+			else if (!st.isFile()) throw new Error(`${path.relative(dir, p)} is a link or special file; the app won't follow it. Try again rewrites the scene code.`);
+		}
+	};
+	walk(dir);
+}
+
+/** A plain file (not a link) inside `dir`, or null. */
+export function plainFileInside(file: string, dir: string): string | null {
+	try {
+		const st = fs.lstatSync(file);
+		if (!st.isFile()) return null;
+		const real = fs.realpathSync(file);
+		const base = fs.realpathSync(dir);
+		return real.startsWith(`${base}${path.sep}`) ? real : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Read a plain file inside `dir`; links and special files are refused. */
+export function readPlainFile(file: string, dir: string): string {
+	const safe = plainFileInside(file, dir);
+	if (!safe) throw new Error(`${path.basename(file)} is missing or not a plain file.`);
+	return fs.readFileSync(safe, "utf8");
 }

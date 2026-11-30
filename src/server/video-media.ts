@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import type { ProjectPaths } from "../store/videos.ts";
-import { runSandboxed, scrubbedEnv, toolsRoot, type SandboxResult } from "./video-sandbox.ts";
+import { killTree, runSandboxed, scrubbedEnv, toolsRoot, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython, videoToolsDeps } from "./video-tools.ts";
 
 /**
@@ -18,13 +18,14 @@ type RunResult = Pick<SandboxResult, "code" | "stdout" | "stderr">;
 
 function run(cmd: string, args: string[], o: RunOpts, env: NodeJS.ProcessEnv): Promise<RunResult> {
 	return new Promise((resolve) => {
-		const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+		// Its own process group, so Stop also ends what it starts (ffmpeg inside the caption program, LaTeX…).
+		const child = spawn(cmd, args, { cwd: o.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);
 		let stdout = "";
 		let stderr = "";
 		child.stdout.setEncoding("utf8").on("data", (c: string) => { stdout = (stdout + c).slice(-100_000); });
 		child.stderr.setEncoding("utf8").on("data", (c: string) => { stderr = (stderr + c).slice(-100_000); });
-		const kill = () => { try { child.kill("SIGKILL"); } catch { /* gone */ } };
+		const kill = () => killTree(child);
 		o.signal?.addEventListener("abort", kill, { once: true });
 		const timer = o.timeoutMs ? setTimeout(kill, o.timeoutMs) : undefined;
 		child.on("error", (e) => { clearTimeout(timer); resolve({ code: null, stdout, stderr: `${stderr}\n${e.message}` }); });
@@ -41,12 +42,13 @@ const serverEnv = () => {
 };
 
 export const mediaDeps = {
-	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), args, o, serverEnv()),
+	/** The app's own Python: always isolated (-I), so nothing in its working folder is ever imported. */
+	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), args[0] === "-I" ? args : ["-I", ...args], o, serverEnv()),
 	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(videoToolsDeps.which("ffmpeg") ?? "ffmpeg", args, o, serverEnv()),
 	sandboxed: runSandboxed,
 	/** A media file's length in seconds (ffprobe); 0 when it can't be read. */
 	probe: async (file: string): Promise<number> => {
-		const r = await run(videoToolsDeps.which("ffprobe") ?? "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], {}, serverEnv());
+		const r = await run(videoToolsDeps.which("ffprobe") ?? "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeoutMs: 30_000 }, serverEnv());
 		const n = Number(r.stdout.trim());
 		return Number.isFinite(n) ? n : 0;
 	},
@@ -72,19 +74,37 @@ function check(r: RunResult & { denied?: string[]; timedOut?: boolean }, what: s
 	throw new Error(`${what} failed: ${lastLine(r.stderr) || `exit ${r.code}`}`);
 }
 
-const py = (lines: string[]) => ["-c", lines.join("\n")];
+const py = (lines: string[]) => ["-I", "-c", lines.join("\n")];
 
 /** Seconds the picture must hold its last frame so the voice isn't cut (0 when it already lasts). */
 async function holdFor(video: string, audio: string): Promise<number> {
 	const gap = (await mediaDeps.probe(audio)) - (await mediaDeps.probe(video));
 	return gap > 0.05 ? Math.round(gap * 1000) / 1000 : 0;
 }
-const holdArgs = (seconds: number) => ["-vf", `tpad=stop_mode=clone:stop_duration=${seconds}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"];
+const ENCODE = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"];
+const holdArgs = (seconds: number) => ["-vf", `tpad=stop_mode=clone:stop_duration=${seconds}`, ...ENCODE];
+
+/** Moments worth a frame in one scene: each cue and the end of each segment (scene time). */
+export function frameTimes(durations: unknown, scene: { name: string; segments: { key: string }[] }): number[] {
+	const d = (durations ?? {}) as Record<string, { segments?: Record<string, { duration?: number; cues?: Record<string, number> }> }> & { meta?: { segment_gap?: number } };
+	const gap = typeof d.meta?.segment_gap === "number" ? d.meta.segment_gap : 0.5;
+	const out: number[] = [];
+	let t = 0;
+	scene.segments.forEach((sg, i) => {
+		if (i > 0) t += gap;
+		const seg = (d[scene.name] as { segments?: Record<string, { duration?: number; cues?: Record<string, number> }> } | undefined)?.segments?.[sg.key];
+		for (const c of Object.values(seg?.cues ?? {})) out.push(Math.round((t + c) * 1000) / 1000);
+		t += seg?.duration ?? 0;
+		out.push(Math.round((t - 0.05) * 1000) / 1000);
+	});
+	return [...new Set(out)].sort((a, b) => a - b);
+}
 
 // ─── Narration ─────────────────────────────────────────────────────────────
 
 const TTS_PROGRAM = [
-	"import json, sys",
+	"import json, os, sys",
+	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro only: never the voice clone (owner)",
 	"cfg = json.load(sys.stdin)",
 	"sys.path.insert(0, cfg['root'])",
 	"from video_utils.tts import generate_and_save",
@@ -95,7 +115,7 @@ export async function generateNarration(script: Pick<VideoScript, "scenes">, pat
 	fs.rmSync(paths.audio, { recursive: true, force: true }); // never append to old audio
 	fs.mkdirSync(paths.audio, { recursive: true });
 	const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice });
-	const r = await mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.intermediate, timeoutMs: 3 * 60 * 60_000 });
+	const r = await mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
 	check(r, "Narration");
 	return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown;
 }
@@ -113,7 +133,7 @@ export function renderedPath(name: string, paths: ProjectPaths, settings: Pick<V
 export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh" } = {}): Promise<string> {
 	// vertical() in the scene file sets 1080×1920 @ 30 for shorts; full videos are 1080p at 30 fps.
 	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", `src/${path.basename(paths.sceneFile)}`, name];
-	const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, videoDir: paths.root, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild });
+	const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild });
 	check(r, `Rendering ${name}`);
 	return renderedPath(name, paths, settings);
 }
@@ -144,7 +164,7 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 			const picture = renderedPath(name, paths, settings);
 			const voice = path.join(paths.audio, `${name}.mp3`);
 			const hold = await holdFor(picture, voice);
-			check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", voice, ...(hold ? holdArgs(hold) : ["-c:v", "copy"]), "-c:a", "aac", "-b:a", "192k", "-shortest", out], o), `Joining ${name}`);
+			check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", voice, ...(hold ? holdArgs(hold) : ENCODE), "-c:a", "aac", "-b:a", "192k", "-shortest", out], o), `Joining ${name}`);
 			muxed.push(out);
 		}
 		const video = path.join(paths.final, `${slug}.mp4`);
@@ -164,7 +184,7 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		check(await mediaDeps.ffmpeg(["-y", "-i", raw, ...holdArgs(hold), "-an", picture], o), "Holding the last frame");
 	}
 	const rewound = path.join(paths.output, `${slug}_rewound.mp4`);
-	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.intermediate, input: JSON.stringify({ root: toolsRoot(), video: picture, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
+	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.root, input: JSON.stringify({ root: toolsRoot(), video: picture, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
 	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
 	check(await mediaDeps.ffmpeg(["-y", "-i", rewound, "-i", narration, "-c:v", "copy", "-filter:a", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
 	const cover = path.join(paths.final, `${slug}_cover.png`);
@@ -203,6 +223,6 @@ export async function addCaptions(paths: ProjectPaths, settings: VideoSettings, 
 		// Filter arguments use names relative to `dir`, so paths never need filter escaping.
 		dir: short ? paths.output : paths.final, ass_name: path.basename(ass), srt_name: path.basename(srt),
 	});
-	check(await mediaDeps.python(py(captionProgram(short ? "short" : "full")), { ...o, cwd: paths.intermediate, input }), "Captions");
+	check(await mediaDeps.python(py(captionProgram(short ? "short" : "full")), { ...o, cwd: paths.root, input }), "Captions");
 	return { srt, captioned };
 }

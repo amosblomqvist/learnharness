@@ -24,6 +24,9 @@ export class LayoutCapError extends Error {
 	constructor(rounds: number) { super(`The layout check still found overlaps after ${rounds} rounds.`); }
 }
 
+/** A tool failure the coder can't fix (the sandbox refused something): stops the run at once. */
+export class FatalToolError extends Error {}
+
 export interface CoderTools {
 	writeSceneFile(code: string): Promise<void>;
 	listAssets(): Promise<string[]>;
@@ -93,11 +96,20 @@ export async function codeScenes(o: {
 	let reviewed = true;
 	let failing = 0;
 	let capped = false;
+	let fatal: Error | null = null;
 	const stop = new AbortController();
 	const onOuterAbort = () => stop.abort();
 	o.signal?.addEventListener("abort", onOuterAbort, { once: true });
 	const tool = (name: string, description: string, parameters: ReturnType<typeof Type.Object>, run: (input: any) => Promise<unknown>): AgentTool<any> => ({
-		name, label: name, description, parameters, execute: async (_id, input) => toToolResult(await run(input)),
+		name, label: name, description, parameters,
+		execute: async (_id, input) => {
+			try {
+				return toToolResult(await run(input));
+			} catch (e) {
+				if (e instanceof FatalToolError) { fatal = e; stop.abort(); }
+				throw e;
+			}
+		},
 	});
 	const tools: Record<string, AgentTool<any>> = {
 		write_scene_file: tool("write_scene_file", "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String() }), async ({ code }: { code: string }) => {
@@ -143,6 +155,7 @@ export async function codeScenes(o: {
 			maxTurns: 80,
 		});
 	} catch (error) {
+		if (fatal) throw fatal;
 		if (capped) throw new LayoutCapError(failing);
 		throw error;
 	} finally {

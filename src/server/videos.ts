@@ -11,13 +11,13 @@ import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contra
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { keepEdits, writeScript } from "../agent/video/writer.ts";
-import { LayoutCapError, codeScenes, type CoderTools } from "../agent/video/coder.ts";
+import { FatalToolError, LayoutCapError, codeScenes, type CoderTools } from "../agent/video/coder.ts";
 import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
-import { claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, projectPaths, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
+import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
 import { gatherSources, type GatheredSources } from "./video-sources.ts";
-import { addCaptions, generateNarration, joinVideo, renderScene } from "./video-media.ts";
-import { runSandboxed, toolsRoot } from "./video-sandbox.ts";
+import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene } from "./video-media.ts";
+import { killTree, runSandboxed, toolsRoot } from "./video-sandbox.ts";
 import { videoPython, videoToolsStatus } from "./video-tools.ts";
 import { jobCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
@@ -212,7 +212,7 @@ export function stopVideo(id: string): VideoRecord | null {
 	const running = V.running.get(id);
 	if (running) {
 		running.controller.abort();
-		for (const c of running.children) { try { c.kill("SIGKILL"); } catch { /* gone */ } }
+		for (const c of running.children) killTree(c);
 	}
 	return read(id);
 }
@@ -249,7 +249,14 @@ function end(id: string, step: VideoStep): void {
 
 const sourcesFile = (id: string) => path.join(videoDir(id, root()), "intermediate", "sources.json");
 function readSources(id: string): GatheredSources | null {
-	try { return JSON.parse(fs.readFileSync(sourcesFile(id), "utf8")) as GatheredSources; } catch { return null; }
+	try { return JSON.parse(readPlainFile(sourcesFile(id), path.dirname(sourcesFile(id)))) as GatheredSources; } catch { return null; }
+}
+
+/** Replace a file the sandbox could have planted a link at: remove whatever is there, then write. */
+function writeFresh(file: string, data: string | Uint8Array): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	fs.rmSync(file, { force: true });
+	fs.writeFileSync(file, data, { flag: "wx" });
 }
 
 /** Total narration length from durations.json. */
@@ -276,7 +283,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 		let record = read(id)!;
 		const runPython = (paths: ProjectPaths) => async (code: string) => {
 			fs.mkdirSync(paths.intermediate, { recursive: true });
-			const r = await runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, videoDir: paths.root, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild });
+			const r = await runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild });
 			return `${r.stdout}${r.stderr ? `\n${r.stderr.slice(-3000)}` : ""}${r.timedOut ? "\n(timed out after 30 s)" : ""}`;
 		};
 		let durations: unknown = null;
@@ -290,8 +297,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 			if (step === "sources") {
 				begin(id, step, PROGRESS.script);
 				const gathered = await videoDeps.gather(record);
-				fs.mkdirSync(path.dirname(sourcesFile(id)), { recursive: true });
-				fs.writeFileSync(sourcesFile(id), JSON.stringify(gathered));
+				writeFresh(sourcesFile(id), JSON.stringify(gathered));
 				end(id, step);
 			} else if (step === "script") {
 				begin(id, step, PROGRESS.script);
@@ -312,10 +318,11 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 			} else if (step === "review") {
 				continue; // reached only without review; approval starts at narration
 			} else if (step === "narration") {
-				if (V.lock.holder !== id) update(id, (r) => ({ ...r, status: "queued", progress: PROGRESS.queued }));
+				if (V.lock.holder !== id) update(id, (r) => ({ ...r, status: "queued", step: "narration", progress: PROGRESS.queued }));
 				await acquireLock(id, ctx.signal);
 				update(id, (r) => ({ ...r, status: "making" }));
 				begin(id, step, PROGRESS.narration);
+				assertPlainTree(paths.intermediate);
 				durations = await narrate(ctx, read(id)!, paths);
 				if (!record.settings.review && offTarget(audioSeconds(durations, read(id)!.script!), record.settings)) {
 					const script = read(id)!.script!;
@@ -331,7 +338,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				end(id, step);
 			} else if (step === "code" || step === "layout") {
 				if (step === "layout") continue; // the coder's loop covers both
-				await holdLock(ctx);
+				await holdLock(ctx, step);
 				durations ??= readDurations(paths);
 				begin(id, "code", PROGRESS.code);
 				try {
@@ -347,7 +354,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				end(id, "code");
 				end(id, "layout");
 			} else if (step === "render") {
-				await holdLock(ctx);
+				await holdLock(ctx, step);
 				const scenes = read(id)!.script!.scenes;
 				begin(id, step);
 				for (const [i, sc] of scenes.entries()) {
@@ -368,14 +375,16 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				}
 				end(id, step);
 			} else if (step === "join") {
-				await holdLock(ctx);
+				await holdLock(ctx, step);
 				begin(id, step, PROGRESS.join);
+				assertPlainTree(paths.intermediate);
 				const joined = await videoDeps.join(read(id)!.script!.scenes.map((s) => s.name), paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild });
 				update(id, (r) => ({ ...r, outputs: { ...r.outputs, video: joined.video, ...(joined.cover ? { cover: joined.cover } : {}) } }));
 				end(id, step);
 			} else if (step === "captions") {
-				await holdLock(ctx);
+				await holdLock(ctx, step);
 				begin(id, step, PROGRESS.captions);
+				assertPlainTree(paths.intermediate);
 				const cap = await videoDeps.captions(paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, video: read(id)!.outputs?.video });
 				durations ??= readDurations(paths);
 				const script = read(id)!.script!;
@@ -396,38 +405,55 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 }
 
 /** Steps after narration need the lock too (a resumed video starts there). */
-async function holdLock(ctx: RunCtx) {
+async function holdLock(ctx: RunCtx, step: VideoStep) {
 	if (V.lock.holder === ctx.id) return;
-	update(ctx.id, (r) => ({ ...r, status: "queued", progress: PROGRESS.queued }));
+	update(ctx.id, (r) => ({ ...r, status: "queued", step, progress: PROGRESS.queued }));
 	await acquireLock(ctx.id, ctx.signal);
 	update(ctx.id, (r) => ({ ...r, status: "making" }));
 }
 
 function readDurations(paths: ProjectPaths): unknown {
-	try { return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown; } catch { return {}; }
+	try { return JSON.parse(readPlainFile(paths.durations, paths.intermediate)) as unknown; } catch { return {}; }
 }
 
 async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promise<unknown> {
 	const durations = await videoDeps.narrate(r.script!, paths, r.settings, { signal: ctx.signal, onChild: ctx.onChild });
-	if (!fs.existsSync(paths.durations)) {
-		fs.mkdirSync(path.dirname(paths.durations), { recursive: true });
-		fs.writeFileSync(paths.durations, JSON.stringify(durations));
-	}
+	if (!fs.existsSync(paths.durations)) writeFresh(paths.durations, JSON.stringify(durations));
 	return durations;
 }
 
 // ─── The scene coder's tools, for real ─────────────────────────────────────
 
 function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
-	const sandbox = (args: string[], timeoutMs: number) => runSandboxed(args, { cwd: paths.intermediate, videoDir: paths.root, timeoutMs, signal: ctx.signal, onChild: ctx.onChild });
+	const sandbox = async (args: string[], timeoutMs: number) => {
+		fs.mkdirSync(paths.intermediate, { recursive: true });
+		const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild });
+		// A refusal is the profile's problem, not the scene's: stop with the path instead of burning layout rounds.
+		if (r.denied.length) throw new FatalToolError(`the sandbox blocked ${r.denied[0]}`);
+		return r;
+	};
 	const validator = path.join(toolsRoot(), "video_utils", "validate_scenes.py");
 	const rel = (p: string) => path.relative(paths.intermediate, p);
 	let figure = 0;
+	/** The skill's check for scenes with few fill() calls (shorts): frames at every cue and segment end, from a quick render. */
+	const cueFrames = async (): Promise<string[]> => {
+		const durations = readDurations(paths);
+		const out: string[] = [];
+		fs.mkdirSync(paths.review, { recursive: true });
+		for (const sc of record.script?.scenes ?? []) {
+			const mp4 = await renderScene(sc.name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, quality: "-ql" });
+			assertPlainTree(paths.intermediate);
+			for (const t of frameTimes(durations, sc)) {
+				const png = path.join(paths.review, `${sc.name}_t${t.toFixed(2)}.png`);
+				fs.rmSync(png, { force: true });
+				const r = await mediaDeps.ffmpeg(["-y", "-ss", String(t), "-i", mp4, "-frames:v", "1", png], { signal: ctx.signal, onChild: ctx.onChild, timeoutMs: 60_000 });
+				if (r.code === 0 && fs.existsSync(png)) out.push(png);
+			}
+		}
+		return out;
+	};
 	return {
-		writeSceneFile: async (code) => {
-			fs.mkdirSync(path.dirname(paths.sceneFile), { recursive: true });
-			fs.writeFileSync(paths.sceneFile, code);
-		},
+		writeSceneFile: async (code) => writeFresh(paths.sceneFile, code),
 		listAssets: async () => {
 			const out: string[] = [];
 			const walk = (dir: string) => {
@@ -448,9 +474,8 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			if (!pdf) throw new Error(`No source PDF named ${file}.`);
 			const [png] = await getHeadless().renderPdfPages(pdf, [page], { dpi: 288, crop: clip });
 			if (!png) throw new Error(`Couldn't render page ${page}.`);
-			fs.mkdirSync(paths.assets, { recursive: true });
 			const out = path.join(paths.assets, `fig${++figure}.png`);
-			fs.writeFileSync(out, png.png);
+			writeFresh(out, png.png);
 			return rel(out);
 		},
 		validate: async () => {
@@ -463,8 +488,10 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			fs.rmSync(paths.review, { recursive: true, force: true });
 			const r = await sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000);
 			if (r.code !== 0) return `Screenshots failed: ${r.stderr.trim().split("\n").at(-1) ?? ""}`;
+			assertPlainTree(paths.review);
 			let pngs: string[] = [];
 			try { pngs = fs.readdirSync(paths.review).filter((n) => n.endsWith(".png")).sort().map((n) => path.join(paths.review, n)); } catch { /* none */ }
+			if (pngs.length === 0) pngs = await cueFrames();
 			const vision = videoDeps.engine("pdfReader");
 			if (!vision || !vision.model.input.includes("image")) return `${pngs.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
 			return reviewScreenshots(pngs, { engine: vision, kind: record.kind, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
@@ -474,7 +501,9 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 				await renderScene(scene, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, quality: "-ql" });
 				return { ok: true };
 			} catch (e) {
-				return { ok: false, error: e instanceof Error ? e.message : String(e) };
+				const message = e instanceof Error ? e.message : String(e);
+				if (/the sandbox blocked/.test(message)) throw new FatalToolError(message);
+				return { ok: false, error: message };
 			}
 		},
 	};

@@ -65,3 +65,17 @@ test("creating a video with nothing to make it from is refused with a reason", a
 	assert.equal(res.status, 400);
 	assert.match(((await res.json()) as { error: string }).error, /lesson, some claims or notes/);
 });
+
+test("an output outside the video's folder is never served", async () => {
+	const { id } = fixture();
+	const { readVideo, writeVideo } = await import("../src/store/videos.ts");
+	const r = readVideo(id, videoDeps.root())!;
+	const outside = path.join(os.tmpdir(), `secret-${process.pid}.txt`);
+	fs.writeFileSync(outside, "secret");
+	writeVideo({ ...r, outputs: { ...r.outputs, video: outside } }, videoDeps.root());
+	assert.equal((await videoFileResponse(id, path.basename(outside), null)).status, 404);
+	const link = path.join(videoDeps.root(), id, "final", "gd_link.mp4");
+	fs.symlinkSync(outside, link);
+	writeVideo({ ...r, outputs: { ...r.outputs, video: link } }, videoDeps.root());
+	assert.equal((await videoFileResponse(id, "gd_link.mp4", null)).status, 404, "links are not followed");
+});

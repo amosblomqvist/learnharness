@@ -43,6 +43,9 @@ export async function videoToolsStatus(): Promise<VideoToolsStatus> {
 	} else {
 		const r = await videoToolsDeps.run(python, ["-c", "import manim, kokoro, pydub, soundfile"]);
 		if (r.code !== 0) missing.push({ what: "Python packages (manim, kokoro, pydub, soundfile)", install: `${python} -m pip install manim pydub "kokoro>=0.9.4" soundfile` });
+		// Captions and the shorts' rewind need an ffmpeg with libass; Homebrew's has none (the skill's setup).
+		const libass = await videoToolsDeps.run(python, ["-I", "-c", `import sys; sys.path.insert(0, ${JSON.stringify(root)}); from video_utils.captions import ffmpeg_with_libass; ffmpeg_with_libass()`]);
+		if (libass.code !== 0) missing.push({ what: "An ffmpeg that can burn captions (libass)", install: `${python} -m pip install imageio-ffmpeg` });
 	}
 	if (!videoToolsDeps.exists(path.join(root, "video_utils", "manim_helpers.py"))) {
 		missing.push({ what: `video_utils in ${root}`, install: `mkdir -p ${root} && cp -R ~/.claude/skills/notes-to-video/video_utils ${root}/` });

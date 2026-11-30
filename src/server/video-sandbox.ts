@@ -47,6 +47,8 @@ export function sandboxProfile(o: { writable: string[]; readable: string[] }): s
 		"(version 1)",
 		"(deny default)",
 		"(allow process-exec process-fork)",
+		// Nothing that hands work to launchd or another app, which would run outside the sandbox.
+		`(deny process-exec ${["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/lsappinfo", "/usr/bin/security", "/bin/launchctl"].map((b) => `(literal ${q(b)})`).join(" ")})`,
 		"(allow signal (target same-sandbox))",
 		"(allow sysctl-read)",
 		"(allow mach-lookup)",
@@ -58,14 +60,16 @@ export function sandboxProfile(o: { writable: string[]; readable: string[] }): s
 	].join("\n");
 }
 
-/** Paths rendering reads: the toolchain, its Python install, fonts and caches. */
+/** Paths rendering reads: the toolchain's venv and video_utils, its Python install, fonts.
+ *  Not all of ~/tools (private scripts, voice samples), not the HF cache (it holds a token). */
 export function sandboxReadable(root = toolsRoot()): string[] {
 	const home = os.homedir();
-	const out = [root, path.join(home, "Library", "Fonts"), path.join(home, ".cache", "huggingface"), "/opt/homebrew", "/usr/local/opt", "/usr/local/lib", "/usr/local/share", "/usr/local/Cellar"];
+	const out = [path.join(root, ".venv"), path.join(root, "video_utils"), path.join(home, "Library", "Fonts"), "/opt/homebrew", "/usr/local/opt", "/usr/local/lib", "/usr/local/share", "/usr/local/Cellar"];
 	try {
 		// The venv's interpreter lives elsewhere (uv, Homebrew, python.org): read its whole install.
-		const real = fs.realpathSync(path.join(root, ".venv", "bin", "python"));
-		out.push(path.dirname(path.dirname(real)));
+		const prefix = path.dirname(path.dirname(fs.realpathSync(path.join(root, ".venv", "bin", "python"))));
+		const tooBroad = prefix === "/" || prefix === home || home.startsWith(`${prefix}${path.sep}`);
+		if (!tooBroad) out.push(prefix);
 	} catch { /* no venv: the tools check reports it */ }
 	const uv = path.join(home, ".local", "share", "uv", "python");
 	if (fs.existsSync(uv)) out.push(uv);
@@ -84,19 +88,26 @@ export function deniedPaths(stderr: string): string[] {
 
 const tail = (s: string, n = 200_000) => (s.length > n ? s.slice(-n) : s);
 
-/** Run `args` (argv[0] is the program) inside the sandbox, in `cwd`, writing only `videoDir` and its own temp folder. */
-export function runSandboxed(args: string[], o: { cwd: string; videoDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[] }): Promise<SandboxResult> {
-	const tmpDir = fs.mkdtempSync(path.join(o.videoDir, ".run-"));
-	const profile = sandboxProfile({ writable: [fs.realpathSync(o.videoDir), o.videoDir], readable: [...sandboxReadable(), ...(o.readable ?? [])] });
+/** Kill a process and everything it started (it leads its own process group). */
+export function killTree(child: ChildProcess): void {
+	try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ }
+	try { child.kill("SIGKILL"); } catch { /* gone */ }
+}
+
+/** Run `args` (argv[0] is the program) inside the sandbox, in `cwd`. It may write only `writeDir`
+ *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder. */
+export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[] }): Promise<SandboxResult> {
+	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
+	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: [...sandboxReadable(), ...(o.readable ?? [])] });
 	return new Promise((resolve) => {
-		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);
 		let stdout = "";
 		let stderr = "";
 		let timedOut = false;
 		child.stdout.setEncoding("utf8").on("data", (c: string) => { stdout = tail(stdout + c); });
 		child.stderr.setEncoding("utf8").on("data", (c: string) => { stderr = tail(stderr + c); });
-		const kill = () => { try { child.kill("SIGKILL"); } catch { /* gone */ } };
+		const kill = () => killTree(child);
 		const timer = setTimeout(() => { timedOut = true; kill(); }, o.timeoutMs);
 		const onAbort = () => kill();
 		o.signal?.addEventListener("abort", onAbort, { once: true });

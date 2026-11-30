@@ -110,3 +110,22 @@ test("a deck is read through the skill's extract_pptx; text is capped evenly", a
 	assert.ok(out.text[1]!.body.length <= SOURCE_CHAR_CAP / 2 + 60);
 	assert.match(out.text[1]!.body, /\[…the rest is cut for length\]$/);
 });
+
+test("a slug can never steer a path out of the video's folder", () => {
+	assert.throws(() => projectPaths("vid_abc123", "../../x", "/data/videos"), /slug/);
+	assert.throws(() => projectPaths("vid_abc123", "a/b", "/data/videos"), /slug/);
+	const root = tmp();
+	const id = newVideoId();
+	writeVideo(record(id, { script: { title: "t", slug: "../../evil", check: "", claims: [], scenes: [] } }), root);
+	assert.equal(readVideo(id, root), null, "a record with a bad slug is refused");
+});
+
+test("planted links and special files are found before the app touches the folder", async () => {
+	const { assertPlainTree } = await import("../src/store/videos.ts");
+	const root = tmp();
+	fs.mkdirSync(path.join(root, "a", "b"), { recursive: true });
+	fs.writeFileSync(path.join(root, "a", "ok.txt"), "x");
+	assert.doesNotThrow(() => assertPlainTree(root));
+	fs.symlinkSync(path.join(os.homedir(), ".zshrc"), path.join(root, "a", "b", "list.txt"));
+	assert.throws(() => assertPlainTree(root), /a\/b\/list\.txt.*link/);
+});

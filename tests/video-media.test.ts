@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { addCaptions, generateNarration, joinVideo, mediaDeps, renderScene } from "../src/server/video-media.ts";
+import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene } from "../src/server/video-media.ts";
 import { projectPaths } from "../src/store/videos.ts";
 import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
 
@@ -120,4 +120,52 @@ test("when the voice outlasts the picture, the last frame holds instead of the w
 	mediaDeps.probe = async () => 10;
 	await joinVideo(["Scene1_A"], p, settings("full"));
 	assert.equal(calls.some((c) => c.args.join(" ").includes("tpad")), false, "no padding when they already match");
+});
+
+test("the app's own Python never runs from the model-writable folder and never imports from it", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	await generateNarration({ scenes: [] }, p, settings());
+	const call = calls.find((c) => c.kind === "python")!;
+	assert.equal(call.args[0], "-I", "isolated mode: the working folder is not on sys.path");
+	assert.notEqual(call.cwd, p.intermediate);
+	assert.ok(!call.cwd?.startsWith(p.intermediate));
+	assert.match(body(call), /NOTES_TO_VIDEO_TTS[^\n]*kokoro/, "Kokoro is pinned; no voice clone");
+});
+
+test("live: a planted json.py next to the app's Python is not imported", { skip: !fs.existsSync(path.join(os.homedir(), "tools", ".venv", "bin", "python")) && "no ~/tools/.venv" }, async () => {
+	Object.assign(mediaDeps, original);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-plant-"));
+	fs.writeFileSync(path.join(dir, "json.py"), "print('PLANTED')\n");
+	const r = await mediaDeps.python(["-c", "import json; print('clean')"], { cwd: dir });
+	assert.match(r.stdout, /clean/);
+	assert.doesNotMatch(r.stdout, /PLANTED/);
+});
+
+test("full videos re-encode every scene the same way, so the joined file has no seams", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	await joinVideo(["Scene1_A", "Scene2_B"], p, settings("full"));
+	const mux = calls.filter((c) => c.kind === "ffmpeg" && c.args.includes("-shortest"));
+	assert.equal(mux.length, 2);
+	for (const m of mux) {
+		assert.equal(m.args.includes("copy"), false, m.args.join(" "));
+		assert.ok(m.args.includes("libx264"));
+	}
+});
+
+test("frames to review: every segment's end and every cue, in scene time", () => {
+	const durations = { Scene1_A: { scene_duration: 20, segments: { s1_seg1: { duration: 8, cues: { EQ: 3 } }, s1_seg2: { duration: 11.5, cues: { BOX: 2 } } } }, meta: { segment_gap: 0.5 } };
+	assert.deepEqual(frameTimes(durations, { name: "Scene1_A", segments: [{ key: "s1_seg1" }, { key: "s1_seg2" }] }), [3, 7.95, 10.5, 19.95]);
+});
+
+test("live: stopping the app's own Python kills what it started too", { skip: !fs.existsSync(path.join(os.homedir(), "tools", ".venv", "bin", "python")) && "no ~/tools/.venv" }, async () => {
+	Object.assign(mediaDeps, original);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-kill-"));
+	const ctl = new AbortController();
+	const pidFile = path.join(dir, "child.pid");
+	const run = mediaDeps.python(["-c", `import subprocess, time\np = subprocess.Popen(["/bin/sleep", "60"])\nopen(${JSON.stringify(pidFile)}, "w").write(str(p.pid))\ntime.sleep(60)`], { cwd: dir, signal: ctl.signal });
+	for (let i = 0; i < 100 && !fs.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 50));
+	ctl.abort();
+	await run;
+	await new Promise((r) => setTimeout(r, 300));
+	assert.throws(() => process.kill(Number(fs.readFileSync(pidFile, "utf8")), 0));
 });

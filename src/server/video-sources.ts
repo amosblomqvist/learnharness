@@ -38,7 +38,11 @@ export const videoSourceDeps = {
 		new Promise((resolve, reject) => {
 			fs.mkdirSync(outDir, { recursive: true });
 			execFile(videoPython(), [path.join(toolsRoot(), "video_utils", "extract_pptx.py"), file, outDir], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 }, (error, _stdout, stderr) => {
-				if (error) { reject(new Error(`Couldn't read the slides: ${String(stderr).trim().split("\n").at(-1) ?? error.message}`)); return; }
+				if (error) {
+					const last = String(stderr).trim().split("\n").at(-1) ?? error.message;
+					reject(new Error(/No module named/.test(last) ? `Reading slides needs python-pptx and pymupdf: ${videoPython()} -m pip install python-pptx pymupdf` : `Couldn't read the slides: ${last}`));
+					return;
+				}
 				try { resolve(fs.readFileSync(path.join(outDir, "slides.md"), "utf8")); } catch (e) { reject(e); }
 			});
 		}),

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
-import { LayoutCapError, codeScenes, coderSystem, sceneHeader, type CoderTools } from "../src/agent/video/coder.ts";
+import { FatalToolError, LayoutCapError, codeScenes, coderSystem, sceneHeader, type CoderTools } from "../src/agent/video/coder.ts";
 import { reviewScreenshots } from "../src/agent/video/reviewer.ts";
 import type { VideoRecord } from "../src/core/videos.ts";
 import type { ProjectPaths } from "../src/store/videos.ts";
@@ -121,4 +121,11 @@ test("submit also needs the screenshot review of the latest code (the skill's st
 	]);
 	await codeScenes({ record: record(), paths, durations, tools: fakeTools([0]), engine, toolsRoot: "/t" });
 	assert.match(afterSubmit, /screenshots\(\) hasn't reviewed/);
+});
+
+test("a sandbox denial stops the coder at once with the blocked path, instead of using up the layout rounds", async () => {
+	const engine = fauxEngine(Array.from({ length: 8 }, (_, i) => call("validate", {}, `v${i}`)));
+	const tools = fakeTools([1]);
+	tools.validate = async () => { throw new FatalToolError("the sandbox blocked /Library/Fonts/Weird.ttf"); };
+	await assert.rejects(codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/t" }), (e: Error) => !(e instanceof LayoutCapError) && /sandbox blocked \/Library\/Fonts\/Weird\.ttf/.test(e.message));
 });
