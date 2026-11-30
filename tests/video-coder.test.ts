@@ -109,3 +109,16 @@ test("the screenshot reviewer returns its findings as text", async () => {
 	assert.equal(sawImages, 1);
 	assert.match(text, /overlaps the equation/);
 });
+
+test("submit also needs the screenshot review of the latest code (the skill's step 4b)", async () => {
+	let afterSubmit = "";
+	const engine = fauxEngine([
+		call("write_scene_file", { code: "class Scene1_Why(Scene): pass" }, "w1"),
+		call("validate", {}, "v1"),
+		call("submit", {}, "s0"),
+		(ctx) => { afterSubmit = JSON.stringify(ctx.messages.at(-1)); return call("screenshots", {}, "p1"); },
+		call("submit", {}, "s1"),
+	]);
+	await codeScenes({ record: record(), paths, durations, tools: fakeTools([0]), engine, toolsRoot: "/t" });
+	assert.match(afterSubmit, /screenshots\(\) hasn't reviewed/);
+});

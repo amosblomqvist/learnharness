@@ -90,6 +90,8 @@ export async function codeScenes(o: {
 }): Promise<{ rounds: number }> {
 	const header = sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind });
 	let lastClean = false;
+	// The skill's step 4b: the screenshots must be read after the last change, too.
+	let reviewed = true;
 	let failing = 0;
 	let capped = false;
 	const stop = new AbortController();
@@ -102,6 +104,7 @@ export async function codeScenes(o: {
 		write_scene_file: tool("write_scene_file", "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String() }), async ({ code }: { code: string }) => {
 			await o.tools.writeSceneFile(`${header}${code.replace(/^\s+/, "")}\n`);
 			lastClean = false;
+			reviewed = false;
 			return { written: true };
 		}),
 		validate: tool("validate", "Run the fast layout check: overlaps, overflow, line-cross, out of bounds.", Type.Object({}), async () => {
@@ -114,7 +117,7 @@ export async function codeScenes(o: {
 			}
 			return { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
 		}),
-		screenshots: tool("screenshots", "Capture each segment's last frame and get a reviewer's notes on them.", Type.Object({}), async () => ({ review: await o.tools.screenshots() })),
+		screenshots: tool("screenshots", "Capture each segment's last frame and get a reviewer's notes on them.", Type.Object({}), async () => { const review = await o.tools.screenshots(); reviewed = true; return { review }; }),
 		render_check: tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)),
 		list_assets: tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),
 		crop_pdf_figure: tool("crop_pdf_figure", "Render part of a source PDF page into the assets folder (clip as fractions of the page).", Type.Object({
@@ -128,7 +131,9 @@ export async function codeScenes(o: {
 			toolDescription: "Submit the scene file. Only after validate() reported 0 issues.",
 			parameters: Type.Object({}),
 			fill: (r) => r,
-			validate: () => (lastClean ? null : "validate() has not reported 0 issues since your last change. Run it, fix every issue, then submit."),
+			validate: () => (!lastClean
+				? "validate() has not reported 0 issues since your last change. Run it, fix every issue, then submit."
+				: !reviewed ? "screenshots() hasn't reviewed the latest scene file. Run it, fix what it finds (then validate again), then submit." : null),
 			systemPrompt: coderSystem(o.record.kind),
 			prompt: coderPrompt(o),
 			engine: o.engine,

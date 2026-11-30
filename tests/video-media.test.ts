@@ -30,6 +30,7 @@ beforeEach(() => {
 		},
 		ffmpeg: async (args: string[], o: { cwd?: string }) => { calls.push({ kind: "ffmpeg", args, cwd: o.cwd }); return ok; },
 		sandboxed: async (args: string[], o: { cwd: string }) => { calls.push({ kind: "sandboxed", args, cwd: o.cwd }); return ok; },
+		probe: async () => 10,
 	});
 });
 afterEach(() => { Object.assign(mediaDeps, original); });
@@ -102,4 +103,21 @@ test("a failing step surfaces its last error line", async () => {
 	await assert.rejects(renderScene("Scene1_A", projectPaths("vid_abc123", "gd", root), settings()), /Scene1_A.*NameError: name 'Arow' is not defined/);
 	mediaDeps.sandboxed = async () => ({ code: 1, stdout: "", stderr: "PermissionError", denied: ["/Users/x/Library/Fonts/Weird.ttf"], timedOut: false });
 	await assert.rejects(renderScene("Scene1_A", projectPaths("vid_abc123", "gd", root), settings()), /sandbox blocked \/Users\/x\/Library\/Fonts\/Weird\.ttf/);
+});
+
+test("when the voice outlasts the picture, the last frame holds instead of the words being cut", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	mediaDeps.probe = async (file: string) => (file.endsWith(".mp3") ? 12.5 : 10);
+	await joinVideo(["Scene1_A"], p, settings("full"));
+	const mux = calls.find((c) => c.kind === "ffmpeg" && c.args.includes("-shortest"))!;
+	assert.ok(mux.args.join(" ").includes("tpad=stop_mode=clone:stop_duration=2.5"), mux.args.join(" "));
+	calls = [];
+	await joinVideo(["Scene1_A"], p, settings("short"));
+	const rewindInput = JSON.parse(calls.find((c) => c.args.join(" ").includes("add_rewind"))!.input!) as { video: string };
+	assert.match(rewindInput.video, /_padded\.mp4$/, "the rewind starts from the padded picture");
+	assert.ok(calls.some((c) => c.kind === "ffmpeg" && c.args.join(" ").includes("tpad=stop_mode=clone:stop_duration=2.5")));
+	calls = [];
+	mediaDeps.probe = async () => 10;
+	await joinVideo(["Scene1_A"], p, settings("full"));
+	assert.equal(calls.some((c) => c.args.join(" ").includes("tpad")), false, "no padding when they already match");
 });

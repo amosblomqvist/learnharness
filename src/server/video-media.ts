@@ -44,6 +44,12 @@ export const mediaDeps = {
 	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), args, o, serverEnv()),
 	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(videoToolsDeps.which("ffmpeg") ?? "ffmpeg", args, o, serverEnv()),
 	sandboxed: runSandboxed,
+	/** A media file's length in seconds (ffprobe); 0 when it can't be read. */
+	probe: async (file: string): Promise<number> => {
+		const r = await run(videoToolsDeps.which("ffprobe") ?? "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], {}, serverEnv());
+		const n = Number(r.stdout.trim());
+		return Number.isFinite(n) ? n : 0;
+	},
 	/** The folder holding CMU Concrete's OTF files (TeX Live's cm-unicode). */
 	captionFontsDir: (): string => {
 		const fallback = "/usr/local/texlive/2026/texmf-dist/fonts/opentype/public/cm-unicode";
@@ -67,6 +73,13 @@ function check(r: RunResult & { denied?: string[]; timedOut?: boolean }, what: s
 }
 
 const py = (lines: string[]) => ["-c", lines.join("\n")];
+
+/** Seconds the picture must hold its last frame so the voice isn't cut (0 when it already lasts). */
+async function holdFor(video: string, audio: string): Promise<number> {
+	const gap = (await mediaDeps.probe(audio)) - (await mediaDeps.probe(video));
+	return gap > 0.05 ? Math.round(gap * 1000) / 1000 : 0;
+}
+const holdArgs = (seconds: number) => ["-vf", `tpad=stop_mode=clone:stop_duration=${seconds}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"];
 
 // ─── Narration ─────────────────────────────────────────────────────────────
 
@@ -128,7 +141,10 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		const muxed: string[] = [];
 		for (const name of sceneNames) {
 			const out = path.join(paths.output, `${name}.mp4`);
-			check(await mediaDeps.ffmpeg(["-y", "-i", renderedPath(name, paths, settings), "-i", path.join(paths.audio, `${name}.mp3`), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", out], o), `Joining ${name}`);
+			const picture = renderedPath(name, paths, settings);
+			const voice = path.join(paths.audio, `${name}.mp3`);
+			const hold = await holdFor(picture, voice);
+			check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", voice, ...(hold ? holdArgs(hold) : ["-c:v", "copy"]), "-c:a", "aac", "-b:a", "192k", "-shortest", out], o), `Joining ${name}`);
 			muxed.push(out);
 		}
 		const video = path.join(paths.final, `${slug}.mp4`);
@@ -138,10 +154,17 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 	// Short: the picture, then its rewind; the narration padded with silence under the rewind.
 	const raw = path.join(paths.output, `${slug}_scenes.mp4`);
 	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("scenes.txt", sceneNames.map((n) => renderedPath(n, paths, settings))), "-c", "copy", raw], o), "Joining the scenes");
-	const rewound = path.join(paths.output, `${slug}_rewound.mp4`);
-	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.intermediate, input: JSON.stringify({ root: toolsRoot(), video: raw, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
 	const narration = path.join(paths.output, `${slug}_narration.mp3`);
 	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("audio.txt", sceneNames.map((n) => path.join(paths.audio, `${n}.mp3`))), "-c", "copy", narration], o), "Joining the narration");
+	// The picture must last as long as the voice before the rewind is added, or the last words are cut.
+	let picture = raw;
+	const hold = await holdFor(raw, narration);
+	if (hold) {
+		picture = path.join(paths.output, `${slug}_padded.mp4`);
+		check(await mediaDeps.ffmpeg(["-y", "-i", raw, ...holdArgs(hold), "-an", picture], o), "Holding the last frame");
+	}
+	const rewound = path.join(paths.output, `${slug}_rewound.mp4`);
+	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.intermediate, input: JSON.stringify({ root: toolsRoot(), video: picture, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
 	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
 	check(await mediaDeps.ffmpeg(["-y", "-i", rewound, "-i", narration, "-c:v", "copy", "-filter:a", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
 	const cover = path.join(paths.final, `${slug}_cover.png`);
