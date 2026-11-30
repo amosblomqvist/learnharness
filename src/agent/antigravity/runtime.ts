@@ -14,7 +14,7 @@ import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { AcpPeer, AcpTransportError, type Stamped, isAcpRpcError, isAcpTransportError, isRecord, methodNotFound, SIGN_IN_LINE_PREFIX, stripUrls } from "./acp-client.ts";
 import { createAgentLauncher, type LaunchAgent } from "./binary.ts";
-import { AntigravityMessage } from "./constants.ts";
+import { AntigravityMessage, isAgentStepList } from "./constants.ts";
 
 /** Test seams (claude-code/live-processes.ts's liveProcessIdleTimeoutMs idiom). */
 export const antigravityTimeouts = {
@@ -482,6 +482,8 @@ export class AgentConnection {
 	private route(method: string, params: unknown): void {
 		if (method !== "session/update" || !isRecord(params) || typeof params.sessionId !== "string" || !params.sessionId || !isRecord(params.update)) return;
 		const update = params.update;
+		// The agent's own step list is its private bookkeeping: no session sees it, watched, waiting, parked or early.
+		if (isAgentStepList(update)) return;
 		const listener = this.listeners.get(params.sessionId);
 		if (listener) this.dispatch(() => listener.onUpdate(update, this.peer.frame));
 		else this.keepEarlyUpdate(params.sessionId, update);

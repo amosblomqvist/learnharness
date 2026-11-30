@@ -32,6 +32,22 @@ export const AntigravityMessage = {
 	UnexpectedToolCall: "Antigravity made a tool call LearnHarness had not allowed, so the reply was stopped.",
 } as const;
 
+/**
+ * The agent's own step list (`update_steps`, agy 1.5.20+): it keeps a to-do list inside the agent,
+ * runs without asking permission, and reads or changes nothing outside the agent. The agent calls it
+ * unprompted (often right after a lesson plan), so it is the one tool of the agent's own that does
+ * not stop a reply. Exactly this shape and nothing wider: the name, the kind "other", and arguments
+ * that are only a `steps` list. Anything else under that name is still a tool LearnHarness didn't give.
+ */
+export function isAgentStepList(update: Record<string, unknown>): boolean {
+	if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return false;
+	if (update.name !== "update_steps" || update.kind !== "other") return false;
+	const args = update.args;
+	if (args === null || typeof args !== "object" || Array.isArray(args)) return false;
+	const keys = Object.keys(args);
+	return keys.length === 1 && keys[0] === "steps" && Array.isArray((args as { steps: unknown }).steps);
+}
+
 /** A tool session: the agent tried a tool LearnHarness didn't give it. */
 export function toolBreachMessage(what: string): string {
 	return `Antigravity tried to use a tool LearnHarness didn't give it (${what}), so the reply was stopped.`;

@@ -874,3 +874,45 @@ test("a helper waiting under a lesson's key is still found by its result after t
 	assert.equal(h.methods().filter((m) => m === "session/new").length, opened, "resumed, not replayed");
 	assert.equal(parkedSessionCount(runtime.connection!), 0, "a helper's session is never parked under the chat");
 });
+
+// agy 1.5.20 added a built-in step list the agent updates on its own (measured on the real agent: a
+// tool_call then a tool_call_update "completed" 1 ms later, no permission request). It used to stop
+// about one real lesson in three, right after the lesson plan.
+const STEPS = { toolCallId: "call_steps", name: "update_steps", kind: "other", title: "Run update_steps", args: { steps: [{ status: "done", title: "Equal parts" }, { status: "in_progress", title: "The denominator" }] }, rawInput: { steps: [] } };
+
+test("the agent's own step list (update_steps) does not stop a reply: during a prompt, around a tool call, while a call is held, and before the session is watched", async (t) => {
+	const during = setup(t, { prompt: [{ toolCall: { ...STEPS, status: "in_progress" } }, { toolCallUpdate: { ...STEPS, status: "completed" } }, call("lh_echo", { whileHeld: [{ sessionUpdate: "tool_call", ...STEPS, status: "in_progress" }, { sessionUpdate: "tool_call_update", ...STEPS, status: "completed" }] }), { toolCall: { ...STEPS, status: "in_progress" } }, say("done")] });
+	const first = await during.lesson([user("go")], [ECHO], async (c) => { await delay(150); return echoExec(c); });
+	assert.equal(first.last.stopReason, "stop", first.last.errorMessage);
+	assert.equal(during.textOf(first.last), "done");
+	assert.equal(during.prompts().length, 1, "the held call was resumed on the same prompt: the step list did not expire it");
+	assert.equal(during.sent("session/cancel").length, 0);
+	// The session is still good: the next turn of the chat reuses it.
+	const next = await during.lesson([...first.messages, user("more")], [ECHO], async (c) => { await delay(20); return echoExec(c); });
+	assert.equal(next.last.stopReason, "stop", next.last.errorMessage);
+	assert.equal(during.sent("session/new").length, 1, "not poisoned, not closed: reused");
+
+	const early = setup(t, { toolCallAfterNew: { ...STEPS, status: "completed" }, prompt: [say("fine")] });
+	const reply = await early.once([user("go")], [ECHO]);
+	assert.equal(reply.stopReason, "stop", reply.errorMessage);
+	assert.equal(early.textOf(reply), "fine");
+});
+
+test("only that exact step list is let through: another kind, other arguments, a permission request, or another tool still stops the reply", async (t) => {
+	const cases: [string, Record<string, unknown>][] = [
+		["kind execute", { toolCall: { ...STEPS, kind: "execute", status: "in_progress" } }],
+		["an extra argument", { toolCall: { ...STEPS, args: { steps: [], path: "/etc/passwd" }, status: "in_progress" } }],
+		["steps not a list", { toolCall: { ...STEPS, args: { steps: "rm -rf" }, status: "in_progress" } }],
+		["no arguments", { toolCall: { ...STEPS, args: undefined, status: "in_progress" } }],
+		["another tool", { toolCall: { ...STEPS, name: "update_step", status: "in_progress" } }],
+		["asks permission", { permission: { ...STEPS, status: "pending" } }],
+	];
+	for (const [what, step] of cases) {
+		await t.test(what, async (tt) => {
+			const s = setup(tt, { prompt: [step, say("never")] });
+			const reply = await s.once([user("go")], [ECHO]);
+			assert.equal(reply.stopReason, "error", what);
+			assert.equal(reply.errorMessage, toolBreachMessage("Run update_steps"));
+		});
+	}
+});
