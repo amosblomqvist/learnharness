@@ -217,7 +217,7 @@ test("a stale lock from a dead process is removed", async () => {
 test("run uses the runtime env and fails with stderr's last line", async () => {
 	const paths = tempPaths();
 	const piece: Piece = {
-		id: "whisper", label: "Whisper", version: "1", bytes: 1, needs: [],
+		id: "whisper-env", label: "Dictation Python", version: "1", bytes: 1, needs: [],
 		async install(ctx) {
 			const out = path.join(ctx.stage, "env.txt");
 			await ctx.run(process.execPath, ["-e", `require("fs").writeFileSync(${JSON.stringify(out)}, process.env.HF_HOME)`]);
@@ -249,7 +249,7 @@ test("each failure gets its reason copy", async () => {
 		throwing("tex", coded("ENOSPC: no space left on device, write", "ENOSPC")),
 		throwing("video-env", new Error("Videos need macOS 14 or later.")),
 		throwing("kokoro", new Error("huggingface_hub exploded")),
-		throwing("whisper", new Error("error: No space left on device (os error 28)")),
+		throwing("whisper-model", new Error("error: No space left on device (os error 28)")),
 		throwing("ffmpeg", new Error("download failed for ffmpeg.zip: getaddrinfo EAI_AGAIN ffmpeg.martin-riedl.de")),
 	], { paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0] });
 	assert.deepEqual(Object.fromEntries(result.map((s) => [s.id, s.reason])), {
@@ -258,14 +258,14 @@ test("each failure gets its reason copy", async () => {
 		tex: "Not enough disk space.",
 		"video-env": "Videos need macOS 14 or later.",
 		kokoro: "Couldn't install Voice model.",
-		whisper: "Not enough disk space.",
+		"whisper-model": "Not enough disk space.",
 		ffmpeg: "No internet connection.",
 	});
 	assert.ok(result.every((s) => s.state === "failed" && s.error));
 });
 
 test("classifyFailure names each piece by its label", () => {
-	const labels = Object.fromEntries((["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"] as PieceId[]).map((id) => [id, classifyFailure(new Error("x"), throwing(id, null))]));
+	const labels = Object.fromEntries((["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"] as PieceId[]).map((id) => [id, classifyFailure(new Error("x"), throwing(id, null))]));
 	assert.deepEqual(labels, {
 		tex: "Couldn't install LaTeX.",
 		uv: "Couldn't install uv.",
@@ -273,7 +273,8 @@ test("classifyFailure names each piece by its label", () => {
 		"video-env": "Couldn't install Video tools.",
 		kokoro: "Couldn't install Voice model.",
 		ffmpeg: "Couldn't install ffmpeg.",
-		whisper: "Couldn't install Dictation model.",
+		"whisper-env": "Couldn't install Dictation Python.",
+		"whisper-model": "Couldn't install Dictation model.",
 	});
 	for (const code of ["ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"]) {
 		assert.equal(classifyFailure(Object.assign(new Error("x"), { code }), throwing("uv", null)), "No internet connection.", code);

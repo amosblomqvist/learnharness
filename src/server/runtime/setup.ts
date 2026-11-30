@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { emit } from "../../core/events.ts";
 import { writeFileAtomicSync } from "../../store/atomic-write.ts";
 import { classifyFailure, releaseLock, runPieces } from "./engine.ts";
-import { PIECES, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
+import { PIECES, withLegacyState, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
 import { runtimePaths, runtimeRoot, runtimeSupported, type RuntimePaths } from "./paths.ts";
 
 /**
@@ -37,13 +37,13 @@ export type RuntimeStatus = {
 const FEATURES: Record<Feature, PieceId[]> = {
 	practice: ["tex"],
 	videos: ["uv", "python", "video-env", "kokoro", "ffmpeg"],
-	dictation: ["uv", "python", "whisper"],
+	dictation: ["uv", "python", "whisper-env", "whisper-model"],
 };
 /** Installed pieces that mean a feature was asked for: its own, not the shared uv and Python. */
 const IMPLIED_BY: Record<Feature, PieceId[]> = {
 	practice: [],
 	videos: ["video-env", "kokoro", "ffmpeg"],
-	dictation: ["whisper"],
+	dictation: ["whisper-env", "whisper-model"],
 };
 const REQUESTABLE = ["videos", "dictation"] as const;
 export type RequestableFeature = (typeof REQUESTABLE)[number];
@@ -146,7 +146,7 @@ function wantedNow(j: Job): { features: Record<Feature, boolean>; pieces: Piece[
 	const own = j.ownCopies();
 	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false };
 	if (j.supported) {
-		const state = readState(j.paths.state);
+		const state = withLegacyState(readState(j.paths.state), j.pieces);
 		const requested = readRequested(j.paths);
 		features.practice = true;
 		for (const f of REQUESTABLE) features[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined);
@@ -289,7 +289,7 @@ export async function runtimeSetupIdle(): Promise<void> {
 export async function refreshRuntimeStatus(): Promise<RuntimeStatus> {
 	const j = job();
 	if (j.supported && !j.running) {
-		const state = readState(j.paths.state);
+		const state = withLegacyState(readState(j.paths.state), j.pieces);
 		const { pieces, own } = wantedNow(j);
 		const next = j.pieces.map((p) => (own.has(p.id) ? ownStatus(p) : missingStatus(p)));
 		if (pieces.length === 0) set(j, next, true);

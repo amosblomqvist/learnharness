@@ -20,7 +20,7 @@ Object.assign(globalThis, {
 	ResizeObserver: class { observe() {} disconnect() {} },
 });
 
-const IDS = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"] as const;
+const IDS = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"] as const;
 const status = (over: Partial<RuntimeStatus> & { state?: string; failedId?: string } = {}): RuntimeStatus => {
 	const { state = "installing", failedId, ...rest } = over;
 	return {
@@ -69,7 +69,7 @@ test("a failed piece shows Setup failed with a Retry button; retry POSTs", async
 test("the Videos form shows progress, failure, or the Apple silicon note", () => {
 	assert.match(text(<VideoSetupNote status={status()} />), /Setting up… \(40%\)/);
 	assert.match(text(<VideoSetupNote status={status({ failedId: "kokoro" })} />), /Setup failed · Retry/);
-	assert.doesNotMatch(text(<VideoSetupNote status={status({ failedId: "whisper" })} />), /failed/, "a dictation-only failure is not Videos' problem");
+	assert.doesNotMatch(text(<VideoSetupNote status={status({ failedId: "whisper-model" })} />), /failed/, "a dictation-only failure is not Videos' problem");
 	assert.match(text(<VideoSetupNote status={status({ supported: false })} />), /Videos need a Mac with Apple silicon\./);
 	assert.equal(html(<VideoSetupNote status={status({ checked: false })} />), "");
 	assert.equal(html(<VideoSetupNote status={status({ ready: { practice: true, videos: true, dictation: true } })} />), "");
@@ -140,7 +140,7 @@ test("the rendered Create button is disabled with the percent while Videos sets 
 
 test("dictation: progress, failure and ready read differently", () => {
 	assert.deepEqual(dictationSetup(status()), { kind: "progress", percent: 5 });
-	assert.deepEqual(dictationSetup(status({ failedId: "whisper" })), { kind: "failed" });
+	assert.deepEqual(dictationSetup(status({ failedId: "whisper-model" })), { kind: "failed" });
 	assert.deepEqual(dictationSetup(status({ failedId: "uv" })), { kind: "failed" });
 	assert.equal(dictationSetup(status({ failedId: "kokoro" }))?.kind, "progress", "a Videos-only failure is not dictation's");
 	assert.equal(dictationSetup(status({ ready: { practice: true, videos: true, dictation: true } })), null);
@@ -153,7 +153,7 @@ async function withRuntime(rt: RuntimeStatus, body: () => Promise<void>) {
 }
 
 test("a failed dictation piece shows Setup failed · Retry on the button and in Settings, and Retry posts once", async () => {
-	await withRuntime(status({ failedId: "whisper" }), async () => {
+	await withRuntime(status({ failedId: "whisper-model" }), async () => {
 		const bar = await mount(<InteractionLayersProvider><DictationBar dictation={dictationStub} /></InteractionLayersProvider>);
 		await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
 		const btn = bar.host.querySelector("[data-testid=dictation-toggle]")!;

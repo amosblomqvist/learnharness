@@ -5,11 +5,11 @@ import { pythonPiece } from "./pieces/python.ts";
 import { texPiece } from "./pieces/tex.ts";
 import { uvPiece } from "./pieces/uv.ts";
 import { videoEnvPiece } from "./pieces/video-env.ts";
-import { whisperPiece } from "./pieces/whisper.ts";
+import { whisperEnvPiece, whisperModelPiece } from "./pieces/whisper.ts";
 
 /** What the runtime folder holds: each piece is one tool, pinned and verified. */
 
-export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper";
+export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper-env" | "whisper-model";
 
 /** What a piece's `install` gets from the engine. */
 export type InstallCtx = {
@@ -32,6 +32,9 @@ export type Piece = {
 	/** Expected size on the wire, for progress. */
 	bytes: number;
 	needs: PieceId[];
+	/** Whether `state.json` holds an older piece's entry that this piece's install still is
+	 *  (the whisper piece became whisper-env and whisper-model); verify still has to pass. */
+	legacy?(state: Record<string, unknown>): boolean;
 	install(ctx: InstallCtx): Promise<void>;
 	verify(p: RuntimePaths): Promise<boolean>;
 };
@@ -57,8 +60,17 @@ export const REASON_LABELS: Record<PieceId, string> = {
 	"video-env": "Video tools",
 	kokoro: "Voice model",
 	ffmpeg: "ffmpeg",
-	whisper: "Dictation model",
+	"whisper-env": "Dictation Python",
+	"whisper-model": "Dictation model",
 };
+
+/** `state.json` as the pieces read it: a piece with no entry of its own whose older
+ *  piece's entry it still is counts as installed at its version (no 1.6 GB download again). */
+export function withLegacyState(state: Record<string, unknown>, pieces: Piece[]): Record<string, unknown> {
+	const out = { ...state };
+	for (const p of pieces) if (out[p.id] === undefined && p.legacy?.(state)) out[p.id] = p.version;
+	return out;
+}
 
 /** Every download, pinned. Re-pin by changing a version here together with its
  *  URL, SHA-256 and size (TinyTeX and uv publish SHA-256 digests with each
@@ -123,5 +135,6 @@ export const PIECES: Piece[] = [
 	videoEnvPiece(PINS.videoEnv),
 	kokoroPiece(PINS.kokoro),
 	ffmpegPiece(PINS.ffmpeg),
-	whisperPiece(PINS.whisper),
+	whisperEnvPiece(PINS.whisper),
+	whisperModelPiece(PINS.whisper),
 ];

@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { runPieces } from "../src/server/runtime/engine.ts";
-import { PIECES, PINS, TEX_PACKAGES } from "../src/server/runtime/manifest.ts";
+import { PIECES, PINS, TEX_PACKAGES, withLegacyState } from "../src/server/runtime/manifest.ts";
 import { runtimePaths } from "../src/server/runtime/paths.ts";
 import { buildEnv } from "../src/server/runtime/pieces/common.ts";
 import { kokoroPiece } from "../src/server/runtime/pieces/kokoro.ts";
@@ -12,7 +12,26 @@ import { texRepository } from "../src/server/runtime/pieces/tex.ts";
 import { assertMacos14 } from "../src/server/runtime/pieces/video-env.ts";
 
 test("the pieces come in the fixed order", () => {
-	assert.deepEqual(PIECES.map((p) => p.id), ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"]);
+	assert.deepEqual(PIECES.map((p) => p.id), ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"]);
+});
+
+test("dictation installs its env, then downloads its model with that env's Python", () => {
+	const env = PIECES.find((p) => p.id === "whisper-env")!;
+	const model = PIECES.find((p) => p.id === "whisper-model")!;
+	assert.deepEqual([env.label, model.label], ["Dictation Python", "Dictation model"]);
+	assert.deepEqual(env.needs, ["python"]);
+	assert.deepEqual(model.needs, ["whisper-env"]);
+	assert.equal(model.version, PINS.whisper.model.revision);
+});
+
+test("a runtime that installed the old whisper piece counts both halves as installed", () => {
+	const env = PIECES.find((p) => p.id === "whisper-env")!;
+	const model = PIECES.find((p) => p.id === "whisper-model")!;
+	const old = `${env.version}+${PINS.whisper.model.revision.slice(0, 12)}`;
+	assert.deepEqual(withLegacyState({ tex: "t", whisper: old }, PIECES), { tex: "t", whisper: old, "whisper-env": env.version, "whisper-model": model.version });
+	// Another lock or another model carries nothing over; a new entry is never overwritten.
+	assert.deepEqual(withLegacyState({ whisper: "3.12.12+000000000000+000000000000" }, PIECES), { whisper: "3.12.12+000000000000+000000000000" });
+	assert.equal(withLegacyState({ whisper: old, "whisper-env": "new" }, PIECES)["whisper-env"], "new");
 });
 
 test("every piece needs only pieces that come before it", () => {

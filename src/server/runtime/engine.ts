@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { writeFileAtomicSync } from "../../store/atomic-write.ts";
-import { REASON_LABELS, type InstallCtx, type Piece, type PieceStatus } from "./manifest.ts";
+import { REASON_LABELS, withLegacyState, type InstallCtx, type Piece, type PieceStatus } from "./manifest.ts";
 import type { RuntimePaths } from "./paths.ts";
 import { installerEnv } from "./pieces/common.ts";
 
@@ -102,7 +102,7 @@ export async function runPieces(pieces: Piece[], o: RunOptions): Promise<PieceSt
 	const emit = () => o.onStatus(statuses.map((x) => ({ ...x })), checked);
 	/** Read-only: state.json plus each piece's own verify. Safe without the lock. */
 	const checkAll = async () => {
-		const state = readState(o.paths.state);
+		const state = withLegacyState(readState(o.paths.state), pieces);
 		for (const [i, piece] of pieces.entries()) {
 			const s = statuses[i]!;
 			const ready = state[piece.id] === piece.version && (await piece.verify(o.paths).catch(() => false));

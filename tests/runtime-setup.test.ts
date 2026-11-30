@@ -8,10 +8,11 @@ import type { Piece, PieceId } from "../src/server/runtime/manifest.ts";
 import { refreshRuntimeStatus, requestFeature, retryRuntimeSetup, runtimeSetupIdle, runtimeStatus, startRuntimeSetup, type SetupOptions } from "../src/server/runtime/setup.ts";
 import { wantedReady } from "../components/runtime-status.tsx";
 
-const IDS: PieceId[] = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"];
+const IDS: PieceId[] = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"];
 
 beforeEach(() => {
 	delete (globalThis as { __jltRuntime?: unknown }).__jltRuntime;
+	installs = [];
 });
 
 function tempEnv(): NodeJS.ProcessEnv {
@@ -21,6 +22,8 @@ function tempEnv(): NodeJS.ProcessEnv {
 /** Fake pieces: installing writes a marker file; `fail` ids throw until cleared.
  *  `active` counts installs running at once, across every fake. */
 const active = { now: 0, max: 0 };
+/** Every fake install, in order. */
+let installs: string[] = [];
 function fakePieces(calls: Record<string, number>, fail = new Set<string>(), gates: Partial<Record<PieceId, Promise<void>>> = {}): Piece[] {
 	return IDS.map((id) => ({
 		id,
@@ -30,6 +33,7 @@ function fakePieces(calls: Record<string, number>, fail = new Set<string>(), gat
 		needs: [],
 		async install(ctx) {
 			calls[id] = (calls[id] ?? 0) + 1;
+			installs.push(id);
 			active.max = Math.max(active.max, ++active.now);
 			try {
 				await gates[id];
@@ -80,7 +84,7 @@ test("first open installs only TeX", async () => {
 	assert.deepEqual(s.wanted, { practice: true, videos: false, dictation: false });
 	assert.equal(s.skipped, false);
 	assert.deepEqual(s.ready, { practice: true, videos: false, dictation: false });
-	assert.deepEqual(Object.fromEntries(s.pieces.map((p) => [p.id, p.state])), { tex: "ready", uv: "missing", python: "missing", "video-env": "missing", kokoro: "missing", ffmpeg: "missing", whisper: "missing" });
+	assert.deepEqual(Object.fromEntries(s.pieces.map((p) => [p.id, p.state])), { tex: "ready", uv: "missing", python: "missing", "video-env": "missing", kokoro: "missing", ffmpeg: "missing", "whisper-env": "missing", "whisper-model": "missing" });
 });
 
 test("first open counts only TeX's bytes, and the sidebar line clears once TeX is ready", async () => {
@@ -180,13 +184,40 @@ test("installing dictation's pieces doesn't make videos wanted on the next start
 	startRuntimeSetup(opts(env, fakePieces(calls)));
 	requestFeature("dictation");
 	await runtimeSetupIdle();
-	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, whisper: 1 });
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, "whisper-env": 1, "whisper-model": 1 });
 	assert.equal(runtimeStatus().ready.dictation, true);
 	restart();
 	startRuntimeSetup(opts(env, fakePieces(calls)));
 	await runtimeSetupIdle();
 	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true });
-	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, whisper: 1 }, "no video piece");
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, "whisper-env": 1, "whisper-model": 1 }, "no video piece");
+});
+
+test("whisper split: dictation installs its env, then its model", async () => {
+	startRuntimeSetup(opts(tempEnv(), fakePieces({})));
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex", "uv", "python", "whisper-env", "whisper-model"]);
+	assert.equal(runtimeStatus().ready.dictation, true);
+});
+
+test("a runtime with the old whisper piece installed wants dictation and downloads nothing again", async () => {
+	const env = tempEnv();
+	const root = env.LH_RUNTIME_DIR!;
+	fs.mkdirSync(path.join(root, "bin"), { recursive: true });
+	for (const id of ["tex", "uv", "python", "whisper-env", "whisper-model"]) fs.writeFileSync(path.join(root, "bin", id), "x");
+	fs.writeFileSync(path.join(root, "state.json"), JSON.stringify({ tex: "1", uv: "1", python: "1", whisper: "old" }));
+	const calls: Record<string, number> = {};
+	const pieces = fakePieces(calls).map((p) => (p.id.startsWith("whisper-") ? { ...p, legacy: (s: Record<string, unknown>) => s.whisper === "old" } : p));
+	startRuntimeSetup(opts(env, pieces));
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true });
+	assert.equal(runtimeStatus().ready.dictation, true);
+	assert.deepEqual(calls, {});
+	restart();
+	startRuntimeSetup({ ...opts({ ...env, CI: "1" }, pieces) });
+	const s = await refreshRuntimeStatus();
+	assert.equal(s.ready.dictation, true, "the status check maps the old entry too");
 });
 
 test("an own copy is never installed or counted and counts as ready", async () => {

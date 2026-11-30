@@ -9,7 +9,7 @@ import type { RuntimeStatus } from "@/src/server/runtime/setup";
 
 /** The pieces Videos needs (mirrors the server's feature table). */
 const VIDEO_PIECES = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg"];
-const DICTATION_PIECES = ["uv", "python", "whisper"];
+const DICTATION_PIECES = ["uv", "python", "whisper-env", "whisper-model"];
 
 /** Every wanted feature is ready (pieces nothing wanted needs stay missing). */
 export function wantedReady(status: RuntimeStatus): boolean {
