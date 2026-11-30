@@ -9,7 +9,14 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const connection = require(path.join(__dirname, "shared-server.cjs"));
 
-function createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProcess, desktopAPISecret }) {
+const { chromeColors, normalizeAppearance } = require(path.join(__dirname, "appearance-chrome.cjs"));
+
+function createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProcess, desktopAPISecret, appearance }) {
+	/** The selected theme's mode and window colour, for the Connection page (dark default). */
+	const pageAppearance = () => {
+		const current = normalizeAppearance(appearance?.());
+		return { mode: current.mode, background: chromeColors(current).color };
+	};
 	let connectionWindow = null;
 	const connectionPage = path.join(__dirname, "connection.html");
 	const connectionPageURL = pathToFileURL(connectionPage).href;
@@ -28,10 +35,10 @@ function createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProces
 		}
 		const win = new BrowserWindow({
 			width: 600,
-			height: 520,
+			height: 620,
 			resizable: false,
 			title: "Connection",
-			backgroundColor: "#181818",
+			backgroundColor: pageAppearance().background,
 			webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: path.join(__dirname, "preload.cjs") },
 		});
 		connectionWindow = win;
@@ -63,11 +70,13 @@ function createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProces
 		});
 		ipcMain.handle("lh:connection:get", (event) => {
 			if (!trustedConnectionSender(event)) throw new Error("Untrusted connection request.");
+			let settings;
 			try {
-				return connection.connectionSettings(app.getPath("userData"));
+				settings = connection.connectionSettings(app.getPath("userData"));
 			} catch {
-				return { mode: "local", url: "" };
+				settings = { mode: "local", url: "" };
 			}
+			return { ...settings, appearance: pageAppearance() };
 		});
 		ipcMain.handle("lh:connection:open", (event) => {
 			if (!trustedConnectionSender(event)) throw new Error("Untrusted connection request.");
@@ -103,7 +112,7 @@ function createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProces
 		});
 	}
 
-	return { connectionPage, connectionSenders, trustedConnectionSender, openConnectionWindow, requestContextClose, installConnectionIPC };
+	return { connectionPage, connectionSenders, trustedConnectionSender, openConnectionWindow, requestContextClose, installConnectionIPC, pageAppearance };
 }
 
 module.exports = { createConnectionIPC };

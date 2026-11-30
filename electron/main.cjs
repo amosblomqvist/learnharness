@@ -155,7 +155,7 @@ let serverProcess = null;
 let clientConnection = false;
 /** The shared host is a loopback URL: same computer, same disk, so folder paths it receives are readable. */
 let hostOnThisComputer = false;
-const { connectionPage, connectionSenders, openConnectionWindow, requestContextClose, installConnectionIPC } = require("./connection-ipc.cjs").createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProcess: () => serverProcess, desktopAPISecret: () => desktopAPISecret });
+const { connectionPage, connectionSenders, openConnectionWindow, requestContextClose, installConnectionIPC } = require("./connection-ipc.cjs").createConnectionIPC({ app, BrowserWindow, ipcMain, dialog, serverProcess: () => serverProcess, desktopAPISecret: () => desktopAPISecret, appearance: () => appearance });
 
 let chatgpt = null;
 let chatgptChild = null;

@@ -2,28 +2,97 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'">
 <title>LearnHarness Connection</title>
 <style>
-:root { color-scheme: dark; font: 14px -apple-system, BlinkMacSystemFont, sans-serif; background: #181818; color: #e5e5e5; }
-body { margin: 0 auto; max-width: 480px; padding: 32px; }
-h1 { font-size: 22px; margin: 0 0 12px; } p { color: #999; line-height: 1.5; }
-label { display: block; margin: 20px 0 8px; } input[type=url] { box-sizing: border-box; width: 100%; margin: 8px 0 0; padding: 12px; background: #242424; color: inherit; border: 1px solid #444; border-radius: 8px; font: inherit; }
-button { margin-top: 20px; padding: 10px 16px; border: 0; border-radius: 8px; background: #eee; color: #181818; font: inherit; cursor: pointer; } button:disabled { opacity: .5; cursor: wait; }
-#error { color: #ff7777; min-height: 1.5em; } input[type=radio] { accent-color: #ddd; }
+/* The app's look, restated for a page that loads before any server exists:
+   the same inks, radii and type roles as app/globals.css. connection.js sets
+   --bg and the mode from the selected theme; every other ink is mixed from
+   the two, so custom themes carry over. */
+@font-face { font-family: "lh-cmu"; src: url("fonts/cmunbx.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+:root {
+	color-scheme: dark;
+	--bg: #141414; --fg: #e6e6e6; --danger: #ef4444; --danger-ink: #fca5a5;
+	--card: color-mix(in srgb, var(--bg) 96%, var(--fg));
+	--accent: color-mix(in srgb, var(--bg) 89.5%, var(--fg));
+	--border: color-mix(in srgb, var(--bg) 78%, var(--fg));
+	--muted: color-mix(in srgb, var(--bg) 42%, var(--fg));
+	--ui: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+	--prose: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+	--title: "lh-cmu", "New York", ui-serif, Georgia, serif;
+}
+:root[data-mode="light"] { color-scheme: light; --fg: #1a1a1a; --danger: #dc2626; --danger-ink: #b91c1c; }
+* { box-sizing: border-box; }
+/* No page background before the theme is known: the window's own colour shows through. */
+html.ready { background: var(--bg); }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 56px 32px 40px; color: var(--fg); font: 15px/1.5 var(--prose); -webkit-font-smoothing: antialiased; }
+.drag { position: fixed; inset: 0 0 auto 0; height: 52px; -webkit-app-region: drag; }
+main { width: 100%; max-width: 440px; opacity: 0; transition: opacity .12s ease-out; }
+html.ready main { opacity: 1; }
+
+.mark { width: 30px; height: 30px; display: block; margin-bottom: 18px; }
+h1 { margin: 0; font: 700 30px/1.15 var(--title); letter-spacing: -.01em; }
+.lede { margin: 8px 0 26px; color: var(--muted); }
+.label { margin: 0 0 8px; color: var(--muted); font: 500 11px/1 var(--ui); letter-spacing: .09em; text-transform: uppercase; }
+
+.option { display: block; border: 1px solid var(--border); border-radius: 8px; transition: background .12s, border-color .12s; }
+.option + .option { margin-top: 8px; }
+.option:hover { background: var(--card); }
+.option:has(input[type=radio]:checked) { background: var(--card); border-color: color-mix(in srgb, var(--bg) 35%, var(--fg)); }
+.option:has(input[type=radio]:focus-visible) { outline: 2px solid var(--muted); outline-offset: 2px; }
+.choice { display: flex; gap: 12px; align-items: flex-start; padding: 13px 14px; cursor: pointer; }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.dot { flex: none; width: 16px; height: 16px; margin-top: 3px; border: 1.5px solid var(--muted); border-radius: 50%; display: grid; place-items: center; }
+.dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fg); transform: scale(0); transition: transform .12s ease-out; }
+.choice input:checked + .dot { border-color: var(--fg); }
+.choice input:checked + .dot::after { transform: scale(1); }
+.name { display: block; font-weight: 600; }
+.desc { display: block; margin-top: 1px; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.field { padding: 0 14px 14px 42px; }
+#host { width: 100%; padding: 9px 11px; background: var(--bg); color: inherit; border: 1px solid var(--border); border-radius: 8px; font: 13px/1.4 var(--ui); outline: none; transition: border-color .12s, opacity .12s; }
+#host::placeholder { color: color-mix(in srgb, var(--bg) 58%, var(--fg)); }
+#host:focus { border-color: var(--muted); }
+.help { margin: 7px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+form:has(input[value="local"]:checked) :is(#host, .help) { opacity: .5; }
+
+#error { margin: 14px 0 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger-ink); font-size: 13.5px; line-height: 1.45; }
+#error:empty { display: none; }
+
+.actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; }
+.hint { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+button { flex: none; padding: 9px 14px; border: 0; border-radius: 8px; background: var(--fg); color: var(--bg); font: 500 13px/1.2 var(--ui); cursor: pointer; transition: opacity .12s; }
+button:hover { opacity: .88; }
+button:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+button:disabled { opacity: .5; cursor: wait; }
+/* The small Connection window opened from Settings: tighter top, no mark. */
+@media (max-height: 640px) { body { padding: 28px 32px; } .mark { display: none; } .lede { margin-bottom: 20px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
+<div class="drag"></div>
+<main>
+<svg class="mark" viewBox="0 0 806 806" aria-hidden="true" style="fill-rule:evenodd;clip-rule:evenodd"><g transform="matrix(1,0,0,1,-109.002299,-109.002299)"><g transform="matrix(0.939904,0,0,0.939904,30.769428,30.766742)"><g transform="matrix(-0.232199,0,0,0.232199,1384.403797,-416.791824)"><g transform="matrix(0.573992,-2.142166,2.142166,0.573992,-5516.07298,4432.117471)"><path d="M1234.728,3305.937C871.642,3324.965 587,3624.915 587,3988.5C587,4365.734 893.266,4672 1270.5,4672C1647.734,4672 1954,4365.734 1954,3988.5C1954,3880.637 1928.472,3774.304 1879.503,3678.197L1794.243,3721.64C1836.356,3804.292 1858.31,3895.737 1858.31,3988.5C1858.31,4312.921 1594.921,4576.31 1270.5,4576.31C946.079,4576.31 682.69,4312.921 682.69,3988.5C682.69,3675.817 927.482,3417.86 1239.736,3401.496L1234.728,3305.937Z" fill="rgb(148,148,148)"/></g><g transform="matrix(1.261034,-0,-0,1.261034,1170.373407,-2014.261188)"><path d="M1270.5,3305C893.266,3305 587,3611.266 587,3988.5C587,4365.734 893.266,4672 1270.5,4672C1647.734,4672 1954,4365.734 1954,3988.5C1954,3611.266 1647.734,3305 1270.5,3305ZM1270.5,3471.537C1555.819,3471.537 1787.463,3703.181 1787.463,3988.5C1787.463,4273.819 1555.819,4505.463 1270.5,4505.463C985.181,4505.463 753.537,4273.819 753.537,3988.5C753.537,3703.181 985.181,3471.537 1270.5,3471.537Z" fill="currentColor"/></g><g transform="matrix(1.261034,0,-0,1.261034,3139.627182,-45.007413)"><circle cx="1270.5" cy="3988.5" r="683.5" fill="currentColor"/></g></g></g></g></svg>
 <h1>Connection</h1>
-<p>Choose where LearnHarness runs. Connecting to a host uses its chats, files, skills, models, and learning progress. Your local data stays on this Mac.</p>
+<p class="lede">Choose where LearnHarness runs.</p>
 <form id="connection-form">
-<label><input type="radio" name="mode" value="host" checked> Connect to a host</label>
-<input id="host" type="url" aria-label="Host URL" placeholder="https://your-mac.your-tailnet.ts.net" autocomplete="url" spellcheck="false">
-<label><input type="radio" name="mode" value="local"> Use this Mac</label>
+<p class="label" id="mode-label">Run on</p>
+<div role="radiogroup" aria-labelledby="mode-label">
+<div class="option">
+<label class="choice"><input type="radio" name="mode" value="local"><span class="dot"></span><span><span class="name">This Mac</span><span class="desc">Chats, files and learning progress stay on this computer.</span></span></label>
+</div>
+<div class="option">
+<label class="choice"><input type="radio" name="mode" value="host" checked><span class="dot"></span><span><span class="name">A host</span><span class="desc">Use another computer&rsquo;s chats, files, skills, models and learning progress. Your local data stays on this Mac.</span></span></label>
+<div class="field"><input id="host" type="url" aria-label="Host URL" aria-describedby="host-help" placeholder="https://your-mac.your-tailnet.ts.net" autocomplete="url" spellcheck="false"><p class="help" id="host-help">Your private host URL. Tailscale must be connected.</p></div>
+</div>
+</div>
 <p id="error" role="alert"></p>
+<div class="actions">
+<p class="hint">You can change this any time from Settings or the LearnHarness menu.</p>
 <button id="connect" type="submit">Connect and reopen</button>
-<p>Use your private host URL with Tailscale connected. You can change this any time from Settings or the LearnHarness menu.</p>
+</div>
 </form>
+</main>
 <script src="connection.js"></script>
 </body>
 </html>
