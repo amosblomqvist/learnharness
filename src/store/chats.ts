@@ -24,6 +24,7 @@ import { estimatedLessonSpans } from "../core/lesson-time.ts";
 import { studyDuration, type StudySpan } from "../core/study-activity.ts";
 import { deleteStudySpans, readStudyActivity } from "./study-activity.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { CHAT_ORGANIZATION_FILE, createChatOrganizationStore, withOrganization } from "./chat-organization.ts"; // FORK: pin/archive/project live outside the record
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -64,7 +65,7 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
  *  cache keeps what was written, so the next read does not parse it. */
 function writeChat(record: ChatRecord): void {
 	const file = chatFile(record.id);
-	const stamped = { ...record, version: CURRENT_CHAT_VERSION };
+	const stamped = { ...withOrganization(record, organization.entry(record.id)), version: CURRENT_CHAT_VERSION }; // FORK: the record keeps current flags for older builds
 	const json = JSON.stringify(stamped, null, "\t");
 	const previous = recordCache.get(record.id)?.record;
 	forgetRecord(record.id);
@@ -199,7 +200,7 @@ function summaryOf(id: string): { summary: ChatSummary; estimatedSpans: StudySpa
 	if (!record) return null;
 	// Archived chats are listed, not kept in memory: they are rarely opened,
 	// and a cold list would otherwise hold every one of them parsed.
-	if (record.archived) forgetRecord(id);
+	if (organization.entry(id)?.archived ?? record.archived) forgetRecord(id); // FORK: the organization file decides
 	const { messages, tree, turns, extractions, learningEvents, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary } = record;
 	// Per-record isolation (Wave B): a record whose messages fail the
 	// projection (e.g. pre-Wave-B UIMessage-format scratch — the
@@ -248,6 +249,7 @@ function listChats(): ChatSummary[] {
 		const present = new Set(files);
 		for (const file of summaryCache.keys()) if (!present.has(file)) summaryCache.delete(file);
 		const summaries: ChatSummary[] = [];
+		const organized = organization.entries();
 		let activity: ReturnType<typeof readStudyActivity> | undefined;
 		try {
 			activity = readStudyActivity();
@@ -258,7 +260,8 @@ function listChats(): ChatSummary[] {
 			const spans = activity && Object.hasOwn(activity.lessons, summary.id) ? activity.lessons[summary.id]! : [];
 			const active = studyDuration(spans);
 			const historicalEstimate = studyDuration(estimatedSpans, -Infinity, activity?.startedAt ?? Infinity);
-			return { ...summary, timeSpentMs: active + historicalEstimate, measuredStudyMs: active, estimatedStudyMs: historicalEstimate };
+			// Organization is overlaid after the summary cache: a flag change never re-projects a record.
+			return withOrganization({ ...summary, timeSpentMs: active + historicalEstimate, measuredStudyMs: active, estimatedStudyMs: historicalEstimate }, organized.get(summary.id));
 		};
 		for (const file of files) {
 			let signature: string;
@@ -382,7 +385,7 @@ function renameChat(id: string, title: string): ChatRecord {
 	record.title = cleanName(title) || "Untitled session";
 	writeChat(record);
 	emit("chats-changed", {});
-	return record;
+	return withOrganization(record, organization.entry(id)); // FORK
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -398,6 +401,11 @@ function deleteChat(id: string): boolean {
 			deleteStudySpans(id);
 		} catch (error) {
 			console.warn("[study activity] could not remove deleted lesson timing", error);
+		}
+		try {
+			organization.remove(id); // FORK
+		} catch (error) {
+			console.warn("[chat organization] could not remove the deleted chat's entry", error);
 		}
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
@@ -433,7 +441,7 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 
 export const chatStore: ChatStore = {
 	createChat,
-	getChat,
+	getChat: organizedChat, // FORK: callers see the organization file's flags
 	listChats,
 	saveMessages,
 	saveImageSnapshot,
@@ -446,14 +454,45 @@ export const chatStore: ChatStore = {
 	updateSideChats,
 };
 
-/** Organization does not count as lesson activity or rewrite conversation history. */
-export function setChatOrganization(id: string, updates: { pinned?: boolean; archived?: boolean; projectId?: string | null; style?: "cram" | null }): ChatRecord {
- const record=getChat(id);if(!record) throw new Error('Chat not found.');
- if(updates.pinned!==undefined) record.pinned=updates.pinned;
- if(updates.archived!==undefined) record.archived=updates.archived;
- if(updates.projectId!==undefined) { if(updates.projectId===null) delete record.projectId;else record.projectId=updates.projectId; }
- if(updates.style!==undefined) { if(updates.style===null) delete record.style;else record.style=updates.style; }
- writeChat(record);if(record.archived) forgetRecord(id);emit('chats-changed',{});return record;
+/** Hanson's fork: pin, archive and project live in <DATA_ROOT>/chat-organization.json
+ *  (store/chat-organization.ts), overlaid on every read, so changing one never
+ *  parses or rewrites the chat's record. Internal readers above use the raw
+ *  record (the summary cache stays valid across flag changes); writeChat
+ *  copies the current flags into what it writes. */
+const organization = createChatOrganizationStore(CHAT_ORGANIZATION_FILE);
+
+function organizedChat(id: string): ChatRecord | null {
+	const record = getChat(id);
+	return record && withOrganization(record, organization.entry(id));
+}
+
+/** Whether the chat's record file exists, without reading it. */
+export function chatExists(id: string): boolean {
+	try {
+		return fs.statSync(chatFile(id)).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/** Organization does not count as lesson activity or rewrite conversation
+ *  history: pin, archive and project write only the organization file. The
+ *  cram style is lesson behaviour and stays in the record. */
+export function setChatOrganization(id: string, updates: { pinned?: boolean; archived?: boolean; projectId?: string | null; style?: "cram" | null }): void {
+	if (!chatExists(id)) throw new Error("Chat not found.");
+	const { style, ...flags } = updates;
+	const record = style === undefined ? undefined : getChat(id);
+	if (record === null) throw new Error("Chat not found.");
+	if (flags.pinned !== undefined || flags.archived !== undefined || flags.projectId !== undefined) organization.update(id, flags);
+	if (record) {
+		if (style === null) delete record.style;
+		else record.style = style;
+		writeChat(record);
+	}
+	// Archived chats are not kept in memory (summaryOf).
+	const cached = recordCache.get(id);
+	if (cached && (organization.entry(id)?.archived ?? cached.record.archived)) forgetRecord(id);
+	emit("chats-changed", {});
 }
 
 /** Whether a chat's parsed record is held in memory (tests). */

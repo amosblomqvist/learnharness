@@ -1,4 +1,4 @@
-import { projectStore, setChatOrganization, compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
+import { projectStore, setChatOrganization, chatExists, compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
 import { clientMessage, pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -68,8 +68,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
 	const body = await req.json().catch(() => null);
+	if (!(body && typeof body === "object" && body.title === undefined && body.style === undefined ? chatExists(id) : getChat(id))) return Response.json({ error: "Not found" }, { status: 404 }); // FORK: pin/archive/move never parse the record
  if(!body||typeof body!=='object') return Response.json({error:'Invalid chat settings.'},{status:400});
  if(body.title!==undefined&&(typeof body.title!=='string'||!body.title.trim())) return Response.json({error:'Enter a title.'},{status:400});
  if(body.pinned!==undefined&&typeof body.pinned!=='boolean') return Response.json({error:'Invalid pin state.'},{status:400});
