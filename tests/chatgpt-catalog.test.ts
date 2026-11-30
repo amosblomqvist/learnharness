@@ -98,3 +98,13 @@ test("GPT-6.2 backports carry upstream list prices and never shadow a bundled en
  assert.deepEqual(supported.find((m) => m.id === "gpt-6.2-astra")?.cost, { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 });
  assert.equal(supported.find((m) => m.id === "gpt-6.2-sol")?.provider, "openai");
 });
+test("a bundled GPT-6.2 entry wins over the backport", () => {
+ const bundled = chatGPTSupportedModels().filter((m) => !m.id.startsWith("gpt-6.2-"));
+ const sol = bundled.find((m) => m.id === "gpt-6.1-sol")!;
+ const upstream = { ...sol, id: "gpt-6.2-sol", name: "GPT-6.2 Sol (bundled)", contextWindow: 400000, cost: { input: 3, output: 12, cacheRead: 0.3, cacheWrite: 3 } };
+ const supported = chatGPTSupportedModels([...bundled, upstream]);
+ const matches = supported.filter((m) => m.id === "gpt-6.2-sol");
+ assert.equal(matches.length, 1);
+ assert.equal(matches[0], upstream);
+ assert.equal(supported.filter((m) => m.id === "gpt-6.2-astra").length, 1);
+});

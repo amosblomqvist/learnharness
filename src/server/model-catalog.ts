@@ -42,9 +42,13 @@ const GPT_6_2_BACKPORTS = [
 	{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
 ] as const;
 
-/** The bundled OpenAI Responses catalog plus the GPT-6.2 backports. */
-export function chatGPTSupportedModels(): Model<"openai-responses">[] {
-	const bundled = getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses");
+/**
+ * The bundled OpenAI Responses catalog plus the GPT-6.2 backports.
+ * `bundled` defaults to Pi's catalog; tests pass one to pin precedence.
+ */
+export function chatGPTSupportedModels(
+	bundled: Model<"openai-responses">[] = getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"),
+): Model<"openai-responses">[] {
 	const base = bundled.find((m) => m.id === "gpt-6.1-sol");
 	if (!base) return bundled;
 	const backports = GPT_6_2_BACKPORTS.filter((b) => !bundled.some((m) => m.id === b.id)).map(
