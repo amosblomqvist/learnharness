@@ -261,6 +261,7 @@ describe("two server processes on one data folder", () => {
 	it("two chat stores (each with its own caches) see each other's organization changes", async () => {
 		const specifier = "../src/store/chats.ts?second=1"; // a second module instance: its own caches, as in another process
 		const other = (await import(specifier)) as typeof import("../src/store/chats.ts");
+		assert.notEqual(other.chatStore, chatStore, "a separate module instance");
 		const chat = chatStore.createChat("Shared");
 		assert.equal(other.chatStore.listChats().find((c) => c.id === chat.id)?.archived, undefined);
 		setChatOrganization(chat.id, { archived: true });
