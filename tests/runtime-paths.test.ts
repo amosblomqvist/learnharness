@@ -57,3 +57,10 @@ test("runtimeEnv confines tools to the runtime folder", () => {
 	assert.equal(env.HF_TOKEN, undefined);
 	assert.equal(env.HUGGING_FACE_HUB_TOKEN, undefined);
 });
+
+test("runtimeEnv drops cache overrides that point outside the runtime folder", () => {
+	const env = runtimeEnv({ NODE_ENV: "test", HF_HUB_CACHE: "/c/hub", HUGGINGFACE_HUB_CACHE: "/c/hf", XDG_CACHE_HOME: "/c" }, runtimePaths("/r"));
+	assert.equal(env.HF_HUB_CACHE, undefined);
+	assert.equal(env.HUGGINGFACE_HUB_CACHE, undefined);
+	assert.equal(env.XDG_CACHE_HOME, undefined);
+});

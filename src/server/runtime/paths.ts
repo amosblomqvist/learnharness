@@ -90,5 +90,9 @@ export function runtimeEnv(base: NodeJS.ProcessEnv, p = runtimePaths()): NodeJS.
 	};
 	delete env.HF_TOKEN;
 	delete env.HUGGING_FACE_HUB_TOKEN;
+	// These would send downloads outside the runtime folder.
+	delete env.HF_HUB_CACHE;
+	delete env.HUGGINGFACE_HUB_CACHE;
+	delete env.XDG_CACHE_HOME;
 	return env;
 }
