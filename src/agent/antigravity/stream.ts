@@ -36,7 +36,7 @@ function count(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-class AntigravityTurn {
+class PiStreamAdapter {
 	readonly output: AssistantMessage;
 	finished = false;
 	private started = false;
@@ -366,57 +366,61 @@ function saysSomething(update: Record<string, unknown>): boolean {
 	return !(content?.type === "text" && content.text === "");
 }
 
-const parks = new WeakMap<AgentConnection, SessionPark>();
-function parkFor(connection: AgentConnection): SessionPark {
-	let park = parks.get(connection);
-	if (!park) { park = new SessionPark(); parks.set(connection, park); }
-	return park;
+/**
+ * What one agent process keeps between turns: its parked sessions, the prompts waiting for a tool
+ * result, and its tool bridge. Lives as long as the connection object (a WeakMap entry).
+ */
+class ConnectionRegistry {
+	readonly park = new SessionPark();
+	/** Prompts waiting for a held tool call's result, by chat key. */
+	readonly waiting = new Map<string, TurnSession>();
+	/** The tool bridge, started for the process's first tool-carrying session and closed with it. */
+	private bridgeStart: Promise<ToolBridge> | undefined;
+	/** The tool bridge once it has started (tests). */
+	startedBridge: ToolBridge | undefined;
+
+	constructor(private readonly connection: AgentConnection) {}
+
+	bridge(): Promise<ToolBridge> {
+		if (!this.bridgeStart) {
+			const start = ToolBridge.start();
+			this.bridgeStart = start;
+			start.then((started) => {
+				this.startedBridge = started;
+				void this.connection.closed.then(() => started.close());
+			}, () => { this.bridgeStart = undefined; });
+		}
+		return this.bridgeStart;
+	}
+}
+
+const registries = new WeakMap<AgentConnection, ConnectionRegistry>();
+function registryOf(connection: AgentConnection): ConnectionRegistry {
+	let registry = registries.get(connection);
+	if (!registry) { registry = new ConnectionRegistry(connection); registries.set(connection, registry); }
+	return registry;
 }
 
 /** Parked sessions on this connection (tests). */
 export function parkedSessionCount(connection: AgentConnection): number {
-	return parks.get(connection)?.size ?? 0;
-}
-
-/** One tool bridge per agent process, started for its first tool-carrying session, closed with it. */
-const bridges = new WeakMap<AgentConnection, Promise<ToolBridge>>();
-const startedBridges = new WeakMap<AgentConnection, ToolBridge>();
-function bridgeFor(connection: AgentConnection): Promise<ToolBridge> {
-	let bridge = bridges.get(connection);
-	if (!bridge) {
-		bridge = ToolBridge.start();
-		bridges.set(connection, bridge);
-		bridge.then((started) => {
-			startedBridges.set(connection, started);
-			void connection.closed.then(() => started.close());
-		}, () => bridges.delete(connection));
-	}
-	return bridge;
+	return registries.get(connection)?.park.size ?? 0;
 }
 
 /** The tool bridge of this connection, if one was started (tests). */
 export function toolBridgeOf(connection: AgentConnection): ToolBridge | undefined {
-	return startedBridges.get(connection);
-}
-
-/** Prompts waiting for a held tool call's result, by chat key, per agent process. */
-const waitingTurns = new WeakMap<AgentConnection, Map<string, TurnSession>>();
-function waitingOn(connection: AgentConnection): Map<string, TurnSession> {
-	let waiting = waitingTurns.get(connection);
-	if (!waiting) { waiting = new Map(); waitingTurns.set(connection, waiting); }
-	return waiting;
+	return registries.get(connection)?.startedBridge;
 }
 
 /** Prompts waiting for a tool result on this connection (tests). */
 export function waitingTurnCount(connection: AgentConnection): number {
-	return waitingTurns.get(connection)?.size ?? 0;
+	return registries.get(connection)?.waiting.size ?? 0;
 }
 
 /** Expire every prompt waiting for a tool result on this runtime's process (the provider was turned off). */
 export function expireWaitingTurns(runtime: AntigravityRuntime = antigravityRuntime()): void {
 	const connection = runtime.connection;
 	if (!connection) return;
-	for (const waiting of [...(waitingTurns.get(connection)?.values() ?? [])]) waiting.expire();
+	for (const waiting of [...(registries.get(connection)?.waiting.values() ?? [])]) waiting.expire();
 }
 
 type AgentMessages = Parameters<typeof toAntigravityInput>[0];
@@ -474,12 +478,12 @@ class TurnSession {
 	constructor(
 		private readonly connection: AgentConnection,
 		/** The pi stream the prompt streams into now. */
-		private turn: AntigravityTurn,
+		private turn: PiStreamAdapter,
 		private readonly host: AntigravityHost,
 	) {}
 
 	/** The learner pressed Stop on `turn`'s request. A stream this prompt has moved past is ignored. */
-	abortFrom(turn: AntigravityTurn): void {
+	abortFrom(turn: PiStreamAdapter): void {
 		if (turn !== this.turn) return;
 		if (this.waiting) { this.expire(); return; }
 		this.turn.fail(AntigravityMessage.Aborted, "aborted");
@@ -496,7 +500,7 @@ class TurnSession {
 		this.input = toAntigravityInput(messages, this.tools);
 		const input = this.input;
 		// Reuse only for a lesson (its turns recur under the chat key) with the switch on; otherwise one fresh session per turn.
-		const park = plan.lesson && antigravityReuseOn() ? parkFor(connection) : undefined;
+		const park = plan.lesson && antigravityReuseOn() ? registryOf(connection).park : undefined;
 		try {
 			let prompt = await this.setUp(model, input, reasoning, park ? { park, key: key! } : undefined);
 			if (prompt === null) {
@@ -597,7 +601,7 @@ class TurnSession {
 		// The endpoint routes through the session once there is one; nothing is accepted before.
 		let owner: AgentSession | undefined;
 		if (this.tools.length) {
-			endpoint = await (await bridgeFor(connection)).open(this.tools, {
+			endpoint = await (await registryOf(connection).bridge()).open(this.tools, {
 				onCall: (call) => owner?.calls?.onCall(call) ?? false,
 				onAbort: (call) => owner?.calls?.onAbort(call),
 				onInvalid: (reason) => owner?.calls?.onInvalid(reason),
@@ -899,7 +903,7 @@ class TurnSession {
 		const timer = setTimeout(() => this.expire(), this.lesson ? antigravityTimeouts.toolWaitMs : antigravityTimeouts.helperToolWaitMs);
 		timer.unref();
 		this.waiting = { seen: { systemText: this.input.systemText, modelId: this.model.id, messages: seen.length, hash: fingerprintHash(seen), toolsHash: this.input.toolsHash, firstHash: firstMessageHash(seen) }, timer };
-		const registry = waitingOn(this.connection);
+		const registry = registryOf(this.connection).waiting;
 		const other = registry.get(this.key!);
 		if (other && other !== this) other.expire();
 		registry.set(this.key!, this);
@@ -928,7 +932,7 @@ class TurnSession {
 	 * visual maker deliver rendered pages that way. Their content goes out with the call's result,
 	 * so the round still resumes. A lesson's result must stand alone (a steer after it replays).
 	 */
-	resume(turn: AntigravityTurn, model: Model<Api>, messages: AgentMessages, plan: ToolPlan): boolean {
+	resume(turn: PiStreamAdapter, model: Model<Api>, messages: AgentMessages, plan: ToolPlan): boolean {
 		const waiting = this.waiting;
 		const held = this.held;
 		if (!waiting || !held || this.done || !this.connection.alive) { this.expire(); return false; }
@@ -990,10 +994,10 @@ class TurnSession {
 	}
 
 	/** Each attached stream's request signal and how its abort listener is removed. */
-	private readonly streamSignals = new WeakMap<AntigravityTurn, { signal: AbortSignal; remove: () => void }>();
+	private readonly streamSignals = new WeakMap<PiStreamAdapter, { signal: AbortSignal; remove: () => void }>();
 
 	/** `turn` streams for a request with `signal`; `remove` stops listening on it. */
-	bindStream(turn: AntigravityTurn, signal: AbortSignal | undefined, remove: () => void): void {
+	bindStream(turn: PiStreamAdapter, signal: AbortSignal | undefined, remove: () => void): void {
 		this.adoptStream(remove);
 		if (signal) this.streamSignals.set(turn, { signal, remove });
 	}
@@ -1004,7 +1008,7 @@ class TurnSession {
 	 * Claude Code provider does: the scope hands it the run's own signal (a job abort then expires the
 	 * wait like Stop), and retires it when the run ends without coming back (extraction's submit).
 	 */
-	private offerContinuation(parked: AntigravityTurn): void {
+	private offerContinuation(parked: PiStreamAdapter): void {
 		const bound = this.streamSignals.get(parked);
 		if (!bound) return;
 		offerWorkerContinuation(bound.signal, {
@@ -1033,7 +1037,7 @@ class TurnSession {
 		if (!this.waiting) return;
 		clearTimeout(this.waiting.timer);
 		this.waiting = undefined;
-		const registry = waitingTurns.get(this.connection);
+		const registry = registries.get(this.connection)?.waiting;
 		if (this.key !== undefined && registry?.get(this.key) === this) registry.delete(this.key);
 	}
 
@@ -1193,7 +1197,7 @@ export interface StreamDeps {
 export function createAntigravityStreamFunction({ runtime = antigravityRuntime, host = antigravityHost }: StreamDeps = {}): StreamFunction<Api, SimpleStreamOptions> {
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
-		const turn = new AntigravityTurn(stream, model);
+		const turn = new PiStreamAdapter(stream, model);
 		const signal = options?.signal;
 		let session: TurnSession | undefined;
 		// Abort fails the turn at once, whatever stage it is in.
@@ -1202,18 +1206,18 @@ export function createAntigravityStreamFunction({ runtime = antigravityRuntime, 
 			const currentHost = host();
 			let key = options?.sessionId ? options.sessionId : undefined;
 			const live = key !== undefined ? runtime().connection : undefined;
-			let waiting = live ? waitingTurns.get(live)?.get(key!) : undefined;
+			let waiting = live ? registries.get(live)?.waiting.get(key!) : undefined;
 			// Lesson or helper, decided once: a waiting prompt keeps its own classification.
 			let lesson = waiting ? waiting.isLesson : classify(currentHost, key);
 			// A call under a lesson's key that is not that lesson runs under its own private key and never
 			// touches the lesson's waiting or parked session.
 			if (lesson && key !== undefined && live) {
 				const shape = toAntigravityInput(context.messages, toolPlanTools(context.messages, key, options?.toolChoice));
-				const lessonSeen = waiting?.isLesson ? waiting.waitingSeen : waiting ? undefined : parks.get(live)?.peek(key);
+				const lessonSeen = waiting?.isLesson ? waiting.waitingSeen : waiting ? undefined : registries.get(live)?.park.peek(key);
 				if (foreignTo(lessonSeen, shape)) {
 					key = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
 					lesson = false;
-					waiting = waitingTurns.get(live)?.get(key);
+					waiting = registries.get(live)?.waiting.get(key);
 				}
 			}
 			// The last door: nothing starts unless the server says this provider is available now.
