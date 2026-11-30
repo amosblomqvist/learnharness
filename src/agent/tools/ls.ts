@@ -21,7 +21,7 @@ const lsInput = Type.Object({
 		Type.String({ description: "Directory to list. Default: home when unrestricted, the allowed folder paths when restricted. Explicit relative paths are home-relative." }),
 	),
 	limit: Type.Optional(
-		Type.Integer({ description: "Maximum number of entries to return (default: 500)" }),
+		Type.Integer({ minimum: 1, description: "Maximum number of entries to return (default: 500)" }),
 	),
 });
 
