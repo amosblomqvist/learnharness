@@ -43,7 +43,9 @@ export function managedPython(p: RuntimePaths, version: string): string {
 }
 
 /** Builds a relocatable venv at `target` (inside the stage) from a hash-locked
- *  requirements file. `--no-build`: nothing is ever compiled on the learner's Mac. */
+ *  requirements file. `--no-build`: nothing is ever compiled on the learner's Mac.
+ *  Then empties uv's cache: the env holds its own copies (clones or hard links), and
+ *  the unpacked wheels would otherwise keep about 1.7 GB in the runtime folder. */
 export async function buildEnv(ctx: InstallCtx, o: { python: string; lock: string; target: string; findLinks?: string }): Promise<void> {
 	const uv = ctx.paths.uv;
 	await ctx.run(uv, ["venv", o.target, "--python", o.python, "--relocatable", "--no-config", "--no-python-downloads", "--quiet"]);
@@ -53,6 +55,7 @@ export async function buildEnv(ctx: InstallCtx, o: { python: string; lock: strin
 		...(o.findLinks ? ["--find-links", o.findLinks] : []),
 		o.lock,
 	]);
+	fs.rmSync(ctx.paths.uvCache, { recursive: true, force: true });
 }
 
 /** `<hub>/models--<org>--<name>`: a model's folder in a Hugging Face cache. */

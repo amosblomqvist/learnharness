@@ -7,7 +7,7 @@ import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, rende
 import { projectPaths } from "../src/store/videos.ts";
 import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
 import { videoPython } from "../src/server/video-tools.ts";
-import { runtimePaths } from "../src/server/runtime/paths.ts";
+import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
 
 const original = { ...mediaDeps };
 type Call = { kind: "python" | "ffmpeg" | "sandboxed"; args: string[]; input?: string; cwd?: string };
@@ -33,6 +33,12 @@ beforeEach(() => {
 		ffmpeg: async (args: string[], o: { cwd?: string }) => { calls.push({ kind: "ffmpeg", args, cwd: o.cwd }); return ok; },
 		sandboxed: async (args: string[], o: { cwd: string }) => { calls.push({ kind: "sandboxed", args, cwd: o.cwd }); return ok; },
 		probe: async () => 10,
+		espeakData: () => {
+			const data = path.join(root, "env-espeak-ng-data");
+			fs.mkdirSync(data, { recursive: true });
+			fs.writeFileSync(path.join(data, "phontab"), "fixture");
+			return data;
+		},
 	});
 });
 afterEach(() => { Object.assign(mediaDeps, original); });
@@ -52,6 +58,27 @@ test("narration: Kokoro with the chosen voice and short pacing; the old audio is
 	assert.deepEqual(Object.keys(cfg.scenes), ["Scene1_A", "Scene2_B"]);
 	assert.match(calls[0]!.args.join(" "), /generate_and_save/);
 	assert.deepEqual(durations, { Scene1_A: { scene_duration: 3 }, segments: {} });
+});
+
+test("narration: espeak gets a short private copy of its data, removed when the run ends or fails", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	const seen: string[] = [];
+	for (const code of [0, 1]) {
+		const python = mediaDeps.python;
+		mediaDeps.python = async (args, o) => {
+			const data = (JSON.parse(o.input!) as { espeak_data: string }).espeak_data;
+			seen.push(data);
+			assert.ok(fs.realpathSync(data).length < 160, data);
+			assert.equal(fs.readFileSync(path.join(data, "phontab"), "utf8"), "fixture");
+			return code ? { ...ok, code, stderr: "boom" } : python(args, o);
+		};
+		if (code) await assert.rejects(generateNarration(script, p, settings()), /Narration failed: boom/);
+		else await generateNarration(script, p, settings());
+		mediaDeps.python = python;
+	}
+	assert.equal(seen.length, 2);
+	for (const data of seen) assert.equal(fs.existsSync(path.dirname(data)), false, "the temp folder is removed");
+	assert.match(body(calls[0]!), /EspeakWrapper\.set_data_path\(cfg\['espeak_data'\]\)/);
 });
 
 test("render: sandboxed Manim at 1080p 30 fps for full videos; shorts let vertical() set the format", async () => {
@@ -213,4 +240,47 @@ test("live: captions use CMU Concrete from the runtime's TeX", { skip: !fs.exist
 	const dir = original.captionFontsDir();
 	assert.ok(dir.startsWith(runtimePaths().texRoot + path.sep), dir);
 	assert.ok(fs.existsSync(path.join(dir, "cmunorm.otf")));
+});
+
+/** The installed runtime, reached through a folder path of more than 100 characters.
+ *  phonemizer resolves symlinks, so the video env's espeakng_loader is a real (APFS-cloned)
+ *  folder under the long path; everything else links to the installed runtime. */
+function longRuntime(real: string): string {
+	const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "jlt-long-")));
+	const root = path.join(base, "r".repeat(Math.max(1, 120 - base.length - 1)));
+	const link = (from: string, to: string, skip: string) => {
+		fs.mkdirSync(to, { recursive: true });
+		for (const name of fs.readdirSync(from)) if (name !== skip) fs.symlinkSync(path.join(from, name), path.join(to, name));
+	};
+	const env = path.join("envs", "video");
+	const lib = fs.readdirSync(path.join(real, env, "lib")).find((n) => /^python3\.\d+$/.test(n))!;
+	const site = path.join(env, "lib", lib, "site-packages");
+	link(real, root, "envs");
+	link(path.join(real, env), path.join(root, env), "lib");
+	link(path.join(real, site), path.join(root, site), "espeakng_loader");
+	fs.cpSync(path.join(real, site, "espeakng_loader"), path.join(root, site, "espeakng_loader"), { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+	return root;
+}
+
+const installed = runtimeSupported() && fs.existsSync(videoPython()) && fs.existsSync(runtimePaths().hfHome);
+test("live: narration works when the runtime folder's path is long", { skip: !installed && "no installed runtime on Apple silicon", timeout: 10 * 60_000 }, async () => {
+	Object.assign(mediaDeps, original);
+	const root = longRuntime(runtimePaths().root);
+	assert.ok(root.length > 100, root);
+	const work = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-narrate-"));
+	const before = process.env.LH_RUNTIME_DIR;
+	process.env.LH_RUNTIME_DIR = root;
+	try {
+		const p = projectPaths("vid_long12", "rank", work);
+		const one: VideoScript = { title: "Rank", slug: "rank", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "The rank of a matrix counts its independent columns.", onScreen: "" }] }] };
+		await generateNarration(one, p, settings("short"));
+		const wavs = fs.readdirSync(p.audio).filter((f) => f.endsWith(".wav"));
+		assert.ok(wavs.length > 0, fs.readdirSync(p.audio).join(", "));
+		for (const w of wavs) assert.ok(fs.statSync(path.join(p.audio, w)).size > 1000, w);
+	} finally {
+		if (before === undefined) delete process.env.LH_RUNTIME_DIR;
+		else process.env.LH_RUNTIME_DIR = before;
+		fs.rmSync(path.dirname(root), { recursive: true, force: true });
+		fs.rmSync(work, { recursive: true, force: true });
+	}
 });

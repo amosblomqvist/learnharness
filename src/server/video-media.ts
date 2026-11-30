@@ -1,5 +1,6 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
@@ -51,6 +52,12 @@ export const mediaDeps = {
 		const r = await run(runtimePaths().ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeoutMs: 30_000 }, serverEnv());
 		const n = Number(r.stdout.trim());
 		return Number.isFinite(n) ? n : 0;
+	},
+	/** The video env's espeak-ng data (espeakng_loader's copy), which Kokoro's misaki uses for unknown words. */
+	espeakData: (): string => {
+		const lib = path.join(runtimePaths().videoEnv, "lib");
+		const py = fs.readdirSync(lib).find((n) => /^python3\.\d+$/.test(n)) ?? "python3.12";
+		return path.join(lib, py, "site-packages", "espeakng_loader", "espeak-ng-data");
 	},
 	/** The folder holding CMU Concrete's OTF files (the runtime TeX's cm-unicode). */
 	captionFontsDir: (): string => {
@@ -106,6 +113,10 @@ const TTS_PROGRAM = [
 	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro only: never the voice clone (owner)",
 	"cfg = json.load(sys.stdin)",
 	"sys.path.insert(0, cfg['root'])",
+	// misaki points espeak at the env's own data when it is imported; point it at the short copy instead.
+	"import misaki.espeak",
+	"from phonemizer.backend.espeak.wrapper import EspeakWrapper",
+	"EspeakWrapper.set_data_path(cfg['espeak_data'])",
 	"from video_utils.tts import generate_and_save",
 	// Hard words: Kokoro reads [Word](/sound/) with that sound; respellings become sounds through Kokoro's own G2P.
 	"say = dict(cfg['phonemes'])",
@@ -131,12 +142,29 @@ const TTS_PROGRAM = [
 	"json.dump(d, open(p, 'w'), indent=2)",
 ];
 
+/** espeak-ng ignores a data folder path of 160 characters or more (a fixed buffer) and falls
+ *  back to its build machine's path, so a runtime folder deep in the file system broke narration.
+ *  Each run gets a copy of the data in a short private temp folder, removed when the run ends.
+ *  A copy, not a symlink: phonemizer resolves the path it is given. On APFS the copy is a clone. */
+async function withShortEspeakData<T>(run: (data: string) => Promise<T>): Promise<T> {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-espeak-"));
+	try {
+		const data = path.join(dir, "espeak-ng-data");
+		fs.cpSync(mediaDeps.espeakData(), data, { recursive: true, mode: fs.constants.COPYFILE_FICLONE });
+		return await run(data);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+}
+
 export async function generateNarration(script: Pick<VideoScript, "scenes" | "pronunciations">, paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<unknown> {
 	fs.rmSync(paths.audio, { recursive: true, force: true }); // never append to old audio
 	fs.mkdirSync(paths.audio, { recursive: true });
 	const { phonemes, respell } = pronunciationsFor(script);
-	const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice, phonemes, respell });
-	const r = await mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
+	const r = await withShortEspeakData((espeak_data) => {
+		const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice, phonemes, respell, espeak_data });
+		return mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
+	});
 	check(r, "Narration");
 	return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown;
 }

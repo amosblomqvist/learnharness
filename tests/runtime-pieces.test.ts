@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { runPieces } from "../src/server/runtime/engine.ts";
 import { PIECES, PINS, TEX_PACKAGES } from "../src/server/runtime/manifest.ts";
 import { runtimePaths } from "../src/server/runtime/paths.ts";
+import { buildEnv } from "../src/server/runtime/pieces/common.ts";
 import { kokoroPiece } from "../src/server/runtime/pieces/kokoro.ts";
 import { texRepository } from "../src/server/runtime/pieces/tex.ts";
 import { assertMacos14 } from "../src/server/runtime/pieces/video-env.ts";
@@ -109,4 +110,23 @@ test("a killed model download never leaves an .incomplete file in the model cach
 	const folder = path.join(paths.hfHome, "hub", "models--hexgrad--Kokoro-82M");
 	assert.equal(fs.readFileSync(path.join(folder, "refs", "main"), "utf8"), model.revision);
 	assert.equal(fs.readFileSync(path.join(folder, "snapshots", model.revision, "config.json"), "utf8"), "config\n");
+});
+
+test("an env install leaves no uv cache behind, only after the env is built", async () => {
+	const paths = runtimePaths(fs.mkdtempSync(path.join(os.tmpdir(), "lh-uvcache-")));
+	const seen: string[] = [];
+	const ctx = {
+		paths, stage: path.join(paths.staging, "video-env"), signal: new AbortController().signal,
+		download: async () => { throw new Error("no downloads"); },
+		progress: () => {},
+		run: async (_cmd: string, args: string[]) => {
+			fs.mkdirSync(path.join(paths.uvCache, "archive-v0"), { recursive: true });
+			fs.writeFileSync(path.join(paths.uvCache, "archive-v0", "wheel"), "x");
+			seen.push(`${args.slice(0, 2).join(" ")} cache=${fs.existsSync(paths.uvCache)}`);
+		},
+	};
+	await buildEnv(ctx, { python: "/py", lock: "/env.lock", target: path.join(ctx.stage, "video") });
+	assert.deepEqual(seen, ["venv " + path.join(ctx.stage, "video") + " cache=true", "pip sync cache=true"]);
+	assert.equal(fs.existsSync(paths.uvCache), false);
+	fs.rmSync(paths.root, { recursive: true, force: true });
 });
