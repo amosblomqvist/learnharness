@@ -34,6 +34,17 @@ test("mainCheckoutRoot resolves a worktree to its main checkout", () => {
 	assert.equal(mainCheckoutRoot(wt), "/main");
 });
 
+test("mainCheckoutRoot resolves a relative gitdir (worktree.useRelativePaths) against the worktree", () => {
+	const parent = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rel-"));
+	const main = path.join(parent, "main");
+	const wt = path.join(parent, "wt");
+	fs.mkdirSync(path.join(main, ".git", "worktrees", "wt"), { recursive: true });
+	fs.mkdirSync(wt);
+	fs.writeFileSync(path.join(wt, ".git"), "gitdir: ../main/.git/worktrees/wt\n");
+	assert.equal(mainCheckoutRoot(wt), main);
+	assert.equal(runtimeRoot({ NODE_ENV: "test" }, wt), path.join(main, "runtime"));
+});
+
 test("runtimePaths lays everything out under the root", () => {
 	const p = runtimePaths("/r");
 	assert.equal(p.videoPython, "/r/envs/video/bin/python");

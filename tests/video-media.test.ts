@@ -7,6 +7,8 @@ import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, rende
 import { projectPaths } from "../src/store/videos.ts";
 import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
 import { videoPython } from "../src/server/video-tools.ts";
+import { rewriteSceneHeader, sceneHeader } from "../src/agent/video/coder.ts";
+import { toolsRoot } from "../src/server/video-sandbox.ts";
 import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
 
 const original = { ...mediaDeps };
@@ -119,6 +121,67 @@ test("render alongside others: a link where the scene's video should be is refus
 		return ok;
 	};
 	await assert.rejects(renderScene("Scene1_A", p, settings("full"), { own: true }), /Scene1_A/);
+});
+
+const MODEL_CODE = `YC = "#58C4DD"
+
+class Scene1_A(Scene):
+    def construct(self):
+        sys.path.insert(0, "/Users/x/tools")  # the model's own line: never touched
+        self.wait(seg_dur("s1_seg1"))
+`;
+
+test("render: an old scene file whose header points at ~/tools gets today's header first; the model's code is untouched", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	for (const kind of ["full", "short"] as const) {
+		fs.mkdirSync(p.src, { recursive: true });
+		const old = sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/old/place/durations.json", kind });
+		fs.writeFileSync(p.sceneFile, `${old}${MODEL_CODE}`);
+		let atRender = "";
+		mediaDeps.sandboxed = async (args: string[], o: { cwd: string }) => { atRender = fs.readFileSync(p.sceneFile, "utf8"); calls.push({ kind: "sandboxed", args, cwd: o.cwd }); return ok; };
+		await renderScene("Scene1_A", p, settings(kind));
+		assert.equal(atRender, `${sceneHeader({ toolsRoot: toolsRoot(), durations: p.durations, kind })}${MODEL_CODE}`);
+	}
+});
+
+test("the header rewrite replaces only the exact fixed header block", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-header-"));
+	const file = path.join(dir, "scene.py");
+	const header = sceneHeader({ toolsRoot: "/repo/python", durations: "/v/durations.json", kind: "full" });
+	// Extra blank lines after the header go with it; the code starts right after today's header.
+	fs.writeFileSync(file, `${sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/v/durations.json", kind: "full" })}\n\n${MODEL_CODE}`);
+	rewriteSceneHeader(file, header);
+	assert.equal(fs.readFileSync(file, "utf8"), `${header}${MODEL_CODE}`);
+	// Already current: the file isn't rewritten.
+	fs.utimesSync(file, new Date(0), new Date(0));
+	rewriteSceneHeader(file, header);
+	assert.equal(fs.statSync(file).mtimeMs, 0, "not rewritten");
+	// No recognizable header at the top: nothing changes.
+	for (const text of [MODEL_CODE, `# note\n${sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/d", kind: "full" })}${MODEL_CODE}`, `import sys, os\nsys.path.insert(0, "/Users/x/tools")\nimport evil\nseg_dur, cue_t, until, sync, fill = make_sync_helpers(DURATIONS_FILE)\n${MODEL_CODE}`]) {
+		fs.writeFileSync(file, text);
+		rewriteSceneHeader(file, header);
+		assert.equal(fs.readFileSync(file, "utf8"), text);
+	}
+	// A missing file is fine.
+	rewriteSceneHeader(path.join(dir, "none.py"), header);
+});
+
+test("render: a scene file that is a link is never followed by the header rewrite", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	const outside = path.join(root, "outside.py");
+	const text = `${sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/d", kind: "full" })}${MODEL_CODE}`;
+	fs.writeFileSync(outside, text);
+	fs.mkdirSync(p.src, { recursive: true });
+	fs.symlinkSync(outside, p.sceneFile);
+	await renderScene("Scene1_A", p, settings("full"));
+	assert.equal(fs.readFileSync(outside, "utf8"), text);
+	// Nor through a linked folder.
+	fs.rmSync(p.src, { recursive: true });
+	fs.mkdirSync(path.join(root, "elsewhere"));
+	fs.writeFileSync(path.join(root, "elsewhere", path.basename(p.sceneFile)), text);
+	fs.symlinkSync(path.join(root, "elsewhere"), p.src);
+	await renderScene("Scene1_A", p, settings("full"));
+	assert.equal(fs.readFileSync(path.join(root, "elsewhere", path.basename(p.sceneFile)), "utf8"), text);
 });
 
 test("join: each scene muxed with its audio then concatenated; shorts rewind, then pad the narration", async () => {

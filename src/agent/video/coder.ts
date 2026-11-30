@@ -56,6 +56,40 @@ export function sceneHeader(o: { toolsRoot: string; durations: string; kind: Vid
 	].join("\n");
 }
 
+const STR = String.raw`"(?:[^"\\\n]|\\.)*"`;
+/** sceneHeader()'s block, with any tools folder, durations file and kind, plus the blank lines after it. */
+const HEADER_BLOCK = new RegExp([
+	String.raw`^import sys, os\n`,
+	String.raw`sys\.path\.insert\(0, ${STR}\)\n`,
+	String.raw`from pathlib import Path\n`,
+	String.raw`from video_utils\.manim_helpers import \*\n`,
+	String.raw`from video_utils\.manim_helpers import make_sync_helpers\n`,
+	String.raw`(?:vertical\(\)\n)?`,
+	String.raw`\n`,
+	String.raw`DURATIONS_FILE = Path\(${STR}\)\n`,
+	String.raw`seg_dur, cue_t, until, sync, fill = make_sync_helpers\(DURATIONS_FILE\)\n`,
+	String.raw`(?:[ \t]*\n)*`,
+].join(""));
+
+/** Give a scene file today's `header` when its fixed header block (the file's start) differs:
+ *  old projects' headers point at a tools folder in the home folder that the app no longer uses.
+ *  Only that exact block is replaced; a file without it, or that is no plain file, is left alone. */
+export function rewriteSceneHeader(file: string, header: string): void {
+	let fd: number;
+	try { fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW); } catch { return; }
+	try {
+		if (!fs.fstatSync(fd).isFile()) return;
+		const text = fs.readFileSync(fd, "utf8");
+		const block = HEADER_BLOCK.exec(text)?.[0];
+		if (block === undefined || block === header) return;
+		const next = Buffer.from(`${header}${text.slice(block.length)}`, "utf8");
+		fs.ftruncateSync(fd, 0);
+		fs.writeSync(fd, next, 0, next.length, 0);
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
 type Timing = Record<string, { scene_duration?: number; segments?: Record<string, { duration?: number; cues?: Record<string, number> }> }>;
 
 export function coderPrompt(o: { record: VideoRecord; durations: unknown; repair?: { scene: string; error: string } }): string {

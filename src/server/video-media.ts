@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
+import { rewriteSceneHeader, sceneHeader } from "../agent/video/coder.ts";
 import { runtimeEnv, runtimePaths } from "./runtime/paths.ts";
 import { killTree, runSandboxed, toolsRoot, withoutSecrets, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
@@ -179,10 +180,19 @@ export function renderedPath(name: string, paths: ProjectPaths, settings: Pick<V
 	return path.join(paths.intermediate, "media", "videos", `video_${slugOf(paths)}`, res, `${name}.mp4`);
 }
 
+/** Today's scene header on the scene file before anything runs it: an old project's
+ *  header can point at a tools folder that no longer holds video_utils. Only a plain
+ *  file inside the project is touched (the sandbox can write that folder). */
+export function refreshSceneHeader(paths: ProjectPaths, kind: VideoSettings["kind"]): void {
+	const file = plainFileInside(paths.sceneFile, paths.intermediate);
+	if (file) rewriteSceneHeader(file, sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind }));
+}
+
 /** Render one scene. `own`: in its own Manim folder, for rendering beside other
  *  scenes (Manim's shared LaTeX cache isn't safe for two at once); the video is
  *  then moved to where join looks for it. */
 export async function renderScene(name: string, paths: ProjectPaths, settings: VideoSettings, o: StepOpts & { quality?: "-ql" | "-qh"; own?: boolean } = {}): Promise<string> {
+	refreshSceneHeader(paths, settings.kind);
 	const ownDir = `media/scenes/${name}`;
 	// vertical() in the scene file sets 1080×1920 @ 30 for shorts; full videos are 1080p at 30 fps.
 	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(o.own ? ["--media_dir", ownDir] : []), `src/${path.basename(paths.sceneFile)}`, name];

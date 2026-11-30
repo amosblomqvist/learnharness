@@ -23,9 +23,21 @@ export type Env = Record<string, string | undefined>;
 
 const SYSTEM_BIN = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
-/** Other TeX and Homebrew installs. On Apple silicon the runtime brings its own tools, so
- *  sandboxed code may not read (or run) these, even where they sit under the /usr it reads. */
-export const FOREIGN_TOOLS = ["/usr/local/texlive", "/Library/TeX", "/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt"];
+/** Other tools' homes: all of /usr/local (MacTeX's TeX Live, Ghostscript, Intel Homebrew…), MacTeX,
+ *  Homebrew and python.org's Python. On Apple silicon the runtime brings its own tools, so sandboxed
+ *  code may not read (or run) these, even where they sit under the /usr and /Library/Frameworks it reads. */
+export const FOREIGN_TOOLS = ["/usr/local", "/Library/TeX", "/opt/homebrew", "/Library/Frameworks/Python.framework"];
+
+/** A path as the sandbox sees it: symlinks resolved, through the nearest existing parent
+ *  for a path that doesn't exist yet. */
+function realish(p: string): string {
+	try {
+		return fs.realpathSync(p);
+	} catch {
+		const parent = path.dirname(p);
+		return parent === p ? p : path.join(realish(parent), path.basename(p));
+	}
+}
 
 /** The parent environment minus anything secret or app-internal. */
 export function withoutSecrets(env: Env): Env {
@@ -57,14 +69,27 @@ export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimeP
 
 const q = (p: string) => JSON.stringify(p);
 
+/** The profile's closing rules: on Apple silicon, FOREIGN_TOOLS may not be read or run at all
+ *  (running a program needs no read permission), then the install roots the user chose as their
+ *  own tools (`allowRoots`, realpath'd) are readable and runnable again. They come last because
+ *  SBPL's last matching rule wins. Elsewhere, none. */
+export function sandboxDenied(allowRoots: string[], supported = runtimeSupported()): string[] {
+	if (!supported) return [];
+	const subpaths = (ps: string[]) => ps.map((p) => `(subpath ${q(p)})`).join(" ");
+	return [
+		`(deny file-read* process-exec ${subpaths(FOREIGN_TOOLS)})`,
+		...(allowRoots.length ? [`(allow file-read* process-exec ${subpaths([...new Set(allowRoots.map(realish))])})`] : []),
+	];
+}
+
 /** The SBPL profile: deny by default; read system and rendering paths; write only `writable`.
  *  A `listable` folder's names may be listed but none of its files read (Python lists
- *  python/ to find video_utils; the rest of python/ stays unread). `deny` folders may not be
- *  read at all: that rule comes last, and SBPL's last matching rule wins. Without a `deny`
- *  list (machines the runtime doesn't support), the system TeX stays readable. */
-export function sandboxProfile(o: { writable: string[]; readable: string[]; listable?: string[]; deny?: string[] }): string {
+ *  python/ to find video_utils; the rest of python/ stays unread). `closing` rules
+ *  (sandboxDenied) come last. Without them (machines the runtime doesn't support), the
+ *  system TeX stays readable. */
+export function sandboxProfile(o: { writable: string[]; readable: string[]; listable?: string[]; closing?: string[] }): string {
 	const read = [
-		"/usr", "/bin", "/sbin", "/System", "/Library/Frameworks", "/Library/Fonts", ...(o.deny ? [] : ["/Library/TeX", "/usr/local/texlive"]),
+		"/usr", "/bin", "/sbin", "/System", "/Library/Frameworks", "/Library/Fonts", ...(o.closing?.length ? [] : ["/Library/TeX", "/usr/local/texlive"]),
 		"/private/etc", "/private/var/db/timezone", "/private/var/db/dyld", "/etc", "/var/db/timezone", "/dev",
 		...o.readable,
 	];
@@ -83,15 +108,16 @@ export function sandboxProfile(o: { writable: string[]; readable: string[]; list
 		`(allow file-read* (literal "/") ${read.map((p) => `(subpath ${q(p)})`).join(" ")})`,
 		...(o.listable?.length ? [`(allow file-read-data ${o.listable.map((p) => `(literal ${q(p)})`).join(" ")})`] : []),
 		`(allow file-read* file-write* ${o.writable.map((p) => `(subpath ${q(p)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))`,
-		...(o.deny?.length ? [`(deny file-read* ${o.deny.map((p) => `(subpath ${q(p)})`).join(" ")})`] : []),
+		...(o.closing ?? []),
 	].join("\n");
 }
 
 /** Paths rendering reads: the runtime's Python, video env, TeX and tools, video_utils, the
- *  user's fonts. Narration runs outside the sandbox, so no model folder (hf/) is readable,
- *  nor the Whisper env, staging or the rest of the runtime. */
-export function sandboxReadable(p: RuntimePaths = runtimePaths()): string[] {
-	return [p.pythonInstalls, p.videoEnv, path.join(toolsRoot(), "video_utils"), p.texRoot, p.bin, path.join(os.homedir(), "Library", "Fonts")];
+ *  user's fonts, and `extra`. Narration runs outside the sandbox, so no model folder (hf/) is
+ *  readable, nor the Whisper env, staging or the rest of the runtime. Realpath'd, since the
+ *  sandbox matches real paths (a runtime folder can be a link to another disk). */
+export function sandboxReadable(extra: string[] = [], p: RuntimePaths = runtimePaths()): string[] {
+	return [p.pythonInstalls, p.videoEnv, path.join(toolsRoot(), "video_utils"), p.texRoot, p.bin, path.join(os.homedir(), "Library", "Fonts"), ...extra].map(realish);
 }
 
 export type SandboxResult = { code: number | null; stdout: string; stderr: string; denied: string[]; timedOut: boolean };
@@ -114,9 +140,9 @@ export function killTree(child: ChildProcess): void {
 
 /** Run `args` (argv[0] is the program) inside the sandbox, in `cwd`. It may write only `writeDir`
  *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder. */
-export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[] }): Promise<SandboxResult> {
+export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[]; allowRoots?: string[] }): Promise<SandboxResult> {
 	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
-	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: [...sandboxReadable(), ...(o.readable ?? [])], listable: [toolsRoot()], ...(runtimeSupported() ? { deny: FOREIGN_TOOLS } : {}) });
+	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: sandboxReadable(o.readable), listable: [realish(toolsRoot())], closing: sandboxDenied(o.allowRoots ?? []) });
 	return new Promise((resolve) => {
 		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);

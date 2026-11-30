@@ -18,7 +18,7 @@ import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
 import { gatherSources, type GatheredSources } from "./video-sources.ts";
-import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene } from "./video-media.ts";
+import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, refreshSceneHeader, renderScene } from "./video-media.ts";
 import { killTree, runSandboxed, toolsRoot } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
@@ -525,6 +525,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			return rel(out);
 		},
 		validate: async () => {
+			refreshSceneHeader(paths, record.kind);
 			const r = await sandbox([videoPython(), validator, paths.sceneFile], 10 * 60_000);
 			const total = /TOTAL:\s*(\d+)\s+issues/.exec(r.stdout);
 			if (total) return { issues: Number(total[1]), report: r.stdout };
@@ -532,6 +533,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 		},
 		screenshots: async () => {
 			fs.rmSync(paths.review, { recursive: true, force: true });
+			refreshSceneHeader(paths, record.kind);
 			const r = await sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000);
 			if (r.code !== 0) return `Screenshots failed: ${r.stderr.trim().split("\n").at(-1) ?? ""}`;
 			assertPlainTree(paths.review);

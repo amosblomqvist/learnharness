@@ -111,6 +111,25 @@ test("a deck is read through the skill's extract_pptx; text is capped evenly", a
 	assert.match(out.text[1]!.body, /\[…the rest is cut for length\]$/);
 });
 
+test("a deck the video tools can't read says so, without a stale pip hint (the runtime owns the env)", async () => {
+	const runtime = tmp();
+	const python = path.join(runtime, "envs", "video", "bin", "python");
+	fs.mkdirSync(path.dirname(python), { recursive: true });
+	fs.writeFileSync(python, "#!/bin/sh\necho \"ModuleNotFoundError: No module named 'pptx'\" >&2\nexit 1\n", { mode: 0o755 });
+	const saved = process.env.LH_RUNTIME_DIR;
+	process.env.LH_RUNTIME_DIR = runtime;
+	try {
+		await assert.rejects(original.extractPptx(path.join(runtime, "deck.pptx"), path.join(runtime, "out")), (e: Error) => {
+			assert.doesNotMatch(e.message, /pip/);
+			assert.equal(e.message, "Couldn't read the slides: ModuleNotFoundError: No module named 'pptx'");
+			return true;
+		});
+	} finally {
+		if (saved === undefined) delete process.env.LH_RUNTIME_DIR;
+		else process.env.LH_RUNTIME_DIR = saved;
+	}
+});
+
 test("a slug can never steer a path out of the video's folder", () => {
 	assert.throws(() => projectPaths("vid_abc123", "../../x", "/data/videos"), /slug/);
 	assert.throws(() => projectPaths("vid_abc123", "a/b", "/data/videos"), /slug/);

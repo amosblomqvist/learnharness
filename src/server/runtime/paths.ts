@@ -10,12 +10,14 @@ export function runtimeSupported(platform = process.platform, arch = process.arc
 	return platform === "darwin" && arch === "arm64";
 }
 
-/** A git worktree's `.git` is a file pointing into the main checkout; the
+/** A git worktree's `.git` is a file pointing into the main checkout (an absolute
+ *  path, or one relative to the worktree with `worktree.useRelativePaths`); the
  *  runtime folder is shared, so it lives in the main checkout. No git process. */
 export function mainCheckoutRoot(repoRoot: string): string {
 	try {
 		const text = fs.readFileSync(path.join(repoRoot, ".git"), "utf8");
-		const match = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+\s*$/m.exec(text);
+		const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1];
+		const match = gitdir ? /^(.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(path.resolve(repoRoot, gitdir)) : null;
 		if (match?.[1]) return match[1];
 	} catch {
 		// `.git` is a directory (EISDIR) or missing: this is the main checkout.

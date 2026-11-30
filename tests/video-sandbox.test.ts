@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { runSandboxed, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
+import { runSandboxed, sandboxDenied, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
 import { sceneHeader } from "../src/agent/video/coder.ts";
 import { videoPython } from "../src/server/video-tools.ts";
-import { runtimePaths } from "../src/server/runtime/paths.ts";
+import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
 import { ROOT } from "../config.ts";
 
 
@@ -35,14 +35,34 @@ test("Apple silicon: the sandbox's PATH is the runtime's tools and the system's,
 	assert.deepEqual(env.PATH!.split(path.delimiter), ["/r/bin", "/r/tex/bin/universal-darwin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
 });
 
-test("Apple silicon: the profile refuses MacTeX and Homebrew, even under the /usr it reads", () => {
-	const p = sandboxProfile({ writable: ["/tmp/v1"], readable: [], deny: ["/usr/local/texlive", "/Library/TeX", "/opt/homebrew"] });
+test("Apple silicon: the profile refuses to read or run /usr/local, MacTeX, Homebrew and python.org's Python, even under the /usr it reads", () => {
+	const closing = sandboxDenied([], true);
+	assert.deepEqual(closing, ['(deny file-read* process-exec (subpath "/usr/local") (subpath "/Library/TeX") (subpath "/opt/homebrew") (subpath "/Library/Frameworks/Python.framework"))']);
+	const p = sandboxProfile({ writable: ["/tmp/v1"], readable: [], closing });
 	const lines = p.split("\n");
 	assert.doesNotMatch(p, /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
 	assert.doesNotMatch(p, /\(allow file-read\*[^\n]*\(subpath "\/usr\/local\/texlive"\)/);
-	assert.equal(lines.at(-1), '(deny file-read* (subpath "/usr/local/texlive") (subpath "/Library/TeX") (subpath "/opt/homebrew"))', "last, so it wins over the allows");
-	// Elsewhere (no deny list): today's profile.
-	assert.match(sandboxProfile({ writable: ["/tmp/v1"], readable: [] }), /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
+	assert.equal(lines.at(-1), closing[0], "last, so it wins over the allows");
+	// Elsewhere (nothing to close with): today's profile.
+	assert.deepEqual(sandboxDenied(["/usr/local/texlive/2026"], false), []);
+	assert.match(sandboxProfile({ writable: ["/tmp/v1"], readable: [], closing: [] }), /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
+});
+
+test("Apple silicon: install roots the user chose are re-allowed after the deny, and only those", () => {
+	const closing = sandboxDenied(["/usr/local/texlive/2026", "/opt/homebrew/Cellar/ffmpeg/8.0"], true);
+	assert.deepEqual(closing, [
+		'(deny file-read* process-exec (subpath "/usr/local") (subpath "/Library/TeX") (subpath "/opt/homebrew") (subpath "/Library/Frameworks/Python.framework"))',
+		'(allow file-read* process-exec (subpath "/usr/local/texlive/2026") (subpath "/opt/homebrew/Cellar/ffmpeg/8.0"))',
+	]);
+	const lines = sandboxProfile({ writable: ["/tmp/v1"], readable: [], closing }).split("\n");
+	assert.deepEqual(lines.slice(-2), closing, "the re-allow comes after the deny: SBPL's last matching rule wins");
+});
+
+test("install roots are realpath'd before they go in the profile (the sandbox matches real paths)", () => {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "jlt-sbx-root-")));
+	fs.mkdirSync(path.join(dir, "real"));
+	fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
+	assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-1), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
 });
 
 const python = videoPython();
@@ -90,10 +110,24 @@ test("live: a timeout kills the run", { skip: !live && "no sandbox-exec or runti
 
 test("reads are narrow: the runtime's Python, video env, TeX and tools, and video_utils; never a model, home or root", () => {
 	const p = runtimePaths("/r");
-	const r = sandboxReadable(p);
+	const r = sandboxReadable([], p);
 	assert.deepEqual(r, ["/r/python", "/r/envs/video", path.join(ROOT, "python", "video_utils"), "/r/tex", "/r/bin", path.join(os.homedir(), "Library", "Fonts")]);
 	assert.equal(r.some((x) => x.includes(".cache/huggingface")), false);
 	assert.equal(r.some((x) => x === "/" || x === os.homedir()), false);
+});
+
+test("the read list is realpath'd: a symlinked runtime and extra paths go in as the real folders", () => {
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "jlt-sbx-runtime-")));
+	const real = path.join(dir, "elsewhere", "runtime");
+	fs.mkdirSync(path.join(real, "envs", "video"), { recursive: true });
+	fs.symlinkSync(path.join(dir, "elsewhere"), path.join(dir, "link"));
+	fs.mkdirSync(path.join(dir, "fonts-real"));
+	fs.symlinkSync(path.join(dir, "fonts-real"), path.join(dir, "fonts"));
+	const r = sandboxReadable([path.join(dir, "fonts")], runtimePaths(path.join(dir, "link", "runtime")));
+	assert.ok(r.includes(path.join(real, "envs", "video")), JSON.stringify(r));
+	assert.ok(r.includes(path.join(real, "tex")), "a folder that doesn't exist yet still resolves through its real parent");
+	assert.ok(r.includes(path.join(dir, "fonts-real")));
+	assert.equal(r.some((x) => x.startsWith(path.join(dir, "link")) || x === path.join(dir, "fonts")), false, JSON.stringify(r));
 });
 
 test("a listable folder may be listed, never read: a literal file-read-data rule, not a subpath", () => {
@@ -179,4 +213,81 @@ time.sleep(60)`;
 	const pid = Number(fs.readFileSync(path.join(dir, "child.pid"), "utf8"));
 	await new Promise((res) => setTimeout(res, 300));
 	assert.throws(() => process.kill(pid, 0), "the grandchild is gone");
+});
+
+/** The first of `files` that is a plain file on this Mac (not a link, which could point anywhere). */
+const firstExisting = (...files: string[]) => files.find((f) => { try { return fs.lstatSync(f).isFile(); } catch { return false; } });
+const filesIn = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).map((n) => path.join(dir, n)) : []);
+
+test("live: Apple silicon refuses all of /usr/local, MacTeX, Homebrew and python.org's Python, except the install roots chosen", { skip: (!live || !runtimeSupported()) && "no sandbox-exec, runtime video env or Apple silicon" }, async () => {
+	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
+	const texlive = fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").filter((y) => /^\d{4}$/.test(y)).sort() : [];
+	const factory = "/Library/TeX/Distributions/.FactoryDefaults";
+	const macTeX = fs.existsSync(factory) ? fs.readdirSync(factory).sort() : [];
+	// The newest TeX Live under each tree is the "chosen" install; the older ones and the rest stay blocked.
+	const chosen = [
+		...(texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive.at(-1)!)] : []),
+		...(macTeX.length >= 2 ? [path.join(factory, macTeX.at(-1)!)] : []),
+	];
+	const allowed = [
+		...(texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive.at(-1)!, "texmf-dist", "ls-R")] : []),
+		...(macTeX.length >= 2 ? [path.join(factory, macTeX.at(-1)!, "Contents", "TeXDistVersion")] : []),
+	].filter((f) => fs.existsSync(f));
+	const blocked = [
+		firstExisting("/usr/local/bin/gs-noX11", "/usr/local/bin/gs"),
+		firstExisting(...filesIn("/usr/local/bin")),
+		firstExisting(...filesIn("/usr/local/lib")),
+		...(texlive.length >= 2 ? [path.join("/usr/local/texlive", texlive[0]!, "texmf-dist", "ls-R")] : []),
+		...(macTeX.length >= 2 ? [path.join(factory, macTeX[0]!, "Contents", "TeXDistVersion")] : []),
+		"/Library/TeX/Distributions/TeXDist-description.rtf",
+		firstExisting(...filesIn("/Library/Frameworks/Python.framework/Versions").map((v) => path.join(v, "Python"))),
+		"/opt/homebrew/bin/brew",
+	].filter((f, i, all): f is string => !!f && all.indexOf(f) === i && fs.existsSync(f) && fs.statSync(f).isFile());
+	assert.ok(blocked.length >= 1, "this Mac has something under the denied trees to try");
+	const gs = fs.existsSync("/usr/local/bin/gs") ? "/usr/local/bin/gs" : undefined;
+	// A chosen TeX runs; the older one beside it doesn't.
+	const kpse = (year: string) => path.join("/usr/local/texlive", year, "bin", "universal-darwin", "kpsewhich");
+	const runs = texlive.length >= 2 && fs.existsSync(kpse(texlive.at(-1)!)) ? kpse(texlive.at(-1)!) : "";
+	const refused = texlive.length >= 2 && fs.existsSync(kpse(texlive[0]!)) ? kpse(texlive[0]!) : "";
+	const code = `
+import subprocess
+for f in ${JSON.stringify(allowed)}:
+    try:
+        open(f, "rb").read(1); print("readable", f)
+    except Exception: print("REFUSED", f)
+for f in ${JSON.stringify(blocked)}:
+    try:
+        open(f, "rb").read(1); print("ALLOWED", f)
+    except Exception: print("blocked", f)
+def run(label, program):
+    if not program: return
+    try:
+        subprocess.run([program, "--version"], check=True, capture_output=True); print(label, "ran")
+    except Exception: print(label, "blocked")
+run("gs:", ${JSON.stringify(gs ?? "")})
+run("chosen tex:", ${JSON.stringify(runs)})
+run("other tex:", ${JSON.stringify(refused)})
+`;
+	const r = await runSandboxed([python, "-c", code], { cwd: videoDir, writeDir: videoDir, timeoutMs: 60_000, allowRoots: chosen });
+	assert.equal(r.code, 0, r.stderr.slice(-1500));
+	assert.doesNotMatch(r.stdout, /ALLOWED|REFUSED/, r.stdout);
+	assert.equal(r.stdout.match(/^blocked /gm)?.length, blocked.length, r.stdout);
+	assert.equal(r.stdout.match(/^readable /gm)?.length ?? 0, allowed.length, r.stdout);
+	if (gs) assert.match(r.stdout, /^gs: blocked$/m, r.stdout);
+	if (runs) assert.match(r.stdout, /^chosen tex: ran$/m, r.stdout);
+	if (refused) assert.match(r.stdout, /^other tex: blocked$/m, r.stdout);
+});
+
+test("live: a full Manim render with MathTex and Text still works under the tighter profile", { skip: !live && "no sandbox-exec or runtime video env", timeout: 5 * 60_000 }, async () => {
+	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
+	fs.writeFileSync(path.join(videoDir, "scene.py"), `from manim import *
+class Probe(Scene):
+    def construct(self):
+        self.add(VGroup(MathTex(r"\\int_0^1 x^2\\,dx = \\tfrac{1}{3}"), Text("Hello, sandbox")).arrange(DOWN))
+        self.wait(0.2)
+`);
+	const r = await runSandboxed([python, "-m", "manim", "render", "-ql", "--disable_caching", "scene.py", "Probe"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 4 * 60_000 });
+	assert.equal(r.code, 0, `denied: ${JSON.stringify(r.denied)} stderr: ${r.stderr.slice(-2000)}`);
+	const mp4 = path.join(videoDir, "media", "videos", "scene", "480p15", "Probe.mp4");
+	assert.ok(fs.statSync(mp4).size > 1000, mp4);
 });
