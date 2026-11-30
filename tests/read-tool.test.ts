@@ -100,9 +100,12 @@ describe("read tool — text semantics", () => {
 	});
 
 	it("advances offset past an over-50KB line when subsequent lines exist and preserves UTF-8 boundaries", async () => {
-		const emojiLine = "😀".repeat(15_000); // 60,000 UTF-8 bytes on line 1
+		// The leading byte makes the byte cap fall inside a four-byte code point.
+		const emojiLine = "a" + "😀".repeat(15_000);
 		const file = write("multi-long.txt", `${emojiLine}\nsecond line\nthird line`);
 		const first = (await run({ path: file })).text;
+		assert.equal(first.split("\n")[0], "a" + "😀".repeat(12_799));
+		assert.ok(Buffer.byteLength(first.split("\n")[0]!, "utf8") <= 51_200);
 		assert.ok(!first.includes("\uFFFD"), "truncation must not split multi-byte UTF-8 characters");
 		assert.match(first, /Showing line 1 of 3 \(truncated at 50\.0KB limit\)\. Use offset=2 to continue\./);
 		const second = (await run({ path: file, offset: 2 })).text;
