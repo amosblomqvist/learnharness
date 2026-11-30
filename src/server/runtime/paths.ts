@@ -16,7 +16,7 @@ export function mainCheckoutRoot(repoRoot: string): string {
 	try {
 		const text = fs.readFileSync(path.join(repoRoot, ".git"), "utf8");
 		const match = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+\s*$/m.exec(text);
-		if (match) return match[1];
+		if (match?.[1]) return match[1];
 	} catch {
 		// `.git` is a directory (EISDIR) or missing: this is the main checkout.
 	}

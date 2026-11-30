@@ -19,10 +19,10 @@ test("runtimeSupported is true only on Apple silicon macOS", () => {
 });
 
 test("runtimeRoot prefers LH_RUNTIME_DIR and never lives under LH_DATA_DIR", () => {
-	assert.equal(runtimeRoot({ LH_RUNTIME_DIR: "/u/runtime" }, "/repo"), "/u/runtime");
+	assert.equal(runtimeRoot({ NODE_ENV: "test", LH_RUNTIME_DIR: "/u/runtime" }, "/repo"), "/u/runtime");
 	const repo = fs.mkdtempSync(path.join(os.tmpdir(), "lh-repo-"));
 	fs.mkdirSync(path.join(repo, ".git"));
-	assert.equal(runtimeRoot({ LH_DATA_DIR: "/d" }, repo), path.join(repo, "runtime"));
+	assert.equal(runtimeRoot({ NODE_ENV: "test", LH_DATA_DIR: "/d" }, repo), path.join(repo, "runtime"));
 });
 
 test("mainCheckoutRoot resolves a worktree to its main checkout", () => {
@@ -45,7 +45,7 @@ test("runtimePaths lays everything out under the root", () => {
 });
 
 test("runtimeEnv confines tools to the runtime folder", () => {
-	const env = runtimeEnv({ PATH: "/usr/bin", HF_TOKEN: "x", HUGGING_FACE_HUB_TOKEN: "y" }, runtimePaths("/r"));
+	const env = runtimeEnv({ NODE_ENV: "test", PATH: "/usr/bin", HF_TOKEN: "x", HUGGING_FACE_HUB_TOKEN: "y" }, runtimePaths("/r"));
 	assert.ok(env.PATH?.startsWith("/r/bin:/r/tex/bin/universal-darwin:"));
 	assert.ok(env.PATH?.endsWith(":/usr/bin"));
 	assert.equal(env.HF_HOME, "/r/hf");
