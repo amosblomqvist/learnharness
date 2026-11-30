@@ -44,29 +44,46 @@ const SPARE_BYTES = 2e9;
 
 const NO_INTERNET = "No internet connection.";
 const NO_SPACE = "Not enough disk space.";
-const NETWORK = /\b(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b|fetch failed/;
+/** Node's and undici's network error codes, and fetch's own messages ("terminated": the body was cut off). */
+const NETWORK_CODES = /\b(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)\b|fetch failed/;
+const NETWORK_MESSAGES = new Set(["terminated"]);
+/** What uv, pip, huggingface_hub, tlmgr and curl print when the network is down. */
+const CHILD_NETWORK = /failed to fetch|connection refused|could not resolve host|name or service not known|nodename nor servname|network is unreachable|timed out|temporary failure in name resolution|ConnectionError|MaxRetryError|unable to download/i;
 const DISK_FULL = /\bENOSPC\b|No space left on device/i;
 /** Thrown by the video env on older macOS; shown as is. */
 const OLD_MACOS = "Videos need macOS 14 or later.";
 
-/** The one short line the UI shows under `Setup failed · Retry`. Looks through
- *  the error, its code and its causes (fetch hides the network code in `cause`). */
-export function classifyFailure(error: unknown, piece: Pick<Piece, "id">): string {
-	const parts: string[] = [];
-	for (let e: unknown = error, depth = 0; e != null && depth < 5; depth++) {
-		if (typeof e === "object") {
-			const { message, code, cause } = e as { message?: unknown; code?: unknown; cause?: unknown };
-			parts.push(String(message ?? ""), String(code ?? ""));
-			e = cause;
-		} else {
-			parts.push(String(e));
-			break;
+/** The messages, codes and child stderr of an error, its causes and an AggregateError's errors. */
+function errorParts(error: unknown): { texts: string[]; stderr: string[] } {
+	const texts: string[] = [];
+	const stderr: string[] = [];
+	const queue: unknown[] = [error];
+	for (let n = 0; queue.length > 0 && n < 20; n++) {
+		const e = queue.shift();
+		if (e == null) continue;
+		if (typeof e !== "object") {
+			texts.push(String(e));
+			continue;
 		}
+		const x = e as { message?: unknown; code?: unknown; stderr?: unknown; cause?: unknown; errors?: unknown };
+		texts.push(String(x.message ?? ""), String(x.code ?? ""));
+		if (typeof x.stderr === "string") stderr.push(x.stderr);
+		queue.push(x.cause);
+		if (Array.isArray(x.errors)) queue.push(...x.errors);
 	}
-	const text = parts.join("\n");
-	if (parts.includes(OLD_MACOS)) return OLD_MACOS;
-	if (DISK_FULL.test(text)) return NO_SPACE;
-	if (NETWORK.test(text)) return NO_INTERNET;
+	return { texts, stderr };
+}
+
+/** The one short line the UI shows under `Setup failed · Retry`. Looks through
+ *  the error, its codes, its causes (fetch hides the network code there) and a
+ *  failed child's whole stderr. */
+export function classifyFailure(error: unknown, piece: Pick<Piece, "id">): string {
+	const { texts, stderr } = errorParts(error);
+	const text = texts.join("\n");
+	if (texts.includes(OLD_MACOS)) return OLD_MACOS;
+	if (DISK_FULL.test(text) || stderr.some((t) => DISK_FULL.test(t))) return NO_SPACE;
+	if (NETWORK_CODES.test(text) || texts.some((t) => NETWORK_MESSAGES.has(t))) return NO_INTERNET;
+	if (stderr.some((t) => CHILD_NETWORK.test(t))) return NO_INTERNET;
 	return `Couldn't install ${REASON_LABELS[piece.id]}.`;
 }
 
@@ -215,8 +232,11 @@ async function download(url: string, sha256: string, stage: string, o: RunOption
 			return await (o.fetch ?? fetch)(url, { signal: o.signal, headers: from > 0 ? { Range: `bytes=${from}-` } : {} });
 		} catch (error) {
 			if (o.signal.aborted) throw error;
-			const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : String(error);
-			throw new Error(`download failed for ${name}: ${cause}`);
+			// Keep fetch's own message ("fetch failed") and the error itself: its cause holds the network code.
+			const message = error instanceof Error ? error.message : String(error);
+			const cause = error instanceof Error ? (error.cause as { message?: unknown; code?: unknown } | undefined) : undefined;
+			const detail = String(cause?.message || cause?.code || "");
+			throw new Error(`download failed for ${name}: ${message}${detail ? `: ${detail}` : ""}`, { cause: error });
 		}
 	};
 	let have = fs.existsSync(partial) ? fs.statSync(partial).size : 0;
@@ -273,7 +293,8 @@ function run(cmd: string, args: string[], cwd: string | undefined, o: RunOptions
 			if (code === 0) return resolve();
 			if (o.signal.aborted) return reject(o.signal.reason);
 			const last = stderr.trim().split("\n").filter(Boolean).at(-1);
-			reject(new Error(last ?? `${path.basename(cmd)} exited with ${code ?? signal}`));
+			// The whole stderr rides along, so classifyFailure can spot a network error above the last line.
+			reject(Object.assign(new Error(last ?? `${path.basename(cmd)} exited with ${code ?? signal}`), { stderr }));
 		});
 	});
 }

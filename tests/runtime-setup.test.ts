@@ -364,3 +364,33 @@ test("a setup that cannot start marks every wanted piece failed", async () => {
 	assert.ok(s.pieces.filter((p) => p.id !== "tex").every((p) => p.state === "missing"), "unwanted pieces stay missing");
 	assert.deepEqual(calls, {});
 });
+
+test("a follow-up run that throws is logged and marks pieces failed, never an unhandled rejection", async () => {
+	const calls: Record<string, number> = {};
+	const tex = gate();
+	let boom = false;
+	const ownCopies = () => {
+		if (boom) { boom = false; throw new Error("settings unreadable"); }
+		return new Set<PieceId>();
+	};
+	const logged: unknown[][] = [];
+	const realError = console.error;
+	console.error = (...args: unknown[]) => { logged.push(args); };
+	try {
+		startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls, new Set(), { tex: tex.promise })), ownCopies });
+		await until(() => calls.tex === 1);
+		requestFeature("videos");
+		boom = true; // the follow-up's first look at what is wanted throws
+		tex.open();
+		await runtimeSetupIdle();
+	} finally {
+		console.error = realError;
+	}
+	assert.ok(logged.some((args) => String(args[0]).startsWith("[runtime]")), "logged with [runtime]");
+	const s = runtimeStatus();
+	assert.equal(s.pieces.find((p) => p.id === "tex")?.state, "ready");
+	const kokoro = s.pieces.find((p) => p.id === "kokoro");
+	assert.equal(kokoro?.state, "failed");
+	assert.equal(kokoro?.reason, "Couldn't install Voice model.");
+	assert.deepEqual(calls, { tex: 1 });
+});

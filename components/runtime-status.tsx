@@ -10,12 +10,10 @@ import type { RuntimeStatus } from "@/src/server/runtime/setup";
 /** The pieces Videos needs (mirrors the server's feature table). */
 const VIDEO_PIECES = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg"];
 const DICTATION_PIECES = ["uv", "python", "whisper"];
-const FEATURE_PIECES: Record<keyof RuntimeStatus["wanted"], string[]> = { practice: ["tex"], videos: VIDEO_PIECES, dictation: DICTATION_PIECES };
 
-/** Every piece a wanted feature needs is ready; pieces nothing wanted needs stay missing. */
+/** Every wanted feature is ready (pieces nothing wanted needs stay missing). */
 export function wantedReady(status: RuntimeStatus): boolean {
-	const ids = new Set((Object.keys(FEATURE_PIECES) as (keyof RuntimeStatus["wanted"])[]).filter((f) => status.wanted[f]).flatMap((f) => FEATURE_PIECES[f]));
-	return status.pieces.every((p) => !ids.has(p.id) || p.state === "ready");
+	return (Object.keys(status.wanted) as (keyof RuntimeStatus["wanted"])[]).every((f) => !status.wanted[f] || status.ready[f]);
 }
 
 /** The status, refetched when the server says it changed and after a reconnect. */

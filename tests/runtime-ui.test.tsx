@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { RuntimeSetupView, VideoSetupNote, dictationSetup, retryRuntimeSetup, useRuntimeStatus, videosBlocked } from "../components/runtime-status.tsx";
+import { RuntimeSetupView, VideoSetupNote, dictationSetup, retryRuntimeSetup, useRuntimeStatus, videosBlocked, wantedReady } from "../components/runtime-status.tsx";
 import { VideoCreateAction } from "../components/videos/create-form.tsx";
 import { DictationBar } from "../components/dictation.tsx";
 import { DictationPage } from "../components/settings/dictation-page.tsx";
@@ -40,19 +40,19 @@ test("the sidebar line shows gigabytes done of total, one decimal", () => {
 });
 
 test("the sidebar line shows nothing when ready, unsupported, unchecked or unknown", () => {
-	assert.equal(html(<RuntimeSetupView status={status({ state: "ready" })} />), "");
+	assert.equal(html(<RuntimeSetupView status={status({ state: "ready", ready: { practice: true, videos: true, dictation: true } })} />), "");
 	assert.equal(html(<RuntimeSetupView status={status({ supported: false })} />), "");
 	assert.equal(html(<RuntimeSetupView status={status({ checked: false })} />), "");
 	assert.equal(html(<RuntimeSetupView status={null} />), "");
 });
 
-test("the sidebar line clears once every wanted piece is ready, while unwanted pieces stay missing", () => {
-	const firstOpen = status({ state: "missing", wanted: { practice: true, videos: false, dictation: false }, doneBytes: 100, totalBytes: 100 });
-	firstOpen.pieces[0]!.state = "ready";
+test("the sidebar line clears once every wanted feature is ready, while unwanted pieces stay missing", () => {
+	const firstOpen = status({ state: "missing", wanted: { practice: true, videos: false, dictation: false }, ready: { practice: true, videos: false, dictation: false } });
+	assert.equal(wantedReady(firstOpen), true);
 	assert.equal(html(<RuntimeSetupView status={firstOpen} />), "");
-	const dictating = status({ state: "missing", wanted: { practice: true, videos: false, dictation: true } });
-	dictating.pieces[0]!.state = "ready";
-	assert.match(text(<RuntimeSetupView status={dictating} />), /Setting up/, "whisper is wanted and missing");
+	const dictating = status({ state: "missing", wanted: { practice: true, videos: false, dictation: true }, ready: { practice: true, videos: false, dictation: false } });
+	assert.equal(wantedReady(dictating), false);
+	assert.match(text(<RuntimeSetupView status={dictating} />), /Setting up/, "dictation is wanted and not ready");
 });
 
 test("a failed piece shows Setup failed with a Retry button; retry POSTs", async () => {

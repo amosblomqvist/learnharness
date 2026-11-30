@@ -221,14 +221,29 @@ function run(j: Job): void {
 			j.runningFor = new Set();
 			if (j.again && !abort.signal.aborted) {
 				j.again = false;
-				run(j);
+				safeRun(j, "run the follow-up setup");
 			}
 		});
 }
 
+/** `run`, but a throw is logged and shown as failed pieces. What is wanted may be
+ *  the thing that failed to read, so every piece not ready (and not an own copy) fails. */
+function safeRun(j: Job, what: string): void {
+	try {
+		run(j);
+	} catch (err) {
+		console.error(`[runtime] could not ${what}:`, err);
+		const error = err instanceof Error ? err.message : String(err);
+		set(j, j.statuses.map((s) => {
+			const piece = j.pieces.find((p) => p.id === s.id);
+			return !piece || s.state === "ready" ? s : { ...s, state: "failed", doneBytes: 0, error, reason: classifyFailure(err, piece) };
+		}), true);
+	}
+}
+
 export function startRuntimeSetup(o: SetupOptions = {}): void {
 	try {
-		run(job(o));
+		safeRun(job(o), "start setup");
 	} catch (err) {
 		console.error("[runtime] could not start setup:", err);
 	}
@@ -247,7 +262,7 @@ export function requestFeature(feature: RequestableFeature): void {
 			fs.mkdirSync(j.paths.root, { recursive: true });
 			writeFileAtomicSync(requestedFile(j.paths), `${JSON.stringify({ features: REQUESTABLE.filter((f) => requested.has(f)) }, null, "\t")}\n`);
 		}
-		if (!j.running) run(j);
+		if (!j.running) safeRun(j, "start the requested setup");
 		else if (wantedNow(j).pieces.some((p) => !j.runningFor.has(p.id))) j.again = true;
 		emit("runtime-changed", {}); // `wanted` changed
 	} catch (err) {
@@ -258,7 +273,7 @@ export function requestFeature(feature: RequestableFeature): void {
 /** Restarts the job for the wanted pieces; the engine skips pieces that are already ready. */
 export function retryRuntimeSetup(): void {
 	try {
-		run(job());
+		safeRun(job(), "retry setup");
 	} catch (err) {
 		console.error("[runtime] could not retry setup:", err);
 	}

@@ -15,14 +15,21 @@ import { output } from "../src/server/runtime/pieces/common.ts";
 const BLOB = randomBytes(256 * 1024);
 const BLOB_SHA = createHash("sha256").update(BLOB).digest("hex");
 
-/** A local download server: `/blob` honours `Range`, `/fail` answers 500, and
- *  `/half` sends half of the blob and then hangs. */
+/** A local download server: `/blob` honours `Range`, `/fail` answers 500,
+ *  `/half` sends half of the blob and then hangs, and `/reset` sends half and
+ *  then drops the connection. */
 type Fixture = { url(name: string): string; requests: { path: string; range?: string }[] };
 const requests: Fixture["requests"] = [];
 const server = http.createServer((req, res) => {
 	const name = req.url ?? "";
 	requests.push({ path: name, range: req.headers.range });
 	if (name.startsWith("/fail")) return res.writeHead(500).end("nope");
+	if (name.startsWith("/reset")) {
+		res.writeHead(200, { "Content-Length": BLOB.length });
+		res.write(BLOB.subarray(0, BLOB.length / 2));
+		setTimeout(() => res.socket?.destroy(), 20);
+		return;
+	}
 	if (name.startsWith("/half")) {
 		res.writeHead(200, { "Content-Length": BLOB.length });
 		res.write(BLOB.subarray(0, BLOB.length / 2));
@@ -356,4 +363,55 @@ test("installer children get no API keys and no UV_/PIP_/PYTHON* overrides, and 
 			else process.env[k] = v;
 		}
 	}
+});
+
+test("a refused connection through ctx.download says No internet connection.", async () => {
+	const closed = http.createServer();
+	await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+	const port = (closed.address() as AddressInfo).port;
+	await new Promise<void>((resolve) => closed.close(() => resolve()));
+	const paths = tempPaths();
+	const result = await runPieces([filePiece("tex", { from: `http://127.0.0.1:${port}/TinyTeX.tar.xz` })], {
+		paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0],
+	});
+	assert.equal(result[0]?.state, "failed");
+	assert.match(result[0]?.error ?? "", /^download failed for TinyTeX\.tar\.xz: fetch failed/);
+	assert.equal(result[0]?.reason, "No internet connection.");
+});
+
+test("a download cut off mid-stream says No internet connection.", async () => {
+	const paths = tempPaths();
+	const result = await runPieces([filePiece("ffmpeg", { from: url("reset/blob") })], {
+		paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0],
+	});
+	assert.equal(result[0]?.state, "failed");
+	assert.equal(result[0]?.reason, "No internet connection.");
+});
+
+test("a child's network error anywhere in its stderr says No internet connection.", async () => {
+	const child = (lines: string[]): Piece => ({
+		id: "video-env", label: "Video tools", version: "1", bytes: 1, needs: [],
+		async install(ctx) {
+			await ctx.run(process.execPath, ["-e", `${lines.map((l) => `console.error(${JSON.stringify(l)})`).join(";")}; process.exit(1)`]);
+		},
+		async verify() { return false; },
+	});
+	const reason = async (lines: string[]) => (await runPieces([child(lines)], { paths: tempPaths(), signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0] }))[0]?.reason;
+	// uv: the phrase is not on the last line.
+	assert.equal(await reason(["  × Failed to fetch: `https://pypi.org/simple/torch/`", "  ╰─▶ error sending request for url"]), "No internet connection.");
+	assert.equal(await reason(["requests.exceptions.ConnectionError: HTTPSConnectionPool(host='huggingface.co', port=443)"]), "No internet connection.");
+	assert.equal(await reason(["curl: (6) Could not resolve host: mirror.ctan.org"]), "No internet connection.");
+	assert.equal(await reason(["Traceback (most recent call last):", "ValueError: bad wheel"]), "Couldn't install Video tools.");
+});
+
+test("classifyFailure finds network codes deep in causes, including AggregateError", () => {
+	const piece = throwing("tex", null);
+	const agg = Object.assign(new AggregateError([Object.assign(new Error("connect ECONNREFUSED ::1:80"), { code: "ECONNREFUSED" })], ""), { code: "ECONNREFUSED" });
+	assert.equal(classifyFailure(new Error("download failed for x: fetch failed", { cause: new TypeError("fetch failed", { cause: agg }) }), piece), "No internet connection.");
+	const inner = new AggregateError([Object.assign(new Error(""), { code: "ETIMEDOUT" })], "");
+	assert.equal(classifyFailure(new Error("download failed for x", { cause: inner }), piece), "No internet connection.");
+	for (const code of ["UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]) {
+		assert.equal(classifyFailure(new Error("x", { cause: Object.assign(new Error("y"), { code }) }), piece), "No internet connection.", code);
+	}
+	assert.equal(classifyFailure(new TypeError("terminated"), piece), "No internet connection.");
 });
