@@ -899,10 +899,10 @@ body {
 }
 
 /* ============================================================
- * Hybrid column layout (column-layout wave, T3) — the CSS
- * primitives for appearance.layout = "columns". Everything here
- * is scoped under .lh-column-track / .lh-column-pane, so vertical
- * mode (.lh-transcript-column and the rules above) is untouched.
+ * Hybrid column layout — the CSS primitives for the board. The
+ * layout is decided by the measure (components/chat.tsx), not
+ * chosen. Everything here is scoped under .lh-column-track /
+ * .lh-column-pane, so vertical mode is untouched.
  * ============================================================ */
 
 /* The horizontal multi-column flow (the transcript's measure). Content fills
@@ -932,10 +932,10 @@ body {
 	--lh-column-edge: 1.5rem;
 	--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge));
 	padding: var(--lh-column-edge) 2rem;
-	/* Paint containment (oracle, 2026-11-29): the board's paint work — a cull
-	 * strip thousands of pixels wide on a Retina screen — stays inside this box
-	 * instead of participating in the rest of the document's paint. It already
-	 * clips (overflow auto); this says so to the engine. */
+	/* Paint containment: the board's paint work stays inside this box — it clips
+	 * ink overflow and scopes paint invalidation. It does NOT isolate the board
+	 * from the document's atomic layer commit (only a separate WebContents
+	 * would). It already clips (overflow auto); this says so to the engine. */
 	contain: paint;
 
 	/* The room there is to display a block: this box's own height. A size
@@ -1002,9 +1002,9 @@ body {
 	pointer-events: none;
 }
 
-/* The board's last pane ends in the question's column: its bottom padding
- * would be a fragment of its own, a whole empty column at the end (owner,
- * 2026-11-29). The column itself carries the breathing room. */
+/* The last pane's bottom padding would be a fragment of its own — a whole
+ * empty column at the end (owner, 2026-11-29). The air after the history
+ * is the spacer's job. */
 .lh-column-track [data-testid="column-pane"]:last-child {
 	padding-bottom: 0;
 }

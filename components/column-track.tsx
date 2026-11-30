@@ -7,8 +7,7 @@
  * The dock is NOT a pane: the composer and the practice dock float over the
  * bottom of the board, pinned to the window, so they stay reachable wherever
  * the learner has panned to and never scroll away with the board. A waiting
- * question is the exception — it is the document's own last blocks,
- * portalled in by components/chat.tsx.
+ * question is the same dock's card (components/chat.tsx), not a pane.
  *
  * The grouping IS the layout's grammar (groupMessagesIntoColumns): one pane
  * per learner exchange — a learner message and the teacher's reply to it —
@@ -21,7 +20,7 @@
  * The track follows the newest pane: while it sits at its right end, every new
  * turn and every streamed token pins it there again. A learner who pans back
  * into history stops the follow — the pane being read must not slide away
- * under them — and the "Jump to latest →" pill resumes it.
+ * under them — and the right-edge disc (components/chat.tsx) resumes it.
  *
  * A vertical wheel pans the board. Two things come first: a wheel ON a
  * scrollbar moves that bar (the mechanism is scrollbarAxisAt), and a card under
@@ -283,11 +282,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 
 	// The board ends in half a column of air (globals.css, data-testid=
 	// "column-end-air"): the spacer sits just past the last content column, and
-	// the last column moves on every reflow, so its left is measured, not
-	// styled. A fragmenting pane's box reports the union of its fragments,
-	// whose widest right edge IS the last column's right edge; the track's
-	// scroll is added back because the rects are viewport-relative. Writes
-	// only on change: this runs on every commit.
+	// the last column moves on every reflow, so its left is measured, not styled.
+	// Writes only on change; runs on every commit.
 	const syncEndAir = useCallback(() => {
 		const track = trackRef.current;
 		const air = endAirRef.current;
@@ -331,7 +327,13 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		}
 		anchorRef.current = columnAnchor(track);
 		syncEndAir();
-	}, [syncEndAir]);
+		// Keyed on what can move a block, not on nothing and not on every commit.
+		// `syncEndAir` hides the spacer and reads scrollWidth, which forces two
+		// synchronous layouts; run on every render and the whole layout switch
+		// stutters (owner, 2026-11-29: "layout change got a lot worse"). The
+		// previous deps array was the other extreme — `syncEndAir` never changes,
+		// so the effect was mount-only and the anchor was never restored at all.
+	}, [signature, following]);
 
 	// One pane, whichever shape it takes: the empty-session pane (which holds
 	// nothing but the live tail) and a group's pane share every attribute, so
@@ -367,8 +369,12 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		if (typeof ResizeObserver === "undefined") return;
 		const track = trackRef.current;
 		const observer = new ResizeObserver(() => {
-			if (followingRef.current) pinToLatest();
+			// Air first, pin second (oracle review, 2026-11-29): syncEndAir extends
+			// scrollWidth by up to half a column, so pinning to the OLD right end
+			// first left the track short of it — the next scroll event then read as
+			// "panned into history" and follow mode dropped.
 			syncEndAir();
+			if (followingRef.current) pinToLatest();
 		});
 		if (track) observer.observe(track);
 		const newest = newestPaneRef.current;
@@ -445,8 +451,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 			// The board's end is the scroller's own end: no limit, no snap, no
 			// transform, nothing to fight the scrollbar over (owner, 2026-11-29: "the
 			// scroll horizontal overscroll is bad", "holding the scroll bard at end
-			// still causes it to freak out"). The air at the end is padding inside
-			// the last column, which costs no scroll range.
+			// still causes it to freak out"). The air at the end is the spacer above,
+			// and the track's own end is the limit.
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
