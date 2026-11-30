@@ -51,14 +51,14 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		}
 		return { ...read(), ...(createdFolderId ? { createdFolderId } : {}) };
 	}
-	/** Before starting the file's existing extraction pipeline. The source key
-	 * is the pipeline's unchanged path hash; no source text is stored here. */
-	function registerImport(filePath: string): void {
+	/** The source key is the pipeline's unchanged path hash; no text is stored
+	 * here. Deferred registration passes the source's state before extraction. */
+	function registerImport(filePath: string, sourceAlreadyExisted?: boolean): void {
 		const id = `src_${createHash("sha256").update(filePath).digest("hex").slice(0, 12)}`;
 		const state = deps.sourceOrganizationStore.read();
 		// Legacy imports with no organization record already live at root.
 		// Explicitly preserve that placement on re-import too.
-		if (!placementOf(state, id) && deps.graphStore.readSources().some((s) => s.id === id)) {
+		if (!placementOf(state, id) && (sourceAlreadyExisted ?? deps.graphStore.readSources().some((s) => s.id === id))) {
 			state.placements = { ...state.placements, [id]: { folderId: null } };
 			deps.sourceOrganizationStore.write(state);
 			return;

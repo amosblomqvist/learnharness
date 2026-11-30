@@ -116,14 +116,16 @@ export async function POST(request: Request) {
 			const next = queue.shift();
 			if (!next) return;
 			const { file, requestIndex, filePath } = next;
+			let sourceAlreadyExisted = false;
 			try {
 				const notes = await readNotesFile(file);
 				if (notes.kind === "refused") {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;
 				}
+				sourceAlreadyExisted = stores.graphStore.readSources().some((source) => source.filePath === filePath);
 				const stats = await extraction.importNotes({ filePath, text: notes.text });
-				sourceDirectory.registerImport(filePath);
+				sourceDirectory.registerImport(filePath, sourceAlreadyExisted);
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
@@ -134,7 +136,7 @@ export async function POST(request: Request) {
 						code: PROVIDER_KEY_MISSING_CODE, provider: err.envelope.provider, slots: err.envelope.slots });
 				} else {
 					if (err instanceof NotesImportError && err.outcome !== "busy" && stores.graphStore.readSources().some((s) => s.filePath === filePath)) {
-						sourceDirectory.registerImport(filePath);
+						sourceDirectory.registerImport(filePath, sourceAlreadyExisted);
 					}
 					results.push({ filePath, requestIndex, ok: false,
 						outcome: err instanceof NotesImportError ? err.outcome : "failed",

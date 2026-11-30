@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +13,9 @@ const { createExtractionPipeline, NotesImportError } = await import("../src/agen
 const { ProviderKeyMissingError } = await import("../src/core/settings.ts");
 const original = extraction.importNotes;
 after(() => { extraction.importNotes = original; });
+function sourceId(filePath: string) {
+	return `src_${createHash("sha256").update(filePath).digest("hex").slice(0, 12)}`;
+}
 function request(names: string[], paths?: unknown[]) {
 	const form = new FormData();
 	for (const name of names) form.append("files", new File(["notes"], name));
@@ -21,7 +25,11 @@ function request(names: string[], paths?: unknown[]) {
 
 it("folder-relative identity separates duplicate basenames and builds nested organization", async () => {
 	const called: string[] = [];
-	extraction.importNotes = async ({ filePath }) => { called.push(filePath); return { nodes: 0, chains: 0 }; };
+	extraction.importNotes = async ({ filePath }) => {
+		called.push(filePath);
+		stores.graphStore.upsertSource({ id: sourceId(filePath), filePath, importedAt: "2026-10-30T00:00:00Z" });
+		return { nodes: 0, chains: 0 };
+	};
 	const paths = ["Course/Week 1/same.md", "Course/Week 2/same.md"];
 	const response = await POST(request(["same.md", "same.md"], paths)); assert.equal(response.status, 200);
 	assert.deepEqual(called, paths);
@@ -74,11 +82,26 @@ it("refused or busy imports do not persist phantom sources or organization folde
 
 	// When extraction fails after source registration (e.g., partial merge), placement IS retained.
 	extraction.importNotes = async ({ filePath }) => {
-		stores.graphStore.upsertSource({ id: "src_partial_case", filePath, importedAt: "2026-10-30T00:00:00Z" });
+		stores.graphStore.upsertSource({ id: sourceId(filePath), filePath, importedAt: "2026-10-30T00:00:00Z" });
 		throw new NotesImportError("partial", { nodes: 1, chains: 0 }, "chunk 2 failed");
 	};
 	const r4 = await POST(request(["notes.md"], ["Partial/Sub/notes.md"]));
 	assert.equal((await r4.json()).results[0].outcome, "partial");
 	assert.ok(stores.sourceOrganizationStore.read().folders.some((f) => f.importPath === "Partial/Sub"));
 	assert.ok(!stores.sourceOrganizationStore.read().folders.some((f) => f.importPath?.startsWith("Refused")));
+});
+
+it("a legacy source without an organization record stays at root when reimported", async () => {
+	const filePath = "Legacy/Old/notes.md";
+	const source = { id: sourceId(filePath), filePath, importedAt: "2026-10-30T00:00:00Z" };
+	stores.graphStore.upsertSource(source);
+	extraction.importNotes = async () => {
+		stores.graphStore.upsertSource({ ...source, importedAt: "2026-11-30T00:00:00Z" });
+		return { nodes: 0, chains: 0 };
+	};
+	const response = await POST(request(["notes.md"], [filePath]));
+	assert.equal((await response.json()).results[0].ok, true);
+	const organization = stores.sourceOrganizationStore.read();
+	assert.equal(organization.placements[source.id]!.folderId, null);
+	assert.ok(!organization.folders.some((folder) => folder.importPath?.startsWith("Legacy")));
 });
