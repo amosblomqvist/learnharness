@@ -217,3 +217,19 @@ test("tool-result images follow the 20 MiB prompt budget: beyond it a text note,
 	assert.deepEqual(answer.content.map((b) => b.type), ["text", "image", "text"]);
 	assert.match(answer.content[2]!.text!, /image omitted/i);
 });
+
+test("a tool-result image left out costs none of the budget: a smaller one after it still goes", async (t) => {
+	const { promptImageLimit } = await import("../src/agent/antigravity/transcript.ts");
+	const saved = promptImageLimit.bytes;
+	t.after(() => { promptImageLimit.bytes = saved; });
+	promptImageLimit.bytes = 4;
+	const { endpoint, calls } = await bridgeFor(t);
+	const c = await client(t, endpoint.mcpServer);
+	const pending = c.callTool({ name: "lh_echo", arguments: { text: "a" } });
+	await until(() => calls.length === 1);
+	// 6 bytes: over the 4-byte budget, left out. Then 3 bytes: nothing was sent before it, so it fits.
+	endpoint.resolve(calls[0]!.id, result([{ type: "image", data: "AAAAAAAA", mimeType: "image/png" }, { type: "image", data: "AAAA", mimeType: "image/png" }]));
+	const answer = await pending as { content: { type: string; text?: string }[] };
+	assert.deepEqual(answer.content.map((b) => b.type), ["text", "image"]);
+	assert.match(answer.content[0]!.text!, /image omitted/i);
+});

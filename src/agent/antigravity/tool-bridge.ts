@@ -88,13 +88,15 @@ export interface SessionEndpoint {
 	close(): Promise<void>;
 }
 
-/** A pi result's content for MCP: images within the picture budget (as for prompts), beyond it a note. */
+/** A pi result's content for MCP: images within the picture budget (counted as for prompts: only images sent), beyond it a note. */
 function toMcpContent(content: readonly (TextContent | ImageContent)[]): CallToolResult["content"] {
 	let bytes = 0;
 	return content.map((block) => {
 		if (block.type === "text") return { type: "text", text: block.text };
-		bytes += Buffer.byteLength(block.data, "base64");
-		return bytes > promptImageLimit.bytes ? { type: "text", text: RESULT_IMAGE_OMITTED } : { type: "image", data: block.data, mimeType: block.mimeType };
+		const size = Buffer.byteLength(block.data, "base64");
+		if (bytes + size > promptImageLimit.bytes) return { type: "text", text: RESULT_IMAGE_OMITTED };
+		bytes += size;
+		return { type: "image", data: block.data, mimeType: block.mimeType };
 	});
 }
 
