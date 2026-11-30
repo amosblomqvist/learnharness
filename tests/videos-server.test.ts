@@ -48,6 +48,7 @@ beforeEach(() => {
 		join: async () => { log.push("join"); return { video: "/x/final.mp4" }; },
 		captions: async () => { log.push("captions"); return { srt: "/x/v.srt", captioned: "/x/v_captioned.mp4" }; },
 		coderTools: () => ({}) as never,
+		clarity: async () => [],
 	});
 });
 afterEach(() => { Object.assign(videoDeps, original); });
@@ -235,4 +236,23 @@ test("a video waiting for the render lock records the step it waits for, so a re
 	gate.resolve();
 	await videoIdle(a.id);
 	await videoIdle(b.id);
+});
+
+test("the clarity editor sends hard sentences back to the writer until it passes (bounded)", async () => {
+	const feedbacks: (string | undefined)[] = [];
+	videoDeps.write = async (o: { feedback?: string }) => { feedbacks.push(o.feedback); return script(); };
+	let reviews = 0;
+	videoDeps.clarity = async () => (++reviews === 1 ? [{ key: "s1_seg1", sentence: "Here's the idea.", why: "vague", fix: "say what idea" }] : []);
+	const v = createVideo(settings({ review: true }));
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "review");
+	assert.equal(reviews, 2);
+	assert.equal(feedbacks.length, 2);
+	assert.match(feedbacks[1]!, /s1_seg1: "Here's the idea\."/);
+	feedbacks.length = 0; reviews = 0;
+	videoDeps.clarity = async () => { reviews++; return [{ key: "s1_seg1", sentence: "x", why: "y", fix: "z" }]; };
+	const w = createVideo(settings({ review: true }));
+	await videoIdle(w.id);
+	assert.equal(getVideo(w.id)!.status, "review", "after the last round the script goes on as it is");
+	assert.equal(reviews, 3, "three reads at most");
 });

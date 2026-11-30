@@ -11,6 +11,7 @@ import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contra
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { keepEdits, writeScript } from "../agent/video/writer.ts";
+import { clarityFeedback, reviewClarity } from "../agent/video/clarity.ts";
 import { FatalToolError, LayoutCapError, codeScenes, type CoderTools } from "../agent/video/coder.ts";
 import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
@@ -31,6 +32,7 @@ import { stores } from "./stores.ts";
 
 export const PROGRESS = {
 	script: "Writing the script",
+	clarity: "Checking the script is easy to follow",
 	queued: "Waiting for another video to finish",
 	narration: "Generating narration",
 	code: "Writing animation code",
@@ -41,6 +43,8 @@ export const PROGRESS = {
 } as const;
 
 type Role = "teacher" | "pdfReader";
+/** How many times the clarity editor reads a script (each failed read sends it back for a rewrite). */
+export const CLARITY_READS = 3;
 type StepOpts = { signal?: AbortSignal; onChild?(c: ChildProcess): void };
 
 export const videoDeps = {
@@ -52,6 +56,7 @@ export const videoDeps = {
 	tools: videoToolsStatus,
 	gather: gatherSources,
 	write: writeScript,
+	clarity: reviewClarity,
 	code: codeScenes,
 	narrate: generateNarration,
 	render: renderScene,
@@ -304,11 +309,20 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				update(id, (r) => ({ ...r, status: "writing" }));
 				const feedback = pendingFeedback.get(id);
 				pendingFeedback.delete(id);
-				const next = keepEdits(await videoDeps.write({
+				const write = async (fb: string | undefined, previous: VideoScript | undefined) => keepEdits(await videoDeps.write({
 					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
-					...(feedback ? { feedback } : {}), ...(record.script ? { previous: record.script } : {}),
+					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}),
 					runPython: runPython(projectPaths(id, "video", root())), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
-				}), record.script);
+				}), previous);
+				let next = await write(feedback, record.script);
+				// The skill's "read it aloud before TTS": an editor reads it as a listener with no background.
+				for (let round = 1; round <= CLARITY_READS; round++) {
+					update(id, (r) => ({ ...r, progress: PROGRESS.clarity }));
+					const problems = await videoDeps.clarity({ script: next, kind: record.settings.kind, engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer") });
+					if (problems.length === 0 || round === CLARITY_READS) break;
+					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
+					next = await write(clarityFeedback(problems), next);
+				}
 				update(id, (r) => ({ ...r, title: next.title, script: next }));
 				end(id, step);
 				if (record.settings.review) {
