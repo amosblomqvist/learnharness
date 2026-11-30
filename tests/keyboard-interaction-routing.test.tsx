@@ -101,7 +101,7 @@ it("the cheat sheet lists Toggle all Why on its key and an unbound core action a
 	await f.key(document.body, "?", { code: "Slash" });
 	const keyFor = (label: string) => [...document.querySelectorAll("[data-testid='cheat-sheet'] div")]
 		.find(row => row.firstElementChild?.textContent === label)?.querySelector("kbd")?.textContent;
-	assert.equal(keyFor("Toggle all Why"), "Unbound"); // FORK: no default key (src/core/keyboard.ts)
+	assert.equal(keyFor("Toggle all Why"), undefined); // FORK: not offered, answered cards have no Why block (src/core/fork-config.ts)
 	assert.equal(keyFor("Toggle all agent thinking"), "Unbound");
 });
 

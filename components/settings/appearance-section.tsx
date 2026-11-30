@@ -47,6 +47,7 @@ import {
 	type DisclosureKind,
 	type GraphSettings,
 	type ThemeColorKey,
+	WHY_DISCLOSURE_OFFERED,
 } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -525,7 +526,7 @@ export function StartExpandedSwitches({ onToggle }: { onToggle: (kind: Disclosur
 	return (
 		<>
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Start expanded</p>
-			{DISCLOSURE_KINDS.map((kind) => (
+			{DISCLOSURE_KINDS.filter((kind) => kind !== "why" || WHY_DISCLOSURE_OFFERED /* FORK */).map((kind) => (
 				<SettingsRow key={kind} label={DISCLOSURES[kind].label} testid={`row-expand-${kind}`}>
 					<Toggle
 						checked={appearance.expandByDefault[kind]}

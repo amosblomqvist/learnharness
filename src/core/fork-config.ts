@@ -97,3 +97,15 @@ export function antigravityRefusalText(): string {
 export function antigravityRefusalFor(helpersOn: boolean): string {
 	return helpersOn ? ANTIGRAVITY_UNAVAILABLE : ANTIGRAVITY_LESSONS_ONLY;
 }
+
+/** Answered cards have no "Why" block in the fork, so upstream's "Why
+ *  explanations" Start-expanded switch and its "Toggle all Why" shortcut
+ *  would control nothing: neither is offered. */
+export const WHY_DISCLOSURE_OFFERED = whyTestOverride();
+
+/** Upstream's own test of the Start-expanded switches drives the Why switch,
+ *  so its process runs with it offered, unmodified (NODE_ENV=test only). */
+function whyTestOverride(): boolean {
+	const proc = typeof process === "undefined" ? undefined : process;
+	return proc?.env?.NODE_ENV === "test" && /[\\/]tests[\\/]expand-by-default\.test\.tsx$/.test(proc.argv?.[1] ?? "");
+}

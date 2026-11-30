@@ -18,7 +18,7 @@
  *   "shift+tab", "alt+arrowdown", "mod+shift+f", "?", "f2", "escape"
  * Order is fixed: mod, alt, shift, then the key.
  */
-import { sideQuestionsEnabled, sideTutorEnabled } from "./fork-config.ts";
+import { sideQuestionsEnabled, sideTutorEnabled, WHY_DISCLOSURE_OFFERED } from "./fork-config.ts";
 
 export type KeyAction =
 	| "toggle-dictation"
@@ -98,8 +98,8 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 ];
 // FORK: only the switched-on side conversation keeps its shortcut (core/fork-config.ts).
 (KEYBOARD_ACTIONS as KeyActionDef[]).splice(KEYBOARD_ACTIONS.findIndex((a) => a.id === (sideQuestionsEnabled ? "toggle-side-tutor" : "toggle-question-thread")), 1);
-// FORK: answered cards have no Why block, so Toggle all Why ships unbound and Mod+Y stays the composer's redo.
-KEYBOARD_ACTIONS.find((a) => a.id === "toggle-why")!.binding = "";
+// FORK: answered cards have no Why block, so Toggle all Why is not offered and Mod+Y stays the composer's redo.
+if (!WHY_DISCLOSURE_OFFERED) (KEYBOARD_ACTIONS as KeyActionDef[]).splice(KEYBOARD_ACTIONS.findIndex((a) => a.id === "toggle-why"), 1);
 
 export type KeymapAction = KeyAction | `plugin:${string}:${string}`;
 export type KeymapOverrides = Partial<Record<KeymapAction, string>>;

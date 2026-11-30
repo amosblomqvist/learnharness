@@ -44,15 +44,13 @@ describe("the ⌘B chain — keypress → binding → action → event", () => {
 		assert.equal(kbdEventForAction("toggle-user-thinking"), "lh:kbd-toggle-user-thinking");
 	});
 
-	it("FORK: toggle-why ships unbound (Mod+Y stays the composer's redo); toggle-agent-thinking ships unbound", () => {
+	it("FORK: toggle-why is not offered (Mod+Y stays the composer's redo); toggle-agent-thinking ships unbound", () => {
 		assert.equal(actionForBinding("mod+y"), undefined);
-		assert.equal(bindingForAction("toggle-why"), "");
-		assert.equal(kbdEventForAction("toggle-why"), "lh:kbd-toggle-why");
+		assert.equal(KEYBOARD_ACTIONS.some((a) => a.id === "toggle-why"), false);
 		assert.equal(bindingForAction("toggle-agent-thinking"), "");
 		assert.equal(kbdEventForAction("toggle-agent-thinking"), "lh:kbd-toggle-agent-thinking");
 		assert.equal(actionForBinding(""), undefined, "an empty binding never matches an event");
 		const labels = Object.fromEntries(KEYBOARD_ACTIONS.map((a) => [a.id, [a.label, a.scope]]));
-		assert.deepEqual(labels["toggle-why"], ["Toggle all Why", "chat"]);
 		assert.deepEqual(labels["toggle-agent-thinking"], ["Toggle all agent thinking", "chat"]);
 	});
 
