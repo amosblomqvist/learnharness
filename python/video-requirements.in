@@ -1,0 +1,13 @@
+# Video env (Python 3.12, aarch64-apple-darwin). Re-lock: see README.md.
+manim==0.22.1
+kokoro==0.9.4
+misaki==0.9.4
+torch==2.15.0
+pymupdf==2.2
+python-pptx==1.0.2
+pydub==0.25.1
+soundfile==0.14.0
+spacy==3.8.18
+numpy==2.5.5
+huggingface_hub==2.5.0
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl

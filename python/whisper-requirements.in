@@ -1,0 +1,2 @@
+# Whisper env (Python 3.12, aarch64-apple-darwin). Re-lock: see README.md.
+mlx-whisper==0.4.3

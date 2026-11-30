@@ -1,0 +1,3 @@
+# python/
+
+`video_utils/` is the Manim, TTS and caption toolkit the video pipeline imports (vendored from the notes-to-video skill). `video-requirements.in` and `whisper-requirements.in` list the direct dependencies of the two Python envs; the matching `.lock` files pin every package with SHA-256 hashes for Python 3.12 on Apple silicon, and the runtime installer installs only from them. To re-lock after editing an `.in` file, run from this folder (macOS 14 is needed for the torch wheel): `MACOSX_DEPLOYMENT_TARGET=14.0 uv pip compile --generate-hashes --python-version 3.12 --python-platform aarch64-apple-darwin video-requirements.in -o video-requirements.lock` (likewise for `whisper-requirements`).

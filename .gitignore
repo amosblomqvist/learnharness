@@ -32,3 +32,6 @@ xai-credentials.json*
 
 # self-contained runtime: tools the app downloads for itself
 /runtime/
+
+__pycache__/
+*.pyc
