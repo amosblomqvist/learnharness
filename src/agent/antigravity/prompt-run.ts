@@ -121,16 +121,8 @@ export class PromptRun {
 		// Reuse only for a lesson (its turns recur under the chat key) with the switch on; otherwise one fresh session per turn.
 		const park = plan.lesson && antigravityReuseOn() ? registryOf(connection).park : undefined;
 		try {
-			let prompt = await this.setUp(model, input, reasoning, park ? { park, key: key! } : undefined);
-			if (prompt === null) {
-				// The reused session spoke before this turn's prompt: close it and run this turn fresh, once.
-				this.agent?.close();
-				this.agent = undefined;
-				this.sessionId = undefined;
-				this.reusing = false;
-				this.abandonReuse = false;
-				prompt = (await this.setUp(model, input, reasoning, undefined))!;
-			}
+			// The chat's parked session when it may continue; otherwise (or when it spoke during setup) a fresh one.
+			const prompt = (park ? await this.prepareReused(model, input, reasoning, park, key!) : null) ?? await this.prepareFresh(model, input, reasoning);
 			const sessionId = this.sessionId!;
 			// A reused session gets no session/new to discover a dead connection: check right before its prompt.
 			if (this.reusing && !connection.alive) throw connection.failure ?? new AcpTransportError("closed", AntigravityMessage.Exited);
@@ -162,38 +154,65 @@ export class PromptRun {
 	}
 
 	/**
-	 * Get a session ready for the prompt: the parked one when it may continue (`reuse`), else a fresh
-	 * one; then the fail-closed checks every prompt passes. Returns the prompt blocks, or null when a
-	 * reused session spoke during setup and must be abandoned.
+	 * The parked session made ready for the prompt, when `park` holds one under `key` that may continue
+	 * this conversation; returns the prompt blocks (only the tail the agent has not seen). Null when there
+	 * is none, or when it spoke during setup: then it is closed and this turn runs fresh, once.
 	 */
-	private async setUp(model: Model<Api>, input: AntigravityInput, reasoning: ThinkingLevel | undefined, reuse: { park: SessionPark; key: string } | undefined): Promise<PromptBlock[] | null> {
-		const { connection } = this;
-		const append = connection.handshake.systemPromptAppend;
-		// Learner images go out as image blocks only with the tools switch on and an agent that takes them.
-		const images = antigravityToolsOn() && connection.handshake.promptImages;
-		// A helper that hands over pictures must have them seen (a vision task on a placeholder would be half-working).
-		if (!this.lesson && !canUsePromptImages(model, connection.handshake) && input.messages.some((message) => message.images?.length)) throw new StopTurn(AntigravityMessage.HelperNeedsImages);
-		this.checkpoint();
-		const reused = reuse?.park.take(reuse.key, (session) => this.fits(session, input, model.id, reasoning));
-		let prompt: PromptBlock[];
-		if (reused) {
-			// The agent already has the system text and everything but the tail.
-			this.agent = reused.session;
-			this.reusing = true;
-			reused.session.target = this.listener;
-			reused.session.calls = this.callRoute;
-			this.sessionId = reused.session.sessionId;
-			prompt = toPromptBlocks(reused.tail, images);
-		} else {
-			const session = await this.openSession(input, append);
-			this.sessionId = session.sessionId;
-			const transcript = toPromptBlocks(input.transcriptParts, images);
-			prompt = append ? transcript : [{ type: "text", text: input.systemText }, ...transcript];
+	private async prepareReused(model: Model<Api>, input: AntigravityInput, reasoning: ThinkingLevel | undefined, park: SessionPark, key: string): Promise<PromptBlock[] | null> {
+		this.checkPictures(model, input);
+		const reused = park.take(key, (session) => this.fits(session, input, model.id, reasoning));
+		if (!reused) return null;
+		// The agent already has the system text and everything but the tail.
+		this.agent = reused.session;
+		this.reusing = true;
+		reused.session.target = this.listener;
+		reused.session.calls = this.callRoute;
+		this.sessionId = reused.session.sessionId;
+		const prompt = toPromptBlocks(reused.tail, this.promptImages());
+		await this.confirmOptions(model, reasoning, true);
+		if (this.abandonReuse) {
+			reused.session.close();
+			this.agent = undefined;
+			this.sessionId = undefined;
+			this.reusing = false;
+			this.abandonReuse = false;
+			return null;
 		}
+		// This turn may refresh the levels of the model it selected (only that one), from what it already received.
+		this.refreshModels(this.view(), model.id);
+		return prompt;
+	}
+
+	/** A fresh session made ready for the prompt; returns the prompt blocks (the whole conversation). */
+	private async prepareFresh(model: Model<Api>, input: AntigravityInput, reasoning: ThinkingLevel | undefined): Promise<PromptBlock[]> {
+		this.checkPictures(model, input);
+		const append = this.connection.handshake.systemPromptAppend;
+		const images = this.promptImages();
+		const session = await this.openSession(input, append);
+		this.sessionId = session.sessionId;
+		const transcript = toPromptBlocks(input.transcriptParts, images);
+		const prompt: PromptBlock[] = append ? transcript : [{ type: "text", text: input.systemText }, ...transcript];
+		await this.confirmOptions(model, reasoning, false);
+		// This turn may refresh the levels of the model it selected (only that one), from what it already received.
+		this.refreshModels(this.view(), model.id);
+		return prompt;
+	}
+
+	/** Learner images go out as image blocks only with the tools switch on and an agent that takes them. */
+	private promptImages(): boolean {
+		return antigravityToolsOn() && this.connection.handshake.promptImages;
+	}
+
+	/** A helper that hands over pictures must have them seen (a vision task on a placeholder would be half-working). */
+	private checkPictures(model: Model<Api>, input: AntigravityInput): void {
+		if (!this.lesson && !canUsePromptImages(model, this.connection.handshake) && input.messages.some((message) => message.images?.length)) throw new StopTurn(AntigravityMessage.HelperNeedsImages);
+		this.checkpoint();
+	}
+
+	/** The fail-closed checks every prompt passes, on a reused session or a fresh one, from the freshest view. */
+	private async confirmOptions(model: Model<Api>, reasoning: ThinkingLevel | undefined, reused: boolean): Promise<void> {
 		const session = this.agent!;
 		this.checkpoint();
-
-		// Every prompt, reused session or not, passes the same fail-closed checks from the freshest view.
 		await this.pinDefaultMode();
 		this.checkpoint();
 		await this.selectModel(model.id);
@@ -207,10 +226,6 @@ export class PromptRun {
 		if (findConfigOption(this.view(), "mode")?.currentValue !== "default") throw new StopTurn(AntigravityMessage.ModeNotSet);
 		if (findConfigOption(this.view(), "model")?.currentValue !== model.id) throw new StopTurn(AntigravityMessage.ModelUnavailable);
 		if (level !== undefined && findConfigOption(this.view(), "thought_level")?.currentValue !== level) throw new StopTurn(AntigravityMessage.LevelNotSet);
-		if (this.abandonReuse) return null;
-		// This turn may refresh the levels of the model it selected (only that one), from what it already received.
-		this.refreshModels(this.view(), model.id);
-		return prompt;
 	}
 
 	/** session/new, with this prompt's tools on a new bridge endpoint when it has any; the session becomes this turn's. */
