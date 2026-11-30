@@ -1,0 +1,481 @@
+import type { ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { Usage } from "@earendil-works/pi-ai";
+import { VIDEOS_DIR } from "../../config.ts";
+import {
+	VIDEO_STEPS, chaptersFrom, scriptWords, videoSummary, wordTarget,
+	type VideoRecord, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
+} from "../core/videos.ts";
+import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
+import { resolveRoleSpec } from "../core/settings-resolution.ts";
+import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
+import { keepEdits, writeScript } from "../agent/video/writer.ts";
+import { LayoutCapError, codeScenes, type CoderTools } from "../agent/video/coder.ts";
+import { reviewScreenshots } from "../agent/video/reviewer.ts";
+import { getHeadless } from "../agent/subagents/headless.ts";
+import { claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, projectPaths, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
+import { gatherSources, type GatheredSources } from "./video-sources.ts";
+import { addCaptions, generateNarration, joinVideo, renderScene } from "./video-media.ts";
+import { runSandboxed, toolsRoot } from "./video-sandbox.ts";
+import { videoPython, videoToolsStatus } from "./video-tools.ts";
+import { jobCost } from "./pricing.ts";
+import { stores } from "./stores.ts";
+
+/**
+ * Videos (project 3): the pipeline. Steps run in VIDEO_STEPS order and
+ * leave their results on disk, so a failed, stopped or interrupted video
+ * resumes at its step. Narration through captions hold one render lock
+ * across all videos (one CPU-heavy video at a time).
+ */
+
+export const PROGRESS = {
+	script: "Writing the script",
+	queued: "Waiting for another video to finish",
+	narration: "Generating narration",
+	code: "Writing animation code",
+	layout: (n: number) => `Checking layout (round ${n} of 6)`,
+	render: (i: number, n: number) => `Rendering scene ${i} of ${n}`,
+	join: "Joining audio and video",
+	captions: "Adding captions",
+} as const;
+
+type Role = "teacher" | "pdfReader";
+type StepOpts = { signal?: AbortSignal; onChild?(c: ChildProcess): void };
+
+export const videoDeps = {
+	root: () => VIDEOS_DIR,
+	engine: (role: Role): PiEngine | undefined => {
+		const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
+		return spec ? piEngineForSpec(spec, true) : undefined;
+	},
+	tools: videoToolsStatus,
+	gather: gatherSources,
+	write: writeScript,
+	code: codeScenes,
+	narrate: generateNarration,
+	render: renderScene,
+	join: joinVideo,
+	captions: addCaptions,
+	coderTools: (record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools => makeCoderTools(record, paths, ctx),
+};
+
+// ─── Run state (globalThis: Next dev gives each route its own module copy) ─
+
+type Running = { controller: AbortController; children: Set<ChildProcess>; done: Promise<void> };
+type Waiter = { id: string; resolve: () => void; reject: (e: Error) => void };
+type VideosGlobal = { running: Map<string, Running>; lock: { holder: string | null; waiters: Waiter[] } };
+const g = globalThis as typeof globalThis & { __jltVideos?: VideosGlobal };
+const V: VideosGlobal = (g.__jltVideos ??= { running: new Map(), lock: { holder: null, waiters: [] } });
+
+type RunCtx = { id: string; signal: AbortSignal; onChild(c: ChildProcess): void };
+
+const root = () => videoDeps.root();
+const read = (id: string) => readVideo(id, root());
+const save = (r: VideoRecord) => writeVideo(r, root());
+function update(id: string, change: (r: VideoRecord) => VideoRecord): VideoRecord | null {
+	const r = read(id);
+	return r ? save(change(r)) : null;
+}
+
+function acquireLock(id: string, signal: AbortSignal): Promise<void> {
+	if (V.lock.holder === null || V.lock.holder === id) { V.lock.holder = id; return Promise.resolve(); }
+	return new Promise((resolve, reject) => {
+		const waiter: Waiter = { id, resolve, reject };
+		V.lock.waiters.push(waiter);
+		signal.addEventListener("abort", () => {
+			V.lock.waiters = V.lock.waiters.filter((w) => w !== waiter);
+			reject(new Error("aborted"));
+		}, { once: true });
+	});
+}
+
+function releaseLock(id: string): void {
+	V.lock.waiters = V.lock.waiters.filter((w) => w.id !== id);
+	if (V.lock.holder !== id) return;
+	const next = V.lock.waiters.shift();
+	V.lock.holder = next?.id ?? null;
+	next?.resolve();
+}
+
+function start(id: string, from: VideoStep): void {
+	if (V.running.has(id)) return;
+	const controller = new AbortController();
+	const children = new Set<ChildProcess>();
+	const ctx: RunCtx = { id, signal: controller.signal, onChild: (c) => { children.add(c); c.on("close", () => children.delete(c)); } };
+	const done = pipeline(ctx, from).finally(() => { releaseLock(id); V.running.delete(id); });
+	V.running.set(id, { controller, children, done });
+}
+
+/** Tests: wait for a video's running work. */
+export async function videoIdle(id: string): Promise<void> {
+	for (let i = 0; i < 1000; i++) {
+		const r = V.running.get(id);
+		if (!r) return;
+		await r.done;
+	}
+}
+
+/** A video left mid-run by a restart fails at its step, so it can be tried again. */
+function reconcile(r: VideoRecord): VideoRecord {
+	if ((r.status === "writing" || r.status === "making" || r.status === "queued") && !V.running.has(r.id)) {
+		return save({ ...r, status: "failed", progress: undefined, error: { message: "Interrupted. Try again.", step: r.step } });
+	}
+	return r;
+}
+
+export function getVideo(id: string): VideoRecord | null {
+	const r = read(id);
+	return r ? reconcile(r) : null;
+}
+
+export function listVideoSummaries(): VideoSummary[] {
+	return listVideos(root()).map((r) => videoSummary(reconcile(r)));
+}
+
+export function videoCost(r: Pick<VideoRecord, "usage">): number | null {
+	let total: number | null = null;
+	for (const u of Object.values(r.usage)) {
+		if (!u) continue;
+		const c = jobCost({ usage: u });
+		if (c !== null) total = (total ?? 0) + c;
+	}
+	return total;
+}
+
+// ─── Create, edit, approve, stop, retry ────────────────────────────────────
+
+export function createVideo(settings: VideoSettings, o: { parent?: VideoRecord } = {}): VideoRecord {
+	const id = newVideoId();
+	const now = new Date().toISOString();
+	const sources = settings.sources.map((s) => {
+		if (s.kind !== "file" || !s.file) return s;
+		if (o.parent) copyParentFile(o.parent.id, id, s.file);
+		const [claimed] = claimVideoFiles(id, [s.file], root());
+		return claimed ? { ...s, file: claimed } : null;
+	}).filter((s): s is NonNullable<typeof s> => s !== null);
+	const title = settings.kind === "short" && settings.concept ? settings.concept : settings.sources[0]?.label ?? "New video";
+	const r = save({
+		version: 1, id, title, kind: settings.kind, createdAt: now, updatedAt: now,
+		settings: { ...settings, sources }, status: "writing", step: "sources", progress: PROGRESS.script, steps: {}, usage: {},
+		...(o.parent ? { parent: o.parent.id } : {}),
+	});
+	start(id, "sources");
+	return r;
+}
+
+function copyParentFile(parentId: string, id: string, file: NonNullable<VideoSettings["sources"][number]["file"]>) {
+	const from = videoFilePath(file, parentId, root());
+	if (!from) return;
+	const to = path.join(videoDir(id, root()), "sources", file.id, path.basename(from));
+	fs.mkdirSync(path.dirname(to), { recursive: true });
+	fs.copyFileSync(from, to);
+}
+
+/** "Make a short from this": the same sources, built on the video's subject. */
+export function makeShortFrom(id: string): VideoRecord | null {
+	const parent = read(id);
+	if (!parent) return null;
+	return createVideo({ ...parent.settings, kind: "short", minutes: 1, concept: parent.title }, { parent });
+}
+
+/** The owner's line edits during review; edited lines are kept from now on. */
+export function updateScript(id: string, edits: { key: string; text: string }[]): VideoRecord | null {
+	return update(id, (r) => {
+		if (!r.script || r.status !== "review") return r;
+		const byKey = new Map(edits.map((e) => [e.key, e.text.trim()]));
+		return { ...r, script: { ...r.script, scenes: r.script.scenes.map((sc) => ({ ...sc, segments: sc.segments.map((sg) => (byKey.has(sg.key) && byKey.get(sg.key) !== sg.text ? { ...sg, text: byKey.get(sg.key)!, edited: true } : sg)) })) } };
+	});
+}
+
+const pendingFeedback = new Map<string, string>();
+
+/** "Ask for changes": the writer revises with the feedback; edits stay. */
+export function reviseScript(id: string, feedback: string): VideoRecord | null {
+	const r = read(id);
+	if (!r || r.status !== "review" || V.running.has(id)) return r;
+	pendingFeedback.set(id, feedback.trim().slice(0, 2000));
+	const next = save({ ...r, status: "writing", step: "script", progress: PROGRESS.script, error: undefined });
+	start(id, "script");
+	return next;
+}
+
+export function approveVideo(id: string): VideoRecord | null {
+	const r = read(id);
+	if (!r || r.status !== "review" || !r.script || V.running.has(id)) return r;
+	const next = save({ ...r, status: "making", step: "narration", progress: undefined, steps: { ...r.steps, review: { startedAt: r.steps.review?.startedAt ?? new Date().toISOString(), endedAt: new Date().toISOString() } } });
+	start(id, "narration");
+	return next;
+}
+
+export function stopVideo(id: string): VideoRecord | null {
+	const running = V.running.get(id);
+	if (running) {
+		running.controller.abort();
+		for (const c of running.children) { try { c.kill("SIGKILL"); } catch { /* gone */ } }
+	}
+	return read(id);
+}
+
+/** Resume a failed or stopped video at the step it stopped on. */
+export function retryVideo(id: string): VideoRecord | null {
+	const r = getVideo(id);
+	if (!r || (r.status !== "failed" && r.status !== "stopped") || V.running.has(id)) return r;
+	let from: VideoStep = r.error?.step ?? r.step;
+	if (from === "layout") from = "code"; // a fresh round budget
+	if (from === "review") return save({ ...r, status: "review", error: undefined, progress: undefined });
+	const next = save({ ...r, status: from === "sources" || from === "script" ? "writing" : "making", error: undefined, layoutRounds: 0 });
+	start(id, from);
+	return next;
+}
+
+export function deleteVideo(id: string): boolean {
+	stopVideo(id);
+	return deleteVideoDir(id, root());
+}
+
+// ─── The pipeline ──────────────────────────────────────────────────────────
+
+const usageInto = (id: string, phase: keyof VideoRecord["usage"]) => (usage: Usage, model: string) => {
+	update(id, (r) => ({ ...r, usage: { ...r.usage, [phase]: accumulateJobUsage(r.usage[phase] as JobUsage | undefined, model, piUsageToStep(usage)) }, models: { ...r.models, [phase]: model } }));
+};
+
+function begin(id: string, step: VideoStep, progress?: string): VideoRecord | null {
+	return update(id, (r) => ({ ...r, step, progress, steps: { ...r.steps, [step]: { startedAt: new Date().toISOString() } } }));
+}
+function end(id: string, step: VideoStep): void {
+	update(id, (r) => ({ ...r, steps: { ...r.steps, [step]: { ...(r.steps[step] ?? { startedAt: new Date().toISOString() }), endedAt: new Date().toISOString() } } }));
+}
+
+const sourcesFile = (id: string) => path.join(videoDir(id, root()), "intermediate", "sources.json");
+function readSources(id: string): GatheredSources | null {
+	try { return JSON.parse(fs.readFileSync(sourcesFile(id), "utf8")) as GatheredSources; } catch { return null; }
+}
+
+/** Total narration length from durations.json. */
+export function audioSeconds(durations: unknown, script: Pick<VideoScript, "scenes">): number {
+	const d = (durations ?? {}) as Record<string, { scene_duration?: number }>;
+	return script.scenes.reduce((s, sc) => s + (d[sc.name]?.scene_duration ?? 0), 0);
+}
+
+/** Is the narration off its target enough to rewrite? Shorts: under 48 s or a minute or more. */
+export function offTarget(seconds: number, settings: VideoSettings): boolean {
+	if (settings.kind === "short") return seconds >= 60 || seconds < 48;
+	const target = settings.minutes * 60;
+	return Math.abs(seconds - target) / target > 0.15;
+}
+
+async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
+	const { id } = ctx;
+	const steps = VIDEO_STEPS.slice(VIDEO_STEPS.indexOf(from));
+	let current: VideoStep = from;
+	try {
+		const tools = await videoDeps.tools();
+		if (!tools.ready) throw new Error(`Missing: ${tools.missing.map((m) => `${m.what} (${m.install})`).join("; ")}`);
+		const main = () => { const e = videoDeps.engine("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return e; };
+		let record = read(id)!;
+		const runPython = (paths: ProjectPaths) => async (code: string) => {
+			fs.mkdirSync(paths.intermediate, { recursive: true });
+			const r = await runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, videoDir: paths.root, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild });
+			return `${r.stdout}${r.stderr ? `\n${r.stderr.slice(-3000)}` : ""}${r.timedOut ? "\n(timed out after 30 s)" : ""}`;
+		};
+		let durations: unknown = null;
+
+		for (const step of steps) {
+			current = step;
+			if (ctx.signal.aborted) throw new Error("aborted");
+			record = read(id)!;
+			const paths = projectPaths(id, record.script?.slug ?? "video", root());
+
+			if (step === "sources") {
+				begin(id, step, PROGRESS.script);
+				const gathered = await videoDeps.gather(record);
+				fs.mkdirSync(path.dirname(sourcesFile(id)), { recursive: true });
+				fs.writeFileSync(sourcesFile(id), JSON.stringify(gathered));
+				end(id, step);
+			} else if (step === "script") {
+				begin(id, step, PROGRESS.script);
+				update(id, (r) => ({ ...r, status: "writing" }));
+				const feedback = pendingFeedback.get(id);
+				pendingFeedback.delete(id);
+				const next = keepEdits(await videoDeps.write({
+					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
+					...(feedback ? { feedback } : {}), ...(record.script ? { previous: record.script } : {}),
+					runPython: runPython(projectPaths(id, "video", root())), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
+				}), record.script);
+				update(id, (r) => ({ ...r, title: next.title, script: next }));
+				end(id, step);
+				if (record.settings.review) {
+					update(id, (r) => ({ ...r, status: "review", step: "review", progress: undefined, steps: { ...r.steps, review: { startedAt: new Date().toISOString() } } }));
+					return;
+				}
+			} else if (step === "review") {
+				continue; // reached only without review; approval starts at narration
+			} else if (step === "narration") {
+				if (V.lock.holder !== id) update(id, (r) => ({ ...r, status: "queued", progress: PROGRESS.queued }));
+				await acquireLock(id, ctx.signal);
+				update(id, (r) => ({ ...r, status: "making" }));
+				begin(id, step, PROGRESS.narration);
+				durations = await narrate(ctx, read(id)!, paths);
+				if (!record.settings.review && offTarget(audioSeconds(durations, read(id)!.script!), record.settings)) {
+					const script = read(id)!.script!;
+					const measuredWpm = scriptWords(script) / (audioSeconds(durations, script) / 60);
+					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
+					const next = keepEdits(await videoDeps.write({
+						settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
+						previous: script, measuredWpm, runPython: runPython(paths), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
+					}), script);
+					update(id, (r) => ({ ...r, script: next, progress: PROGRESS.narration }));
+					durations = await narrate(ctx, read(id)!, paths);
+				}
+				end(id, step);
+			} else if (step === "code" || step === "layout") {
+				if (step === "layout") continue; // the coder's loop covers both
+				await holdLock(ctx);
+				durations ??= readDurations(paths);
+				begin(id, "code", PROGRESS.code);
+				try {
+					await videoDeps.code({
+						record: read(id)!, paths, durations, tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(),
+						engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
+						onRound: (n) => { current = "layout"; update(id, (r) => ({ ...r, step: "layout", progress: PROGRESS.layout(n + 1 > 6 ? 6 : n + 1), layoutRounds: n })); },
+					});
+				} catch (e) {
+					if (e instanceof LayoutCapError) current = "layout";
+					throw e;
+				}
+				end(id, "code");
+				end(id, "layout");
+			} else if (step === "render") {
+				await holdLock(ctx);
+				const scenes = read(id)!.script!.scenes;
+				begin(id, step);
+				for (const [i, sc] of scenes.entries()) {
+					update(id, (r) => ({ ...r, progress: PROGRESS.render(i + 1, scenes.length) }));
+					for (let attempt = 0; ; attempt++) {
+						try {
+							await videoDeps.render(sc.name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild });
+							break;
+						} catch (e) {
+							if (ctx.signal.aborted || attempt >= 2) throw e;
+							durations ??= readDurations(paths);
+							await videoDeps.code({
+								record: read(id)!, paths, durations, repair: { scene: sc.name, error: e instanceof Error ? e.message : String(e) },
+								tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(), engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
+							});
+						}
+					}
+				}
+				end(id, step);
+			} else if (step === "join") {
+				await holdLock(ctx);
+				begin(id, step, PROGRESS.join);
+				const joined = await videoDeps.join(read(id)!.script!.scenes.map((s) => s.name), paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild });
+				update(id, (r) => ({ ...r, outputs: { ...r.outputs, video: joined.video, ...(joined.cover ? { cover: joined.cover } : {}) } }));
+				end(id, step);
+			} else if (step === "captions") {
+				await holdLock(ctx);
+				begin(id, step, PROGRESS.captions);
+				const cap = await videoDeps.captions(paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, video: read(id)!.outputs?.video });
+				durations ??= readDurations(paths);
+				const script = read(id)!.script!;
+				update(id, (r) => ({
+					...r, status: "ready", progress: undefined, error: undefined,
+					outputs: { ...r.outputs, srt: cap.srt, captioned: cap.captioned },
+					chapters: chaptersFrom(durations, script),
+					durationSeconds: Math.round((audioSeconds(durations, script) + (record.settings.kind === "short" ? 1.2 : 0)) * 10) / 10,
+				}));
+				end(id, step);
+			}
+		}
+	} catch (error) {
+		const stopped = ctx.signal.aborted;
+		const message = error instanceof Error ? error.message : String(error);
+		update(id, (r) => ({ ...r, status: stopped ? "stopped" : "failed", step: current, progress: undefined, ...(stopped ? { error: undefined } : { error: { message, step: current } }) }));
+	}
+}
+
+/** Steps after narration need the lock too (a resumed video starts there). */
+async function holdLock(ctx: RunCtx) {
+	if (V.lock.holder === ctx.id) return;
+	update(ctx.id, (r) => ({ ...r, status: "queued", progress: PROGRESS.queued }));
+	await acquireLock(ctx.id, ctx.signal);
+	update(ctx.id, (r) => ({ ...r, status: "making" }));
+}
+
+function readDurations(paths: ProjectPaths): unknown {
+	try { return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown; } catch { return {}; }
+}
+
+async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promise<unknown> {
+	const durations = await videoDeps.narrate(r.script!, paths, r.settings, { signal: ctx.signal, onChild: ctx.onChild });
+	if (!fs.existsSync(paths.durations)) {
+		fs.mkdirSync(path.dirname(paths.durations), { recursive: true });
+		fs.writeFileSync(paths.durations, JSON.stringify(durations));
+	}
+	return durations;
+}
+
+// ─── The scene coder's tools, for real ─────────────────────────────────────
+
+function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
+	const sandbox = (args: string[], timeoutMs: number) => runSandboxed(args, { cwd: paths.intermediate, videoDir: paths.root, timeoutMs, signal: ctx.signal, onChild: ctx.onChild });
+	const validator = path.join(toolsRoot(), "video_utils", "validate_scenes.py");
+	const rel = (p: string) => path.relative(paths.intermediate, p);
+	let figure = 0;
+	return {
+		writeSceneFile: async (code) => {
+			fs.mkdirSync(path.dirname(paths.sceneFile), { recursive: true });
+			fs.writeFileSync(paths.sceneFile, code);
+		},
+		listAssets: async () => {
+			const out: string[] = [];
+			const walk = (dir: string) => {
+				let names: string[] = [];
+				try { names = fs.readdirSync(dir); } catch { return; }
+				for (const n of names) {
+					const p = path.join(dir, n);
+					if (fs.statSync(p).isDirectory()) walk(p);
+					else if (/\.(png|jpe?g)$/i.test(n)) out.push(rel(p));
+				}
+			};
+			walk(path.join(paths.src, "assets"));
+			return out.slice(0, 400);
+		},
+		cropPdfFigure: async (file, page, clip) => {
+			const source = record.settings.sources.find((s) => s.file?.name === file && s.file.kind === "pdf")?.file;
+			const pdf = source ? videoFilePath(source, record.id, root()) : null;
+			if (!pdf) throw new Error(`No source PDF named ${file}.`);
+			const [png] = await getHeadless().renderPdfPages(pdf, [page], { dpi: 288, crop: clip });
+			if (!png) throw new Error(`Couldn't render page ${page}.`);
+			fs.mkdirSync(paths.assets, { recursive: true });
+			const out = path.join(paths.assets, `fig${++figure}.png`);
+			fs.writeFileSync(out, png.png);
+			return rel(out);
+		},
+		validate: async () => {
+			const r = await sandbox([videoPython(), validator, paths.sceneFile], 10 * 60_000);
+			const total = /TOTAL:\s*(\d+)\s+issues/.exec(r.stdout);
+			if (total) return { issues: Number(total[1]), report: r.stdout };
+			return { issues: 1, report: `The scene file didn't load:\n${r.stderr.slice(-4000)}` };
+		},
+		screenshots: async () => {
+			fs.rmSync(paths.review, { recursive: true, force: true });
+			const r = await sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000);
+			if (r.code !== 0) return `Screenshots failed: ${r.stderr.trim().split("\n").at(-1) ?? ""}`;
+			let pngs: string[] = [];
+			try { pngs = fs.readdirSync(paths.review).filter((n) => n.endsWith(".png")).sort().map((n) => path.join(paths.review, n)); } catch { /* none */ }
+			const vision = videoDeps.engine("pdfReader");
+			if (!vision || !vision.model.input.includes("image")) return `${pngs.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
+			return reviewScreenshots(pngs, { engine: vision, kind: record.kind, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
+		},
+		renderCheck: async (scene) => {
+			try {
+				await renderScene(scene, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, quality: "-ql" });
+				return { ok: true };
+			} catch (e) {
+				return { ok: false, error: e instanceof Error ? e.message : String(e) };
+			}
+		},
+	};
+}

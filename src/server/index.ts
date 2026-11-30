@@ -75,3 +75,4 @@ export * from "./video-sandbox.ts";
 export * from "./video-tools.ts";
 export * from "./video-sources.ts";
 export * from "./video-media.ts";
+export * from "./videos.ts";

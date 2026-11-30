@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import {
+	approveVideo, createVideo, getVideo, makeShortFrom, retryVideo, reviseScript, stopVideo, updateScript, videoDeps, videoIdle,
+} from "../src/server/videos.ts";
+import { LayoutCapError } from "../src/agent/video/coder.ts";
+import { writeVideo, newVideoId } from "../src/store/videos.ts";
+import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+
+const original = { ...videoDeps };
+let root = "";
+let log: string[] = [];
+
+const script = (text = "Here's {EQ} the idea, in sixty-odd words."): VideoScript => ({
+	title: "Gradient descent", slug: "gradient_descent", check: "x1 = 1.8", claims: [],
+	scenes: [
+		{ name: "Scene1_Why", title: "Why", part: "concepts", segments: [{ key: "s1_seg1", text, onScreen: "curve" }, { key: "s1_seg2", text: "Two.", onScreen: "" }] },
+		{ name: "Scene2_Ex", title: "Example", part: "example", segments: [{ key: "s2_seg1", text: "Three.", onScreen: "" }] },
+	],
+});
+/** Narration whose total length is `seconds`. */
+const durationsOf = (seconds: number) => ({
+	Scene1_Why: { scene_duration: seconds / 2, segments: { s1_seg1: { duration: seconds / 4, sentences: [] }, s1_seg2: { duration: seconds / 4, sentences: [] } } },
+	Scene2_Ex: { scene_duration: seconds / 2, segments: { s2_seg1: { duration: seconds / 2, sentences: [] } } },
+	segments: {}, meta: { segment_gap: 0.5 },
+});
+const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
+	kind: "full", sources: [{ kind: "claims", label: "SGD", claimIds: ["c1"] }], minutes: 5, voice: "am_puck", review: false, concept: "", ...over,
+});
+const deferred = () => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };
+const waitFor = async (cond: () => boolean, ms = 3000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 5)); } };
+
+beforeEach(() => {
+	root = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-videos-srv-"));
+	log = [];
+	Object.assign(videoDeps, {
+		root: () => root,
+		engine: () => ({ model: { input: ["text", "image"] } }) as never,
+		tools: async () => ({ ready: true, missing: [] }),
+		gather: async () => ({ text: [{ name: "x", body: "y" }], claims: [], assets: [] }),
+		write: async () => { log.push("write"); return script(); },
+		narrate: async () => { log.push("narrate"); return durationsOf(300); },
+		code: async () => { log.push("code"); return { rounds: 0 }; },
+		render: async (name: string) => { log.push(`render:${name}`); return `/x/${name}.mp4`; },
+		join: async () => { log.push("join"); return { video: "/x/final.mp4" }; },
+		captions: async () => { log.push("captions"); return { srt: "/x/v.srt", captioned: "/x/v_captioned.mp4" }; },
+		coderTools: () => ({}) as never,
+	});
+});
+afterEach(() => { Object.assign(videoDeps, original); });
+
+test("review on: stops at the script; approve runs it to ready with chapters", async () => {
+	const v = createVideo(settings({ review: true }));
+	await videoIdle(v.id);
+	let r = getVideo(v.id)!;
+	assert.equal(r.status, "review");
+	assert.equal(r.script?.scenes.length, 2);
+	assert.deepEqual(log, ["write"]);
+	approveVideo(v.id);
+	await videoIdle(v.id);
+	r = getVideo(v.id)!;
+	assert.equal(r.status, "ready");
+	assert.deepEqual(log, ["write", "narrate", "code", "render:Scene1_Why", "render:Scene2_Ex", "join", "captions"]);
+	assert.deepEqual(r.chapters, [{ title: "Why", start: 0 }, { title: "Example", start: 150 }]);
+	assert.equal(r.durationSeconds, 300);
+	assert.equal(r.outputs?.captioned, "/x/v_captioned.mp4");
+	assert.ok(r.steps.render?.endedAt);
+});
+
+test("review off: straight through", async () => {
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+});
+
+test("one render at a time: a second video waits, queued, then runs", async () => {
+	const gate = deferred();
+	let first = true;
+	videoDeps.render = async (name: string) => { log.push(`render:${name}`); if (first) { first = false; await gate.p; } return `/x/${name}.mp4`; };
+	const a = createVideo(settings());
+	await waitFor(() => getVideo(a.id)?.progress === "Rendering scene 1 of 2");
+	const b = createVideo(settings());
+	await waitFor(() => getVideo(b.id)?.status === "queued");
+	assert.equal(getVideo(b.id)!.progress, "Waiting for another video to finish");
+	gate.resolve();
+	await videoIdle(a.id);
+	await videoIdle(b.id);
+	assert.equal(getVideo(a.id)!.status, "ready");
+	assert.equal(getVideo(b.id)!.status, "ready");
+});
+
+test("calibration: off by more than 15 % rewrites once when nobody reviewed; never when reviewed", async () => {
+	let narrations = 0;
+	videoDeps.narrate = async () => { narrations++; return durationsOf(narrations === 1 ? 360 : 300); }; // 6 min against 5
+	const writes: { measuredWpm?: number }[] = [];
+	videoDeps.write = async (o: { measuredWpm?: number }) => { writes.push(o); return script(); };
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	assert.equal(writes.length, 2);
+	assert.ok(writes[1]!.measuredWpm && writes[1]!.measuredWpm > 0);
+	assert.equal(narrations, 2);
+	narrations = 0; writes.length = 0;
+	const reviewed = createVideo(settings({ review: true }));
+	await videoIdle(reviewed.id);
+	approveVideo(reviewed.id);
+	await videoIdle(reviewed.id);
+	assert.equal(writes.length, 1, "the owner approved this length");
+	assert.equal(narrations, 1);
+});
+
+test("a render error gets a repair from the coder, then renders", async () => {
+	let failures = 1;
+	const repairs: unknown[] = [];
+	videoDeps.render = async (name: string) => { if (name === "Scene1_Why" && failures-- > 0) throw new Error("Rendering Scene1_Why failed: NameError: name 'Arow'"); return `/x/${name}.mp4`; };
+	videoDeps.code = async (o: { repair?: unknown }) => { if (o.repair) repairs.push(o.repair); return { rounds: 0 }; };
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+	assert.deepEqual(repairs, [{ scene: "Scene1_Why", error: "Rendering Scene1_Why failed: NameError: name 'Arow'" }]);
+});
+
+test("the layout cap fails the video at the layout step; Try again resumes there", async () => {
+	let capped = true;
+	videoDeps.code = async () => { if (capped) { capped = false; throw new LayoutCapError(6); } return { rounds: 0 }; };
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	const r = getVideo(v.id)!;
+	assert.equal(r.status, "failed");
+	assert.equal(r.error?.step, "layout");
+	log = [];
+	retryVideo(v.id);
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+	assert.equal(log.includes("narrate"), false, "finished steps are reused");
+});
+
+test("Stop kills the running step; Try again resumes at render without new narration", async () => {
+	let killed = false;
+	let firstRender = true;
+	videoDeps.render = async (name: string, _p: unknown, _s: unknown, o: { signal?: AbortSignal } = {}) => {
+		if (firstRender) {
+			firstRender = false;
+			await new Promise<void>((_, reject) => o.signal?.addEventListener("abort", () => { killed = true; reject(new Error("aborted")); }));
+		}
+		log.push(`render:${name}`);
+		return `/x/${name}.mp4`;
+	};
+	const v = createVideo(settings());
+	await waitFor(() => getVideo(v.id)?.progress === "Rendering scene 1 of 2");
+	stopVideo(v.id);
+	await videoIdle(v.id);
+	assert.equal(killed, true);
+	assert.equal(getVideo(v.id)!.status, "stopped");
+	assert.equal(getVideo(v.id)!.step, "render");
+	log = [];
+	retryVideo(v.id);
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.status, "ready");
+	assert.equal(log.includes("narrate"), false);
+	assert.ok(log.includes("render:Scene1_Why"));
+});
+
+test("a video left mid-run by a restart reads as interrupted at its step", () => {
+	const id = newVideoId();
+	writeVideo({ version: 1, id, title: "t", kind: "full", createdAt: "", updatedAt: "", settings: settings(), status: "making", step: "render", steps: {}, usage: {} }, root);
+	const r = getVideo(id)!;
+	assert.equal(r.status, "failed");
+	assert.deepEqual(r.error, { message: "Interrupted. Try again.", step: "render" });
+});
+
+test("edits are kept word for word through Ask for changes", async () => {
+	const v = createVideo(settings({ review: true }));
+	await videoIdle(v.id);
+	updateScript(v.id, [{ key: "s1_seg1", text: "My own words here." }]);
+	assert.equal(getVideo(v.id)!.script!.scenes[0]!.segments[0]!.edited, true);
+	let feedback = "";
+	videoDeps.write = async (o: { feedback?: string }) => { feedback = o.feedback ?? ""; return script("The model rewrote this line."); };
+	reviseScript(v.id, "Use a hiker");
+	await videoIdle(v.id);
+	const r = getVideo(v.id)!;
+	assert.equal(feedback, "Use a hiker");
+	assert.equal(r.status, "review");
+	assert.equal(r.script!.scenes[0]!.segments[0]!.text, "My own words here.");
+});
+
+test("a short from a video keeps its sources and links back", async () => {
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	const s = makeShortFrom(v.id)!;
+	assert.equal(s.kind, "short");
+	assert.equal(s.parent, v.id);
+	assert.equal(s.settings.concept, "Gradient descent");
+	assert.deepEqual(s.settings.sources, getVideo(v.id)!.settings.sources);
+	await videoIdle(s.id);
+});
+
+test("missing tools fail the video at its step, naming what to install", async () => {
+	videoDeps.tools = async () => ({ ready: false, missing: [{ what: "ffmpeg", install: "brew install ffmpeg" }] });
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	const r = getVideo(v.id)!;
+	assert.equal(r.status, "failed");
+	assert.equal(r.error?.step, "sources");
+	assert.match(r.error!.message, /ffmpeg \(brew install ffmpeg\)/);
+});
