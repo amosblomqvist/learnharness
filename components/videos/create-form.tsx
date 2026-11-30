@@ -152,7 +152,7 @@ export function VideoCreate() {
 						</>
 					) : (
 						<>
-							<p className="mt-5 rounded-md border border-border bg-jlt-sunk px-3 py-2.5 font-ui text-[13px] text-jlt-strong">About a minute, vertical (1080×1920 at 30 fps), captions burned in, ending in a rewind loop. One real-world application, with the math.</p>
+							<p className="mt-5 rounded-md border border-border bg-jlt-sunk px-3 py-2.5 font-ui text-[13px] text-jlt-strong">About a minute, vertical (1080×1920 at 30 fps), captions burned in, ending in a rewind loop. One idea, built up with its math.</p>
 							<div className={label}><span>Concept</span><span className="text-xs text-jlt-faint">Optional: otherwise the most exam-relevant one</span></div>
 							<input value={s.concept} onChange={(e) => set("concept", e.target.value)} aria-label="Concept"
 								className="h-9 w-full rounded-sm border border-border bg-jlt-sunk px-2.5 font-ui text-sm text-foreground outline-none placeholder:text-jlt-faint focus:border-jlt-faint" placeholder="Why the step size decides whether gradient descent converges" />
