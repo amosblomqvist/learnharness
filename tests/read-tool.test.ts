@@ -91,6 +91,24 @@ describe("read tool — text semantics", () => {
 		assert.ok(out.length < 52_000, "the 50KB ceiling must cut the 80KB body");
 	});
 
+	it("truncates an over-50KB single-line file without returning empty output or looping offset", async () => {
+		const file = write("single-long.txt", "a".repeat(60_000));
+		const out = (await run({ path: file })).text;
+		assert.ok(out.startsWith("a".repeat(51_200)), "returns the first 50KB of the line instead of empty text");
+		assert.match(out, /Showing line 1 of 1 \(truncated at 50\.0KB limit\)\./);
+		assert.doesNotMatch(out, /Use offset=/, "a 1-line file must not instruct a non-existent or looping offset");
+	});
+
+	it("advances offset past an over-50KB line when subsequent lines exist and preserves UTF-8 boundaries", async () => {
+		const emojiLine = "😀".repeat(15_000); // 60,000 UTF-8 bytes on line 1
+		const file = write("multi-long.txt", `${emojiLine}\nsecond line\nthird line`);
+		const first = (await run({ path: file })).text;
+		assert.ok(!first.includes("\uFFFD"), "truncation must not split multi-byte UTF-8 characters");
+		assert.match(first, /Showing line 1 of 3 \(truncated at 50\.0KB limit\)\. Use offset=2 to continue\./);
+		const second = (await run({ path: file, offset: 2 })).text;
+		assert.equal(second, "second line\nthird line");
+	});
+
 	it("an explicit limit that stops short gets a remaining-lines notice", async () => {
 		const body = Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join("\n");
 		const file = write("ten.txt", body);

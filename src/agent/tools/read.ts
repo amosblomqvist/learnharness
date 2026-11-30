@@ -42,6 +42,23 @@ function formatSize(bytes: number): string {
 	return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)}KB` : `${bytes}B`;
 }
 
+/** Truncate one line to at most `maxBytes` UTF-8 bytes without splitting code points. */
+function truncateUtf8Bytes(text: string, maxBytes: number): string {
+	if (Buffer.byteLength(text, "utf-8") <= maxBytes) return text;
+	let lo = 0;
+	let hi = Math.min(text.length, maxBytes);
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (Buffer.byteLength(text.slice(0, mid), "utf-8") <= maxBytes) lo = mid;
+		else hi = mid - 1;
+	}
+	if (lo > 0) {
+		const code = text.charCodeAt(lo - 1);
+		if (code >= 0xd800 && code <= 0xdbff) lo--;
+	}
+	return text.slice(0, lo);
+}
+
 /** Slice + truncate the text body, pi's continuation-notice style. */
 function readTextSlice(text: string, offset: number | undefined, limit: number | undefined): string {
 	const allLines = text.split("\n");
@@ -62,6 +79,12 @@ function readTextSlice(text: string, offset: number | undefined, limit: number |
 	if (Buffer.byteLength(selected.join("\n"), "utf-8") > MAX_BYTES) {
 		while (selected.length > 0 && Buffer.byteLength(selected.join("\n"), "utf-8") > MAX_BYTES) {
 			selected.pop();
+		}
+		if (selected.length === 0) {
+			const head = truncateUtf8Bytes(allLines[startLine]!, MAX_BYTES);
+			const nextOffset = startLine + 2;
+			const continuation = nextOffset <= totalLines ? ` Use offset=${nextOffset} to continue.` : "";
+			return `${head}\n\n[Showing line ${startLine + 1} of ${totalLines} (truncated at ${formatSize(MAX_BYTES)} limit).${continuation}]`;
 		}
 		truncatedBy = "bytes";
 	}
