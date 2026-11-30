@@ -81,8 +81,9 @@ const PROTECTED = () => [
 ];
 
 /** Folders no install root may be inside, either: system temp (/private/tmp, /private/var, the
- *  temp folder where every sandboxed run's own temp folder lives) and the app's own folders. */
-const NOT_INSIDE = () => [os.tmpdir(), "/private/tmp", "/private/var", ROOT, runtimeRoot(), PATHS.data];
+ *  temp folder where every sandboxed run's own temp folder lives), the data volume's other name
+ *  for the whole disk, and the app's own folders. */
+const NOT_INSIDE = () => [os.tmpdir(), "/private/tmp", "/private/var", "/System/Volumes/Data", ROOT, runtimeRoot(), PATHS.data];
 
 /** `p` is `dir` or inside it, ignoring letter case as the disk and the sandbox do. */
 const inside = (p: string, dir: string) => {
@@ -90,40 +91,34 @@ const inside = (p: string, dir: string) => {
 	return a === b || a.startsWith(b === "/" ? "/" : `${b}/`);
 };
 
-const TOOL = /^(python3|python3\..+|ffmpeg|ffprobe|latex|kpsewhich|dvisvgm)$/;
+const TOOLS = ["python3", "ffmpeg", "ffprobe", "latex", "kpsewhich", "dvisvgm"];
+const PYTHON_N = /^python3\.\d+$/;
 const LIBRARY = /\.(dylib|so)$/;
 
-/** Does `root` look like a tool install: a program the videos use (Python, ffmpeg, TeX) within
- *  3 folder levels, or a library within 2 (a Homebrew library's install)? Folder links aren't
- *  followed; the search gives up after a few thousand names. */
-function holdsTools(root: string): boolean {
-	let level = [root];
-	let budget = 20_000;
-	for (let depth = 0; depth <= 3 && level.length; depth++) {
-		const next: string[] = [];
-		for (const dir of level) {
-			let entries: fs.Dirent[] = [];
-			try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-			for (const e of entries) {
-				if (--budget < 0) return false;
-				const p = path.join(dir, e.name);
-				if (e.isDirectory()) { next.push(p); continue; }
-				const program = TOOL.test(e.name);
-				const library = depth <= 2 && LIBRARY.test(e.name);
-				if (!program && !library) continue;
-				try {
-					const st = fs.statSync(p);
-					if (st.isFile() && (library || (st.mode & 0o111) !== 0)) return true;
-				} catch { /* a broken link */ }
-			}
-		}
-		level = next;
-	}
-	return false;
+const names = (dir: string): fs.Dirent[] => { try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+const isFile = (p: string, executable: boolean): boolean => {
+	try { const st = fs.statSync(p); return st.isFile() && (!executable || (st.mode & 0o111) !== 0); } catch { return false; }
+};
+
+/** Is `root` an install prefix: a program the videos use (Python, ffmpeg, TeX) at `<root>/<name>`,
+ *  `<root>/bin/<name>` or `<root>/bin/<one folder>/<name>` (TeX's arch folder), or a library directly
+ *  in `<root>/lib`? Never a search below that, so a parent holding installs further down doesn't
+ *  count, and only `<root>/bin` and `<root>/lib` are listed however big the folder is. Folder links
+ *  aren't followed; a link to the program is (a venv's python3). */
+function isInstallPrefix(root: string): boolean {
+	const bin = path.join(root, "bin");
+	const binNames = names(bin);
+	const inBin = [...TOOLS, ...binNames.filter((e) => PYTHON_N.test(e.name)).map((e) => e.name)];
+	const archDirs = binNames.filter((e) => e.isDirectory()).map((e) => path.join(bin, e.name));
+	if (TOOLS.some((n) => isFile(path.join(root, n), true))) return true;
+	if (inBin.some((n) => isFile(path.join(bin, n), true))) return true;
+	if (archDirs.some((dir) => TOOLS.some((n) => isFile(path.join(dir, n), true)))) return true;
+	const lib = path.join(root, "lib");
+	return names(lib).some((e) => LIBRARY.test(e.name) && isFile(path.join(lib, e.name), false));
 }
 
 /** An install root the sandbox may re-allow, resolved (on-disk case); throws for anything but an
- *  existing folder that holds a tool (holdsTools), and for one that would open up far more than
+ *  existing install prefix (isInstallPrefix), and for one that would open up far more than
  *  a tool: a protected folder or one holding it, a folder right in the home folder, anything in
  *  another user's home folder or /Users/Shared, in system temp or in the app's own folders.
  *  Every comparison ignores letter case, as the disk and the sandbox do. */
@@ -138,7 +133,7 @@ function installRoot(root: string): string {
 	if (user !== undefined && (user === "shared" || !inside(real, home))) throw refuse();
 	let folder = false;
 	try { folder = fs.statSync(real).isDirectory(); } catch { /* missing */ }
-	if (!folder || !holdsTools(real)) throw refuse();
+	if (!folder || !isInstallPrefix(real)) throw refuse();
 	return real;
 }
 

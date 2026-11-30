@@ -114,6 +114,13 @@ test("an install root that would open the system, the user's files, the app or a
 		fakeInstall(["config!", "id_ed25519!", "known_hosts!"]),
 		// The tools are too deep, a "python3" that can't run, a library too deep.
 		fakeInstall(["a/b/c/d/python3"]), fakeInstall(["bin/python3!"]), fakeInstall(["a/b/c/libx.dylib!"]),
+		// Only an install prefix counts, never a parent holding installs further down (like ~/Library/Application Support).
+		fakeInstall(["Anki/.venv/bin/python3", "Other/settings.json!"]), fakeInstall(["a/b/c/ffmpeg"]), fakeInstall(["tools/bin/python3"]), fakeInstall(["bin/a/b/kpsewhich"]),
+		fakeInstall(["lib/sub/x.dylib!"]), fakeInstall(["a/b/_x.cpython-312-darwin.so!"]), fakeInstall(["x.dylib!"]),
+		// Names that only start like a tool's.
+		fakeInstall(["python3.12_crash.plist", "bin/python3.12_crash.plist", "bin/python3.12_crash.plist!"]), fakeInstall(["bin/python3-config", "bin/ffmpeg.sh", "bin/pythonw"]),
+		// The data volume's other name for the whole disk.
+		"/System/Volumes/Data", path.join("/System/Volumes/Data", home), path.join("/System/Volumes/Data", home, "tools", ".venv"),
 	];
 	for (const root of refused) {
 		for (const supported of [true, false]) {
@@ -123,8 +130,9 @@ test("an install root that would open the system, the user's files, the app or a
 	}
 	const texlive = fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").filter((y) => /^\d{4}$/.test(y)).sort() : [];
 	const accepted = [
-		good, fakeInstall(["bin/python3.12"]), fakeInstall(["a/b/c/ffmpeg"]), fakeInstall(["bin/kpsewhich", "bin/latex", "bin/dvisvgm"]), fakeInstall(["bin/ffprobe"]),
-		fakeInstall(["lib/libass.9.dylib!"]), fakeInstall(["a/b/_x.cpython-312-darwin.so!"]),
+		good, fakeInstall(["bin/python3.12"]), fakeInstall(["python3"]), fakeInstall(["ffmpeg"]), fakeInstall(["bin/kpsewhich", "bin/latex", "bin/dvisvgm"]), fakeInstall(["bin/ffprobe"]),
+		fakeInstall(["bin/universal-darwin/kpsewhich"]), fakeInstall(["bin/x86_64-linux/latex"]),
+		fakeInstall(["lib/libass.9.dylib!"]), fakeInstall(["lib/_x.cpython-312-darwin.so!"]),
 		// This Mac's real installs, when it has them.
 		...[path.join(home, "tools", ".venv"), ...(texlive.length ? [path.join("/usr/local/texlive", texlive.at(-1)!)] : []), "/usr/bin"].filter((d) => fs.existsSync(d)),
 	];
@@ -372,7 +380,8 @@ class Probe(Scene):
 
 test("live: no install root reopens the sandbox: /, system temp, /etc and other users are refused before anything runs; the launchers stay blocked under an allowed parent", { skip: (!live || !runtimeSupported()) && "no sandbox-exec, runtime video env or Apple silicon" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
-	for (const bad of ["/", "/tmp", "/etc", os.tmpdir(), "/Users/Shared", "/USR/LOCAL", `/users/${path.basename(os.homedir())}`, "/USERS", "/OPT/HOMEBREW", "/PRIVATE/VAR/folders"]) {
+	for (const bad of ["/", "/tmp", "/etc", os.tmpdir(), "/Users/Shared", "/USR/LOCAL", `/users/${path.basename(os.homedir())}`, "/USERS", "/OPT/HOMEBREW", "/PRIVATE/VAR/folders",
+		path.join(os.homedir(), "Library", "Application Support"), path.join(os.homedir(), "Library", "Caches"), path.join(os.homedir(), ".cache", "uv")]) {
 		assert.throws(() => runSandboxed([python, "-c", "print(1)"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 30_000, allowRoots: [bad] }), /won't open/, bad);
 	}
 	assert.deepEqual(fs.readdirSync(videoDir), [], "no run folder left behind");
