@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { bindingForAction, formatBinding } from "@/src/core";
 import { DictationLanguageSetting } from "@/components/dictation-language";
+import { RetryButton, dictationSetup, useRuntimeStatus } from "@/components/runtime-status";
 import { SettingsGroup, SettingsRow } from "./controls";
 
 type Status = { model: string; state: string; message?: string; percent?: number };
@@ -30,10 +31,11 @@ export function DictationPage() {
 			.catch(() => { if (live) setStatus({ model: "Whisper Large v3 Turbo", state: "failed", message: "Couldn't reach the dictation service" }); });
 		return () => { live = false; };
 	}, []);
+	const setup = dictationSetup(useRuntimeStatus());
 	const binding = bindingForAction("toggle-dictation");
 	return (
 		<SettingsGroup label="Speech to text" testid="group-dictation">
-			<SettingsRow label="Model" hint={dictationStatusLine(status)} testid="row-dictation-model">
+			<SettingsRow label="Model" hint={setup?.kind === "failed" ? <>Setup failed · <RetryButton /></> : dictationStatusLine(status)} testid="row-dictation-model">
 				<span className="shrink-0 font-ui text-sm text-jlt-body">{status?.model ?? "Whisper Large v3 Turbo"}</span>
 			</SettingsRow>
 			<DictationLanguageSetting />

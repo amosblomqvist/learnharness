@@ -13,6 +13,7 @@ import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/c
 import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocation, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
+import type { RuntimeStatus } from "@/src/server/runtime/setup";
 import { VideoSetupNote, useRuntimeStatus, videosBlocked } from "@/components/runtime-status";
 import { createVideo, uploadVideoFile } from "./video-api";
 
@@ -85,6 +86,22 @@ function SourceInput({ sources, onChange, suggestions }: { sources: VideoSource[
 }
 
 const pick = (on: boolean) => `rounded-md border px-3 py-1.5 font-ui text-[13px] transition-colors ${on ? "border-jlt-mute bg-background text-foreground" : "border-border bg-jlt-sunk text-jlt-strong hover:border-jlt-faint"}`;
+
+/** The setup note and the Create button: Create waits for sources and for Videos' setup. */
+export function VideoCreateAction({ runtime, hasSources, busy, label, hint }: { runtime: RuntimeStatus | null; hasSources: boolean; busy: boolean; label: string; hint: string }) {
+	return (
+		<>
+			<VideoSetupNote status={runtime} />
+			<div className="mt-8 flex items-center justify-end gap-3">
+				<span className="font-ui text-xs text-jlt-faint">{hint}</span>
+				<button type="submit" data-testid="video-go" disabled={!hasSources || videosBlocked(runtime) || busy}
+					className="h-9 rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint">
+					{label}
+				</button>
+			</div>
+		</>
+	);
+}
 
 export function VideoCreate() {
 	const router = useRouter();
@@ -170,15 +187,8 @@ export function VideoCreate() {
 					</label>
 					<p className="mt-1.5 font-ui text-xs text-jlt-faint">{s.review ? "You'll see the outline and every line of narration, and can edit them before anything renders." : "It writes, checks and renders on its own. You can still read the script on the video page."}</p>
 
-					<VideoSetupNote status={runtime} />
 					{error && <p role="alert" className="mt-4 font-ui text-sm text-error">{error}</p>}
-					<div className="mt-8 flex items-center justify-end gap-3">
-						<span className="font-ui text-xs text-jlt-faint">{s.kind === "short" ? "About 8 minutes in all" : `Writing ~3 min, then rendering ~${Math.round(s.minutes * 3.3)} min`}</span>
-						<button type="submit" data-testid="video-go" disabled={blocked || busy}
-							className="h-9 rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint">
-							{createButtonLabel(s.review, s.kind)}
-						</button>
-					</div>
+					<VideoCreateAction runtime={runtime} hasSources={s.sources.length > 0} busy={busy} label={createButtonLabel(s.review, s.kind)} hint={s.kind === "short" ? "About 8 minutes in all" : `Writing ~3 min, then rendering ~${Math.round(s.minutes * 3.3)} min`} />
 				</form>
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />
