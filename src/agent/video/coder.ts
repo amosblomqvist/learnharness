@@ -1,0 +1,148 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { Type } from "typebox";
+import type { Usage } from "@earendil-works/pi-ai";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { ROOT } from "../../../config.ts";
+import type { PiEngine } from "../models.ts";
+import { runSubmitAgent } from "../subagents/submit-agent.ts";
+import { toToolResult } from "../tool-execute.ts";
+import { LAYOUT_ROUNDS, VIDEO_FPS, type VideoKind, type VideoRecord } from "../../core/videos.ts";
+import type { ProjectPaths } from "../../store/videos.ts";
+
+/** The scene coder (videos, project 3): writes the Manim classes for an
+ *  approved script against its real narration timing, then validates and
+ *  fixes until the layout check is clean. */
+
+const PROMPTS = path.join(/* turbopackIgnore: true */ ROOT, "src", "agent", "video", "prompts");
+const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8").replace(/^<!--[\s\S]*?-->\n/, "");
+
+export function coderSystem(kind: VideoKind): string {
+	return kind === "short" ? `${read("coder.md")}\n\n${read("coder-short.md")}` : read("coder.md");
+}
+
+export class LayoutCapError extends Error {
+	constructor(rounds: number) { super(`The layout check still found overlaps after ${rounds} rounds.`); }
+}
+
+export interface CoderTools {
+	writeSceneFile(code: string): Promise<void>;
+	listAssets(): Promise<string[]>;
+	cropPdfFigure(file: string, page: number, clip: { x: number; y: number; width: number; height: number }): Promise<string>;
+	validate(): Promise<{ issues: number; report: string }>;
+	/** Runs the validator's --screenshots and returns the reviewer's findings. */
+	screenshots(): Promise<string>;
+	renderCheck(scene: string): Promise<{ ok: boolean; error?: string }>;
+}
+
+/** The fixed top of every scene file (the skill's Step 4a). */
+export function sceneHeader(o: { toolsRoot: string; durations: string; kind: VideoKind }): string {
+	return [
+		"import sys, os",
+		`sys.path.insert(0, ${JSON.stringify(o.toolsRoot)})`,
+		"from pathlib import Path",
+		"from video_utils.manim_helpers import *",
+		"from video_utils.manim_helpers import make_sync_helpers",
+		...(o.kind === "short" ? ["vertical()"] : []),
+		"",
+		`DURATIONS_FILE = Path(${JSON.stringify(o.durations)})`,
+		"seg_dur, cue_t, until, sync, fill = make_sync_helpers(DURATIONS_FILE)",
+		"",
+		"",
+	].join("\n");
+}
+
+type Timing = Record<string, { scene_duration?: number; segments?: Record<string, { duration?: number; cues?: Record<string, number> }> }>;
+
+export function coderPrompt(o: { record: VideoRecord; durations: unknown; repair?: { scene: string; error: string } }): string {
+	const script = o.record.script!;
+	const t = (o.durations ?? {}) as Timing;
+	const parts: string[] = [];
+	parts.push(o.record.kind === "short"
+		? "A vertical short: 1080×1920 at 30 fps (vertical() is already called). Captions are burned in."
+		: `A full landscape video: 1920×1080 at ${VIDEO_FPS} fps. Captions are burned in at the bottom: keep everything above y ≈ −2.9.`);
+	parts.push(`THE SCRIPT: "${script.title}"`);
+	for (const sc of script.scenes) {
+		const timing = t[sc.name];
+		parts.push(`class ${sc.name} — "${sc.title}" (${sc.part}${timing?.scene_duration ? `, ${timing.scene_duration} s` : ""})`);
+		for (const sg of sc.segments) {
+			const st = timing?.segments?.[sg.key];
+			const cues = Object.entries(st?.cues ?? {}).map(([k, v]) => `${k} at ${v} s`).join(", ");
+			parts.push(`  ${sg.key}${st?.duration ? ` (${st.duration} s${cues ? `; ${cues}` : ""})` : ""}\n    narration: ${sg.text}\n    on screen: ${sg.onScreen}`);
+		}
+	}
+	if (script.check) parts.push(`THE PYTHON CHECK (use exactly these numbers on screen)\n${script.check}`);
+	if (o.repair) parts.push(`REPAIR: ${o.repair.scene} failed to render. Fix it (and only what it needs), validate, then submit.\n${o.repair.error}`);
+	return parts.join("\n\n");
+}
+
+export async function codeScenes(o: {
+	record: VideoRecord;
+	paths: ProjectPaths;
+	durations: unknown;
+	repair?: { scene: string; error: string };
+	tools: CoderTools;
+	toolsRoot: string;
+	engine: PiEngine;
+	signal?: AbortSignal;
+	onStep?: (usage: Usage, model: string) => void;
+	onRound?: (n: number) => void;
+}): Promise<{ rounds: number }> {
+	const header = sceneHeader({ toolsRoot: o.toolsRoot, durations: o.paths.durations, kind: o.record.kind });
+	let lastClean = false;
+	let failing = 0;
+	let capped = false;
+	const stop = new AbortController();
+	const onOuterAbort = () => stop.abort();
+	o.signal?.addEventListener("abort", onOuterAbort, { once: true });
+	const tool = (name: string, description: string, parameters: ReturnType<typeof Type.Object>, run: (input: any) => Promise<unknown>): AgentTool<any> => ({
+		name, label: name, description, parameters, execute: async (_id, input) => toToolResult(await run(input)),
+	});
+	const tools: Record<string, AgentTool<any>> = {
+		write_scene_file: tool("write_scene_file", "Write every scene class (the header is added for you). Replaces the whole file.", Type.Object({ code: Type.String() }), async ({ code }: { code: string }) => {
+			await o.tools.writeSceneFile(`${header}${code.replace(/^\s+/, "")}\n`);
+			lastClean = false;
+			return { written: true };
+		}),
+		validate: tool("validate", "Run the fast layout check: overlaps, overflow, line-cross, out of bounds.", Type.Object({}), async () => {
+			const r = await o.tools.validate();
+			lastClean = r.issues === 0;
+			if (!lastClean) {
+				failing++;
+				o.onRound?.(failing);
+				if (failing >= LAYOUT_ROUNDS) { capped = true; stop.abort(); }
+			}
+			return { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
+		}),
+		screenshots: tool("screenshots", "Capture each segment's last frame and get a reviewer's notes on them.", Type.Object({}), async () => ({ review: await o.tools.screenshots() })),
+		render_check: tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)),
+		list_assets: tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),
+		crop_pdf_figure: tool("crop_pdf_figure", "Render part of a source PDF page into the assets folder (clip as fractions of the page).", Type.Object({
+			file: Type.String(), page: Type.Number(), clip: Type.Object({ x: Type.Number(), y: Type.Number(), width: Type.Number(), height: Type.Number() }),
+		}), async ({ file, page, clip }: { file: string; page: number; clip: { x: number; y: number; width: number; height: number } }) => ({ path: await o.tools.cropPdfFigure(file, page, clip) })),
+	};
+	try {
+		await runSubmitAgent<Record<string, never>>({
+			role: "teacher",
+			toolName: "submit",
+			toolDescription: "Submit the scene file. Only after validate() reported 0 issues.",
+			parameters: Type.Object({}),
+			fill: (r) => r,
+			validate: () => (lastClean ? null : "validate() has not reported 0 issues since your last change. Run it, fix every issue, then submit."),
+			systemPrompt: coderSystem(o.record.kind),
+			prompt: coderPrompt(o),
+			engine: o.engine,
+			signal: stop.signal,
+			onStep: (usage, model) => o.onStep?.(usage, model),
+			neverSubmitted: "The scene coder never submitted.",
+			extraTools: tools,
+			maxTurns: 80,
+		});
+	} catch (error) {
+		if (capped) throw new LayoutCapError(failing);
+		throw error;
+	} finally {
+		o.signal?.removeEventListener("abort", onOuterAbort);
+	}
+	return { rounds: failing };
+}
