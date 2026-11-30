@@ -333,7 +333,8 @@ export function SettingsDialogBody({
 			const open = resolveExpandByDefault(appearance?.expandByDefault)[kind];
 			await write("appearance", { ...appearance, expandByDefault: { ...appearance?.expandByDefault, [kind]: !open } });
 		};
-		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save);
+		// This dialog's write() has no catch (upstream's does): a throw must not stop later clicks.
+		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save).catch(() => undefined);
 	}
 
 	// General PUTs replace the section: retain sibling choices and serialize saves.
