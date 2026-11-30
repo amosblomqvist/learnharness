@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { afterEach, it } from "node:test";
 import { pcmToWav, resetWhisperForTests, transcribePcm, warmWhisper, whisperDeps, whisperLanguage, whisperState } from "../src/server/whisper.ts";
 
@@ -59,6 +60,31 @@ it("a worker that dies fails its requests with a message", async () => {
 	});
 	await assert.rejects(warmWhisper(), /stopped \(3\): no mlx here/);
 	assert.equal(whisperState().state, "failed");
+});
+
+it("the real worker gets no API keys, and loads its model offline", async () => {
+	// A stand-in "python": exits with a message if a key leaked or HF isn't offline, else speaks the protocol.
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-whisper-env-"));
+	const fake = path.join(dir, "python");
+	fs.writeFileSync(fake, `#!/bin/sh
+[ -n "$ANTHROPIC_API_KEY$OPENAI_API_KEY" ] && { echo "key leaked" >&2; exit 3; }
+[ "$HF_HUB_OFFLINE" = "1" ] || { echo "online" >&2; exit 4; }
+echo '{"ready": true}'
+cat > /dev/null
+`, { mode: 0o755 });
+	const saved = { a: process.env.ANTHROPIC_API_KEY, o: process.env.OPENAI_API_KEY };
+	process.env.ANTHROPIC_API_KEY = "sk-ant-x";
+	process.env.OPENAI_API_KEY = "sk-x";
+	try {
+		Object.assign(whisperDeps, { platform: () => "darwin-arm64", setup: () => ({ ready: true, percent: 100 }), python: () => fake, modelPath: () => "/fake/model" });
+		await warmWhisper();
+		assert.equal(whisperState().state, "ready");
+	} finally {
+		for (const [k, v] of [["ANTHROPIC_API_KEY", saved.a], ["OPENAI_API_KEY", saved.o]] as const) {
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+		}
+	}
 });
 
 it("WAV header and language mapping", () => {

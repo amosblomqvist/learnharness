@@ -49,12 +49,14 @@ export function latexErrors(log: string): string {
 /** Compile `<dir>/<base>.tex` to `<dir>/<base>.pdf`. */
 export async function compileTex(dir: string, base = "set"): Promise<CompileResult> {
 	const supported = latexDeps.supported();
-	if (supported) {
-		const tex = latexDeps.setup();
-		if (!tex.ready) return { ok: false, error: `LaTeX is still being set up (${tex.percent}%). Try again in a minute.`, log: "" };
+	// Apple silicon: the runtime's TeX, never the learner's; a missing latexmk means it isn't set up yet.
+	const tex = supported ? latexDeps.setup() : null;
+	const latexmk = tex && !tex.ready ? null : latexDeps.findLatexmk();
+	if (!latexmk) {
+		return tex
+			? { ok: false, error: `LaTeX is still being set up (${Math.min(99, tex.percent)}%). Try again in a minute.`, log: "" }
+			: { ok: false, error: "LaTeX isn't installed. Install MacTeX (or TeX Live) to typeset quizzes and exams.", log: "" };
 	}
-	const latexmk = latexDeps.findLatexmk();
-	if (!latexmk) return { ok: false, error: "LaTeX isn't installed. Install MacTeX (or TeX Live) to typeset quizzes and exams.", log: "" };
 	const texbin = path.dirname(latexmk);
 	const pdf = path.join(dir, `${base}.pdf`);
 	fs.rmSync(pdf, { force: true }); // never mistake an old PDF for this run's

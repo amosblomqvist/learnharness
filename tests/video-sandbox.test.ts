@@ -29,7 +29,22 @@ test("the environment loses every key and token", () => {
 	assert.equal(env.LANG, "en_US.UTF-8");
 	assert.equal(env.TMPDIR, "/tmp/run");
 	assert.equal(env.MPLCONFIGDIR, "/tmp/run");
-	assert.deepEqual(env.PATH!.split(path.delimiter).slice(0, 3), [runtimePaths().bin, runtimePaths().texBin, "/bin"]);
+	assert.deepEqual(env.PATH!.split(path.delimiter).slice(0, 2), [runtimePaths().bin, runtimePaths().texBin]);
+});
+
+test("Apple silicon: the sandbox's PATH is the runtime's tools and the system's, never MacTeX, Homebrew or the inherited PATH", () => {
+	const env = scrubbedEnv({ PATH: "/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:/Users/x/bin:/usr/bin:/bin" }, "/tmp/run", runtimePaths("/r"), true);
+	assert.deepEqual(env.PATH!.split(path.delimiter), ["/r/bin", "/r/tex/bin/universal-darwin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+});
+
+test("Apple silicon: the profile refuses MacTeX and Homebrew, even under the /usr it reads", () => {
+	const p = sandboxProfile({ writable: ["/tmp/v1"], readable: [], deny: ["/usr/local/texlive", "/Library/TeX", "/opt/homebrew"] });
+	const lines = p.split("\n");
+	assert.doesNotMatch(p, /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
+	assert.doesNotMatch(p, /\(allow file-read\*[^\n]*\(subpath "\/usr\/local\/texlive"\)/);
+	assert.equal(lines.at(-1), '(deny file-read* (subpath "/usr/local/texlive") (subpath "/Library/TeX") (subpath "/opt/homebrew"))', "last, so it wins over the allows");
+	// Elsewhere (no deny list): today's profile.
+	assert.match(sandboxProfile({ writable: ["/tmp/v1"], readable: [] }), /\(allow file-read\*[^\n]*\(subpath "\/Library\/TeX"\)/);
 });
 
 test("the tools check names what's missing with its install line", async () => {
@@ -121,10 +136,17 @@ test("live: the scene header loads in the sandbox; the rest of python/, the mode
 		path.join(p.whisperEnv, "pyvenv.cfg"),
 		p.state,
 		...(fs.existsSync(path.join(os.homedir(), "tools")) ? [firstFile(path.join(os.homedir(), "tools"))] : []),
+		// MacTeX and Homebrew, when this Mac has them.
+		"/Library/TeX/texbin/latex",
+		...(fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").map((y) => path.join("/usr/local/texlive", y, "texmf-dist", "ls-R")) : []),
+		"/opt/homebrew/bin/brew",
 	].filter((f): f is string => !!f && fs.existsSync(f));
 	assert.ok(outside.length >= 3, JSON.stringify(outside));
 	const code = `${sceneHeader({ toolsRoot: toolsRoot(), durations, kind: "full" })}
 print("header: ok")
+import shutil
+print("PATH:", os.environ["PATH"])
+print("kpsewhich:", shutil.which("kpsewhich"))
 for f in ${JSON.stringify(outside)}:
     try:
         open(f, "rb").read(1); print("ALLOWED", f)
@@ -135,6 +157,9 @@ for f in ${JSON.stringify(outside)}:
 	assert.match(r.stdout, /header: ok/, `stderr: ${r.stderr.slice(-1500)}`);
 	assert.doesNotMatch(r.stdout, /ALLOWED/);
 	assert.equal(r.stdout.match(/^blocked /gm)?.length, outside.length);
+	const sandboxPath = /^PATH: (.*)$/m.exec(r.stdout)?.[1] ?? "";
+	assert.doesNotMatch(sandboxPath, /\/Library\/TeX|\/opt\/homebrew/, sandboxPath);
+	assert.equal(/^kpsewhich: (.*)$/m.exec(r.stdout)?.[1], path.join(p.texBin, "kpsewhich"));
 	assert.equal(r.code, 0);
 });
 

@@ -63,6 +63,15 @@ test("Apple silicon, TeX still being set up: says how far along it is", async ()
 	} finally { Object.assign(latexDeps, original); }
 });
 
+test("Apple silicon, the runtime's latexmk missing: still setting up, never \"Install MacTeX\"", async () => {
+	const original = { ...latexDeps };
+	Object.assign(latexDeps, { supported: () => true, setup: () => ({ ready: true, percent: 100 }), findLatexmk: () => null });
+	try {
+		const r = await compileTex(tmp());
+		assert.deepEqual(r, { ok: false, error: "LaTeX is still being set up (99%). Try again in a minute.", log: "" });
+	} finally { Object.assign(latexDeps, original); }
+});
+
 test("compiles a document, and reports a broken one", { skip: latexDeps.findLatexmk() === null && "no latexmk here" }, async () => {
 	// The runtime's TeX is installed (findLatexmk found it); don't wait for its status check.
 	const original = latexDeps.setup;

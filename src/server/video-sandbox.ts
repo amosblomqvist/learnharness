@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { ROOT } from "../../config.ts";
-import { runtimePaths, type RuntimePaths } from "./runtime/paths.ts";
+import { runtimePaths, runtimeSupported, type RuntimePaths } from "./runtime/paths.ts";
 
 /**
  * Model-written Python (videos, Just Learn Things project 3) runs through
@@ -21,6 +21,12 @@ const SECRET = /KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE|CREDENTIAL/i;
 
 export type Env = Record<string, string | undefined>;
 
+const SYSTEM_BIN = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/** Other TeX and Homebrew installs. On Apple silicon the runtime brings its own tools, so
+ *  sandboxed code may not read (or run) these, even where they sit under the /usr it reads. */
+export const FOREIGN_TOOLS = ["/usr/local/texlive", "/Library/TeX", "/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt"];
+
 /** The parent environment minus anything secret or app-internal. */
 export function withoutSecrets(env: Env): Env {
 	const out: Env = {};
@@ -34,10 +40,12 @@ export function withoutSecrets(env: Env): Env {
 /** A sandboxed run's environment: no secrets, the runtime's tools first, and every
  *  cache (TeX's, dvisvgm's, fontconfig's) in its own temp folder, since the
  *  sandbox can't write the runtime. */
-export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimePaths()): Env {
+export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimePaths(), supported = runtimeSupported()): Env {
 	const out = withoutSecrets(env);
 	const extra = [p.bin, p.texBin];
-	out.PATH = [...extra, ...(env.PATH ?? "/usr/bin:/bin").split(path.delimiter).filter((d) => !extra.includes(d))].join(path.delimiter);
+	// Apple silicon: the runtime's tools and the system's only, so nothing falls back to MacTeX or Homebrew.
+	const rest = supported ? SYSTEM_BIN : (env.PATH ?? "/usr/bin:/bin").split(path.delimiter).filter((d) => !extra.includes(d));
+	out.PATH = [...extra, ...rest].join(path.delimiter);
 	out.TMPDIR = tmpDir;
 	out.MPLCONFIGDIR = tmpDir;
 	out.XDG_CACHE_HOME = tmpDir;
@@ -51,10 +59,12 @@ const q = (p: string) => JSON.stringify(p);
 
 /** The SBPL profile: deny by default; read system and rendering paths; write only `writable`.
  *  A `listable` folder's names may be listed but none of its files read (Python lists
- *  python/ to find video_utils; the rest of python/ stays unread). */
-export function sandboxProfile(o: { writable: string[]; readable: string[]; listable?: string[] }): string {
+ *  python/ to find video_utils; the rest of python/ stays unread). `deny` folders may not be
+ *  read at all: that rule comes last, and SBPL's last matching rule wins. Without a `deny`
+ *  list (machines the runtime doesn't support), the system TeX stays readable. */
+export function sandboxProfile(o: { writable: string[]; readable: string[]; listable?: string[]; deny?: string[] }): string {
 	const read = [
-		"/usr", "/bin", "/sbin", "/System", "/Library/Frameworks", "/Library/Fonts", "/Library/TeX", "/usr/local/texlive",
+		"/usr", "/bin", "/sbin", "/System", "/Library/Frameworks", "/Library/Fonts", ...(o.deny ? [] : ["/Library/TeX", "/usr/local/texlive"]),
 		"/private/etc", "/private/var/db/timezone", "/private/var/db/dyld", "/etc", "/var/db/timezone", "/dev",
 		...o.readable,
 	];
@@ -73,6 +83,7 @@ export function sandboxProfile(o: { writable: string[]; readable: string[]; list
 		`(allow file-read* (literal "/") ${read.map((p) => `(subpath ${q(p)})`).join(" ")})`,
 		...(o.listable?.length ? [`(allow file-read-data ${o.listable.map((p) => `(literal ${q(p)})`).join(" ")})`] : []),
 		`(allow file-read* file-write* ${o.writable.map((p) => `(subpath ${q(p)})`).join(" ")} (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper"))`,
+		...(o.deny?.length ? [`(deny file-read* ${o.deny.map((p) => `(subpath ${q(p)})`).join(" ")})`] : []),
 	].join("\n");
 }
 
@@ -105,7 +116,7 @@ export function killTree(child: ChildProcess): void {
  *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder. */
 export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[] }): Promise<SandboxResult> {
 	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
-	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: [...sandboxReadable(), ...(o.readable ?? [])], listable: [toolsRoot()] });
+	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: [...sandboxReadable(), ...(o.readable ?? [])], listable: [toolsRoot()], ...(runtimeSupported() ? { deny: FOREIGN_TOOLS } : {}) });
 	return new Promise((resolve) => {
 		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);

@@ -8,6 +8,7 @@ import { PINS } from "./runtime/manifest.ts";
 import { runtimeEnv, runtimePaths } from "./runtime/paths.ts";
 import { hfSnapshot } from "./runtime/pieces/common.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
+import { withoutSecrets } from "./video-sandbox.ts";
 
 /**
  * On-device dictation (Just Learn Things, plan 6): Whisper Large v3 Turbo
@@ -40,7 +41,7 @@ export const whisperDeps = {
 	modelPath: (): string => hfSnapshot(runtimePaths(), PINS.whisper.model),
 	spawnWorker: (python: string, model: string): ChildProcessWithoutNullStreams =>
 		spawn(python, ["-I", path.join(/* turbopackIgnore: true */ ROOT, "src", "server", "whisper", "worker.py"), model], {
-			env: { ...runtimeEnv(process.env), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1" },
+			env: { ...runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1" },
 			stdio: ["pipe", "pipe", "pipe"],
 		}),
 };
