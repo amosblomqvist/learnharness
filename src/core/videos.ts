@@ -79,6 +79,8 @@ export interface VideoScript {
 	check: string;
 	/** Claim ids the video covers. */
 	claims: string[];
+	/** Words the narrator may misread, with how they sound ("nah kah moo rah"). */
+	pronunciations?: { word: string; sayLike: string }[];
 }
 
 export interface VideoRecord {

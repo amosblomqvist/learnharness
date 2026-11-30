@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
+import { pronunciationsFor } from "../core/pronunciations.ts";
 import type { ProjectPaths } from "../store/videos.ts";
 import { killTree, runSandboxed, scrubbedEnv, toolsRoot, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython, videoToolsDeps } from "./video-tools.ts";
@@ -103,18 +104,40 @@ export function frameTimes(durations: unknown, scene: { name: string; segments: 
 // ─── Narration ─────────────────────────────────────────────────────────────
 
 const TTS_PROGRAM = [
-	"import json, os, sys",
+	"import json, os, re, sys",
 	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro only: never the voice clone (owner)",
 	"cfg = json.load(sys.stdin)",
 	"sys.path.insert(0, cfg['root'])",
 	"from video_utils.tts import generate_and_save",
-	"generate_and_save(cfg['scenes'], cfg['audio_dir'], short=cfg['short'], voice=cfg['voice'])",
+	// Hard words: Kokoro reads [Word](/sound/) with that sound; respellings become sounds through Kokoro's own G2P.
+	"say = dict(cfg['phonemes'])",
+	"if cfg['respell']:",
+	"    from video_utils.tts_kokoro import _pipeline",
+	"    pl = _pipeline(cfg['voice'])",
+	"    for w, r in cfg['respell'].items(): say[w] = pl.g2p(r)[0]",
+	"def mark(text):",
+	"    for w in sorted(say, key=len, reverse=True):",
+	"        text = re.sub(r'(?<![\\w\\[])' + re.escape(w) + r'(?![\\w\\]])', lambda m, w=w: '[' + m.group(0) + '](/' + say[w] + '/)', text)",
+	"    return text",
+	"scenes = {n: {'segments': {k: mark(t) for k, t in s['segments'].items()}} for n, s in cfg['scenes'].items()}",
+	"generate_and_save(scenes, cfg['audio_dir'], short=cfg['short'], voice=cfg['voice'])",
+	// Captions and the transcript read durations.json: put the plain spelling back.
+	"MARK = re.compile(r'\\[([^\\]]+)\\]\\(/[^)]*/\\)')",
+	"def clean(v):",
+	"    if isinstance(v, str): return MARK.sub(r'\\1', v)",
+	"    if isinstance(v, list): return [clean(x) for x in v]",
+	"    if isinstance(v, dict): return {k: clean(x) for k, x in v.items()}",
+	"    return v",
+	"p = os.path.join(cfg['audio_dir'], 'durations.json')",
+	"d = clean(json.load(open(p)))",
+	"json.dump(d, open(p, 'w'), indent=2)",
 ];
 
-export async function generateNarration(script: Pick<VideoScript, "scenes">, paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<unknown> {
+export async function generateNarration(script: Pick<VideoScript, "scenes" | "pronunciations">, paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<unknown> {
 	fs.rmSync(paths.audio, { recursive: true, force: true }); // never append to old audio
 	fs.mkdirSync(paths.audio, { recursive: true });
-	const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice });
+	const { phonemes, respell } = pronunciationsFor(script);
+	const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice, phonemes, respell });
 	const r = await mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
 	check(r, "Narration");
 	return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown;

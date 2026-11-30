@@ -82,19 +82,31 @@ const schema = Type.Object({
 	})),
 	check: Type.String({ description: "The output of the Python that checked the example's numbers." }),
 	claims: Type.Array(Type.String(), { description: "Ids from THE CLAIMS that the video teaches." }),
+	pronunciations: Type.Optional(Type.Array(Type.Object({
+		word: Type.String({ description: "The word exactly as written in the narration." }),
+		sounds_like: Type.String({ description: "How it sounds, as plain English syllables: \"nah kah moo rah\", \"lip shits\"." }),
+	}), { description: "Names and terms a text-to-speech voice is likely to misread." })),
 });
-type Raw = { title: string; check: string; claims: string[]; scenes: { name: string; title: string; part: "concepts" | "example"; segments: { key: string; text: string; on_screen: string }[] }[] };
+type Raw = { title: string; check: string; claims: string[]; pronunciations?: { word: string; sounds_like: string }[]; scenes: { name: string; title: string; part: "concepts" | "example"; segments: { key: string; text: string; on_screen: string }[] }[] };
 
-const toScript = (raw: Raw, previous?: VideoScript): VideoScript => keepEdits({
-	title: raw.title.trim(),
-	slug: previous?.slug ?? slugify(raw.title),
-	check: raw.check.trim(),
-	claims: [...new Set(raw.claims)],
-	scenes: raw.scenes.map((sc) => ({
+const toScript = (raw: Raw, previous?: VideoScript): VideoScript => {
+	const scenes = raw.scenes.map((sc) => ({
 		name: sc.name.trim(), title: sc.title.trim(), part: sc.part,
 		segments: sc.segments.map((sg) => ({ key: sg.key.trim(), text: sg.text.trim(), onScreen: sg.on_screen.trim() })),
-	})),
-}, previous);
+	}));
+	const narration = scenes.flatMap((s) => s.segments.map((g) => g.text)).join(" ");
+	const pronunciations = (raw.pronunciations ?? [])
+		.map((p) => ({ word: p.word.trim(), sayLike: p.sounds_like.trim() }))
+		.filter((p) => p.word && p.sayLike && narration.includes(p.word));
+	return keepEdits({
+		title: raw.title.trim(),
+		slug: previous?.slug ?? slugify(raw.title),
+		check: raw.check.trim(),
+		claims: [...new Set(raw.claims)],
+		...(pronunciations.length ? { pronunciations } : {}),
+		scenes,
+	}, previous);
+};
 
 export async function writeScript(o: WriterInput & {
 	runPython: (code: string) => Promise<string>;

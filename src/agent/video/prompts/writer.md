@@ -11,6 +11,7 @@ One `submit_script` call with:
 - Each segment has `key` (`s<scene number>_seg<n>`, like `s2_seg3`), `text` (the narration, with `{CUE}` markers), and `on_screen` (one or two sentences: what appears, moves or changes, keyed to the cues).
 - `check`: the exact output of the Python you ran to check the worked example's numbers (`run_python`). Every number in the narration comes from it.
 - `claims`: the ids from THE CLAIMS that the video teaches (only ids from that list; none when there is no list).
+- `pronunciations`: every name or term in your narration that a text-to-speech voice is likely to misread (mathematicians' and places' names, Greek- or foreign-derived terms, abbreviations said as words), each with how it sounds as plain English syllables: `{"word": "Nakamura", "sounds_like": "nah kah moo rah"}`. Write it the way you'd spell it for a friend reading aloud, never with IPA. Common math names are already handled; add the rest.
 
 Use `run_python` before you write any narration that contains numbers. Never do arithmetic in your head.
 

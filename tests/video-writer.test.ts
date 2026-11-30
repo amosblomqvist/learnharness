@@ -76,3 +76,12 @@ test("a submit that breaks the rules is sent back; the corrected one is kept; fe
 	assert.equal(script.scenes.length, 6);
 	assert.equal(script.scenes[0]!.segments[0]!.onScreen, "a curve");
 });
+
+test("the writer can say how hard words sound; respellings for words it never uses are dropped", async () => {
+	const sys = writerSystem("full");
+	assert.match(sys, /pronunciations/);
+	const body = { ...payload(80, 6), pronunciations: [{ word: "w1", sounds_like: "double you one" }, { word: "Nakamura", sounds_like: "nah kah moo rah" }] };
+	const engine = fauxEngine([fauxAssistantMessage([fauxToolCall("submit_script", body, { id: "s1" })], { stopReason: "toolUse" })]);
+	const script = await writeScript({ settings: settings(), sources, target: 1896, engine, runPython: async () => "" });
+	assert.deepEqual(script.pronunciations, [{ word: "w1", sayLike: "double you one" }]);
+});
