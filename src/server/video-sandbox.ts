@@ -72,20 +72,29 @@ const q = (p: string) => JSON.stringify(p);
 /** Nothing that hands work to launchd or another app, which would run outside the sandbox. */
 const LAUNCHERS = `(deny process-exec ${["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/lsappinfo", "/usr/bin/security", "/bin/launchctl"].map((b) => `(literal ${q(b)})`).join(" ")})`;
 
-/** Folders no install root may be, or hold: the system, the user's files, the app, its runtime
- *  and data, and the denied trees themselves. */
-const PROTECTED = () => ["/", os.homedir(), "/usr", "/usr/local", "/bin", "/sbin", "/System", "/Library", "/private", "/opt", "/opt/homebrew", "/Applications", "/Users", "/Volumes", ...FOREIGN_TOOLS, ROOT, runtimeRoot(), PATHS.data];
+/** Folders no install root may be, or hold: the system, its temp and config folders, the user's
+ *  files, the app, its runtime and data, and the denied trees themselves. */
+const PROTECTED = () => [
+	"/", os.homedir(), "/usr", "/usr/local", "/bin", "/sbin", "/System", "/Library", "/private", "/opt", "/opt/homebrew", "/Applications", "/Users", "/Volumes",
+	"/private/var", "/private/tmp", "/private/etc", "/var", "/tmp", "/etc",
+	...FOREIGN_TOOLS, ROOT, runtimeRoot(), PATHS.data,
+];
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir === "/" ? "/" : `${dir}/`);
 
 /** An install root the sandbox may re-allow, realpath'd; throws for one that would open up far
- *  more than a tool: a protected folder or one holding it, or a folder right in the home folder. */
+ *  more than a tool: a protected folder or one holding it, a folder right in the home folder,
+ *  anything in another user's home folder or /Users/Shared, or anything in the system temp
+ *  folder (where every sandboxed run's own temp folder lives). */
 function installRoot(root: string): string {
 	const real = realish(root);
 	const refuse = () => new Error(`The sandbox won't open ${real} to your tools: point at the tool's own install folder instead.`);
 	for (const p of PROTECTED()) if (inside(p, real) || inside(realish(p), real)) throw refuse();
 	const home = realish(os.homedir());
 	if (inside(real, home) && path.relative(home, real).split(path.sep).length < 2) throw refuse();
+	const user = inside(real, "/Users") ? path.relative("/Users", real).split(path.sep)[0] : undefined;
+	if (user !== undefined && (user === "Shared" || !inside(real, home))) throw refuse();
+	if (inside(real, os.tmpdir()) || inside(real, realish(os.tmpdir()))) throw refuse();
 	return real;
 }
 

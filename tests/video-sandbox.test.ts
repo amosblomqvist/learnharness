@@ -61,7 +61,7 @@ test("Apple silicon: install roots the user chose are re-allowed after the deny,
 });
 
 /** As the sandbox sees a path (sandboxDenied names the realpath'd root). */
-const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
+const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.dirname(p) === p ? p : path.join(real(path.dirname(p)), path.basename(p)); } };
 
 test("an install root that would open the system, the user's files, the app or a denied tree is refused, by name", () => {
 	const home = os.homedir();
@@ -71,6 +71,10 @@ test("an install root that would open the system, the user's files, the app or a
 		ROOT, path.dirname(ROOT), runtimeRoot(), PATHS.data,
 		// A folder right in the home folder holds the user's files, not one tool.
 		path.join(home, "Documents"), path.join(home, "Desktop"), path.join(home, "Downloads"), path.join(home, "Library"), path.join(home, ".ssh"), path.join(home, "tools"),
+		// System temp and config (each lands under /private once realpath'd), and every run's temp folder.
+		"/private/var", "/private/tmp", "/private/etc", "/var", "/tmp", "/etc", os.tmpdir(), path.join(os.tmpdir(), "jlt-run-x", "tools"), path.dirname(os.tmpdir()),
+		// Other users' files.
+		"/Users/Shared", "/Users/Shared/tools/.venv", path.join("/Users", `not-${path.basename(home)}`, "tools", ".venv"),
 	];
 	for (const root of refused) {
 		for (const supported of [true, false]) {
@@ -90,10 +94,15 @@ test("no install root can reopen the launchers: their exec block is repeated aft
 });
 
 test("install roots are realpath'd before they go in the profile (the sandbox matches real paths)", () => {
-	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "jlt-sbx-root-")));
-	fs.mkdirSync(path.join(dir, "real"));
-	fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
-	assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-2), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
+	// Not in the system temp folder: install roots may not be there.
+	const cache = path.join(ROOT, "node_modules", ".cache");
+	fs.mkdirSync(cache, { recursive: true });
+	const dir = fs.realpathSync(fs.mkdtempSync(path.join(cache, "jlt-sbx-root-")));
+	try {
+		fs.mkdirSync(path.join(dir, "real"));
+		fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
+		assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-2), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
+	} finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 const python = videoPython();
@@ -323,9 +332,11 @@ class Probe(Scene):
 	assert.ok(fs.statSync(mp4).size > 1000, mp4);
 });
 
-test("live: no install root reopens the sandbox: a root of / is refused before anything runs; the launchers stay blocked under an allowed parent", { skip: (!live || !runtimeSupported()) && "no sandbox-exec, runtime video env or Apple silicon" }, async () => {
+test("live: no install root reopens the sandbox: /, system temp, /etc and other users are refused before anything runs; the launchers stay blocked under an allowed parent", { skip: (!live || !runtimeSupported()) && "no sandbox-exec, runtime video env or Apple silicon" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
-	assert.throws(() => runSandboxed([python, "-c", "print(1)"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 30_000, allowRoots: ["/"] }), /\//);
+	for (const bad of ["/", "/tmp", "/etc", os.tmpdir(), "/Users/Shared"]) {
+		assert.throws(() => runSandboxed([python, "-c", "print(1)"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 30_000, allowRoots: [bad] }), /won't open/, bad);
+	}
 	assert.deepEqual(fs.readdirSync(videoDir), [], "no run folder left behind");
 	const texlive = fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").filter((y) => /^\d{4}$/.test(y)).sort() : [];
 	const kpse = texlive.length ? path.join("/usr/local/texlive", texlive.at(-1)!, "bin", "universal-darwin", "kpsewhich") : "";
