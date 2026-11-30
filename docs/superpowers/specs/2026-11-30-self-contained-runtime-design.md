@@ -195,3 +195,33 @@ Already have them?
 - Sandbox on Apple silicon also denies the rest of `/usr/local` and python.org's `Python.framework` (except paths the user chose as own tools).
 - Old video projects whose scene header points at `~/tools` get their header rewritten at render.
 - Small fixes from the review: relative worktree gitdir, realpath'd sandbox read list, whisper lock in the build check, `CI=1` in `smoke-plan-labels.mjs`, stale pip hint, dictation button text/aria-label while setting up, Settings → Dictation refresh, CI/test machines show no setup line.
+
+### Amendment 1b (owner, 2026-11-30): any download can be your own copy
+
+Supersedes the three-path "Use my own tools…" form above.
+
+- **Settings → Tools** lists every required download; each is either downloaded or pointed at the user's own copy, checked before it's accepted:
+  ```
+  Settings → Tools
+
+  LaTeX            Downloaded ✓       [Use mine…]
+  Video Python     Yours: ~/tools/.venv/bin/python ✓  [Use download]
+  ffmpeg           Downloaded ✓       [Use mine…]
+  Voice model      Not set up         [Download] [Use mine…]
+  Dictation Python Not set up         [Download] [Use mine…]
+  Dictation model  Not set up         [Download] [Use mine…]
+
+  (uv and Python are only fetched when a Python env
+   has to be built for you.)
+  ```
+- Items and what "mine" points at (the check before accepting):
+  - **LaTeX** — a TeX bin folder with `latex`, `dvisvgm`, `kpsewhich`, `latexmk`. Used by practice and videos.
+  - **Video Python** — an interpreter that imports manim, kokoro, pydub, soundfile, fitz, pptx.
+  - **ffmpeg** — an ffmpeg binary whose `-filters` lists `ass` and `subtitles`; ffprobe next to it.
+  - **Voice model** — a Kokoro-82M folder (config.json, the .pth weights, voices/).
+  - **Dictation Python** — an interpreter that imports mlx_whisper.
+  - **Dictation model** — a Whisper model folder (config.json + .safetensors/.npz weights).
+- A pointed item is never downloaded; uv and the base Python download only when a Python env has to be built for you. The whisper download splits into Dictation Python (env) and Dictation model.
+- The Videos card's **Use my own tools…** opens Settings → Tools. **Download tools** downloads every video item not pointed at your own copy.
+- The sandbox reads the realpath'd install roots of the user's LaTeX, Video Python and ffmpeg (narration and dictation run outside the sandbox).
+- If a pointed copy stops passing its check, the features using it show `Setup failed · Retry` with the reason `Your {item} no longer works: {problem}`.
