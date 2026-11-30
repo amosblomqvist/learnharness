@@ -854,3 +854,23 @@ test("the helpers refusal text comes from the server's view: code that never hea
 	g[key] = () => antigravityRefusalFor(false);
 	assert.equal(antigravityRefusalText(), ANTIGRAVITY_LESSONS_ONLY);
 });
+
+test("a helper waiting under a lesson's key is still found by its result after the lesson's parked session is gone", async (t) => {
+	const { h, runtime } = base(t, { promptSeq: [[say("lesson one")], [call("lh_echo"), say(" helper done")], [{ error: { code: -32603, message: "boom" } }]], prompt: [say("fresh session")] });
+	const stream = createAntigravityStreamFunction({ runtime: () => runtime, host: hostWith({ isLessonKey: (key) => key === "chat-1" }) });
+	const lessonReply = await drain(stream, [user("lesson question")], [], { sessionId: "chat-1" });
+	assert.equal(parkedSessionCount(runtime.connection!), 1, "the lesson is parked");
+	// A helper under the chat's id (other instructions, tools and conversation) calls a tool and waits.
+	const first = await drain(stream, [user("summarize this job")], [ECHO], { sessionId: "chat-1" }, "You are a summarizer.");
+	assert.equal(first.stopReason, "toolUse");
+	// The lesson's next reply fails: its session is closed, nothing is parked for the chat any more.
+	const failed = await drain(stream, [user("lesson question"), lessonReply, user("next")], [], { sessionId: "chat-1" });
+	assert.equal(failed.stopReason, "error");
+	assert.equal(parkedSessionCount(runtime.connection!), 0);
+	const opened = h.methods().filter((m) => m === "session/new").length;
+	// The helper's result resumes the helper's own waiting prompt: no fresh session, no lesson rules.
+	const done = await drain(stream, [user("summarize this job"), first, resultFor(first)], [ECHO], { sessionId: "chat-1" }, "You are a summarizer.");
+	assert.match(done.content.map((b) => (b.type === "text" ? b.text : "")).join(""), /helper done/);
+	assert.equal(h.methods().filter((m) => m === "session/new").length, opened, "resumed, not replayed");
+	assert.equal(parkedSessionCount(runtime.connection!), 0, "a helper's session is never parked under the chat");
+});

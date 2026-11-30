@@ -260,8 +260,11 @@ function admitTurn(model: Model<Api>, messages: AgentMessages, options: SimpleSt
 		const shape = toAntigravityInput(messages, toolPlanTools(messages, key, options?.toolChoice));
 		// A lesson's waiting prompt is what the agent has seen; otherwise the lesson's parked session.
 		const lessonSeen = waiting ? waiting.waitingSeen : registry.park.peek(key);
-		if (foreignTo(lessonSeen, shape)) {
-			key = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
+		const privateKey = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
+		// With nothing of the lesson's left to compare with (its parked session was closed meanwhile), a
+		// prompt of this shape already waiting under its private key still claims the call.
+		if (foreignTo(lessonSeen, shape) || (lessonSeen === undefined && registry.waiting.has(privateKey))) {
+			key = privateKey;
 			lesson = false;
 			waiting = registry.waiting.get(key);
 		}
