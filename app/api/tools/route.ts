@@ -1,0 +1,56 @@
+import { TOOL_ITEMS, isAbsoluteToolPath, isToolItem, type ToolItem } from "@/src/core";
+import { TOOL_FEATURES, TOOL_LABELS, TOOL_PIECES, ownCopyResults, requestFeature, runtimeStatus, forgetOwnCopy, saveOwnCopy } from "@/src/server";
+
+export const dynamic = "force-dynamic";
+
+/** Settings → Tools: every download, each either downloaded or pointed at the user's own copy. */
+
+type ToolView = { item: ToolItem; label: string; state: "downloaded" | "yours" | "not-set-up"; path?: string; ok?: boolean };
+
+async function items(): Promise<ToolView[]> {
+	const own = await ownCopyResults();
+	const status = runtimeStatus();
+	return TOOL_ITEMS.map((item): ToolView => {
+		const label = TOOL_LABELS[item];
+		const mine = own[item];
+		if (mine) return { item, label, state: "yours", path: mine.path, ok: mine.result.ok };
+		const ready = status.pieces.some((p) => p.id === TOOL_PIECES[item] && p.state === "ready" && !p.own);
+		return { item, label, state: ready ? "downloaded" : "not-set-up" };
+	});
+}
+
+async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+	try {
+		const v: unknown = await request.json();
+		return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+	} catch {
+		return null;
+	}
+}
+
+const ITEM_ERROR = `item must be one of ${TOOL_ITEMS.join(", ")}`;
+
+/** `{ items: { item, label, state, path?, ok? }[] }`; `ok` is your copy's last check. */
+export async function GET() {
+	return Response.json({ items: await items() });
+}
+
+/** `{ item, path }`: checks the copy and, when it passes, uses it from now on (`{ ok: true, items }`);
+ *  otherwise saves nothing (422 `{ ok: false, problem }`). */
+export async function PUT(request: Request) {
+	const body = await readBody(request);
+	if (!body || !isToolItem(body.item)) return Response.json({ error: ITEM_ERROR }, { status: 400 });
+	if (!isAbsoluteToolPath(body.path)) return Response.json({ error: "path must be an absolute path" }, { status: 400 });
+	const result = await saveOwnCopy(body.item, body.path);
+	if (!result.ok) return Response.json({ ok: false, problem: result.problem }, { status: 422 });
+	return Response.json({ ok: true, items: await items() });
+}
+
+/** `{ item }`: back to the download, which starts now (its feature is requested). */
+export async function DELETE(request: Request) {
+	const body = await readBody(request);
+	if (!body || !isToolItem(body.item)) return Response.json({ error: ITEM_ERROR }, { status: 400 });
+	forgetOwnCopy(body.item);
+	requestFeature(TOOL_FEATURES[body.item]);
+	return Response.json({ items: await items() });
+}

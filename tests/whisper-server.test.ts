@@ -4,10 +4,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, it } from "node:test";
+import { ownToolsDeps } from "../src/server/own-tools.ts";
+import { runtimePaths } from "../src/server/runtime/paths.ts";
 import { pcmToWav, resetWhisperForTests, transcribePcm, warmWhisper, whisperDeps, whisperLanguage, whisperState } from "../src/server/whisper.ts";
 
 const original = { ...whisperDeps };
-afterEach(() => { Object.assign(whisperDeps, original); resetWhisperForTests(); });
+const savedTools = ownToolsDeps.saved;
+afterEach(() => { Object.assign(whisperDeps, original); resetWhisperForTests(); ownToolsDeps.saved = savedTools; });
+
+it("the worker is your own Dictation Python with your own Dictation model when you use them", () => {
+	ownToolsDeps.saved = () => ({});
+	assert.equal(whisperDeps.python(), runtimePaths().whisperPython);
+	ownToolsDeps.saved = () => ({ dictationPython: "/mine/bin/python", dictationModel: "/mine/whisper" });
+	assert.equal(whisperDeps.python(), "/mine/bin/python");
+	assert.equal(whisperDeps.modelPath(), "/mine/whisper");
+});
 
 /** A stand-in worker speaking the same line protocol: echoes the WAV size. */
 const FAKE = `

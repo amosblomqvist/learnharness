@@ -1,6 +1,6 @@
-import { runtimePaths } from "./runtime/paths.ts";
+import { toolPaths } from "./own-tools.ts";
 
-/** The runtime's video env (Manim, Kokoro, ffmpeg helpers). */
+/** The video Python: the user's own when they chose one, else the runtime's video env. */
 export function videoPython(): string {
-	return runtimePaths().videoPython;
+	return toolPaths().videoPython;
 }

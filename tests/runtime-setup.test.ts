@@ -222,13 +222,95 @@ test("a runtime with the old whisper piece installed wants dictation and downloa
 
 test("an own copy is never installed or counted and counts as ready", async () => {
 	const calls: Record<string, number> = {};
-	startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls)), ownCopies: () => new Set<PieceId>(["tex"]) });
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls)), ownCopies: () => new Map<PieceId, string | null>([["tex", null]]) });
 	await runtimeSetupIdle();
 	assert.deepEqual(calls, {});
 	const s = runtimeStatus();
 	assert.equal(s.ready.practice, true);
 	assert.equal(s.totalBytes, 0);
 	assert.deepEqual(s.pieces.find((p) => p.id === "tex"), { id: "tex", label: "tex", state: "ready", doneBytes: 0, totalBytes: 0, own: true });
+});
+
+const own = (entries: [PieceId, string | null][]) => () => new Map(entries);
+
+test("pointed items are never installed, and uv and Python aren't wanted when both envs are your own", async () => {
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({})), ownCopies: own([["video-env", null], ["whisper-env", null]]) });
+	requestFeature("videos");
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex", "kokoro", "ffmpeg", "whisper-model"]);
+	const s = runtimeStatus();
+	assert.deepEqual(s.ready, { practice: true, videos: true, dictation: true });
+	assert.equal(s.totalBytes, 400, "uv and Python aren't counted either");
+	assert.deepEqual(s.pieces.filter((p) => p.id === "uv" || p.id === "python").map((p) => p.state), ["missing", "missing"]);
+});
+
+test("an env built for you still brings uv and Python, even when the other env is your own", async () => {
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({})), ownCopies: own([["tex", null], ["video-env", null], ["kokoro", null], ["ffmpeg", null]]) });
+	requestFeature("videos");
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["uv", "python", "whisper-env", "whisper-model"]);
+	assert.equal(runtimeStatus().ready.videos, true, "your own LaTeX is the TeX videos need");
+});
+
+test("failure names the first failed wanted piece; Videos count TeX's failure as theirs", async () => {
+	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(["kokoro"]))));
+	requestFeature("videos");
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().failure, { practice: null, videos: "Couldn't install Voice model.", dictation: null });
+	restart();
+	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(["tex"]))));
+	requestFeature("videos");
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().failure, { practice: "Couldn't install LaTeX.", videos: "Couldn't install LaTeX.", dictation: null });
+});
+
+test("an own copy that failed its check blocks its feature with the reason and installs nothing", async () => {
+	const reason = "Your Dictation Python no longer works: can't import mlx_whisper";
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({})), ownCopies: own([["whisper-env", reason]]) });
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex", "whisper-model"]);
+	const s = runtimeStatus();
+	assert.deepEqual(s.pieces.find((p) => p.id === "whisper-env"), { id: "whisper-env", label: "whisper-env", state: "failed", doneBytes: 0, totalBytes: 0, own: true, error: reason, reason });
+	assert.equal(s.ready.dictation, false);
+	assert.equal(s.failure.dictation, reason);
+});
+
+test("switching an item back to download requests its feature once", async () => {
+	const pointed = new Map<PieceId, string | null>([["tex", null]]);
+	const calls: Record<string, number> = {};
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls)), ownCopies: () => pointed });
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, {});
+	pointed.delete("tex");
+	assert.equal(runtimeStatus().pieces.find((p) => p.id === "tex")?.state, "missing", "no longer shown as yours");
+	requestFeature("practice");
+	requestFeature("practice");
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, { tex: 1 });
+	assert.equal(runtimeStatus().ready.practice, true);
+});
+
+test("switching back mid-download: no second job, and the status follows the download", async () => {
+	const pointed = new Map<PieceId, string | null>([["kokoro", null]]);
+	const calls: Record<string, number> = {};
+	const ffmpeg = gate();
+	active.max = 0;
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls, new Set(), { ffmpeg: ffmpeg.promise })), ownCopies: () => pointed });
+	requestFeature("videos");
+	await until(() => calls.ffmpeg === 1);
+	pointed.delete("kokoro");
+	requestFeature("videos");
+	requestFeature("videos");
+	assert.equal(runtimeStatus().pieces.find((p) => p.id === "kokoro")?.state, "missing");
+	assert.equal(runtimeStatus().ready.videos, false);
+	ffmpeg.open();
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, "video-env": 1, ffmpeg: 1, kokoro: 1 });
+	assert.equal(active.max, 1);
+	assert.equal(runtimeStatus().ready.videos, true);
 });
 
 test("skipped status on CI, and a request there records nothing", async () => {
@@ -402,7 +484,7 @@ test("a follow-up run that throws is logged and marks pieces failed, never an un
 	let boom = false;
 	const ownCopies = () => {
 		if (boom) { boom = false; throw new Error("settings unreadable"); }
-		return new Set<PieceId>();
+		return new Map<PieceId, string | null>();
 	};
 	const logged: unknown[][] = [];
 	const realError = console.error;

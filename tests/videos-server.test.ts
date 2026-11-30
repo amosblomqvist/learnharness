@@ -12,6 +12,7 @@ import { toolsRoot } from "../src/server/video-sandbox.ts";
 import { writeVideo, newVideoId, projectPaths } from "../src/store/videos.ts";
 import type { VideoRecord, VideoScript, VideoSettings } from "../src/core/videos.ts";
 import type { RuntimeStatus } from "../src/server/runtime/setup.ts";
+import { forgetOwnChecks, ownToolsDeps } from "../src/server/own-tools.ts";
 
 const original = { ...videoDeps };
 let root = "";
@@ -38,6 +39,7 @@ const runtime = (percent: number, supported = true): RuntimeStatus => ({
 	supported, skipped: false, checked: true, pieces: [], doneBytes: 0, totalBytes: 0,
 	wanted: { practice: true, videos: true, dictation: true },
 	ready: { practice: true, videos: percent === 100, dictation: true }, percent: { practice: 100, videos: percent, dictation: 100 },
+	failure: { practice: null, videos: null, dictation: null },
 });
 const deferred = () => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };
 const waitFor = async (cond: () => boolean, ms = 3000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 5)); } };
@@ -262,6 +264,26 @@ test("while the runtime is being set up, a video doesn't start and says how far 
 	assert.equal(r.error?.step, "sources");
 	assert.equal(r.error!.message, "Setting up… (40%)");
 	assert.deepEqual(log, [], "no step ran");
+});
+
+test("own tools that stopped passing their check block videos with the problem list", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-own-py-"));
+	const python = path.join(dir, "bin", "python3");
+	fs.mkdirSync(path.dirname(python), { recursive: true });
+	fs.writeFileSync(python, `#!/bin/sh\necho '{"bad": ["manim", "kokoro"], "prefix": "${dir}", "base": "${dir}", "espeak": null}'\n`, { mode: 0o755 });
+	const saved = ownToolsDeps.saved;
+	ownToolsDeps.saved = () => ({ videoPython: python, latex: path.join(dir, "no-tex") });
+	forgetOwnChecks();
+	try {
+		const v = createVideo(settings());
+		await videoIdle(v.id);
+		const r = getVideo(v.id)!;
+		assert.equal(r.status, "failed");
+		assert.equal(r.error!.message, "Your LaTeX no longer works: not found\nYour Video Python no longer works: can't import manim, kokoro");
+		assert.deepEqual(log, [], "no step ran");
+	} finally {
+		ownToolsDeps.saved = saved;
+	}
 });
 
 test("on a machine the runtime doesn't support, a video says it needs Apple silicon", async () => {

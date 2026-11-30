@@ -18,6 +18,7 @@ import {
 	readPracticeSet, sniffFileKind, stageUpload, sweepStagedUploads, writePracticeSet,
 } from "../store/practice.ts";
 import { compileTex } from "./latex.ts";
+import { recheckOwnCopies } from "./own-tools.ts";
 import { jobCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
 
@@ -52,6 +53,8 @@ export const practiceDeps = {
 	readPage,
 	grade: gradeWork,
 	compile: compileTex,
+	/** Why the user's own LaTeX no longer works (re-checked at most once a minute); none when it does. */
+	recheck: () => recheckOwnCopies(["latex"]),
 	renderPage: async (pdfPath: string, page: number, crop?: Box): Promise<Buffer> => {
 		const [out] = await getHeadless().renderPdfPages(pdfPath, [page], crop ? { dpi: 200, crop } : { dpi: 200, fitLongSide: 1700 });
 		if (!out) throw new Error(`Couldn't render page ${page}.`);
@@ -219,6 +222,8 @@ async function generate(id: string): Promise<void> {
 	try {
 		const set = read(id);
 		if (!set) return;
+		const broken = await practiceDeps.recheck();
+		if (broken.length) throw new Error(broken.join("\n"));
 		const engine = practiceDeps.engine("teacher");
 		if (!engine) throw new Error(NO_MAIN);
 		const config = set.config;

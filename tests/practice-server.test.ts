@@ -9,6 +9,7 @@ import {
 } from "../src/server/practice.ts";
 import { defaultPracticeConfig, type PracticeConfig, type PracticeProblem } from "../src/core/practice.ts";
 import { writePracticeSet, newPracticeId } from "../src/store/practice.ts";
+import { forgetOwnChecks, ownToolsDeps } from "../src/server/own-tools.ts";
 
 const original = { ...practiceDeps };
 let root = "";
@@ -72,6 +73,22 @@ test("a compile failure gets one repair round; a second failure fails the set wi
 	assert.equal(failed.status, "failed");
 	assert.match(failed.error!.message, /Couldn't typeset the PDF: ! Missing \$ inserted\./);
 	assert.equal(failed.error!.during, "generating");
+});
+
+test("your own LaTeX that stopped working fails the set before any model is called", async () => {
+	const saved = ownToolsDeps.saved;
+	ownToolsDeps.saved = () => ({ latex: path.join(root, "uninstalled-texbin") });
+	forgetOwnChecks();
+	try {
+		const set = createPractice(config());
+		await practiceIdle(set.id);
+		const done = getPractice(set.id)!;
+		assert.equal(done.status, "failed");
+		assert.equal(done.error?.message, "Your LaTeX no longer works: not found");
+		assert.deepEqual(writes, [], "the writer never ran");
+	} finally {
+		ownToolsDeps.saved = saved;
+	}
 });
 
 test("no Main model: the set fails with where to set one, and Try again regenerates", async () => {

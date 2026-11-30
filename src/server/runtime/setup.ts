@@ -5,12 +5,14 @@ import { writeFileAtomicSync } from "../../store/atomic-write.ts";
 import { classifyFailure, releaseLock, runPieces } from "./engine.ts";
 import { PIECES, withLegacyState, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
 import { runtimePaths, runtimeRoot, runtimeSupported, type RuntimePaths } from "./paths.ts";
+import { forgetOwnChecks, ownPieces } from "../own-tools.ts";
 
 /**
  * The one setup job per process: installs the pieces of the features that are
  * wanted, in the background, and keeps a status the UI reads. Practice is
  * always wanted; videos and dictation once requested (`requested.json`) or
- * once one of their own pieces is installed. State lives on globalThis so dev
+ * once one of their own pieces is installed. A piece the user's own copy stands
+ * in for (own-tools.ts) is never installed. State lives on globalThis so dev
  * hot reloads and Next's separate module graphs share one job (and so one
  * download).
  */
@@ -31,6 +33,9 @@ export type RuntimeStatus = {
 	wanted: Record<Feature, boolean>;
 	ready: Record<Feature, boolean>;
 	percent: Record<Feature, number>;
+	/** Why a wanted feature can't be used: its first failed piece's reason (Videos: TeX's too),
+	 *  or `Your {item} no longer works: …` for an own copy that failed its check. */
+	failure: Record<Feature, string | null>;
 };
 
 /** What each feature downloads. Videos also need TeX, which practice brings. */
@@ -47,10 +52,17 @@ const IMPLIED_BY: Record<Feature, PieceId[]> = {
 };
 const REQUESTABLE = ["videos", "dictation"] as const;
 export type RequestableFeature = (typeof REQUESTABLE)[number];
+/** The env uv and Python build for a feature. */
+const ENV_OF: Partial<Record<Feature, PieceId>> = { videos: "video-env", dictation: "whisper-env" };
+const BUILDERS: PieceId[] = ["uv", "python"];
 
-/** Pieces the user's own copies stand in for: never installed, never counted, ready. */
-function ownCopies(): Set<PieceId> {
-	return new Set();
+/** Pieces own copies stand in for, each with why its copy failed its check (null: it works). */
+type OwnPieces = ReadonlyMap<PieceId, string | null>;
+
+/** What a feature needs: uv and Python only while its env is built for the user rather than their own copy. */
+function featurePieces(feature: Feature, own: OwnPieces): PieceId[] {
+	const env = ENV_OF[feature];
+	return FEATURES[feature].filter((id) => !BUILDERS.includes(id) || (env !== undefined && !own.has(env)));
 }
 
 export type SetupOptions = {
@@ -64,8 +76,8 @@ export type SetupOptions = {
 	lockPollMs?: number;
 	/** Test seam: free bytes on the runtime's volume. */
 	freeBytes?: (dir: string) => number;
-	/** Test seam: the pieces the user's own copies stand in for. */
-	ownCopies?: () => Set<PieceId>;
+	/** Test seam: the pieces the user's own copies stand in for, with their failed check's reason. */
+	ownCopies?: () => OwnPieces;
 };
 
 type Job = {
@@ -87,17 +99,20 @@ type Job = {
 	retryDelaysMs?: number[];
 	lockPollMs?: number;
 	freeBytes?: (dir: string) => number;
-	ownCopies: () => Set<PieceId>;
+	ownPieces: () => OwnPieces;
 };
 
 const g = globalThis as typeof globalThis & { __jltRuntime?: Job; __jltRuntimeSignals?: Set<NodeJS.Signals> };
 
 const missingStatus = (p: Piece): PieceStatus => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes });
-const ownStatus = (p: Piece): PieceStatus => ({ id: p.id, label: p.label, state: "ready", doneBytes: 0, totalBytes: 0, own: true });
+const ownStatus = (p: Piece, reason: string | null = null): PieceStatus =>
+	reason
+		? { id: p.id, label: p.label, state: "failed", doneBytes: 0, totalBytes: 0, own: true, error: reason, reason }
+		: { id: p.id, label: p.label, state: "ready", doneBytes: 0, totalBytes: 0, own: true };
 
 function job(o: SetupOptions = {}): Job {
-	// A job left by a hot reload of older code lacks `ownCopies`: start a fresh one (the lock keeps them apart).
-	if (g.__jltRuntime?.ownCopies) return g.__jltRuntime;
+	// A job left by a hot reload of older code lacks `ownPieces`: start a fresh one (the lock keeps them apart).
+	if (g.__jltRuntime?.ownPieces) return g.__jltRuntime;
 	const env = o.env ?? process.env;
 	const pieces = o.pieces ?? PIECES;
 	return (g.__jltRuntime = {
@@ -115,7 +130,7 @@ function job(o: SetupOptions = {}): Job {
 		retryDelaysMs: o.retryDelaysMs,
 		lockPollMs: o.lockPollMs,
 		freeBytes: o.freeBytes,
-		ownCopies: o.ownCopies ?? ownCopies,
+		ownPieces: o.ownCopies ?? ownPieces,
 	});
 }
 
@@ -142,8 +157,8 @@ function readRequested(p: RuntimePaths): Set<RequestableFeature> {
 }
 
 /** Which features are wanted, and the pieces to install for them (own copies left out). */
-function wantedNow(j: Job): { features: Record<Feature, boolean>; pieces: Piece[]; own: Set<PieceId> } {
-	const own = j.ownCopies();
+function wantedNow(j: Job): { features: Record<Feature, boolean>; pieces: Piece[]; own: OwnPieces } {
+	const own = j.ownPieces();
 	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false };
 	if (j.supported) {
 		const state = withLegacyState(readState(j.paths.state), j.pieces);
@@ -151,7 +166,7 @@ function wantedNow(j: Job): { features: Record<Feature, boolean>; pieces: Piece[
 		features.practice = true;
 		for (const f of REQUESTABLE) features[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined);
 	}
-	const ids = new Set((Object.keys(FEATURES) as Feature[]).filter((f) => features[f]).flatMap((f) => FEATURES[f]));
+	const ids = new Set((Object.keys(FEATURES) as Feature[]).filter((f) => features[f]).flatMap((f) => featurePieces(f, own)));
 	return { features, pieces: j.pieces.filter((p) => ids.has(p.id) && !own.has(p.id)), own };
 }
 
@@ -198,7 +213,7 @@ function run(j: Job): void {
 	const { pieces, own } = wantedNow(j);
 	const ids = new Set(pieces.map((p) => p.id));
 	// Own copies are ready; pieces nothing wanted needs are missing; the rest keep what is known.
-	j.statuses = j.pieces.map((p, i) => (own.has(p.id) ? ownStatus(p) : !ids.has(p.id) ? missingStatus(p) : j.statuses[i]?.own ? missingStatus(p) : j.statuses[i]!));
+	j.statuses = j.pieces.map((p, i) => (own.has(p.id) ? ownStatus(p, own.get(p.id)) : !ids.has(p.id) ? missingStatus(p) : j.statuses[i]?.own ? missingStatus(p) : j.statuses[i]!));
 	if (pieces.length === 0) return set(j, j.statuses, true);
 	const abort = (j.abort = new AbortController());
 	hookSignals();
@@ -252,12 +267,13 @@ export function startRuntimeSetup(o: SetupOptions = {}): void {
 /** Records that the user wants `feature` (kept across restarts) and installs its
  *  pieces: now, or right after the running job, in this same process. Does
  *  nothing where setup never runs (unsupported, CI, tests). */
-export function requestFeature(feature: RequestableFeature): void {
+export function requestFeature(feature: Feature): void {
 	try {
 		const j = job();
 		if (!j.supported || j.skip) return;
 		const requested = readRequested(j.paths);
-		if (!requested.has(feature)) {
+		// Practice is always wanted: nothing to record, but what it lacks is installed (an own LaTeX switched back to the download).
+		if (feature !== "practice" && !requested.has(feature)) {
 			requested.add(feature);
 			fs.mkdirSync(j.paths.root, { recursive: true });
 			writeFileAtomicSync(requestedFile(j.paths), `${JSON.stringify({ features: REQUESTABLE.filter((f) => requested.has(f)) }, null, "\t")}\n`);
@@ -270,9 +286,11 @@ export function requestFeature(feature: RequestableFeature): void {
 	}
 }
 
-/** Restarts the job for the wanted pieces; the engine skips pieces that are already ready. */
+/** Restarts the job for the wanted pieces (the engine skips pieces that are already ready)
+ *  and checks the user's own copies again. */
 export function retryRuntimeSetup(): void {
 	try {
+		forgetOwnChecks();
 		safeRun(job(), "retry setup");
 	} catch (err) {
 		console.error("[runtime] could not retry setup:", err);
@@ -291,7 +309,7 @@ export async function refreshRuntimeStatus(): Promise<RuntimeStatus> {
 	if (j.supported && !j.running) {
 		const state = withLegacyState(readState(j.paths.state), j.pieces);
 		const { pieces, own } = wantedNow(j);
-		const next = j.pieces.map((p) => (own.has(p.id) ? ownStatus(p) : missingStatus(p)));
+		const next = j.pieces.map((p) => (own.has(p.id) ? ownStatus(p, own.get(p.id)) : missingStatus(p)));
 		if (pieces.length === 0) set(j, next, true);
 		for (const [n, piece] of pieces.entries()) {
 			const i = j.pieces.indexOf(piece);
@@ -321,29 +339,41 @@ export function runtimeStatus(): RuntimeStatus {
 const doneOf = (s: PieceStatus) => (s.state === "ready" ? s.totalBytes : Math.min(s.doneBytes, s.totalBytes));
 
 function summarize(j: Job): RuntimeStatus {
-	const { features: wanted, pieces } = wantedNow(j);
+	const { features: wanted, pieces, own } = wantedNow(j);
+	// Own copies as their last check left them; a piece no longer pointed at one is missing until a job looks.
+	const statuses = j.statuses.map((s) => {
+		const piece = j.pieces.find((p) => p.id === s.id);
+		if (!piece) return { ...s };
+		return own.has(s.id) ? ownStatus(piece, own.get(s.id)) : s.own ? missingStatus(piece) : { ...s };
+	});
 	const ready = {} as Record<Feature, boolean>;
 	const percent = {} as Record<Feature, number>;
-	for (const [feature, ids] of Object.entries(FEATURES) as [Feature, PieceId[]][]) {
-		const group = j.statuses.filter((s) => ids.includes(s.id));
+	const failure = {} as Record<Feature, string | null>;
+	for (const feature of Object.keys(FEATURES) as Feature[]) {
+		const ids = featurePieces(feature, own);
+		const group = statuses.filter((s) => ids.includes(s.id));
 		const total = group.reduce((n, s) => n + s.totalBytes, 0);
 		const done = group.reduce((n, s) => n + doneOf(s), 0);
 		ready[feature] = group.length > 0 && group.every((s) => s.state === "ready");
 		percent[feature] = ready[feature] ? 100 : total ? Math.min(99, Math.round((100 * done) / total)) : 0;
+		// Videos render with practice's TeX, so its failure is theirs too.
+		const uses = feature === "videos" ? ["tex", ...ids] : ids;
+		const failed = statuses.find((s) => uses.includes(s.id) && s.state === "failed");
+		failure[feature] = wanted[feature] && failed ? (failed.reason ?? failed.error ?? null) : null;
 	}
-	// Videos render with practice's TeX.
 	ready.videos &&= ready.practice;
 	if (!ready.videos) percent.videos = Math.min(percent.videos, 99);
-	const counted = j.statuses.filter((s) => pieces.some((p) => p.id === s.id));
+	const counted = statuses.filter((s) => pieces.some((p) => p.id === s.id));
 	return {
 		supported: j.supported,
 		skipped: j.skip,
 		checked: !j.supported || j.checked,
-		pieces: j.statuses.map((s) => ({ ...s })),
+		pieces: statuses,
 		doneBytes: counted.reduce((n, s) => n + doneOf(s), 0),
 		totalBytes: counted.reduce((n, s) => n + s.totalBytes, 0),
 		wanted,
 		ready,
 		percent,
+		failure,
 	};
 }

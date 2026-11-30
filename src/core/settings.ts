@@ -343,6 +343,23 @@ export interface GeneralSettings {
 	autoUpdate?: boolean;
 }
 
+/** The downloads the user can point at their own copy instead (Settings → Tools). */
+export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel"] as const;
+export type ToolItem = (typeof TOOL_ITEMS)[number];
+/** Each item pointed at the user's own copy: an absolute path (LaTeX: a TeX bin folder;
+ *  the Pythons and ffmpeg: the program; the models: their folder). Absent = downloaded. */
+export type ToolsSettings = Partial<Record<ToolItem, string>>;
+
+export const isToolItem = (value: unknown): value is ToolItem => typeof value === "string" && (TOOL_ITEMS as readonly string[]).includes(value);
+/** An absolute path, never relative or `~`: what an own copy is saved as. */
+export const isAbsoluteToolPath = (value: unknown): value is string => typeof value === "string" && value.startsWith("/") && !value.includes("\0");
+
+function sanitizeTools(raw: Record<string, unknown>): ToolsSettings {
+	const out: ToolsSettings = {};
+	for (const item of TOOL_ITEMS) if (isAbsoluteToolPath(raw[item])) out[item] = raw[item];
+	return out;
+}
+
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	language?: DictationLanguage;
@@ -537,6 +554,8 @@ export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
+	/** Downloads pointed at the user's own copies (written only after their check passes). */
+	tools?: ToolsSettings;
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	agent?: AgentSettings;
@@ -940,6 +959,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 			isDictationLanguage((raw as Record<string, unknown>).language)
 			? { language: (raw as DictationSettings).language }
 			: {};
+	}
+	if (r.tools !== undefined) {
+		out.tools = r.tools !== null && typeof r.tools === "object" && !Array.isArray(r.tools) ? sanitizeTools(r.tools as Record<string, unknown>) : {};
 	}
 	if (r.claudeCode !== undefined) {
 		const raw = r.claudeCode;

@@ -21,6 +21,7 @@ import { gatherSources, type GatheredSources } from "./video-sources.ts";
 import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, refreshSceneHeader, renderScene } from "./video-media.ts";
 import { killTree, runSandboxed, toolsRoot } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
+import { ownSandbox, recheckOwnCopies, VIDEO_ITEMS } from "./own-tools.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
 import { jobCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
@@ -56,6 +57,8 @@ export const videoDeps = {
 		return spec ? piEngineForSpec(spec, true) : undefined;
 	},
 	tools: runtimeStatus,
+	/** Why the user's own tools no longer work (re-checked at most once a minute); none when they do. */
+	recheck: () => recheckOwnCopies(VIDEO_ITEMS),
 	gather: gatherSources,
 	write: writeScript,
 	clarity: reviewClarity,
@@ -286,14 +289,17 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 	const steps = VIDEO_STEPS.slice(VIDEO_STEPS.indexOf(from));
 	let current: VideoStep = from;
 	try {
+		if (!videoDeps.tools().supported) throw new Error("Videos need a Mac with Apple silicon.");
+		// Own tools that stopped working say so, never a cryptic render error later.
+		const broken = await videoDeps.recheck();
+		if (broken.length) throw new Error(broken.join("\n"));
 		const tools = videoDeps.tools();
-		if (!tools.supported) throw new Error("Videos need a Mac with Apple silicon.");
 		if (!tools.ready.videos) throw new Error(`Setting up… (${tools.percent.videos}%)`);
 		const main = () => { const e = videoDeps.engine("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return e; };
 		let record = read(id)!;
 		const runPython = (paths: ProjectPaths) => async (code: string) => {
 			fs.mkdirSync(paths.intermediate, { recursive: true });
-			const r = await runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild });
+			const r = await runSandboxed([videoPython(), "-c", code], { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 30_000, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
 			return `${r.stdout}${r.stderr ? `\n${r.stderr.slice(-3000)}` : ""}${r.timedOut ? "\n(timed out after 30 s)" : ""}`;
 		};
 		let durations: unknown = null;
@@ -473,7 +479,7 @@ async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promis
 function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
 	const sandbox = async (args: string[], timeoutMs: number) => {
 		fs.mkdirSync(paths.intermediate, { recursive: true });
-		const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild });
+		const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
 		// A refusal is the profile's problem, not the scene's: stop with the path instead of burning layout rounds.
 		if (r.denied.length) throw new FatalToolError(`the sandbox blocked ${r.denied[0]}`);
 		return r;

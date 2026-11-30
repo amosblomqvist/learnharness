@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { toolPaths } from "../../own-tools.ts";
 import type { Piece } from "../manifest.ts";
 import { buildEnv, type HfModel, hfSnapshot, installSnapshot, managedPython, moveIntoPlace, output, PYTHON_DIR, shortDigest } from "./common.ts";
 
@@ -43,7 +44,8 @@ export function whisperModelPiece(pin: WhisperPin): Piece {
 		needs: ["whisper-env"],
 		legacy: (state) => oldVersion(state).endsWith(`+${pin.model.revision.slice(0, 12)}`),
 		async install(ctx) {
-			await installSnapshot(ctx, ctx.paths.whisperPython, pin.model);
+			// With whichever Dictation Python is in use (mlx-whisper brings huggingface_hub).
+			await installSnapshot(ctx, toolPaths(ctx.paths).dictationPython, pin.model);
 		},
 		async verify(p) {
 			const snapshot = hfSnapshot(p, pin.model);

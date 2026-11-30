@@ -10,6 +10,8 @@ import { videoPython } from "../src/server/video-tools.ts";
 import { rewriteSceneHeader, sceneHeader } from "../src/agent/video/coder.ts";
 import { toolsRoot } from "../src/server/video-sandbox.ts";
 import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
+import { checkOwnCopy, ownCopyRoots, ownToolsDeps } from "../src/server/own-tools.ts";
+import { PINS } from "../src/server/runtime/manifest.ts";
 
 const original = { ...mediaDeps };
 type Call = { kind: "python" | "ffmpeg" | "sandboxed"; args: string[]; input?: string; cwd?: string };
@@ -43,7 +45,8 @@ beforeEach(() => {
 		},
 	});
 });
-afterEach(() => { Object.assign(mediaDeps, original); });
+const savedTools = ownToolsDeps.saved;
+afterEach(() => { Object.assign(mediaDeps, original); ownToolsDeps.saved = savedTools; });
 
 const script: VideoScript = { title: "GD", slug: "gd", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "Hi {X} there.", onScreen: "" }] }, { name: "Scene2_B", title: "B", part: "example", segments: [{ key: "s2_seg1", text: "Bye.", onScreen: "" }] }] };
 const settings = (kind: "full" | "short" = "full", voice: "am_puck" | "af_heart" = "am_puck"): VideoSettings => ({ kind, sources: [], minutes: kind === "short" ? 1 : 5, voice, review: false, concept: "" });
@@ -93,6 +96,45 @@ test("render: sandboxed Manim at 1080p 30 fps for full videos; shorts let vertic
 	const vert = await renderScene("Scene1_A", p, settings("short"));
 	assert.equal(calls[0]!.args.includes("--fps"), false);
 	assert.match(vert, /1920p30\/Scene1_A\.mp4$/);
+});
+
+test("render: your own Video Python runs in a sandbox that opens exactly your tools' install roots", async () => {
+	// Install roots must pass the sandbox's checks, which refuse system temp: the fixture lives in ~/.cache.
+	fs.mkdirSync(path.join(os.homedir(), ".cache"), { recursive: true });
+	const dir = fs.mkdtempSync(path.join(os.homedir(), ".cache", "jlt-own-tools-media-"));
+	try {
+		const python = path.join(dir, "bin", "python3");
+		fs.mkdirSync(path.dirname(python), { recursive: true });
+		fs.writeFileSync(python, `#!/bin/sh\necho '{"bad": [], "prefix": "${dir}", "base": "${dir}", "espeak": null}'\n`, { mode: 0o755 });
+		ownToolsDeps.saved = () => ({ videoPython: python });
+		assert.deepEqual(await checkOwnCopy("videoPython", python), { ok: true });
+		let seen: { allowRoots?: string[] } = {};
+		mediaDeps.sandboxed = async (args: string[], o: { cwd: string; allowRoots?: string[] }) => { calls.push({ kind: "sandboxed", args, cwd: o.cwd }); seen = o; return ok; };
+		await renderScene("Scene1_A", projectPaths("vid_abc123", "gd", root), settings("full"));
+		assert.equal(calls[0]!.args[0], python);
+		assert.deepEqual(seen.allowRoots, ownCopyRoots());
+		assert.deepEqual(seen.allowRoots, [fs.realpathSync.native(dir)]);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("narration: your own voice model is the Kokoro-82M Kokoro loads by name, offline, for that run only", async () => {
+	const voice = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-own-voice-"));
+	ownToolsDeps.saved = () => ({ voiceModel: voice });
+	let home = "";
+	const python = mediaDeps.python;
+	mediaDeps.python = async (args: string[], o: { input?: string; cwd?: string; env?: Record<string, string> }) => {
+		home = o.env?.HF_HOME ?? "";
+		const model = path.join(home, "hub", "models--hexgrad--Kokoro-82M");
+		assert.equal(fs.readFileSync(path.join(model, "refs", "main"), "utf8"), PINS.kokoro.revision);
+		assert.equal(fs.realpathSync(path.join(model, "snapshots", PINS.kokoro.revision)), fs.realpathSync(voice));
+		return python(args, o);
+	};
+	await generateNarration(script, projectPaths("vid_abc123", "gd", root), settings());
+	assert.ok(home);
+	assert.equal(fs.existsSync(home), false, "removed when the run ends");
+	assert.equal(fs.existsSync(voice), true, "your folder is never touched");
 });
 
 test("render alongside others: each scene gets its own Manim folder (LaTeX files can't collide) and lands where join looks", async () => {

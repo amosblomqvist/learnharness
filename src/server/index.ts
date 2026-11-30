@@ -79,3 +79,4 @@ export * from "./videos.ts";
 export * from "./video-files.ts";
 export * from "./video-read.ts";
 export { startRuntimeSetup, retryRuntimeSetup, requestFeature, runtimeStatus, type RuntimeStatus } from "./runtime/setup.ts";
+export { TOOL_FEATURES, TOOL_LABELS, TOOL_PIECES, ownCopyResults, forgetOwnCopy, saveOwnCopy, type CheckResult } from "./own-tools.ts";

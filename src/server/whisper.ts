@@ -4,18 +4,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ROOT } from "../../config.ts";
-import { PINS } from "./runtime/manifest.ts";
-import { runtimeEnv, runtimePaths } from "./runtime/paths.ts";
-import { hfSnapshot } from "./runtime/pieces/common.ts";
+import { runtimeEnv } from "./runtime/paths.ts";
+import { toolPaths } from "./own-tools.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
 import { withoutSecrets } from "./video-sandbox.ts";
 
 /**
  * On-device dictation (Just Learn Things, plan 6): Whisper Large v3 Turbo
  * through mlx-whisper, in one long-lived Python worker that keeps the model
- * loaded. Audio never leaves the machine. The worker is the runtime's
- * whisper env, and the model its pinned snapshot in the runtime, loaded
- * offline.
+ * loaded. Audio never leaves the machine. The worker is the Dictation Python
+ * (the runtime's whisper env or the user's own) and the model the Dictation
+ * model (the runtime's pinned snapshot or the user's own folder), loaded offline.
  */
 
 export const WHISPER_MODEL_LABEL = "Whisper Large v3 Turbo";
@@ -36,9 +35,9 @@ export const whisperDeps = {
 		const s = runtimeStatus();
 		return { ready: s.ready.dictation, percent: s.percent.dictation };
 	},
-	python: (): string => runtimePaths().whisperPython,
-	/** The pinned model's snapshot folder (config + weights) in the runtime. */
-	modelPath: (): string => hfSnapshot(runtimePaths(), PINS.whisper.model),
+	python: (): string => toolPaths().dictationPython,
+	/** The model's folder (config + weights): the pinned snapshot in the runtime, or the user's own. */
+	modelPath: (): string => toolPaths().dictationModel,
 	spawnWorker: (python: string, model: string): ChildProcessWithoutNullStreams =>
 		spawn(python, ["-I", path.join(/* turbopackIgnore: true */ ROOT, "src", "server", "whisper", "worker.py"), model], {
 			env: { ...runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1" },

@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { runtimeEnv, runtimePaths, runtimeSupported } from "./runtime/paths.ts";
+import { runtimeSupported } from "./runtime/paths.ts";
+import { toolEnv, toolPaths } from "./own-tools.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
 import { withoutSecrets } from "./video-sandbox.ts";
 
-/** Typesetting practice sets: on Apple silicon with the runtime's TeX, elsewhere
- *  with the learner's own TeX installation (MacTeX / TeX Live). latexmk drives pdflatex. */
+/** Typesetting practice sets: with the LaTeX the learner chose in Settings → Tools; else on
+ *  Apple silicon with the runtime's TeX, elsewhere with the TeX installation on PATH
+ *  (MacTeX / TeX Live). latexmk drives pdflatex. */
 
 export const latexDeps = {
 	supported: (): boolean => runtimeSupported(),
@@ -17,8 +19,9 @@ export const latexDeps = {
 	},
 	/** latexmk's path, or null when TeX is not installed. */
 	findLatexmk: (): string | null => {
-		if (latexDeps.supported()) {
-			const latexmk = path.join(runtimePaths().texBin, "latexmk");
+		const tools = toolPaths();
+		if (tools.own.latex || latexDeps.supported()) {
+			const latexmk = path.join(tools.latexBin, "latexmk");
 			return fs.existsSync(latexmk) ? latexmk : null;
 		}
 		const dirs = [...(process.env.PATH ?? "").split(path.delimiter), "/Library/TeX/texbin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"];
@@ -49,7 +52,7 @@ export function latexErrors(log: string): string {
 /** Compile `<dir>/<base>.tex` to `<dir>/<base>.pdf`. */
 export async function compileTex(dir: string, base = "set"): Promise<CompileResult> {
 	const supported = latexDeps.supported();
-	// Apple silicon: the runtime's TeX, never the learner's; a missing latexmk means it isn't set up yet.
+	// Apple silicon: the runtime's TeX or the one chosen in Settings → Tools, never another; a missing latexmk means it isn't set up yet.
 	const tex = supported ? latexDeps.setup() : null;
 	const latexmk = tex && !tex.ready ? null : latexDeps.findLatexmk();
 	if (!latexmk) {
@@ -64,7 +67,7 @@ export async function compileTex(dir: string, base = "set"): Promise<CompileResu
 		execFile(/* turbopackIgnore: true */ latexmk, ["-pdf", "-interaction=nonstopmode", "-halt-on-error", `${base}.tex`], {
 			cwd: dir,
 			timeout: latexDeps.timeoutMs,
-			env: supported ? runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv) : { ...process.env, PATH: `${texbin}${path.delimiter}${process.env.PATH ?? ""}` },
+			env: supported ? toolEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv) : { ...process.env, PATH: `${texbin}${path.delimiter}${process.env.PATH ?? ""}` },
 			maxBuffer: 8 * 1024 * 1024,
 		}, () => resolve());
 	});

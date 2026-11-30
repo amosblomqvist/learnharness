@@ -6,7 +6,8 @@ import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../c
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
 import { rewriteSceneHeader, sceneHeader } from "../agent/video/coder.ts";
-import { runtimeEnv, runtimePaths } from "./runtime/paths.ts";
+import { runtimePaths } from "./runtime/paths.ts";
+import { ownEspeakData, ownSandbox, ownVoiceHome, toolEnv, toolPaths } from "./own-tools.ts";
 import { killTree, runSandboxed, toolsRoot, withoutSecrets, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
 
@@ -17,7 +18,7 @@ import { videoPython } from "./video-tools.ts";
  * in CMU Concrete — the lessons' academic font — with an .srt alongside).
  */
 
-export type RunOpts = { cwd?: string; input?: string; signal?: AbortSignal; onChild?(c: ChildProcess): void; timeoutMs?: number };
+export type RunOpts = { cwd?: string; input?: string; signal?: AbortSignal; onChild?(c: ChildProcess): void; timeoutMs?: number; env?: Record<string, string> };
 type RunResult = Pick<SandboxResult, "code" | "stdout" | "stderr">;
 
 function run(cmd: string, args: string[], o: RunOpts, env: NodeJS.ProcessEnv): Promise<RunResult> {
@@ -38,34 +39,40 @@ function run(cmd: string, args: string[], o: RunOpts, env: NodeJS.ProcessEnv): P
 	});
 }
 
-/** Server-owned processes: no secrets, the runtime's tools and caches, and Hugging Face
- *  offline, so Kokoro loads its pinned snapshot and never fetches or moves refs. */
-export const serverEnv = (): NodeJS.ProcessEnv => ({ ...runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONDONTWRITEBYTECODE: "1" });
+/** Server-owned processes: no secrets, the user's own tools then the runtime's, the runtime's
+ *  caches, and Hugging Face offline, so Kokoro loads its pinned snapshot and never fetches or moves refs. */
+export const serverEnv = (): NodeJS.ProcessEnv => ({ ...toolEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONDONTWRITEBYTECODE: "1" });
 
 export const mediaDeps = {
 	/** The app's own Python: always isolated (-I), so nothing in its working folder is ever imported,
 	 *  and writing no bytecode (-B; -I ignores PYTHONDONTWRITEBYTECODE), so python/video_utils stays clean. */
-	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), ["-B", ...(args[0] === "-I" ? args : ["-I", ...args])], o, serverEnv()),
-	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(runtimePaths().ffmpeg, args, o, serverEnv()),
+	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), ["-B", ...(args[0] === "-I" ? args : ["-I", ...args])], o, { ...serverEnv(), ...o.env }),
+	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(toolPaths().ffmpeg, args, o, serverEnv()),
 	sandboxed: runSandboxed,
 	/** A media file's length in seconds (ffprobe); 0 when it can't be read. */
 	probe: async (file: string): Promise<number> => {
-		const r = await run(runtimePaths().ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeoutMs: 30_000 }, serverEnv());
+		const r = await run(toolPaths().ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeoutMs: 30_000 }, serverEnv());
 		const n = Number(r.stdout.trim());
 		return Number.isFinite(n) ? n : 0;
 	},
-	/** The video env's espeak-ng data (espeakng_loader's copy), which Kokoro's misaki uses for unknown words. */
+	/** The video env's espeak-ng data (espeakng_loader's copy), which Kokoro's misaki uses for unknown words.
+	 *  Your own Video Python's is where its check found it. */
 	espeakData: (): string => {
+		if (toolPaths().own.videoPython) {
+			const data = ownEspeakData();
+			if (!data) throw new Error("Your Video Python no longer works: can't import espeakng_loader");
+			return data;
+		}
 		const lib = path.join(runtimePaths().videoEnv, "lib");
 		const py = fs.readdirSync(lib).find((n) => /^python3\.\d+$/.test(n)) ?? "python3.12";
 		return path.join(lib, py, "site-packages", "espeakng_loader", "espeak-ng-data");
 	},
-	/** The folder holding CMU Concrete's OTF files (the runtime TeX's cm-unicode). */
+	/** The folder holding CMU Concrete's OTF files (cm-unicode, in the TeX in use). */
 	captionFontsDir: (): string => {
 		const p = runtimePaths();
 		const fallback = path.join(p.texRoot, "texmf-dist", "fonts", "opentype", "public", "cm-unicode");
 		try {
-			const out = execFileSync(path.join(p.texBin, "kpsewhich"), ["cmunorm.otf"], { encoding: "utf8", env: serverEnv() });
+			const out = execFileSync(path.join(toolPaths().latexBin, "kpsewhich"), ["cmunorm.otf"], { encoding: "utf8", env: serverEnv() });
 			return out.trim() ? path.dirname(out.trim()) : fallback;
 		} catch { return fallback; }
 	},
@@ -162,10 +169,12 @@ export async function generateNarration(script: Pick<VideoScript, "scenes" | "pr
 	fs.rmSync(paths.audio, { recursive: true, force: true }); // never append to old audio
 	fs.mkdirSync(paths.audio, { recursive: true });
 	const { phonemes, respell } = pronunciationsFor(script);
+	// Your own voice model: Kokoro finds it by name in a Hugging Face home of its own for this run.
+	const voice = ownVoiceHome();
 	const r = await withShortEspeakData((espeak_data) => {
 		const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice, phonemes, respell, espeak_data });
-		return mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
-	});
+		return mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000, ...(voice ? { env: { HF_HOME: voice.home } } : {}) });
+	}).finally(() => voice?.cleanup());
 	check(r, "Narration");
 	return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown;
 }
@@ -195,7 +204,7 @@ export async function renderScene(name: string, paths: ProjectPaths, settings: V
 	const ownDir = `media/scenes/${name}`;
 	// vertical() in the scene file sets 1080×1920 @ 30 for shorts; full videos are 1080p at 30 fps.
 	const args = [videoPython(), "-m", "manim", "render", o.quality ?? "-qh", ...(settings.kind === "full" ? ["--fps", String(VIDEO_FPS)] : []), "--disable_caching", ...(o.own ? ["--media_dir", ownDir] : []), `src/${path.basename(paths.sceneFile)}`, name];
-	const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild });
+	const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs: 2 * 60 * 60_000, signal: o.signal, onChild: o.onChild, ...ownSandbox() });
 	check(r, `Rendering ${name}`);
 	const out = renderedPath(name, paths, settings);
 	if (o.own) {

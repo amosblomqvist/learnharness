@@ -49,12 +49,12 @@ export function withoutSecrets(env: Env): Env {
 	return out;
 }
 
-/** A sandboxed run's environment: no secrets, the runtime's tools first, and every
- *  cache (TeX's, dvisvgm's, fontconfig's) in its own temp folder, since the
- *  sandbox can't write the runtime. */
-export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimePaths(), supported = runtimeSupported()): Env {
+/** A sandboxed run's environment: no secrets, the user's own tools' bin folders (`bins`)
+ *  then the runtime's tools first, and every cache (TeX's, dvisvgm's, fontconfig's) in its
+ *  own temp folder, since the sandbox can't write the runtime. */
+export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimePaths(), supported = runtimeSupported(), bins: string[] = []): Env {
 	const out = withoutSecrets(env);
-	const extra = [p.bin, p.texBin];
+	const extra = [...bins, p.bin, p.texBin];
 	// Apple silicon: the runtime's tools and the system's only, so nothing falls back to MacTeX or Homebrew.
 	const rest = supported ? SYSTEM_BIN : (env.PATH ?? "/usr/bin:/bin").split(path.delimiter).filter((d) => !extra.includes(d));
 	out.PATH = [...extra, ...rest].join(path.delimiter);
@@ -122,7 +122,7 @@ function isInstallPrefix(root: string): boolean {
  *  a tool: a protected folder or one holding it, a folder right in the home folder, anything in
  *  another user's home folder or /Users/Shared, in system temp or in the app's own folders.
  *  Every comparison ignores letter case, as the disk and the sandbox do. */
-function installRoot(root: string): string {
+export function installRoot(root: string): string {
 	const real = realish(root);
 	const refuse = () => new Error(`The sandbox won't open ${real} to your tools: point at the tool's own install folder instead.`);
 	for (const p of PROTECTED()) if (inside(p, real) || inside(realish(p), real)) throw refuse();
@@ -208,12 +208,13 @@ export function killTree(child: ChildProcess): void {
 }
 
 /** Run `args` (argv[0] is the program) inside the sandbox, in `cwd`. It may write only `writeDir`
- *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder. */
-export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[]; allowRoots?: string[] }): Promise<SandboxResult> {
+ *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder.
+ *  `allowRoots` and `bins`: the user's own tools' install roots and bin folders (own-tools.ts ownSandbox). */
+export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[]; allowRoots?: string[]; bins?: string[] }): Promise<SandboxResult> {
 	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: sandboxReadable(o.readable), listable: [realish(toolsRoot())], closing: sandboxDenied(o.allowRoots ?? []) });
 	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
 	return new Promise((resolve) => {
-		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
+		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir, runtimePaths(), runtimeSupported(), o.bins) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);
 		let stdout = "";
 		let stderr = "";

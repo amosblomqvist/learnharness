@@ -29,6 +29,7 @@ const status = (over: Partial<RuntimeStatus> & { state?: string; failedId?: stri
 		pieces: IDS.map((id) => ({ id, label: id, state: (id === failedId ? "failed" : state) as never, doneBytes: 0, totalBytes: 1 })),
 		ready: { practice: false, videos: false, dictation: false },
 		percent: { practice: 10, videos: 40, dictation: 5 },
+		failure: { practice: null, videos: null, dictation: null },
 		...rest,
 	};
 };
