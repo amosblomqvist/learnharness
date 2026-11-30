@@ -6,9 +6,11 @@ import { afterEach, beforeEach, test } from "node:test";
 import {
 	approveVideo, createVideo, getVideo, makeShortFrom, retryVideo, reviseScript, stopVideo, updateScript, videoDeps, videoIdle,
 } from "../src/server/videos.ts";
-import { LayoutCapError } from "../src/agent/video/coder.ts";
-import { writeVideo, newVideoId } from "../src/store/videos.ts";
-import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+import { LayoutCapError, sceneHeader } from "../src/agent/video/coder.ts";
+import { mediaDeps } from "../src/server/video-media.ts";
+import { toolsRoot } from "../src/server/video-sandbox.ts";
+import { writeVideo, newVideoId, projectPaths } from "../src/store/videos.ts";
+import type { VideoRecord, VideoScript, VideoSettings } from "../src/core/videos.ts";
 import type { RuntimeStatus } from "../src/server/runtime/setup.ts";
 
 const original = { ...videoDeps };
@@ -328,4 +330,29 @@ test("when the reads run out, the clearest version seen goes on, not the last on
 	await videoIdle(v.id);
 	assert.equal(reads, 3);
 	assert.match(getVideo(v.id)!.script!.scenes[0]!.segments[0]!.text, /^Version 2 /, "version 2 had 1 hard sentence; version 3 had 5");
+});
+
+test("validate and screenshots give an old scene file today's header before the sandboxed run sees it", async () => {
+	const sandboxed = mediaDeps.sandboxed;
+	try {
+		for (const kind of ["full", "short"] as const) {
+			const id = newVideoId();
+			const paths = projectPaths(id, "gradient_descent", root);
+			const record = { id, kind, settings: settings({ kind }), script: script() } as unknown as VideoRecord;
+			const code = "class Scene1_Why(Scene):\n    def construct(self):\n        self.wait(1)\n";
+			const today = `${sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind })}${code}`;
+			const seen: string[] = [];
+			mediaDeps.sandboxed = async () => { seen.push(fs.readFileSync(paths.sceneFile, "utf8")); return { code: 0, stdout: "TOTAL: 0 issues", stderr: "", denied: [], timedOut: false }; };
+			const tools = original.coderTools(record, paths, { id, signal: new AbortController().signal, onChild: () => {} });
+			fs.mkdirSync(paths.src, { recursive: true });
+			const old = `${sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/old/durations.json", kind })}${code}`;
+			fs.writeFileSync(paths.sceneFile, old);
+			await tools.validate();
+			assert.deepEqual(seen, [today], `${kind}: validate`);
+			fs.writeFileSync(paths.sceneFile, old);
+			await tools.screenshots().catch(() => "");
+			// Screenshots' own validator run comes first (then any cue-frame renders it falls back to).
+			assert.equal(seen[1], today, `${kind}: screenshots`);
+		}
+	} finally { mediaDeps.sandboxed = sandboxed; }
 });

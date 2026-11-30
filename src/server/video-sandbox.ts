@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ROOT } from "../../config.ts";
-import { runtimePaths, runtimeSupported, type RuntimePaths } from "./runtime/paths.ts";
+import { PATHS, ROOT } from "../../config.ts";
+import { runtimePaths, runtimeRoot, runtimeSupported, type RuntimePaths } from "./runtime/paths.ts";
 
 /**
  * Model-written Python (videos, Just Learn Things project 3) runs through
@@ -69,16 +69,38 @@ export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimeP
 
 const q = (p: string) => JSON.stringify(p);
 
+/** Nothing that hands work to launchd or another app, which would run outside the sandbox. */
+const LAUNCHERS = `(deny process-exec ${["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/lsappinfo", "/usr/bin/security", "/bin/launchctl"].map((b) => `(literal ${q(b)})`).join(" ")})`;
+
+/** Folders no install root may be, or hold: the system, the user's files, the app, its runtime
+ *  and data, and the denied trees themselves. */
+const PROTECTED = () => ["/", os.homedir(), "/usr", "/usr/local", "/bin", "/sbin", "/System", "/Library", "/private", "/opt", "/opt/homebrew", "/Applications", "/Users", "/Volumes", ...FOREIGN_TOOLS, ROOT, runtimeRoot(), PATHS.data];
+
+const inside = (p: string, dir: string) => p === dir || p.startsWith(dir === "/" ? "/" : `${dir}/`);
+
+/** An install root the sandbox may re-allow, realpath'd; throws for one that would open up far
+ *  more than a tool: a protected folder or one holding it, or a folder right in the home folder. */
+function installRoot(root: string): string {
+	const real = realish(root);
+	const refuse = () => new Error(`The sandbox won't open ${real} to your tools: point at the tool's own install folder instead.`);
+	for (const p of PROTECTED()) if (inside(p, real) || inside(realish(p), real)) throw refuse();
+	const home = realish(os.homedir());
+	if (inside(real, home) && path.relative(home, real).split(path.sep).length < 2) throw refuse();
+	return real;
+}
+
 /** The profile's closing rules: on Apple silicon, FOREIGN_TOOLS may not be read or run at all
  *  (running a program needs no read permission), then the install roots the user chose as their
- *  own tools (`allowRoots`, realpath'd) are readable and runnable again. They come last because
- *  SBPL's last matching rule wins. Elsewhere, none. */
+ *  own tools (`allowRoots`, realpath'd and checked) are readable and runnable again, and the
+ *  launchers are blocked once more so no root reopens them. They come last because SBPL's last
+ *  matching rule wins. Elsewhere, none. */
 export function sandboxDenied(allowRoots: string[], supported = runtimeSupported()): string[] {
+	const roots = [...new Set(allowRoots.map(installRoot))];
 	if (!supported) return [];
 	const subpaths = (ps: string[]) => ps.map((p) => `(subpath ${q(p)})`).join(" ");
 	return [
 		`(deny file-read* process-exec ${subpaths(FOREIGN_TOOLS)})`,
-		...(allowRoots.length ? [`(allow file-read* process-exec ${subpaths([...new Set(allowRoots.map(realish))])})`] : []),
+		...(roots.length ? [`(allow file-read* process-exec ${subpaths(roots)})`, LAUNCHERS] : []),
 	];
 }
 
@@ -97,8 +119,7 @@ export function sandboxProfile(o: { writable: string[]; readable: string[]; list
 		"(version 1)",
 		"(deny default)",
 		"(allow process-exec process-fork)",
-		// Nothing that hands work to launchd or another app, which would run outside the sandbox.
-		`(deny process-exec ${["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/lsappinfo", "/usr/bin/security", "/bin/launchctl"].map((b) => `(literal ${q(b)})`).join(" ")})`,
+		LAUNCHERS,
 		"(allow signal (target same-sandbox))",
 		"(allow sysctl-read)",
 		"(allow mach-lookup)",
@@ -141,8 +162,8 @@ export function killTree(child: ChildProcess): void {
 /** Run `args` (argv[0] is the program) inside the sandbox, in `cwd`. It may write only `writeDir`
  *  (a video's intermediate/ folder: never its record, sources or final files) and its own temp folder. */
 export function runSandboxed(args: string[], o: { cwd: string; writeDir: string; timeoutMs: number; signal?: AbortSignal; onChild?(child: ChildProcess): void; readable?: string[]; allowRoots?: string[] }): Promise<SandboxResult> {
-	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
 	const profile = sandboxProfile({ writable: [...new Set([fs.realpathSync(o.writeDir), o.writeDir])], readable: sandboxReadable(o.readable), listable: [realish(toolsRoot())], closing: sandboxDenied(o.allowRoots ?? []) });
+	const tmpDir = fs.mkdtempSync(path.join(o.writeDir, ".run-"));
 	return new Promise((resolve) => {
 		const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, ...args], { cwd: o.cwd, env: scrubbedEnv(process.env, tmpDir) as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
 		o.onChild?.(child);

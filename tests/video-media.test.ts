@@ -166,6 +166,33 @@ test("the header rewrite replaces only the exact fixed header block", () => {
 	rewriteSceneHeader(path.join(dir, "none.py"), header);
 });
 
+test("the header rewrite is crash-safe: a new file renamed over the old one, never the old one emptied in place", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-header-"));
+	const file = path.join(dir, "scene.py");
+	const old = `${sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/d", kind: "full" })}${MODEL_CODE}`;
+	fs.writeFileSync(file, old);
+	// A second name for the same file: an in-place rewrite would change what it reads.
+	fs.linkSync(file, path.join(dir, "before.py"));
+	const header = sceneHeader({ toolsRoot: "/repo/python", durations: "/d", kind: "full" });
+	rewriteSceneHeader(file, header);
+	assert.equal(fs.readFileSync(file, "utf8"), `${header}${MODEL_CODE}`);
+	assert.equal(fs.readFileSync(path.join(dir, "before.py"), "utf8"), old, "the old file was replaced, not rewritten in place");
+	assert.deepEqual(fs.readdirSync(dir).sort(), ["before.py", "scene.py"], "no temp file left behind");
+	// The new file can't be made: the scene file stays as it was, and nothing is left behind.
+	fs.rmSync(path.join(dir, "before.py"));
+	fs.writeFileSync(file, old);
+	fs.chmodSync(dir, 0o555);
+	try {
+		assert.throws(() => rewriteSceneHeader(file, header));
+		assert.equal(fs.readFileSync(file, "utf8"), old);
+		assert.deepEqual(fs.readdirSync(dir), ["scene.py"]);
+	} finally { fs.chmodSync(dir, 0o755); }
+	// Only a plain file inside the given folder is replaced.
+	const other = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-header-other-"));
+	rewriteSceneHeader(file, header, other);
+	assert.equal(fs.readFileSync(file, "utf8"), old);
+});
+
 test("render: a scene file that is a link is never followed by the header rewrite", async () => {
 	const p = projectPaths("vid_abc123", "gd", root);
 	const outside = path.join(root, "outside.py");

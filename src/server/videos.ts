@@ -473,7 +473,7 @@ async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promis
 function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
 	const sandbox = async (args: string[], timeoutMs: number) => {
 		fs.mkdirSync(paths.intermediate, { recursive: true });
-		const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild });
+		const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild });
 		// A refusal is the profile's problem, not the scene's: stop with the path instead of burning layout rounds.
 		if (r.denied.length) throw new FatalToolError(`the sandbox blocked ${r.denied[0]}`);
 		return r;

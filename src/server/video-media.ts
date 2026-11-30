@@ -184,8 +184,7 @@ export function renderedPath(name: string, paths: ProjectPaths, settings: Pick<V
  *  header can point at a tools folder that no longer holds video_utils. Only a plain
  *  file inside the project is touched (the sandbox can write that folder). */
 export function refreshSceneHeader(paths: ProjectPaths, kind: VideoSettings["kind"]): void {
-	const file = plainFileInside(paths.sceneFile, paths.intermediate);
-	if (file) rewriteSceneHeader(file, sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind }));
+	rewriteSceneHeader(paths.sceneFile, sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind }), paths.intermediate);
 }
 
 /** Render one scene. `own`: in its own Manim folder, for rendering beside other

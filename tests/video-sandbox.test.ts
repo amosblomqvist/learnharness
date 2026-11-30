@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { runSandboxed, sandboxDenied, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
 import { sceneHeader } from "../src/agent/video/coder.ts";
 import { videoPython } from "../src/server/video-tools.ts";
-import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
-import { ROOT } from "../config.ts";
+import { runtimePaths, runtimeRoot, runtimeSupported } from "../src/server/runtime/paths.ts";
+import { PATHS, ROOT } from "../config.ts";
 
 
 test("the profile denies by default, has no network, and writes only where told", () => {
@@ -50,19 +50,50 @@ test("Apple silicon: the profile refuses to read or run /usr/local, MacTeX, Home
 
 test("Apple silicon: install roots the user chose are re-allowed after the deny, and only those", () => {
 	const closing = sandboxDenied(["/usr/local/texlive/2026", "/opt/homebrew/Cellar/ffmpeg/8.0"], true);
+	const launchers = sandboxProfile({ writable: ["/tmp/v1"], readable: [] }).split("\n").find((l) => l.startsWith("(deny process-exec"));
 	assert.deepEqual(closing, [
 		'(deny file-read* process-exec (subpath "/usr/local") (subpath "/Library/TeX") (subpath "/opt/homebrew") (subpath "/Library/Frameworks/Python.framework"))',
 		'(allow file-read* process-exec (subpath "/usr/local/texlive/2026") (subpath "/opt/homebrew/Cellar/ffmpeg/8.0"))',
+		launchers,
 	]);
 	const lines = sandboxProfile({ writable: ["/tmp/v1"], readable: [], closing }).split("\n");
-	assert.deepEqual(lines.slice(-2), closing, "the re-allow comes after the deny: SBPL's last matching rule wins");
+	assert.deepEqual(lines.slice(-3), closing, "the re-allow comes after the deny (SBPL's last matching rule wins); the launcher block after both");
+});
+
+/** As the sandbox sees a path (sandboxDenied names the realpath'd root). */
+const real = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
+
+test("an install root that would open the system, the user's files, the app or a denied tree is refused, by name", () => {
+	const home = os.homedir();
+	const refused = [
+		"/", home, "/usr", "/usr/local", "/bin", "/sbin", "/System", "/Library", "/private", "/opt", "/opt/homebrew", "/Applications", "/Users", "/Volumes",
+		"/Library/TeX", "/Library/Frameworks", "/Library/Frameworks/Python.framework",
+		ROOT, path.dirname(ROOT), runtimeRoot(), PATHS.data,
+		// A folder right in the home folder holds the user's files, not one tool.
+		path.join(home, "Documents"), path.join(home, "Desktop"), path.join(home, "Downloads"), path.join(home, "Library"), path.join(home, ".ssh"), path.join(home, "tools"),
+	];
+	for (const root of refused) {
+		for (const supported of [true, false]) {
+			assert.throws(() => sandboxDenied([root], supported), (e: Error) => e.message.includes(real(root)), root);
+			assert.throws(() => sandboxDenied(["/usr/local/texlive/2026", root], supported), Error, `${root} among good roots`);
+		}
+	}
+	for (const root of ["/usr/local/texlive/2026", "/opt/homebrew/Cellar/ffmpeg/8.0", path.join(home, "tools", ".venv"), path.join(home, "Library", "TinyTeX"), "/usr/bin"]) {
+		assert.doesNotThrow(() => sandboxDenied([root], true), root);
+	}
+});
+
+test("no install root can reopen the launchers: their exec block is repeated after the re-allow", () => {
+	const closing = sandboxDenied(["/usr/bin"], true);
+	assert.match(closing.at(-1)!, /^\(deny process-exec [^\n]*\(literal "\/usr\/bin\/osascript"\)/);
+	for (const bin of ["/usr/bin/open", "/usr/bin/osascript", "/usr/bin/automator", "/usr/bin/shortcuts", "/usr/bin/lsappinfo", "/usr/bin/security", "/bin/launchctl"]) assert.ok(closing.at(-1)!.includes(`(literal "${bin}")`), bin);
 });
 
 test("install roots are realpath'd before they go in the profile (the sandbox matches real paths)", () => {
 	const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "jlt-sbx-root-")));
 	fs.mkdirSync(path.join(dir, "real"));
 	fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"));
-	assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-1), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
+	assert.deepEqual(sandboxDenied([path.join(dir, "link")], true).at(-2), `(allow file-read* process-exec (subpath ${JSON.stringify(path.join(dir, "real"))}))`);
 });
 
 const python = videoPython();
@@ -290,4 +321,37 @@ class Probe(Scene):
 	assert.equal(r.code, 0, `denied: ${JSON.stringify(r.denied)} stderr: ${r.stderr.slice(-2000)}`);
 	const mp4 = path.join(videoDir, "media", "videos", "scene", "480p15", "Probe.mp4");
 	assert.ok(fs.statSync(mp4).size > 1000, mp4);
+});
+
+test("live: no install root reopens the sandbox: a root of / is refused before anything runs; the launchers stay blocked under an allowed parent", { skip: (!live || !runtimeSupported()) && "no sandbox-exec, runtime video env or Apple silicon" }, async () => {
+	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
+	assert.throws(() => runSandboxed([python, "-c", "print(1)"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 30_000, allowRoots: ["/"] }), /\//);
+	assert.deepEqual(fs.readdirSync(videoDir), [], "no run folder left behind");
+	const texlive = fs.existsSync("/usr/local/texlive") ? fs.readdirSync("/usr/local/texlive").filter((y) => /^\d{4}$/.test(y)).sort() : [];
+	const kpse = texlive.length ? path.join("/usr/local/texlive", texlive.at(-1)!, "bin", "universal-darwin", "kpsewhich") : "";
+	const venv = path.join(os.homedir(), "tools", ".venv");
+	const venvCfg = fs.existsSync(path.join(venv, "pyvenv.cfg")) ? path.join(venv, "pyvenv.cfg") : "";
+	const roots = ["/usr/bin", ...(kpse ? [path.join("/usr/local/texlive", texlive.at(-1)!)] : []), ...(venvCfg ? [venv] : [])];
+	const code = `
+import subprocess
+def run(label, args):
+    if not args[0]: return
+    try:
+        subprocess.run(args, check=True, capture_output=True); print(label, "ran")
+    except Exception: print(label, "blocked")
+run("osascript:", ["/usr/bin/osascript", "-e", "return 1"])
+run("open:", ["/usr/bin/open", "-h"])
+run("tex:", [${JSON.stringify(kpse)}, "--version"])
+cfg = ${JSON.stringify(venvCfg)}
+if cfg:
+    try:
+        open(cfg).read(); print("venv: readable")
+    except Exception: print("venv: blocked")
+`;
+	const r = await runSandboxed([python, "-c", code], { cwd: videoDir, writeDir: videoDir, timeoutMs: 60_000, allowRoots: roots });
+	assert.equal(r.code, 0, r.stderr.slice(-1500));
+	assert.match(r.stdout, /^osascript: blocked$/m, r.stdout);
+	assert.match(r.stdout, /^open: blocked$/m, r.stdout);
+	if (kpse) assert.match(r.stdout, /^tex: ran$/m, r.stdout);
+	if (venvCfg) assert.match(r.stdout, /^venv: readable$/m, r.stdout);
 });
