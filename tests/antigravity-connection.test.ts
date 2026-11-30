@@ -265,3 +265,16 @@ test("turning the provider off stops an unused agent at once, and a busy one whe
 	assert.deepEqual(busy.child.signals, ["SIGTERM"]);
 	await busy.connection.closed;
 });
+
+test("a stop asked for during the exit drain: the unexpected exit is still logged, and the exited process gets no signal", async (t) => {
+	const { child, connection: c } = connection(t);
+	const logged: string[] = [];
+	t.mock.method(console, "error", (...args: unknown[]) => { logged.push(args.map(String).join(" ")); });
+	child.emit("exit", 1, null);
+	assert.equal(c.alive, false);
+	// The provider turned off, or the idle stop, within the drain window.
+	c.kill();
+	await c.closed;
+	assert.deepEqual(child.signals, [], "no signal to a process that already exited");
+	assert.ok(logged.some((line) => line.includes("exited unexpectedly")), "the crash is logged");
+});

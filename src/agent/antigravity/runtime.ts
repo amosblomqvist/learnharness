@@ -215,7 +215,7 @@ export class AgentConnection {
 	 * output may still be read until `close` or the drain delay), then "closed". Only "live" is alive.
 	 */
 	private state: "live" | "stopping" | "draining" | "closed" = "live";
-	/** LearnHarness asked the process to stop (idle, shutdown, a kill after cancel or a fatal error): its exit logs nothing. */
+	/** LearnHarness asked the live process to stop (idle, shutdown, a kill after cancel or a fatal error): its exit logs nothing. */
 	private stopRequested = false;
 	private exitInfo: { code: number | null; signal: NodeJS.Signals | null } = { code: null, signal: null };
 	private drainTimer: NodeJS.Timeout | undefined;
@@ -380,11 +380,12 @@ export class AgentConnection {
 		this.stopWhenIdle = false;
 	}
 
-	/** SIGTERM, then SIGKILL after the grace period. */
+	/** SIGTERM, then SIGKILL after the grace period. Only a live process: one that already exited (draining) gets no
+	 *  signal, and its exit stays one LearnHarness did not ask for. */
 	kill(): void {
-		if (this.state === "closed" || this.stopRequested) return;
+		if (this.state !== "live") return;
 		this.stopRequested = true;
-		if (this.state === "live") this.state = "stopping";
+		this.state = "stopping";
 		clearTimeout(this.idleTimer);
 		this.signal("SIGTERM");
 		this.killTimer = setTimeout(() => this.signal("SIGKILL"), antigravityTimeouts.killGraceMs);
