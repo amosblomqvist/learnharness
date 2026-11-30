@@ -1,4 +1,4 @@
-import { projectStore, setChatOrganization, chatExists, compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
+import { projectStore, setChatOrganization, chatExists, chatHeader, compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
 import { clientMessage, pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -9,17 +9,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
 			: Response.json({ error: "Not found" }, { status: 404 });
 	}
+	// FORK: the open chat's light re-checks (title and archive state, cram style) answer from the
+	// list's summary cache: every chats-changed event triggers them, and they must not parse the record.
+	const only = new URL(req.url).searchParams.get("only");
+	if (only === "title" || only === "style") {
+		const header = chatHeader(id);
+		if (!header) return Response.json({ error: "Not found" }, { status: 404 });
+		return only === "style" ? Response.json({ style: header.style }) : Response.json({ title: header.title, archived: header.archived });
+	}
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Not found" }, { status: 404 });
 	// Metadata-only reads for views that already hold the transcript.
-	const only = new URL(req.url).searchParams.get("only");
 	if (only === "stats") return Response.json({ turns: chat.turns, pricing: sessionCost(chat) });
 	if (only === "coverage") return Response.json({ coverage: sessionCoverage(chat) });
-	// The open chat view's cram chip re-reads the style another window set.
-	if (only === "style") return Response.json({ style: chat.style ?? null });
-	// The open chat view checks its record still exists and follows renames and archiving.
-	if (only === "title") return Response.json({ title: chat.title, archived: chat.archived === true });
 	let questionResolver: QuestionTypeResolver | undefined;
 	if (pendingPluginQuestionOf(chat.messages)) {
 		try { questionResolver = await getPluginQuestionTypeResolver(); } catch { /* unavailable fallback */ }

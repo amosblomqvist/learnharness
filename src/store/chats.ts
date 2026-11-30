@@ -466,6 +466,33 @@ function organizedChat(id: string): ChatRecord | null {
 	return record && withOrganization(record, organization.entry(id));
 }
 
+/** Hanson's fork: title, archive state and cram style for the open chat's light
+ *  re-checks (every chats-changed event triggers them), from the list's summary
+ *  cache. A re-check never parses the record again: a 33 MB record costs ~75 ms
+ *  per parse and is too big for the record cache. Falls back to the record when
+ *  its summary cannot be projected. */
+export function chatHeader(id: string): { title: string; archived: boolean; style: "cram" | null } | null {
+	let signature: string;
+	try {
+		signature = signatureOf(fs.statSync(chatFile(id)));
+	} catch {
+		return null;
+	}
+	const name = `${id}.json`;
+	let cached = summaryCache.get(name);
+	if (cached?.signature !== signature) {
+		const fresh = summaryOf(id);
+		if (fresh) summaryCache.set(name, (cached = { signature, ...fresh }));
+		else {
+			summaryCache.delete(name);
+			cached = undefined;
+		}
+	}
+	const row: { title: string; archived?: boolean; style?: "cram" } | null = cached ? cached.summary : getChat(id);
+	if (!row) return null;
+	return { title: row.title, archived: (organization.entry(id)?.archived ?? row.archived) === true, style: row.style ?? null };
+}
+
 /** Whether the chat's record file exists, without reading it. */
 export function chatExists(id: string): boolean {
 	try {
