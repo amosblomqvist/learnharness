@@ -210,12 +210,15 @@ export class AgentConnection {
 	private fatalError: AcpTransportError | undefined;
 	private stderrBytes = 0;
 	private stderrPartial = "";
-	private exited = false;
-	/** The process has exited; buffered output may still be read until `close` or the drain delay. */
-	private gone = false;
+	/**
+	 * "live" until LearnHarness asks it to stop ("stopping") or the process exits ("draining": buffered
+	 * output may still be read until `close` or the drain delay), then "closed". Only "live" is alive.
+	 */
+	private state: "live" | "stopping" | "draining" | "closed" = "live";
+	/** LearnHarness asked the process to stop (idle, shutdown, a kill after cancel or a fatal error): its exit logs nothing. */
+	private stopRequested = false;
 	private exitInfo: { code: number | null; signal: NodeJS.Signals | null } = { code: null, signal: null };
 	private drainTimer: NodeJS.Timeout | undefined;
-	private stopping = false;
 	private resolveClosed!: (error: AcpTransportError) => void;
 
 	constructor(private readonly child: ChildProcessWithoutNullStreams, private readonly root: string) {
@@ -239,20 +242,20 @@ export class AgentConnection {
 		// in the pipe: finish on `close`, or after a short drain since a helper that inherited the
 		// pipes can hold `close` back forever.
 		child.once("exit", (code, signal) => {
-			this.gone = true;
+			if (this.state !== "closed") this.state = "draining";
 			this.exitInfo = { code, signal };
 			clearTimeout(this.killTimer);
 			this.drainTimer = setTimeout(() => this.handleExit(), antigravityTimeouts.exitDrainMs);
 			this.drainTimer.unref();
 		});
 		child.once("close", (code, signal) => {
-			if (!this.gone) this.exitInfo = { code, signal };
+			if (this.state === "live" || this.state === "stopping") this.exitInfo = { code, signal };
 			this.handleExit();
 		});
 		exitState().live.add(this);
 	}
 
-	get alive(): boolean { return !this.exited && !this.gone && !this.stopping; }
+	get alive(): boolean { return this.state === "live"; }
 
 	/** Why the connection failed, if it did (sign-in, protocol, timeout). */
 	get failure(): AcpTransportError | undefined { return this.fatalError; }
@@ -379,8 +382,9 @@ export class AgentConnection {
 
 	/** SIGTERM, then SIGKILL after the grace period. */
 	kill(): void {
-		if (this.exited || this.stopping) return;
-		this.stopping = true;
+		if (this.state === "closed" || this.stopRequested) return;
+		this.stopRequested = true;
+		if (this.state === "live") this.state = "stopping";
 		clearTimeout(this.idleTimer);
 		this.signal("SIGTERM");
 		this.killTimer = setTimeout(() => this.signal("SIGKILL"), antigravityTimeouts.killGraceMs);
@@ -389,7 +393,7 @@ export class AgentConnection {
 
 	/** Process exit: synchronous, no grace. Never throws: the exit hook must reach every connection. */
 	killNow(): void {
-		if (this.exited) return;
+		if (this.state === "closed") return;
 		this.signal("SIGKILL");
 		try { rmSync(this.root, { recursive: true, force: true }); } catch { /* best effort at exit */ }
 	}
@@ -496,8 +500,8 @@ export class AgentConnection {
 	}
 
 	private handleExit(): void {
-		if (this.exited) return;
-		this.exited = true;
+		if (this.state === "closed") return;
+		this.state = "closed";
 		const { code, signal } = this.exitInfo;
 		clearTimeout(this.idleTimer);
 		clearTimeout(this.killTimer);
@@ -507,7 +511,7 @@ export class AgentConnection {
 		const error = this.fatalError ?? new AcpTransportError("closed", AntigravityMessage.Exited);
 		this.peer.close(error);
 		// An exit LearnHarness asked for (idle, shutdown, a kill after cancel or a fatal signal) logs nothing.
-		if (!this.stopping) {
+		if (!this.stopRequested) {
 			console.error(`Antigravity exited unexpectedly (exit code ${code ?? "none"}, signal ${signal ?? "none"}); ${this.stderrBytes} bytes of error output not shown.`);
 		}
 		for (const listener of [...this.listeners.values()]) this.dispatch(() => listener.onClosed(error));
@@ -604,14 +608,13 @@ export class AntigravityRuntime {
 	 */
 	async acquire(): Promise<{ connection: AgentConnection; release: () => void }> {
 		const ready = this.connect();
-		const starting = this.current?.connection;
-		const early = starting?.hold();
+		// connect() made the process it starts (or the live one) current, and `ready` resolves to exactly
+		// that process: held from now on.
+		const release = this.current?.connection.hold();
 		let connection: AgentConnection;
 		try { connection = await ready; }
-		catch (error) { early?.(); throw error; }
-		if (connection === starting && early) return { connection, release: early };
-		early?.();
-		return { connection, release: connection.hold() };
+		catch (error) { release?.(); throw error; }
+		return { connection, release: release ?? connection.hold() };
 	}
 
 	private spawn(): AgentConnection {
