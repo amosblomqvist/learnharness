@@ -59,6 +59,16 @@ const BUILDERS: PieceId[] = ["uv", "python"];
 /** Pieces own copies stand in for, each with why its copy failed its check (null: it works). */
 type OwnPieces = ReadonlyMap<PieceId, string | null>;
 
+/** Why `p` can't be installed now: a piece it needs is an own copy that failed its check
+ *  (a model downloads with its feature's Python). Null when nothing stands in its way. */
+function blockedBy(p: Piece, own: OwnPieces): string | null {
+	for (const need of p.needs) {
+		const reason = own.get(need);
+		if (reason) return reason;
+	}
+	return null;
+}
+
 /** What a feature needs: uv and Python only while its env is built for the user rather than their own copy. */
 function featurePieces(feature: Feature, own: OwnPieces): PieceId[] {
 	const env = ENV_OF[feature];
@@ -105,6 +115,7 @@ type Job = {
 const g = globalThis as typeof globalThis & { __jltRuntime?: Job; __jltRuntimeSignals?: Set<NodeJS.Signals> };
 
 const missingStatus = (p: Piece): PieceStatus => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes });
+const skippedStatus = (p: Piece, reason: string): PieceStatus => ({ id: p.id, label: p.label, state: "skipped", doneBytes: 0, totalBytes: p.bytes, reason });
 const ownStatus = (p: Piece, reason: string | null = null): PieceStatus =>
 	reason
 		? { id: p.id, label: p.label, state: "failed", doneBytes: 0, totalBytes: 0, own: true, error: reason, reason }
@@ -156,18 +167,20 @@ function readRequested(p: RuntimePaths): Set<RequestableFeature> {
 	return new Set(Array.isArray(list) ? REQUESTABLE.filter((f) => list.includes(f)) : []);
 }
 
-/** Which features are wanted, and the pieces to install for them (own copies left out). */
-function wantedNow(j: Job): { features: Record<Feature, boolean>; pieces: Piece[]; own: OwnPieces } {
+/** Which features are wanted (requested, or implied by an installed piece or an own copy of
+ *  one of theirs), the pieces they need (`ids`) and the pieces to install for them: not own
+ *  copies, nor pieces an own copy that failed its check stands in the way of. */
+function wantedNow(j: Job): { features: Record<Feature, boolean>; ids: Set<PieceId>; pieces: Piece[]; own: OwnPieces } {
 	const own = j.ownPieces();
 	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false };
 	if (j.supported) {
 		const state = withLegacyState(readState(j.paths.state), j.pieces);
 		const requested = readRequested(j.paths);
 		features.practice = true;
-		for (const f of REQUESTABLE) features[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined);
+		for (const f of REQUESTABLE) features[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined || own.has(id));
 	}
 	const ids = new Set((Object.keys(FEATURES) as Feature[]).filter((f) => features[f]).flatMap((f) => featurePieces(f, own)));
-	return { features, pieces: j.pieces.filter((p) => ids.has(p.id) && !own.has(p.id)), own };
+	return { features, ids, pieces: j.pieces.filter((p) => ids.has(p.id) && !own.has(p.id) && !blockedBy(p, own)), own };
 }
 
 function set(j: Job, statuses: PieceStatus[], checked = j.checked): void {
@@ -339,12 +352,16 @@ export function runtimeStatus(): RuntimeStatus {
 const doneOf = (s: PieceStatus) => (s.state === "ready" ? s.totalBytes : Math.min(s.doneBytes, s.totalBytes));
 
 function summarize(j: Job): RuntimeStatus {
-	const { features: wanted, pieces, own } = wantedNow(j);
-	// Own copies as their last check left them; a piece no longer pointed at one is missing until a job looks.
+	const { features: wanted, ids: needed, pieces, own } = wantedNow(j);
+	// Own copies as their last check left them; a wanted piece behind a failed own copy is skipped
+	// with its reason; a piece no longer pointed at an own copy is missing until a job looks.
 	const statuses = j.statuses.map((s) => {
 		const piece = j.pieces.find((p) => p.id === s.id);
 		if (!piece) return { ...s };
-		return own.has(s.id) ? ownStatus(piece, own.get(s.id)) : s.own ? missingStatus(piece) : { ...s };
+		if (own.has(s.id)) return ownStatus(piece, own.get(s.id));
+		const blocked = needed.has(s.id) ? blockedBy(piece, own) : null;
+		if (blocked) return skippedStatus(piece, blocked);
+		return s.own ? missingStatus(piece) : { ...s };
 	});
 	const ready = {} as Record<Feature, boolean>;
 	const percent = {} as Record<Feature, number>;

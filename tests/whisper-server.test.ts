@@ -9,11 +9,11 @@ import { runtimePaths } from "../src/server/runtime/paths.ts";
 import { pcmToWav, resetWhisperForTests, transcribePcm, warmWhisper, whisperDeps, whisperLanguage, whisperState } from "../src/server/whisper.ts";
 
 const original = { ...whisperDeps };
-const savedTools = ownToolsDeps.saved;
-afterEach(() => { Object.assign(whisperDeps, original); resetWhisperForTests(); ownToolsDeps.saved = savedTools; });
+const savedTools = { ...ownToolsDeps };
+afterEach(() => { Object.assign(whisperDeps, original); resetWhisperForTests(); Object.assign(ownToolsDeps, savedTools); });
 
 it("the worker is your own Dictation Python with your own Dictation model when you use them", () => {
-	ownToolsDeps.saved = () => ({});
+	Object.assign(ownToolsDeps, { active: () => true, saved: () => ({}) });
 	assert.equal(whisperDeps.python(), runtimePaths().whisperPython);
 	ownToolsDeps.saved = () => ({ dictationPython: "/mine/bin/python", dictationModel: "/mine/whisper" });
 	assert.equal(whisperDeps.python(), "/mine/bin/python");

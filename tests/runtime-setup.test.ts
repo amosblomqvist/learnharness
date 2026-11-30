@@ -266,16 +266,32 @@ test("failure names the first failed wanted piece; Videos count TeX's failure as
 	assert.deepEqual(runtimeStatus().failure, { practice: "Couldn't install LaTeX.", videos: "Couldn't install LaTeX.", dictation: null });
 });
 
+/** The fakes, with the real pieces' env needs: each model downloads with its feature's Python. */
+const withNeeds = (pieces: Piece[]) => pieces.map((p) => (p.id === "kokoro" ? { ...p, needs: ["video-env" as PieceId] } : p.id === "whisper-model" ? { ...p, needs: ["whisper-env" as PieceId] } : p));
+
 test("an own copy that failed its check blocks its feature with the reason and installs nothing", async () => {
 	const reason = "Your Dictation Python no longer works: can't import mlx_whisper";
-	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({})), ownCopies: own([["whisper-env", reason]]) });
+	startRuntimeSetup({ ...opts(tempEnv(), withNeeds(fakePieces({}))), ownCopies: own([["whisper-env", reason]]) });
 	requestFeature("dictation");
 	await runtimeSetupIdle();
-	assert.deepEqual(installs, ["tex", "whisper-model"]);
+	assert.deepEqual(installs, ["tex"], "not the model either: it would download with the broken Python");
 	const s = runtimeStatus();
 	assert.deepEqual(s.pieces.find((p) => p.id === "whisper-env"), { id: "whisper-env", label: "whisper-env", state: "failed", doneBytes: 0, totalBytes: 0, own: true, error: reason, reason });
+	assert.deepEqual(s.pieces.find((p) => p.id === "whisper-model"), { id: "whisper-model", label: "whisper-model", state: "skipped", doneBytes: 0, totalBytes: 100, reason });
 	assert.equal(s.ready.dictation, false);
 	assert.equal(s.failure.dictation, reason);
+});
+
+test("own copies imply their feature without a request", async () => {
+	const reason = "Your Video Python no longer works: can't import manim";
+	startRuntimeSetup({ ...opts(tempEnv(), withNeeds(fakePieces({}))), ownCopies: own([["tex", null], ["video-env", reason], ["whisper-model", null]]) });
+	await runtimeSetupIdle();
+	const s = runtimeStatus();
+	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: true });
+	assert.equal(s.failure.videos, reason);
+	assert.equal(s.pieces.find((p) => p.id === "kokoro")?.state, "skipped", "Kokoro would download with the broken Python");
+	assert.deepEqual(installs, ["uv", "python", "ffmpeg", "whisper-env"]);
+	assert.equal(s.ready.dictation, true);
 });
 
 test("switching an item back to download requests its feature once", async () => {

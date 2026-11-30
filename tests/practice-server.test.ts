@@ -76,8 +76,8 @@ test("a compile failure gets one repair round; a second failure fails the set wi
 });
 
 test("your own LaTeX that stopped working fails the set before any model is called", async () => {
-	const saved = ownToolsDeps.saved;
-	ownToolsDeps.saved = () => ({ latex: path.join(root, "uninstalled-texbin") });
+	const saved = { ...ownToolsDeps };
+	Object.assign(ownToolsDeps, { active: () => true, saved: () => ({ latex: path.join(root, "uninstalled-texbin") }) });
 	forgetOwnChecks();
 	try {
 		const set = createPractice(config());
@@ -87,7 +87,7 @@ test("your own LaTeX that stopped working fails the set before any model is call
 		assert.equal(done.error?.message, "Your LaTeX no longer works: not found");
 		assert.deepEqual(writes, [], "the writer never ran");
 	} finally {
-		ownToolsDeps.saved = saved;
+		Object.assign(ownToolsDeps, saved);
 	}
 });
 

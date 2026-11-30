@@ -45,8 +45,8 @@ beforeEach(() => {
 		},
 	});
 });
-const savedTools = ownToolsDeps.saved;
-afterEach(() => { Object.assign(mediaDeps, original); ownToolsDeps.saved = savedTools; });
+const savedTools = { ...ownToolsDeps };
+afterEach(() => { Object.assign(mediaDeps, original); Object.assign(ownToolsDeps, savedTools); });
 
 const script: VideoScript = { title: "GD", slug: "gd", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "Hi {X} there.", onScreen: "" }] }, { name: "Scene2_B", title: "B", part: "example", segments: [{ key: "s2_seg1", text: "Bye.", onScreen: "" }] }] };
 const settings = (kind: "full" | "short" = "full", voice: "am_puck" | "af_heart" = "am_puck"): VideoSettings => ({ kind, sources: [], minutes: kind === "short" ? 1 : 5, voice, review: false, concept: "" });
@@ -106,7 +106,7 @@ test("render: your own Video Python runs in a sandbox that opens exactly your to
 		const python = path.join(dir, "bin", "python3");
 		fs.mkdirSync(path.dirname(python), { recursive: true });
 		fs.writeFileSync(python, `#!/bin/sh\necho '{"bad": [], "prefix": "${dir}", "base": "${dir}", "espeak": null}'\n`, { mode: 0o755 });
-		ownToolsDeps.saved = () => ({ videoPython: python });
+		Object.assign(ownToolsDeps, { active: () => true, saved: () => ({ videoPython: python }) });
 		assert.deepEqual(await checkOwnCopy("videoPython", python), { ok: true });
 		let seen: { allowRoots?: string[] } = {};
 		mediaDeps.sandboxed = async (args: string[], o: { cwd: string; allowRoots?: string[] }) => { calls.push({ kind: "sandboxed", args, cwd: o.cwd }); seen = o; return ok; };
@@ -121,7 +121,7 @@ test("render: your own Video Python runs in a sandbox that opens exactly your to
 
 test("narration: your own voice model is the Kokoro-82M Kokoro loads by name, offline, for that run only", async () => {
 	const voice = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-own-voice-"));
-	ownToolsDeps.saved = () => ({ voiceModel: voice });
+	Object.assign(ownToolsDeps, { active: () => true, saved: () => ({ voiceModel: voice }) });
 	let home = "";
 	const python = mediaDeps.python;
 	mediaDeps.python = async (args: string[], o: { input?: string; cwd?: string; env?: Record<string, string> }) => {

@@ -20,7 +20,7 @@ const setup = await import("../src/server/runtime/setup.ts");
 const route = await import("../app/api/tools/route.ts");
 const { latexDeps, compileTex } = await import("../src/server/latex.ts");
 const { whisperDeps } = await import("../src/server/whisper.ts");
-const { checkOwnCopy, ownCopyRoots, toolPaths, recheckOwnCopies, forgetOwnChecks, ownToolsDeps } = own;
+const { checkOwnCopy, ownCopyRoots, toolPaths, recheckOwnCopies, forgetOwnChecks, ownToolsDeps, nativeFiles, ownPieces } = own;
 
 const tmp = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `jlt-own-${name}-`));
 /** Install roots must pass the sandbox's checks, which refuse system temp and the repo: these live in ~/.cache. */
@@ -68,12 +68,14 @@ function fakeVoice(dir: string, files = ["config.json", "kokoro-v1_0.pth", "voic
 	return dir;
 }
 
-const realSaved = ownToolsDeps.saved;
+const realDeps = { ...ownToolsDeps };
 beforeEach(() => {
 	writeSettings({ version: 1 });
 	forgetOwnChecks();
+	// Own copies are used only where setup runs (Apple silicon, not tests or CI): pretend so here.
+	ownToolsDeps.active = () => true;
 });
-afterEach(() => { ownToolsDeps.saved = realSaved; });
+afterEach(() => { Object.assign(ownToolsDeps, realDeps); });
 
 // ─── Each item's check and its problem copy ──────────────────────────────
 
@@ -108,6 +110,66 @@ test("Dictation Python imports mlx_whisper; Dictation model is config.json plus 
 	assert.deepEqual(await checkOwnCopy("dictationModel", fakeVoice(tmp("wmodel"), ["config.json", "weights.npz"])), { ok: true });
 	assert.deepEqual(await checkOwnCopy("dictationModel", fakeVoice(tmp("wmodel"), ["config.json", "weights.safetensors"])), { ok: true });
 	assert.deepEqual(await checkOwnCopy("dictationModel", fakeVoice(tmp("wmodel"), ["README.md"])), { ok: false, problem: "missing config.json, weights.safetensors" });
+});
+
+test("Video Python: the import check includes spaCy's English model, so narration never installs it into your env", async () => {
+	// Reports every module it was asked about as failing.
+	const python = exe(path.join(tmp("venv"), "bin", "python3"), 'shift 3; list=""; for m in "$@"; do list="$list${list:+,}\\"$m\\""; done; echo "{\\"bad\\": [$list], \\"prefix\\": \\"/x\\", \\"base\\": \\"/x\\"}"');
+	assert.deepEqual(await checkOwnCopy("videoPython", python), { ok: false, problem: "can't import manim, kokoro, pydub, soundfile, fitz, pptx, en_core_web_sm" });
+});
+
+test("a broad prefix is refused before anything under it is read; the scan is async and bounded", async () => {
+	const python = fakePython(tmp("venv"), { prefix: "/usr", base: "/usr" });
+	const t = Date.now();
+	const result = await checkOwnCopy("videoPython", python);
+	assert.match(result.ok ? "" : result.problem, /^The sandbox won't open \/usr to your tools/);
+	assert.ok(Date.now() - t < 1500, `took ${Date.now() - t} ms`);
+	// What is scanned is scanned without blocking, within bounds: entries visited, depth, no folder links.
+	const dir = tmp("scan");
+	let deep = dir;
+	for (let i = 1; i <= 8; i++) {
+		deep = path.join(deep, `d${i}`);
+		fs.mkdirSync(deep);
+		fs.writeFileSync(path.join(deep, `lib${i}.so`), "x");
+	}
+	fs.symlinkSync(dir, path.join(dir, "loop"));
+	const pending = nativeFiles(dir);
+	assert.ok(pending instanceof Promise, "never blocks the event loop");
+	const depths = (await pending).map((f) => path.relative(dir, f).split(path.sep).length - 1).sort();
+	assert.deepEqual(depths, [1, 2, 3, 4, 5, 6], "no deeper than 6 folders, never through the link");
+	const wide = tmp("wide");
+	for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(wide, `m${i}.so`), "x");
+	assert.equal((await nativeFiles(wide, { maxEntries: 10 })).length, 10, "stops after the entries cap, matches or not");
+});
+
+test("checks run in a fresh temp folder that is removed after, and a hung interpreter is killed with what it started", async () => {
+	const dir = tmp("venv");
+	const cwdPython = exe(path.join(dir, "bin", "python3"), 'pwd > "$(dirname "$0")/cwd.txt"; cat "$(dirname "$0")/probe.json"');
+	setProbe(cwdPython, {});
+	await checkOwnCopy("dictationPython", cwdPython);
+	const cwd = fs.readFileSync(path.join(dir, "bin", "cwd.txt"), "utf8").trim();
+	assert.notEqual(cwd, fs.realpathSync(process.cwd()));
+	assert.match(path.basename(cwd), /^jlt-check-/);
+	assert.equal(fs.existsSync(cwd), false, "removed after the check");
+
+	const hung = exe(path.join(tmp("venv"), "bin", "python3"), 'sleep 60 & echo $! > "$(dirname "$0")/child.pid"; wait');
+	ownToolsDeps.checkTimeoutMs = 300;
+	const result = await checkOwnCopy("dictationPython", hung);
+	assert.deepEqual(result, { ok: false, problem: "can't import mlx_whisper" });
+	const pid = Number(fs.readFileSync(path.join(path.dirname(hung), "child.pid"), "utf8"));
+	await new Promise((r) => setTimeout(r, 100));
+	assert.throws(() => process.kill(pid, 0), "the interpreter's child is gone too");
+});
+
+test("own copies are used only on a Mac where setup runs: elsewhere they're ignored and PUT refuses", async () => {
+	writeSettings({ version: 1, tools: { videoPython: "/v/bin/python" } });
+	ownToolsDeps.active = () => false;
+	assert.equal(toolPaths().videoPython, runtimePaths().videoPython);
+	assert.equal(toolPaths().own.videoPython, false);
+	assert.deepEqual([...ownPieces()], [], "nothing checked in the background either");
+	const res = await route.PUT(req("PUT", { item: "voiceModel", path: fakeVoice(tmp("voice")) }));
+	assert.equal(res.status, 409);
+	assert.deepEqual(await res.json(), { error: "Your own copies are only used on a Mac with Apple silicon." });
 });
 
 test("a copy whose install root the sandbox won't open fails its check with the sandbox's reason", async () => {

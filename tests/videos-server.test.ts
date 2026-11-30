@@ -271,8 +271,8 @@ test("own tools that stopped passing their check block videos with the problem l
 	const python = path.join(dir, "bin", "python3");
 	fs.mkdirSync(path.dirname(python), { recursive: true });
 	fs.writeFileSync(python, `#!/bin/sh\necho '{"bad": ["manim", "kokoro"], "prefix": "${dir}", "base": "${dir}", "espeak": null}'\n`, { mode: 0o755 });
-	const saved = ownToolsDeps.saved;
-	ownToolsDeps.saved = () => ({ videoPython: python, latex: path.join(dir, "no-tex") });
+	const saved = { ...ownToolsDeps };
+	Object.assign(ownToolsDeps, { active: () => true, saved: () => ({ videoPython: python, latex: path.join(dir, "no-tex") }) });
 	forgetOwnChecks();
 	try {
 		const v = createVideo(settings());
@@ -282,7 +282,7 @@ test("own tools that stopped passing their check block videos with the problem l
 		assert.equal(r.error!.message, "Your LaTeX no longer works: not found\nYour Video Python no longer works: can't import manim, kokoro");
 		assert.deepEqual(log, [], "no step ran");
 	} finally {
-		ownToolsDeps.saved = saved;
+		Object.assign(ownToolsDeps, saved);
 	}
 });
 

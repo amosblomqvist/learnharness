@@ -1,5 +1,5 @@
 import { TOOL_ITEMS, isAbsoluteToolPath, isToolItem, type ToolItem } from "@/src/core";
-import { TOOL_FEATURES, TOOL_LABELS, TOOL_PIECES, ownCopyResults, requestFeature, runtimeStatus, forgetOwnCopy, saveOwnCopy } from "@/src/server";
+import { TOOL_FEATURES, TOOL_LABELS, TOOL_PIECES, ownCopiesActive, ownCopyResults, requestFeature, runtimeStatus, forgetOwnCopy, saveOwnCopy } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +38,7 @@ export async function GET() {
 /** `{ item, path }`: checks the copy and, when it passes, uses it from now on (`{ ok: true, items }`);
  *  otherwise saves nothing (422 `{ ok: false, problem }`). */
 export async function PUT(request: Request) {
+	if (!ownCopiesActive()) return Response.json({ error: "Your own copies are only used on a Mac with Apple silicon." }, { status: 409 });
 	const body = await readBody(request);
 	if (!body || !isToolItem(body.item)) return Response.json({ error: ITEM_ERROR }, { status: 400 });
 	if (!isAbsoluteToolPath(body.path)) return Response.json({ error: "path must be an absolute path" }, { status: 400 });

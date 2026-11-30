@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -6,11 +6,11 @@ import { emit } from "../core/events.ts";
 import { TOOL_ITEMS, type ToolItem, type ToolsSettings } from "../core/settings.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
 import type { PieceId } from "./runtime/manifest.ts";
-import { runtimeEnv, runtimePaths, type RuntimePaths } from "./runtime/paths.ts";
+import { runtimeEnv, runtimePaths, runtimeSupported, type RuntimePaths } from "./runtime/paths.ts";
 import { PINS } from "./runtime/pins.ts";
 import { hfSnapshot, installerEnv } from "./runtime/pieces/common.ts";
 import type { Feature } from "./runtime/setup.ts";
-import { installRoot } from "./video-sandbox.ts";
+import { installRoot, killTree } from "./video-sandbox.ts";
 
 /**
  * Your own copies (Settings → Tools): any download can instead point at a copy the
@@ -55,21 +55,30 @@ export const VIDEO_ITEMS: ToolItem[] = ["latex", "videoPython", "ffmpeg", "voice
 
 export type CheckResult = { ok: true } | { ok: false; problem: string };
 
-/** Test seam: the saved items. */
+/** Test seams. */
 export const ownToolsDeps = {
+	/** Own copies are used only where setup runs: Apple silicon, and not tests or CI. */
+	active: (): boolean => runtimeSupported() && !process.env.CI && process.env.NODE_ENV !== "test",
+	/** The saved items. */
 	saved: (): ToolsSettings => readSettings()?.tools ?? {},
+	/** How long one program a check runs may take. */
+	checkTimeoutMs: 180_000,
 };
+
+/** Whether own copies are used here at all (elsewhere they are ignored and none can be saved). */
+export const ownCopiesActive = (): boolean => ownToolsDeps.active();
 
 export const noLongerWorks = (item: ToolItem, problem: string) => `Your ${TOOL_LABELS[item]} no longer works: ${problem}`;
 
 // ─── Checks ──────────────────────────────────────────────────────────────
 
-const VIDEO_MODULES = ["manim", "kokoro", "pydub", "soundfile", "fitz", "pptx"];
+/** en_core_web_sm: misaki installs it with pip on first use when missing, which must never happen to the user's env. */
+const VIDEO_MODULES = ["manim", "kokoro", "pydub", "soundfile", "fitz", "pptx", "en_core_web_sm"];
 const DICTATION_MODULES = ["mlx_whisper"];
 const TEX_PROGRAMS = ["latex", "dvisvgm", "kpsewhich", "latexmk"];
 /** The TeX programs the sandbox runs (Manim's latex and dvisvgm; kpsewhich for the caption font). */
 const SANDBOXED_TEX = ["latex", "dvisvgm", "kpsewhich"];
-const CHECK_TIMEOUT_MS = 180_000;
+const MAX_OUTPUT = 16 * 1024 * 1024;
 /** A run re-checks the copies it uses when their last check is older than this. */
 const RECHECK_MS = 60_000;
 
@@ -110,11 +119,26 @@ const isDir = (p: string): boolean => {
 };
 const real = (p: string): string => fs.realpathSync.native(p);
 
+/** Runs a program a check needs (the user's interpreter or ffmpeg, otool) in a fresh empty temp
+ *  folder removed afterwards, in its own process group, which is killed whole when it runs too long. */
 function run(cmd: string, args: string[]): Promise<{ ok: boolean; stdout: string }> {
 	return new Promise((resolve) => {
-		execFile(/* turbopackIgnore: true */ cmd, args, { env: installerEnv(process.env, runtimePaths()), timeout: CHECK_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
-			resolve({ ok: !error, stdout: String(stdout ?? "") });
-		});
+		const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-check-"));
+		let stdout = "";
+		let done = false;
+		let timer: NodeJS.Timeout | undefined;
+		const finish = (ok: boolean) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			fs.rmSync(cwd, { recursive: true, force: true });
+			resolve({ ok, stdout });
+		};
+		const child = spawn(/* turbopackIgnore: true */ cmd, args, { cwd, env: installerEnv(process.env, runtimePaths()), stdio: ["ignore", "pipe", "ignore"], detached: true });
+		child.stdout.setEncoding("utf8").on("data", (c: string) => { if (stdout.length < MAX_OUTPUT) stdout += c; });
+		timer = setTimeout(() => { killTree(child); finish(false); }, ownToolsDeps.checkTimeoutMs);
+		child.on("error", () => finish(false));
+		child.on("close", (code) => finish(code === 0));
 	});
 }
 
@@ -165,19 +189,18 @@ async function checkPython(python: string, modules: string[], sandboxed: boolean
 	const bad = modules.filter((m) => p.bad.includes(m));
 	if (bad.length) return fail(`can't import ${bad.join(", ")}`);
 	if (!sandboxed) return pass();
-	let prefixes: string[];
-	try {
-		prefixes = [...new Set([real(p.prefix), real(p.base)])];
-	} catch {
-		return fail("not found");
-	}
+	// Its own folders first: nothing under a folder the sandbox wouldn't open is ever read.
+	const own = sandboxRoots([p.prefix, p.base]);
+	if ("problem" in own) return fail(own.problem);
+	const prefixes = own.roots;
 	// Its compiled modules may load libraries from elsewhere (a Homebrew Python's ssl, a
 	// pip-built pycairo's cairo): the sandbox opens those libraries' prefixes too.
 	const framework = path.join(prefixes.at(-1)!, "Python");
-	const native = [real(python), ...(isFile(framework, false) ? [framework] : []), ...prefixes.flatMap((d) => nativeFiles(d))];
+	const native = [real(python), ...(isFile(framework, false) ? [framework] : [])];
+	for (const d of prefixes) native.push(...(await nativeFiles(d)));
 	const libs = await linkedLibraries(native, prefixes);
-	const r = sandboxRoots([...prefixes, ...libs.map(libraryPrefix)]);
-	return "problem" in r ? fail(r.problem) : pass(r.roots, p.espeak);
+	const r = sandboxRoots(libs.map(libraryPrefix));
+	return "problem" in r ? fail(r.problem) : pass([...new Set([...prefixes, ...r.roots])], p.espeak);
 }
 
 const FILTER = (name: string) => new RegExp(`^\\s*\\S+\\s+${name}\\s`, "m");
@@ -225,19 +248,27 @@ function hasOtool(): Promise<boolean> {
 	return otoolOk;
 }
 
-const MAX_FILES = 20_000;
 const MAX_LIBRARIES = 1000;
 
-/** The compiled code under `dir` (.so and .dylib files), never through folder links; bounded. */
-function nativeFiles(dir: string, out: string[] = []): string[] {
-	let entries: fs.Dirent[];
-	try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-	for (const e of entries) {
-		if (out.length >= MAX_FILES) break;
-		const p = path.join(dir, e.name);
-		if (e.isDirectory()) nativeFiles(p, out);
-		else if (e.isFile() && /\.(so|dylib)$/.test(e.name)) out.push(p);
-	}
+/** The compiled code (.so and .dylib files) under `dir`, read without blocking the event loop:
+ *  at most `maxEntries` entries looked at (matching or not), `maxDepth` folders down, never
+ *  through a folder link. */
+export async function nativeFiles(dir: string, o: { maxEntries?: number; maxDepth?: number } = {}): Promise<string[]> {
+	const maxEntries = o.maxEntries ?? 20_000;
+	const maxDepth = o.maxDepth ?? 6;
+	const out: string[] = [];
+	let seen = 0;
+	const walk = async (folder: string, depth: number): Promise<void> => {
+		let entries: fs.Dirent[];
+		try { entries = await fs.promises.readdir(folder, { withFileTypes: true }); } catch { return; }
+		for (const e of entries) {
+			if (++seen > maxEntries) return;
+			const p = path.join(folder, e.name);
+			if (e.isDirectory()) { if (depth < maxDepth) await walk(p, depth + 1); }
+			else if (e.isFile() && /\.(so|dylib)$/.test(e.name)) out.push(p);
+		}
+	};
+	await walk(dir, 0);
 	return out;
 }
 
@@ -307,9 +338,10 @@ function checkNow(item: ToolItem, p: string): Promise<Checked> {
 	return promise;
 }
 
-/** The saved items (absolute paths only; the settings sanitizer drops anything else). */
+/** The saved items (absolute paths only; the settings sanitizer drops anything else); none
+ *  where own copies aren't used. */
 export function savedTools(): ToolsSettings {
-	return ownToolsDeps.saved();
+	return ownCopiesActive() ? ownToolsDeps.saved() : {};
 }
 
 /** The last check of each saved item that has one. */
