@@ -24,13 +24,17 @@ import {
 import { AcpTransportError, isRecord, stripUrls } from "./acp-client.ts";
 import { AntigravityMessage, breachMessage, toolBreachMessage } from "./constants.ts";
 import { antigravityHost, type AntigravityHost } from "./host.ts";
-import { findConfigOption, levelsFrom, modelsFromOptions, withModeOverride } from "./models.ts";
+import { findConfigOption, levelsFrom, modelsFromOptions } from "./models.ts";
 import { antigravityRuntime, antigravityTimeouts, describeAgentError, isValueRefusal, rejectOnce, type AgentConnection, type AntigravityRuntime, type SessionListener } from "./runtime.ts";
+import { AgentSession, openRawSession, registryOf, saysSomething, setSessionOption, type SessionPark } from "./session.ts";
 import { antigravityReuseOn, antigravityToolsOn } from "../../core/fork-config.ts";
 import { ANTIGRAVITY_LESSONS_ONLY } from "../../core/contracts/antigravity.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
-import { agentToolName, ToolBridge, type EndpointHooks, type HeldCall, type SessionEndpoint } from "./tool-bridge.ts";
+
+import { agentToolName, type EndpointHooks, type HeldCall, type SessionEndpoint } from "./tool-bridge.ts";
 import { declaredTools, fingerprintHash, firstMessageHash, hashStrings, replayAssistant, reuseTailParts, toAntigravityInput, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
+
+export { expireWaitingTurns, MAX_PARKED_SESSIONS, parkedSessionCount, toolBridgeOf, waitingTurnCount } from "./session.ts";
 
 function count(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
@@ -176,251 +180,9 @@ function safeLabel(value: unknown): string {
 	return text.slice(0, 120).trim();
 }
 
-/** At most this many parked sessions per agent process; the least recently used is closed first. */
-export const MAX_PARKED_SESSIONS = 8;
-
-/**
- * One agent session: its config view (kept while parked, so a later turn starts from the freshest
- * state) and its routing. The connection routes the session to `target`: the turn using it, or
- * the parked handler between turns. A session is used by one turn at a time.
- */
-class AgentSession {
-	/** The session's config options as the agent last stated them (session/new, every set answer, every update). */
-	private options: unknown[] = [];
-	/** The frame `options` came from: an answer read before a later update never overwrites it. */
-	private optionsFrame = -1;
-	/** A current_mode_update, kept apart with its own frame: it changes the view only while it is newer than `options`. */
-	private modeOverride: { value: string; frame: number } | undefined;
-	target: SessionListener | undefined;
-	/** What the agent has seen, set when the session is parked. */
-	seen: SeenFingerprint | undefined;
-	/** The thinking level the agent picks for this session's model by itself (read before any level was set). */
-	defaultLevel: string | undefined;
-	/** The level the last turn set and confirmed, or undefined when it left the agent's default. */
-	appliedLevel: string | undefined;
-	poisoned = false;
-	closed = false;
-	/** The session's MCP endpoint and its tools, agent name → plain name, if any (fixed for its life). */
-	tools: { endpoint: SessionEndpoint; names: ReadonlyMap<string, string> } | undefined;
-	/** Where the endpoint's calls go: the turn using the session, or the park. */
-	calls: EndpointHooks | undefined;
-	private stopWatching: (() => void) | undefined;
-
-	constructor(readonly connection: AgentConnection, readonly sessionId: string) {}
-
-	/** Whether `name` (as the agent reports it) is EXACTLY mcp_<this session's server>_<a tool it was given>. */
-	isOurs(name: unknown): boolean {
-		return typeof name === "string" && !!this.tools?.names.has(name);
-	}
-
-	/** The plain name of one of this session's tools, by its agent name. */
-	plainName(name: unknown): string | undefined {
-		return typeof name === "string" ? this.tools?.names.get(name) : undefined;
-	}
-
-	/** For a breach message: the rest of `name` when it carries this session's server segment. */
-	underOurServer(name: unknown): string | undefined {
-		const prefix = this.tools ? agentToolName(this.tools.endpoint.serverName, "") : undefined;
-		return prefix && typeof name === "string" && name.startsWith(prefix) ? name.slice(prefix.length) : undefined;
-	}
-
-	/** Start routing (throws for an id another turn already watches; then nothing was taken). Early updates replay into `target`. */
-	watch(target: SessionListener): void {
-		this.target = target;
-		this.stopWatching = this.connection.watch(this.sessionId, {
-			onUpdate: (update, frame) => this.target?.onUpdate(update, frame),
-			onPermissionRequest: (params) => (this.target ? this.target.onPermissionRequest(params) : rejectOnce(params)),
-			onClosed: (error) => this.target?.onClosed(error),
-		});
-	}
-
-	/** The options as the agent last stated them, with a newer mode update applied on top. */
-	view(): unknown[] {
-		const override = this.modeOverride;
-		if (!override || override.frame < this.optionsFrame) return this.options;
-		return withModeOverride(this.options, override.value);
-	}
-
-	/** Returns whether the options were taken (false: not options, or older than the current view). */
-	observe(configOptions: unknown, frame: number): boolean {
-		if (!Array.isArray(configOptions) || frame < this.optionsFrame) return false;
-		this.options = configOptions;
-		this.optionsFrame = frame;
-		return true;
-	}
-
-	observeMode(modeId: unknown, frame: number): void {
-		if (typeof modeId === "string" && frame >= (this.modeOverride?.frame ?? -1)) this.modeOverride = { value: modeId, frame };
-	}
-
-	/** Stop routing and close it on the agent (when the agent supports that). Never parked again. */
-	close(): void {
-		if (this.closed) return;
-		this.closed = true;
-		this.target = undefined;
-		this.calls = undefined;
-		this.stopWatching?.();
-		// The endpoint closes at once: nothing more is accepted for this session (the agent's own DELETE then gets 404).
-		void this.tools?.endpoint.close();
-		if (this.connection.handshake.sessionClose && this.connection.alive) {
-			this.connection.request("session/close", { sessionId: this.sessionId }, antigravityTimeouts.startupMs).catch(() => { /* dropped either way */ });
-		}
-	}
-}
-
-/** The parked sessions of one agent process, by pi session id (the chat), least recently used first. */
-class SessionPark {
-	private readonly parked = new Map<string, AgentSession>();
-
-	/** Take the session parked under `key` if `fits` says it can continue; any other parked one is closed. */
-	take(key: string, fits: (session: AgentSession) => Part[] | null): { session: AgentSession; tail: Part[] } | undefined {
-		const session = this.parked.get(key);
-		if (!session) return undefined;
-		this.parked.delete(key);
-		const tail = !session.poisoned && !session.closed && session.connection.alive ? fits(session) : null;
-		if (tail === null) { session.close(); return undefined; }
-		return { session, tail };
-	}
-
-	/** Park after a clean turn. The last clean finisher for a key wins; the one it replaces is closed. */
-	put(key: string, session: AgentSession): void {
-		const previous = this.parked.get(key);
-		if (previous && previous !== session) previous.close();
-		this.parked.delete(key);
-		this.parked.set(key, session);
-		session.target = {
-			onUpdate: (update, frame) => this.whileParked(key, session, update, frame),
-			// The reject answer is written when this returns; the close follows after it (poison defers it).
-			onPermissionRequest: (params) => { this.poison(key, session); return rejectOnce(params); },
-			onClosed: () => this.drop(key, session),
-		};
-		// A parked session has no open prompt: any MCP call is the agent acting on its own.
-		session.calls = {
-			onCall: () => { this.poison(key, session); return false; },
-			onAbort: () => {},
-			onInvalid: () => this.poison(key, session),
-		};
-		while (this.parked.size > MAX_PARKED_SESSIONS) {
-			const [oldestKey, oldest] = this.parked.entries().next().value!;
-			this.parked.delete(oldestKey);
-			oldest.close();
-		}
-	}
-
-	get size(): number { return this.parked.size; }
-
-	/** What the session parked under `key` has seen, without taking it. */
-	peek(key: string): SeenFingerprint | undefined {
-		return this.parked.get(key)?.seen;
-	}
-
-	private whileParked(key: string, session: AgentSession, update: Record<string, unknown>, frame: number): void {
-		switch (update.sessionUpdate) {
-			case "tool_call":
-			case "tool_call_update":
-				this.poison(key, session);
-				return;
-			case "config_option_update":
-				// An update LearnHarness can't read leaves the session's state unknown.
-				if (!Array.isArray(update.configOptions)) this.poison(key, session);
-				else session.observe(update.configOptions, frame);
-				return;
-			case "current_mode_update":
-				if (typeof update.currentModeId !== "string") this.poison(key, session);
-				else session.observeMode(update.currentModeId, frame);
-				return;
-			case "agent_message_chunk":
-			case "agent_thought_chunk":
-				// Anything the agent says outside a prompt is something no transcript holds.
-				if (saysSomething(update)) this.poison(key, session);
-				return;
-			default:
-				return; // usage and the like: ignored while parked
-		}
-	}
-
-	/**
-	 * The agent acted while nobody was asking: never use this session again. It leaves the park at
-	 * once; the close waits until the current stdout chunk is handled, so a permission answer (and
-	 * anything else in that chunk for this session) is still routed here and written first.
-	 */
-	private poison(key: string, session: AgentSession): void {
-		session.poisoned = true;
-		this.drop(key, session);
-		setImmediate(() => session.close());
-	}
-
-	private drop(key: string, session: AgentSession): void {
-		if (this.parked.get(key) === session) this.parked.delete(key);
-	}
-}
-
 /** A tool call id the agent must give for LearnHarness to tell its calls apart: a non-empty string. */
 function isCallId(value: unknown): value is string {
 	return typeof value === "string" && value !== "";
-}
-
-/** A message or thought chunk with anything in it: non-empty text, or content that isn't text. */
-function saysSomething(update: Record<string, unknown>): boolean {
-	const content = isRecord(update.content) ? update.content : undefined;
-	return !(content?.type === "text" && content.text === "");
-}
-
-/**
- * What one agent process keeps between turns: its parked sessions, the prompts waiting for a tool
- * result, and its tool bridge. Lives as long as the connection object (a WeakMap entry).
- */
-class ConnectionRegistry {
-	readonly park = new SessionPark();
-	/** Prompts waiting for a held tool call's result, by chat key. */
-	readonly waiting = new Map<string, TurnSession>();
-	/** The tool bridge, started for the process's first tool-carrying session and closed with it. */
-	private bridgeStart: Promise<ToolBridge> | undefined;
-	/** The tool bridge once it has started (tests). */
-	startedBridge: ToolBridge | undefined;
-
-	constructor(private readonly connection: AgentConnection) {}
-
-	bridge(): Promise<ToolBridge> {
-		if (!this.bridgeStart) {
-			const start = ToolBridge.start();
-			this.bridgeStart = start;
-			start.then((started) => {
-				this.startedBridge = started;
-				void this.connection.closed.then(() => started.close());
-			}, () => { this.bridgeStart = undefined; });
-		}
-		return this.bridgeStart;
-	}
-}
-
-const registries = new WeakMap<AgentConnection, ConnectionRegistry>();
-function registryOf(connection: AgentConnection): ConnectionRegistry {
-	let registry = registries.get(connection);
-	if (!registry) { registry = new ConnectionRegistry(connection); registries.set(connection, registry); }
-	return registry;
-}
-
-/** Parked sessions on this connection (tests). */
-export function parkedSessionCount(connection: AgentConnection): number {
-	return registries.get(connection)?.park.size ?? 0;
-}
-
-/** The tool bridge of this connection, if one was started (tests). */
-export function toolBridgeOf(connection: AgentConnection): ToolBridge | undefined {
-	return registries.get(connection)?.startedBridge;
-}
-
-/** Prompts waiting for a tool result on this connection (tests). */
-export function waitingTurnCount(connection: AgentConnection): number {
-	return registries.get(connection)?.waiting.size ?? 0;
-}
-
-/** Expire every prompt waiting for a tool result on this runtime's process (the provider was turned off). */
-export function expireWaitingTurns(runtime: AntigravityRuntime = antigravityRuntime()): void {
-	const connection = runtime.connection;
-	if (!connection) return;
-	for (const waiting of [...(registries.get(connection)?.waiting.values() ?? [])]) waiting.expire();
 }
 
 type AgentMessages = Parameters<typeof toAntigravityInput>[0];
@@ -432,7 +194,7 @@ type AgentMessages = Parameters<typeof toAntigravityInput>[0];
  * next stream call for the chat brings exactly that call's result and attaches (resume), or it
  * expires.
  */
-class TurnSession {
+export class TurnSession {
 	private sessionId: string | undefined;
 	private prompt: Promise<unknown> | undefined;
 	private cancelling = false;
@@ -609,17 +371,14 @@ class TurnSession {
 		}
 		try {
 			this.checkpoint();
-			const { result: created, frame } = await connection.setupRequestStamped("session/new", {
-				cwd: connection.workspace,
+			// A malformed answer breaks the protocol for the whole connection, not just this turn; killed
+			// while the answer was in flight: nothing from it is saved.
+			const created = await openRawSession(connection, {
 				mcpServers: endpoint ? [endpoint.mcpServer] : [],
-				...(append ? { _meta: { antigravity: { systemPrompt: { append: input.systemText } } } } : {}),
+				...(append ? { systemPromptAppend: input.systemText } : {}),
 			});
-			// A malformed answer breaks the protocol for the whole connection, not just this turn.
-			if (!isRecord(created) || typeof created.sessionId !== "string" || !created.sessionId) throw connection.failProtocol();
-			// Killed while the answer was in flight: nothing from it is saved.
-			if (!connection.alive) throw connection.failure ?? new AcpTransportError("closed", AntigravityMessage.Exited);
 			const session = new AgentSession(connection, created.sessionId);
-			session.observe(created.configOptions, frame);
+			session.observe(created.configOptions, created.frame);
 			this.refreshModels(created.configOptions);
 			if (endpoint) session.tools = { endpoint, names: new Map(this.tools.map((tool) => [agentToolName(endpoint.serverName, tool.name), tool.name])) };
 			session.calls = this.callRoute;
@@ -691,10 +450,9 @@ class TurnSession {
 	 *  value fails the turn with `refused`; sign-in and account problems keep their own message. */
 	private async setOption(sessionId: string, configId: string, value: string, refused: string): Promise<void> {
 		try {
-			const { result: updated, frame } = await this.connection.setupRequestStamped("session/set_config_option", { sessionId, configId, value });
-			// Killed while the answer was in flight (the sign-in line, a bad line): report that, use nothing from it.
-			if (!this.connection.alive) throw this.connection.failure ?? new AcpTransportError("closed", AntigravityMessage.Exited);
-			this.observe(isRecord(updated) ? updated.configOptions : undefined, frame);
+			// Killed while the answer was in flight (the sign-in line, a bad line): that is reported, nothing from it is used.
+			const { configOptions, frame } = await setSessionOption(this.connection, sessionId, configId, value);
+			this.observe(configOptions, frame);
 		} catch (error) {
 			if (isValueRefusal(error)) throw new StopTurn(refused);
 			throw error;
@@ -1037,7 +795,7 @@ class TurnSession {
 		if (!this.waiting) return;
 		clearTimeout(this.waiting.timer);
 		this.waiting = undefined;
-		const registry = registries.get(this.connection)?.waiting;
+		const registry = registryOf(this.connection).waiting;
 		if (this.key !== undefined && registry?.get(this.key) === this) registry.delete(this.key);
 	}
 
@@ -1206,18 +964,18 @@ export function createAntigravityStreamFunction({ runtime = antigravityRuntime, 
 			const currentHost = host();
 			let key = options?.sessionId ? options.sessionId : undefined;
 			const live = key !== undefined ? runtime().connection : undefined;
-			let waiting = live ? registries.get(live)?.waiting.get(key!) : undefined;
+			let waiting = live ? registryOf(live).waiting.get(key!) : undefined;
 			// Lesson or helper, decided once: a waiting prompt keeps its own classification.
 			let lesson = waiting ? waiting.isLesson : classify(currentHost, key);
 			// A call under a lesson's key that is not that lesson runs under its own private key and never
 			// touches the lesson's waiting or parked session.
 			if (lesson && key !== undefined && live) {
 				const shape = toAntigravityInput(context.messages, toolPlanTools(context.messages, key, options?.toolChoice));
-				const lessonSeen = waiting?.isLesson ? waiting.waitingSeen : waiting ? undefined : registries.get(live)?.park.peek(key);
+				const lessonSeen = waiting?.isLesson ? waiting.waitingSeen : waiting ? undefined : registryOf(live).park.peek(key);
 				if (foreignTo(lessonSeen, shape)) {
 					key = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
 					lesson = false;
-					waiting = registries.get(live)?.waiting.get(key);
+					waiting = registryOf(live).waiting.get(key);
 				}
 			}
 			// The last door: nothing starts unless the server says this provider is available now.
