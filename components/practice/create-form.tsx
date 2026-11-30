@@ -17,6 +17,8 @@ import { takePracticeSeed } from "./practice-seed";
 import { createPractice } from "./practice-api";
 import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
+import { PracticeSetupNote, practiceBlocked, useRuntimeStatus } from "@/components/runtime-status";
+import type { RuntimeStatus } from "@/src/server/runtime/setup";
 
 const label = "mt-6 mb-2 flex items-baseline justify-between font-ui text-[13px] text-jlt-strong";
 const optional = <span className="text-xs text-jlt-faint">Optional</span>;
@@ -53,6 +55,23 @@ function NumberField({ label: name, value, onChange, min, max, suffix, allowEmpt
 	);
 }
 
+/** TeX's setup note and the Generate button: Generate waits for a valid form and for TeX. */
+export function PracticeGenerateAction({ runtime, blocker, busy, exam, showBlocker = true }: { runtime: RuntimeStatus | null; blocker: string | null; busy: boolean; exam: boolean; showBlocker?: boolean }) {
+	return (
+		<>
+			<PracticeSetupNote status={runtime} />
+			<div className="mt-8 flex items-center gap-3">
+				<button type="submit" data-testid="practice-generate" disabled={blocker !== null || busy || practiceBlocked(runtime)}
+					className="flex h-9 items-center gap-1.5 rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint">
+					{exam ? "Generate exam" : "Generate quiz"}
+					<CornerDownLeftIcon className="size-3.5" />
+				</button>
+				{blocker && showBlocker && <span className="font-ui text-xs text-jlt-faint">{blocker}</span>}
+			</div>
+		</>
+	);
+}
+
 export function PracticeCreate() {
 	const router = useRouter();
 	const suggestions = useTopicSuggestions();
@@ -63,6 +82,7 @@ export function PracticeCreate() {
 	const seeded = useRef(false);
 	const { configured, zeroKeys } = useModelSetup(true);
 	const [setupOpen, setSetupOpen] = useState(false);
+	const runtime = useRuntimeStatus();
 
 	useEffect(() => {
 		if (seeded.current) return;
@@ -82,7 +102,7 @@ export function PracticeCreate() {
 	const blocker = generateBlocker(config);
 
 	const generate = async () => {
-		if (blocker || busy) return;
+		if (blocker || busy || practiceBlocked(runtime)) return;
 		if (!configured || zeroKeys) { setSetupOpen(true); return; }
 		setBusy(true);
 		setError(null);
@@ -171,14 +191,7 @@ export function PracticeCreate() {
 					</div>
 
 					{error && <p role="alert" className="mt-4 font-ui text-sm text-error">{error}</p>}
-					<div className="mt-8 flex items-center gap-3">
-						<button type="submit" data-testid="practice-generate" disabled={blocker !== null || busy}
-							className="flex h-9 items-center gap-1.5 rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint">
-							{exam ? "Generate exam" : "Generate quiz"}
-							<CornerDownLeftIcon className="size-3.5" />
-						</button>
-						{blocker && config.types.length > 0 && <span className="font-ui text-xs text-jlt-faint">{blocker}</span>}
-					</div>
+					<PracticeGenerateAction runtime={runtime} blocker={blocker} busy={busy} exam={exam} showBlocker={config.types.length > 0} />
 				</form>
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />

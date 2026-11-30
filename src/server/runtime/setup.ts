@@ -36,7 +36,13 @@ export type RuntimeStatus = {
 	/** Why a wanted feature can't be used: its first failed piece's reason (Videos: TeX's too),
 	 *  or `Your {item} no longer works: …` for an own copy that failed its check. */
 	failure: Record<Feature, string | null>;
+	/** What the UI shows for each feature (it renders from this, `percent` and `failure` only):
+	 *  unavailable (unsupported or skipped), failed, ready, setting-up (something it lacks is
+	 *  being installed), or needs-choice (it lacks something nothing will download yet). */
+	stage: Record<Feature, FeatureStage>;
 };
+
+export type FeatureStage = "ready" | "setting-up" | "needs-choice" | "failed" | "unavailable";
 
 /** What each feature downloads. Videos also need TeX, which practice brings. */
 const FEATURES: Record<Feature, PieceId[]> = {
@@ -391,6 +397,17 @@ function summarize(j: Job): RuntimeStatus {
 	}
 	ready.videos &&= ready.practice;
 	if (!ready.videos) percent.videos = Math.min(percent.videos, 99);
+	const installing = new Set(pieces.map((p) => p.id));
+	const stage = {} as Record<Feature, FeatureStage>;
+	for (const feature of Object.keys(FEATURES) as Feature[]) {
+		const uses = feature === "videos" ? ["tex", ...featurePieces(feature, own)] : featurePieces(feature, own);
+		const lacking = statuses.filter((s) => uses.includes(s.id) && !own.has(s.id) && s.state !== "ready");
+		stage[feature] = !j.supported || j.skip ? "unavailable"
+			: failure[feature] ? "failed"
+			: ready[feature] ? "ready"
+			: lacking.some((s) => installing.has(s.id)) ? "setting-up"
+			: "needs-choice";
+	}
 	const counted = statuses.filter((s) => pieces.some((p) => p.id === s.id));
 	return {
 		supported: j.supported,
@@ -403,5 +420,6 @@ function summarize(j: Job): RuntimeStatus {
 		ready,
 		percent,
 		failure,
+		stage,
 	};
 }

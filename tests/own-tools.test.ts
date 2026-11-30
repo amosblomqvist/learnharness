@@ -303,9 +303,9 @@ test("GET lists the six items: downloaded, yours (with path and check) or not se
 	assert.deepEqual(items.map((i) => [i.item, i.label]), [
 		["latex", "LaTeX"], ["videoPython", "Video Python"], ["ffmpeg", "ffmpeg"], ["voiceModel", "Voice model"], ["dictationPython", "Dictation Python"], ["dictationModel", "Dictation model"],
 	]);
-	assert.deepEqual(items.find((i) => i.item === "voiceModel"), { item: "voiceModel", label: "Voice model", state: "yours", path: voice, ok: true });
+	assert.deepEqual(items.find((i) => i.item === "voiceModel"), { item: "voiceModel", label: "Voice model", feature: "videos", state: "yours", path: voice, ok: true, failure: null });
 	assert.equal(items.find((i) => i.item === "dictationModel")?.ok, false);
-	assert.deepEqual(items.find((i) => i.item === "latex"), { item: "latex", label: "LaTeX", state: "not-set-up" });
+	assert.deepEqual(items.find((i) => i.item === "latex"), { item: "latex", label: "LaTeX", feature: "practice", state: "not-set-up", failure: null });
 });
 
 test("PUT checks before saving; a failed check saves nothing and says why", async () => {

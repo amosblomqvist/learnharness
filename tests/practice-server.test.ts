@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import {
 	createPractice, deletePractice, getPractice, listPractice, practiceDeps, practiceIdle, retakePractice, retryPractice,
-	stagePracticeUpload, submitPracticeAnswers, submitPracticeWork, PracticeInputError,
+	stagePracticeUpload, submitPracticeAnswers, submitPracticeWork, PracticeInputError, PracticeSetupError,
 } from "../src/server/practice.ts";
 import { defaultPracticeConfig, type PracticeConfig, type PracticeProblem } from "../src/core/practice.ts";
 import { writePracticeSet, newPracticeId } from "../src/store/practice.ts";
@@ -39,6 +39,7 @@ beforeEach(() => {
 		compile: async (dir: string) => { fs.writeFileSync(path.join(dir, "set.pdf"), "%PDF-1.7"); return { ok: true, pdf: path.join(dir, "set.pdf") }; },
 		pdfPageCount: async () => 2,
 		renderPage: async () => PNG,
+		setup: () => ({ stage: "ready", percent: 100, failure: null }),
 	});
 });
 afterEach(() => { Object.assign(practiceDeps, original); });
@@ -56,6 +57,15 @@ test("create → ready: problems, the .tex, the PDF, the writer's usage, the lin
 	assert.ok(fs.existsSync(path.join(root, set.id, "set.tex")));
 	assert.deepEqual(writes[0]!.claims, [{ id: "c1", name: "c1", statement: "c1 holds" }]);
 	assert.equal(listPractice()[0]!.id, set.id);
+});
+
+test("while TeX isn't ready, creating a set is refused before any model is called", () => {
+	practiceDeps.setup = () => ({ stage: "setting-up", percent: 40, failure: null });
+	assert.throws(() => createPractice(config()), (e: Error) => e instanceof PracticeSetupError && e.message === "LaTeX is still being set up (40%). Try again in a minute.");
+	practiceDeps.setup = () => ({ stage: "failed", percent: 0, failure: "No internet connection." });
+	assert.throws(() => createPractice(config()), /No internet connection\./);
+	assert.equal(writes.length, 0);
+	assert.equal(listPractice().length, 0, "nothing is saved");
 });
 
 test("a compile failure gets one repair round; a second failure fails the set with the log line", async () => {

@@ -5,7 +5,7 @@ import { pluginDisplayName } from "../components/settings/plugins-section.tsx";
 
 it("settings pages are one level deep, in the design's order", () => {
 	assert.deepEqual(SETTINGS_SECTIONS.map((s) => s.label), [
-		"Models", "Providers and keys", "Dictation", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts",
+		"Models", "Providers and keys", "Dictation", "Tools", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts",
 	]);
 });
 
@@ -19,7 +19,7 @@ it("old deep links keep landing on a page", () => {
 	assert.equal(resolveSettingsSection("keys", "OPENAI_API_KEY"), "keys");
 	assert.equal(resolveSettingsSection("plugin:flashcards"), "plugin:flashcards");
 	assert.equal(resolveSettingsSection("usage"), "usage");
-	assert.equal(resolveSettingsSection("tools"), "prompts");
+	assert.equal(resolveSettingsSection("tools"), "tools");
 	assert.equal(resolveSettingsSection("nope"), "models");
 });
 

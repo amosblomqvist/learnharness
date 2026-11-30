@@ -54,6 +54,7 @@ import { Hint } from "@/components/ui/hint";
 import { GraphSourcesGroups } from "./graph-sources";
 import { FieldListGroup } from "./field-list";
 import { DictationPage } from "./dictation-page";
+import { ToolsPage } from "./tools-page";
 import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
@@ -67,6 +68,7 @@ export const SETTINGS_SECTIONS = [
 	{ id: "models", label: "Models" },
 	{ id: "keys", label: "Providers and keys" },
 	{ id: "dictation", label: "Dictation" },
+	{ id: "tools", label: "Tools" },
 	{ id: "usage", label: "Usage" },
 	{ id: "graph", label: "Knowledge graph" },
 	{ id: "plugins", label: "Plugins" },
@@ -82,7 +84,6 @@ export function resolveSettingsSection(section?: string | null, row?: string | n
 	if (section === "keys" && row === "DEEPGRAM_API_KEY") return "dictation";
 	if (section === "core-plugins") return "plugins";
 	if (section === "agent" || section === "appearance" || section === "general") return "models";
-	if (section === "tools") return "prompts";
 	return SETTINGS_SECTIONS.some((s) => s.id === section) ? section as SectionId : "models";
 }
 
@@ -92,6 +93,8 @@ export function resolveSettingsSection(section?: string | null, row?: string | n
  *  name, e.g. DEEPGRAM_API_KEY — KeysSection's openRow state), not the
  *  row's testid. */
 const DialogContext = createContext<{ open: (section?: string, row?: string) => void }>({ open: () => {} });
+/** Tests: stand in for the dialog's `open`. */
+export const SettingsDialogContext = DialogContext;
 // Authority belongs to the persistent Settings host, not a particular field or
 // open/close lifetime: a delayed response must not roll back a newer ACK.
 interface SettingsWriteOrder {
@@ -513,6 +516,11 @@ export function SettingsDialogBody({
 							{active === "dictation" && (
 								<SettingsSection title="Dictation" testid="section-dictation">
 									<DictationPage />
+								</SettingsSection>
+							)}
+							{active === "tools" && (
+								<SettingsSection title="Tools" testid="section-tools">
+									<ToolsPage />
 								</SettingsSection>
 							)}
 							{active === "usage" && (

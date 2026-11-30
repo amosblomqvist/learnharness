@@ -40,6 +40,7 @@ const runtime = (percent: number, supported = true): RuntimeStatus => ({
 	wanted: { practice: true, videos: true, dictation: true },
 	ready: { practice: true, videos: percent === 100, dictation: true }, percent: { practice: 100, videos: percent, dictation: 100 },
 	failure: { practice: null, videos: null, dictation: null },
+	stage: { practice: "ready", videos: !supported ? "unavailable" : percent === 100 ? "ready" : "setting-up", dictation: "ready" },
 });
 const deferred = () => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };
 const waitFor = async (cond: () => boolean, ms = 3000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 5)); } };

@@ -6,7 +6,6 @@ import { beforeEach, test } from "node:test";
 import { subscribe } from "../src/core/events.ts";
 import type { Piece, PieceId } from "../src/server/runtime/manifest.ts";
 import { refreshRuntimeStatus, requestFeature, retryRuntimeSetup, runtimeSetupIdle, runtimeStatus, startRuntimeSetup, type SetupOptions } from "../src/server/runtime/setup.ts";
-import { wantedReady } from "../components/runtime-status.tsx";
 
 const IDS: PieceId[] = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"];
 
@@ -93,7 +92,7 @@ test("first open counts only TeX's bytes, and the sidebar line clears once TeX i
 	await until(() => runtimeStatus().pieces[0]?.state === "installing");
 	const mid = runtimeStatus();
 	assert.equal(mid.totalBytes, 100, "only TeX's bytes");
-	assert.equal(wantedReady(mid), false);
+	assert.equal(mid.stage.practice, "setting-up");
 	tex.open();
 	await runtimeSetupIdle();
 	const done = runtimeStatus();
@@ -102,7 +101,7 @@ test("first open counts only TeX's bytes, and the sidebar line clears once TeX i
 	assert.equal(done.percent.practice, 100);
 	assert.equal(done.percent.videos, 0);
 	assert.ok(done.pieces.some((p) => p.id === "video-env" && p.state === "missing"));
-	assert.equal(wantedReady(done), true, "nothing wanted is missing");
+	assert.deepEqual(done.stage, { practice: "ready", videos: "needs-choice", dictation: "needs-choice" }, "nothing wanted is missing");
 });
 
 test("requesting videos installs the video pieces once and persists the request", async () => {
@@ -252,6 +251,19 @@ test("an env built for you still brings uv and Python, even when the other env i
 	await runtimeSetupIdle();
 	assert.deepEqual(installs, ["uv", "python", "whisper-env", "whisper-model"]);
 	assert.equal(runtimeStatus().ready.videos, true, "your own LaTeX is the TeX videos need");
+});
+
+test("stage: needs-choice until something will download it, setting-up while it does, then ready or failed", async () => {
+	const kokoro = gate();
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({}, new Set(["ffmpeg"]), { kokoro: kokoro.promise })), ownCopies: own([["whisper-env", null]]) });
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().stage, { practice: "ready", videos: "needs-choice", dictation: "needs-choice" }, "your own Dictation Python alone downloads no model");
+	requestFeature("videos");
+	await until(() => runtimeStatus().pieces.find((p) => p.id === "kokoro")?.state === "installing");
+	assert.equal(runtimeStatus().stage.videos, "setting-up");
+	kokoro.open();
+	await runtimeSetupIdle();
+	assert.equal(runtimeStatus().stage.videos, "failed");
 });
 
 test("failure names the first failed wanted piece; Videos count TeX's failure as theirs", async () => {

@@ -346,6 +346,19 @@ export interface GeneralSettings {
 /** The downloads the user can point at their own copy instead (Settings → Tools). */
 export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel"] as const;
 export type ToolItem = (typeof TOOL_ITEMS)[number];
+/** A Settings → Tools row (`GET /api/tools`): downloaded, your own copy (`ok`: its last check
+ *  passed, else `problem`), or not set up; `feature` is what its Download requests, and
+ *  `failure` why its download failed. */
+export type ToolView = {
+	item: ToolItem;
+	label: string;
+	feature: "practice" | "videos" | "dictation";
+	state: "downloaded" | "yours" | "not-set-up";
+	path?: string;
+	ok?: boolean;
+	problem?: string;
+	failure: string | null;
+};
 /** Each item pointed at the user's own copy: an absolute path (LaTeX: a TeX bin folder;
  *  the Pythons and ffmpeg: the program; the models: their folder). Absent = downloaded. */
 export type ToolsSettings = Partial<Record<ToolItem, string>>;

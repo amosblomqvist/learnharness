@@ -1,21 +1,21 @@
-import { TOOL_ITEMS, isAbsoluteToolPath, isToolItem, type ToolItem } from "@/src/core";
+import { TOOL_ITEMS, isAbsoluteToolPath, isToolItem, type ToolView } from "@/src/core";
 import { TOOL_FEATURES, TOOL_LABELS, TOOL_PIECES, ownCopiesActive, ownCopyResults, requestFeature, runtimeStatus, forgetOwnCopy, saveOwnCopy } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 /** Settings → Tools: every download, each either downloaded or pointed at the user's own copy. */
 
-type ToolView = { item: ToolItem; label: string; state: "downloaded" | "yours" | "not-set-up"; path?: string; ok?: boolean };
-
 async function items(): Promise<ToolView[]> {
 	const own = await ownCopyResults();
 	const status = runtimeStatus();
 	return TOOL_ITEMS.map((item): ToolView => {
 		const label = TOOL_LABELS[item];
+		const feature = TOOL_FEATURES[item];
 		const mine = own[item];
-		if (mine) return { item, label, state: "yours", path: mine.path, ok: mine.result.ok };
-		const ready = status.pieces.some((p) => p.id === TOOL_PIECES[item] && p.state === "ready" && !p.own);
-		return { item, label, state: ready ? "downloaded" : "not-set-up" };
+		if (mine) return { item, label, feature, state: "yours", path: mine.path, ok: mine.result.ok, ...(mine.result.ok ? {} : { problem: mine.result.problem }), failure: null };
+		const piece = status.pieces.find((p) => p.id === TOOL_PIECES[item] && !p.own);
+		const failure = piece?.state === "failed" ? piece.reason ?? piece.error ?? null : null;
+		return { item, label, feature, state: piece?.state === "ready" ? "downloaded" : "not-set-up", failure };
 	});
 }
 
@@ -30,7 +30,7 @@ async function readBody(request: Request): Promise<Record<string, unknown> | nul
 
 const ITEM_ERROR = `item must be one of ${TOOL_ITEMS.join(", ")}`;
 
-/** `{ items: { item, label, state, path?, ok? }[] }`; `ok` is your copy's last check. */
+/** `{ items: ToolView[] }`; `ok` is your copy's last check, `failure` why a download failed. */
 export async function GET() {
 	return Response.json({ items: await items() });
 }

@@ -7,7 +7,7 @@ import { Hint } from "@/components/ui/hint";
 import { type DictationLanguage } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
-import { dictationSetup, retryRuntimeSetup, useRuntimeStatus } from "@/components/runtime-status";
+import { dictationSetup, useRequestFeature, useRetry, useRuntimeStatus } from "@/components/runtime-status";
 import { Segmenter } from "@/components/dictation-segmenter";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
@@ -654,7 +654,9 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	const { open: openSettings } = useSettingsDialog();
 	const runtime = useRuntimeStatus();
 	const setup = dictationSetup(runtime);
-	const setupLabel = setup?.kind === "failed" ? "Setup failed · Retry" : setup ? `Setting up… (${setup.percent}%)` : null;
+	const setupLabel = setup?.kind === "failed" ? "Setup failed · Retry" : setup?.kind === "progress" ? `Setting up… (${setup.percent}%)` : null;
+	const { pending: retrying, retry } = useRetry();
+	const { pending: requesting, request } = useRequestFeature("dictation");
 	/** When this machine cannot run on-device dictation, the errored button
 	 *  opens Settings → Dictation (which says why); any other error retries. */
 	const unavailable = !!error && error.startsWith("On-device dictation");
@@ -703,7 +705,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		return (
 			<Hint
 				// The error line truncates in the button; its tooltip reveals it.
-				label={setupLabel ?? error ?? "Dictate"}
+				label={setup?.kind === "failed" ? setup.reason ?? setupLabel! : setupLabel ?? error ?? "Dictate"}
 				action={error || setupLabel ? undefined : "toggle-dictation"}
 				side="top"
 			>
@@ -711,7 +713,10 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					type="button"
 					onClick={() => {
 						if (setup?.kind === "failed") {
-							void retryRuntimeSetup();
+							retry();
+						} else if (setup?.kind === "needs-choice") {
+							// The first turn-on asks for dictation's download; the button then shows its progress.
+							request();
 						} else if (unavailable) {
 							clearError();
 							openSettings("dictation");
@@ -719,13 +724,13 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 							toggle();
 						}
 					}}
-					disabled={disabled || blocked || setup?.kind === "progress"}
-					aria-label={error ? `Dictation failed: ${error}` : "Start dictation"}
+					disabled={disabled || blocked || setup?.kind === "progress" || retrying || requesting}
+					aria-label={setupLabel ?? (error ? `Dictation failed: ${error}` : "Start dictation")}
 					data-testid="dictation-toggle"
 					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-sm border border-border font-ui text-xs text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground"
 				>
 					<MicIcon className="size-3.5" />
-					<span className="max-w-full truncate">{setup?.kind === "failed" ? setupLabel : error ?? "Dictate"}</span>
+					<span className="max-w-full truncate">{setupLabel ?? error ?? "Dictate"}</span>
 				</button>
 			</Hint>
 		);

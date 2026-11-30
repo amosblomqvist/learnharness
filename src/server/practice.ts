@@ -19,6 +19,7 @@ import {
 } from "../store/practice.ts";
 import { compileTex } from "./latex.ts";
 import { recheckOwnCopies } from "./own-tools.ts";
+import { runtimeStatus, type FeatureStage } from "./runtime/setup.ts";
 import { jobCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
 
@@ -53,6 +54,11 @@ export const practiceDeps = {
 	readPage,
 	grade: gradeWork,
 	compile: compileTex,
+	/** Practice's setup (TeX), as the UI shows it. */
+	setup: (): { stage: FeatureStage; percent: number; failure: string | null } => {
+		const s = runtimeStatus();
+		return { stage: s.stage.practice, percent: s.percent.practice, failure: s.failure.practice };
+	},
 	/** Why the user's own LaTeX no longer works (re-checked at most once a minute); none when it does. */
 	recheck: () => recheckOwnCopies(["latex"]),
 	renderPage: async (pdfPath: string, page: number, crop?: Box): Promise<Buffer> => {
@@ -141,6 +147,16 @@ export function practiceCost(set: Pick<PracticeSet, "usage">): number | null {
 // ─── Uploads ───────────────────────────────────────────────────────────────
 
 export class PracticeInputError extends Error {}
+/** TeX isn't ready: no set is made and no model is called. */
+export class PracticeSetupError extends Error {}
+
+/** Why a set can't be made yet: TeX is still being set up or its setup failed (unsupported and
+ *  skipped machines have no setup to wait for). */
+function setupProblem(): string | null {
+	const { stage, percent, failure } = practiceDeps.setup();
+	if (stage === "ready" || stage === "unavailable") return null;
+	return stage === "failed" && failure ? failure : `LaTeX is still being set up (${Math.min(99, percent)}%). Try again in a minute.`;
+}
 
 export async function stagePracticeUpload(name: string, bytes: Uint8Array): Promise<PracticeFile> {
 	if (bytes.byteLength === 0) throw new PracticeInputError("That file is empty.");
@@ -162,6 +178,8 @@ function provisionalTitle(config: PracticeConfig): string {
 }
 
 export function createPractice(config: PracticeConfig): PracticeSet {
+	const problem = setupProblem();
+	if (problem) throw new PracticeSetupError(problem);
 	const id = newPracticeId();
 	const now = new Date().toISOString();
 	const scope = claimFiles(id, config.scope.filter((f) => f.kind !== "image"), root());
@@ -308,6 +326,8 @@ export function retryPractice(id: string): PracticeSet | null {
 		run(id, () => grade(id));
 		return next;
 	}
+	const problem = setupProblem();
+	if (problem) throw new PracticeSetupError(problem);
 	const next = save({ ...set, status: "generating", progress: "Writing problems", error: undefined, problems: [], usage: {} });
 	run(id, () => generate(id));
 	return next;
