@@ -56,6 +56,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"node_modules/@earendil-works/pi-agent-core/dist/**/*.json",
 			"python/video_utils/**/*.py",
 			"python/*.lock",
+			"python/wheels/*.whl",
 			"node_modules/gcp-metadata/**/*",
 			"node_modules/json-bigint/**/*",
 			"node_modules/bignumber.js/**/*",

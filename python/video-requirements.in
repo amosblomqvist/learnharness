@@ -1,4 +1,7 @@
 # Video env (Python 3.12, aarch64-apple-darwin). Re-lock: see README.md.
+# pycairo (manim), docopt (num2words) and srt (manim) have no macOS wheels on
+# PyPI; they come from wheels/, built by scripts/build-python-wheels.sh.
+--find-links wheels
 manim==0.22.1
 kokoro==0.9.4
 misaki==0.9.4

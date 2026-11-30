@@ -640,7 +640,7 @@ dlinfo==2.0.0 \
     --hash=sha256:b32cc18e3ea67c0ca9ca409e5b41eed863bd1363dbc9dd3de90fedf11b61e7bc
     # via phonemizer-fork
 docopt==0.6.2 \
-    --hash=sha256:49b3a825280bd66b3aa83585ef59c4a8c82f2c8a522dbe754a8bc8d08c85c491
+    --hash=sha256:015893dd6ffe0352e49fa98f90158e814c3bd65c9cdfd0129dada40f247d7b47
     # via num2words
 en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl \
     --hash=sha256:1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
@@ -1722,28 +1722,7 @@ psutil==7.2.2 \
     --hash=sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8
     # via pymupdf
 pycairo==1.29.2 \
-    --hash=sha256:00cb8f7a343e6ab5a6a2d275184b511ed2132ef1bdcba03487283cdc01b593d2 \
-    --hash=sha256:0b87aa05a50a2c8cf2489dffc1b12f88b6e2fe384075f8c799367625081ca3cd \
-    --hash=sha256:0e49de5b93fc1e76e670f368b9bd0ffc881c72f506e4293c4b4d79f52cbe4c47 \
-    --hash=sha256:104dc796eaf9ae4194079e1948634cdc8b88088437e1fd8e997853d2e78407c6 \
-    --hash=sha256:29e3389c0b6d3dafda1b2360a8938790c2c7b6971b78e109a565c1cb91f8ae9a \
-    --hash=sha256:3e69fff74fe64f5ba2dfa31f67c6bdf26413342574047437d2ac520d35e9a489 \
-    --hash=sha256:50c30f88fa12b722ac8f997b67f83f5ea8fad06bc1d6c33dbdab504eb9978e56 \
-    --hash=sha256:680a2bd4ab97d088483044774e8007ad7da109f0715df900f3bd328fe52c2e34 \
-    --hash=sha256:6b0410280b82bf60a84185392f720c099d71524dd7983f93d9abe18c8b2cd3a6 \
-    --hash=sha256:75b1b6ff515b6bcb89e86c5f2bb4762c46f0fcbde6c444ea035c8fecd1bc8b55 \
-    --hash=sha256:786373ba1bd78fbdec02cb1c99254eef12438bf942dd13534fe61b948becb527 \
-    --hash=sha256:806cd0f1266776fb6e881ce322569f0439993d66df0eeb8a255b1316f947acd0 \
-    --hash=sha256:88cbf5632be0b9255822b457d3bfe4f9eb0bc24e5520f54b6c4334e4f5b0f5aa \
-    --hash=sha256:98360270afaa909bcc1769f299160123322da29d2a7310763b0ddc16e624d5c6 \
-    --hash=sha256:9bb09bca782b5e21a4beb698075b5504f234af0597920f0c0439979226a76182 \
-    --hash=sha256:a9ed77de6f9ba148d493360d1b2a93be8a785c8ae855d4fd6e8df293ed58ddd8 \
-    --hash=sha256:b97fd674dea445eae40387353f32665dbe19080a2ef63df97fd81273afc6e9d1 \
-    --hash=sha256:bc9e26b7e9577d3655509766275653aa945f101fb28c197496facf8c9ba90321 \
-    --hash=sha256:c5dfa99afdde95b82325f240d144008a6b5be99405e74070540a1b7a857eb2a7 \
-    --hash=sha256:c66e08496678ba36d2d2aed2add1fade358b96c4842cb8b558c77ae01ca61fa7 \
-    --hash=sha256:edbe75fe4267bda95f3bec1fcb6e90cccf10e72a8e2645bd1b3431e9a75225ce \
-    --hash=sha256:fc75fca130e8f9b3d1548b322b0b79b149f482478d1b70e771c66c4dfc654d4f
+    --hash=sha256:24b9d580ef0451dad4eac7c235584e21fff3cd067e84f616cac12fa3b8db0bc5
     # via manim
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
@@ -2697,7 +2676,7 @@ srsly==2.5.6 \
     #   thinc
     #   weasel
 srt==3.5.3 \
-    --hash=sha256:4884315043a4f0740fd1f878ed6caa376ac06d70e135f306a6dc44632eed0cc0
+    --hash=sha256:0c02a793319d664ce0e86c01bb3f03da8c3d6ef0a7d215f1934d7c201d53dea1
     # via manim
 svgelements==1.9.6 \
     --hash=sha256:7c02ad6404cd3d1771fd50e40fbfc0550b0893933466f86a6eb815f3ba3f37f7 \
