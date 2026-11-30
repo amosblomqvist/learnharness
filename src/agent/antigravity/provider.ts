@@ -4,7 +4,7 @@ import { antigravitySwitchOn } from "../../core/fork-config.ts";
 import { AcpTransportError, isRecord } from "./acp-client.ts";
 import { AntigravityMessage, ANTIGRAVITY_PROVIDER } from "./constants.ts";
 import { antigravityHost } from "./host.ts";
-import { findConfigOption, levelsFrom, modelsFrom, toPiModel, type AgentModel } from "./models.ts";
+import { findConfigOption, levelsFrom, modelsFromOptions, toPiModel, type AgentModel } from "./models.ts";
 import { antigravityRuntime, antigravityTimeouts, isValueRefusal, type AgentConnection, type AntigravityRuntime } from "./runtime.ts";
 import { streamAntigravity } from "./stream.ts";
 
@@ -79,7 +79,7 @@ export async function checkAntigravityAgent(runtime: AntigravityRuntime = antigr
 		// then the levels stay as they were.
 		const shared = connection.watching(sessionId);
 		const configOptions = isRecord(created) ? created.configOptions : undefined;
-		const listed = modelsFrom({ configOptions }) ?? [];
+		const listed = modelsFromOptions(configOptions) ?? [];
 		const models = shared ? listed : await discoverLevels(connection, sessionId, configOptions, listed);
 		return { agentVersion: connection.handshake.agentVersion, models };
 	} finally {

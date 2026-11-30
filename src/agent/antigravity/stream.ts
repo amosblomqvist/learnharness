@@ -24,13 +24,13 @@ import {
 import { AcpTransportError, isRecord, stripUrls } from "./acp-client.ts";
 import { AntigravityMessage, breachMessage, toolBreachMessage } from "./constants.ts";
 import { antigravityHost, type AntigravityHost } from "./host.ts";
-import { findConfigOption, levelsFrom, modelsFrom } from "./models.ts";
+import { findConfigOption, levelsFrom, modelsFromOptions, withModeOverride } from "./models.ts";
 import { antigravityRuntime, antigravityTimeouts, describeAgentError, isValueRefusal, rejectOnce, type AgentConnection, type AntigravityRuntime, type SessionListener } from "./runtime.ts";
 import { antigravityReuseOn, antigravityToolsOn } from "../../core/fork-config.ts";
 import { ANTIGRAVITY_LESSONS_ONLY } from "../../core/contracts/antigravity.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { agentToolName, ToolBridge, type EndpointHooks, type HeldCall, type SessionEndpoint } from "./tool-bridge.ts";
-import { declaredTools, fingerprintHash, firstMessageHash, replayAssistant, reuseTailParts, toAntigravityInput, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
+import { declaredTools, fingerprintHash, firstMessageHash, hashStrings, replayAssistant, reuseTailParts, toAntigravityInput, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
 
 function count(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
@@ -238,7 +238,7 @@ class AgentSession {
 	view(): unknown[] {
 		const override = this.modeOverride;
 		if (!override || override.frame < this.optionsFrame) return this.options;
-		return this.options.map((option) => (isRecord(option) && (option.id === "mode" || option.category === "mode") ? { ...option, currentValue: override.value } : option));
+		return withModeOverride(this.options, override.value);
 	}
 
 	/** Returns whether the options were taken (false: not options, or older than the current view). */
@@ -726,7 +726,7 @@ class TurnSession {
 
 	/** Save the models these options list; with `selected`, also that model's levels as the options show them now. */
 	private refreshModels(configOptions: unknown, selected?: string): void {
-		const listed = modelsFrom({ configOptions });
+		const listed = modelsFromOptions(configOptions);
 		if (!listed?.length) return;
 		const models = selected === undefined ? listed : listed.map((model) => (model.id === selected ? { ...model, ...levelsFrom(configOptions) } : model));
 		try { this.host.saveModels(models); }
@@ -974,7 +974,7 @@ class TurnSession {
 		this.detachers.push(remove);
 	}
 
-	/** The run's own signal a worker scope handed over, with ONE listener for the whole prompt. */
+	/** The run's own signal a worker scope handed over: at most one listener on it at a time, however many rounds. */
 	private owner: { signal: AbortSignal; remove: () => void } | undefined;
 
 	private listenToOwner(signal: AbortSignal): void {
@@ -1083,7 +1083,8 @@ class TurnSession {
 		});
 	}
 
-	/** Only text and thinking count as progress. */
+	/** Progress restarts the inactivity timer: the prompt starting or resuming, non-empty text or thinking,
+	 *  and this session's own tool being announced or allowed. Usage reports and empty chunks are not progress. */
 	private touch(): void {
 		if (!this.prompt || this.cancelling) return;
 		clearTimeout(this.inactivity);
@@ -1210,7 +1211,7 @@ export function createAntigravityStreamFunction({ runtime = antigravityRuntime, 
 				const shape = toAntigravityInput(context.messages, toolPlanTools(context.messages, key, options?.toolChoice));
 				const lessonSeen = waiting?.isLesson ? waiting.waitingSeen : waiting ? undefined : parks.get(live)?.peek(key);
 				if (foreignTo(lessonSeen, shape)) {
-					key = `${key}\u0000${fingerprintHash([{ role: "system", pieces: [shape.systemText, shape.toolsHash], parts: [] }])}`;
+					key = `${key}\u0000${hashStrings([shape.systemText, shape.toolsHash])}`;
 					lesson = false;
 					waiting = waitingTurns.get(live)?.get(key);
 				}

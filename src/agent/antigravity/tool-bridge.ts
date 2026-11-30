@@ -20,6 +20,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError, type CallToolResult, type Tool as McpTool } from "@modelcontextprotocol/sdk/types.js";
 
+import { isRecord } from "./acp-client.ts";
 import { promptImageLimit } from "./transcript.ts";
 
 /** The MCP server's own name in its initialize answer (not the per-session name the agent is given). */
@@ -106,10 +107,6 @@ function responseAlive(res: http.ServerResponse): boolean {
 
 function toMcpTool(tool: Tool): McpTool {
 	return { name: tool.name, description: tool.description, inputSchema: tool.parameters as McpTool["inputSchema"] };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function sameSecret(actual: string | undefined, expected: Buffer): boolean {

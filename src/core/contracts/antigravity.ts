@@ -45,6 +45,13 @@ export function safeModelText(value: unknown): value is string {
 	return typeof value === "string" && value.trim() !== "" && value.length <= 200 && !value.includes("://") && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
 }
 
+/** A model entry LearnHarness keeps: a safe id, and a safe name or none (then the id). Null when either is unsafe. */
+export function sanitizeModelEntry(id: unknown, name: unknown): { id: string; name: string } | null {
+	if (!safeModelText(id)) return null;
+	if (name === undefined || name === null || name === "") return { id, name: id };
+	return safeModelText(name) ? { id, name } : null;
+}
+
 /** A thinking level value LearnHarness keeps: lowercase letters, digits, `_` or `-`, at most 32 characters. */
 const LEVEL_VALUE = /^[a-z0-9_-]{1,32}$/;
 

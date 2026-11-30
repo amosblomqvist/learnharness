@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PATHS } from "../../config.ts";
-import { isAgentVersion, safeModelText, sanitizeLevels } from "../core/contracts/antigravity.ts";
+import { isAgentVersion, sanitizeLevels, sanitizeModelEntry } from "../core/contracts/antigravity.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 export interface AntigravityModelEntry {
@@ -30,20 +30,15 @@ export interface AntigravityRecord {
 
 const MAX_MODELS = 200;
 
-/** The agent layer's own rules (core/contracts/antigravity.ts), so a stored entry is exactly what a session would have accepted. */
-function text(value: unknown): string | undefined {
-	return safeModelText(value) ? value : undefined;
-}
-
 export function sanitizeAntigravityRecord(raw: unknown): AntigravityRecord {
 	const record = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
 	const seen = new Set<string>();
 	const models = (Array.isArray(record.models) ? record.models : []).flatMap((entry): AntigravityModelEntry[] => {
 		const value = typeof entry === "object" && entry !== null ? entry as Record<string, unknown> : {};
-		const id = text(value.id);
-		if (!id || seen.has(id)) return [];
-		const named = value.name === undefined || value.name === null || value.name === "" ? id : text(value.name);
-		if (!named) return [];
+		// The agent layer's own rule (core/contracts/antigravity.ts), so a stored entry is exactly what a session would have accepted.
+		const model = sanitizeModelEntry(value.id, value.name);
+		if (!model || seen.has(model.id)) return [];
+		const { id, name: named } = model;
 		seen.add(id);
 		const offered = sanitizeLevels(value.levels);
 		const defaultLevel = typeof value.defaultLevel === "string" && offered.includes(value.defaultLevel) ? value.defaultLevel : undefined;

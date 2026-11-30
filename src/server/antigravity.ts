@@ -27,7 +27,7 @@ const BACKGROUND_REFUSAL = "Antigravity lessons don't take automatic follow-ups 
 // The last failed check's message, per server process (not persisted), and the generation that
 // makes a superseded check's late result harmless (bumped at every check start and opt-in change).
 const PROBLEM_KEY = Symbol.for("lh.antigravity.problem");
-type CheckState = { message?: string; generation: number; signIn?: Promise<void> };
+type CheckState = { message?: string; generation: number; signingIn?: boolean };
 type ProblemGlobal = Record<symbol, CheckState | undefined>;
 function problemState(): CheckState {
 	const g = globalThis as ProblemGlobal;
@@ -47,7 +47,7 @@ export function antigravityStatus(): AntigravityStatus {
 		models: record.models.length,
 		...(record.checkedAt ? { checkedAt: record.checkedAt } : {}),
 		...(problem ? { problem } : {}),
-		...(problemState().signIn ? { signingIn: true as const } : {}),
+		...(problemState().signingIn ? { signingIn: true as const } : {}),
 	};
 }
 
@@ -62,12 +62,11 @@ export async function signInAntigravity(
 	check: () => Promise<AntigravityStatus> = () => checkAntigravityConnection(),
 ): Promise<AntigravityStatus> {
 	const state = problemState();
-	if (state.signIn) return antigravityStatus();
+	if (state.signingIn) return antigravityStatus();
 	if (!antigravityEnabled()) return antigravityStatus();
 	if (!antigravityInstalled()) return recordFailedCheck(AntigravityMessage.NotInstalled);
 	// The marker goes up before anything that can throw, and stays up through the check that follows.
-	let settle!: () => void;
-	state.signIn = new Promise<void>((resolve) => { settle = resolve; });
+	state.signingIn = true;
 	const generation = ++state.generation;
 	// Turned off, or a newer check or opt-in change meanwhile: this sign-in's result has no say.
 	const superseded = () => state.generation !== generation || !antigravityEnabled();
@@ -82,8 +81,7 @@ export async function signInAntigravity(
 		}
 		if (signedIn && !superseded()) await check();
 	} finally {
-		state.signIn = undefined;
-		settle();
+		state.signingIn = false;
 	}
 	return antigravityStatus();
 }
@@ -234,7 +232,8 @@ function replyOwed(messages: readonly LhMessage[]): boolean {
 
 export function antigravityTurnRefusal(inputType: string, messages: readonly LhMessage[]): Response | null {
 	const learner = Object.hasOwn(LEARNER_INPUT, inputType) && LEARNER_INPUT[inputType as TurnInput["type"]];
-	// Follow-ups the lesson's own tools cause. While unavailable they get the 403 (kept queued), not the 503.
+	// Automatic follow-ups (any wake-pipeline steer for the chat, and the background continue after it).
+	// While unavailable they get the 403 (kept queued), not the 503.
 	const followUps = antigravityFollowUpsAllowed();
 	const cause = inputType === "continue" ? reconstructRequestCause(messages) : undefined;
 	const owedContinue = inputType === "continue" && replyOwed(messages) && (cause === "foreground" || (followUps && cause === "background"));

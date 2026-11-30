@@ -6,7 +6,7 @@
  */
 import type { Api, Model, ThinkingLevel } from "@earendil-works/pi-ai";
 
-import { safeModelText, sanitizeLevels } from "../../core/contracts/antigravity.ts";
+import { safeModelText, sanitizeLevels, sanitizeModelEntry } from "../../core/contracts/antigravity.ts";
 import { isRecord } from "./acp-client.ts";
 import { ANTIGRAVITY_API, ANTIGRAVITY_PROVIDER } from "./constants.ts";
 import { antigravityToolsOn } from "../../core/fork-config.ts";
@@ -28,39 +28,57 @@ export interface ConfigSelect {
 	values: AgentModel[];
 }
 
-/** Drops the entry whenever its id, or a name it does give, is unsafe. */
-function entry(id: unknown, name: unknown): AgentModel[] {
-	if (!safeModelText(id)) return [];
-	if (name === undefined || name === null || name === "") return [{ id, name: id }];
-	return safeModelText(name) ? [{ id, name }] : [];
-}
-
 function selectValues(options: unknown): AgentModel[] {
 	if (!Array.isArray(options)) return [];
 	return options.flatMap((option): AgentModel[] => {
 		if (!isRecord(option)) return [];
 		// Grouped selects hold their values one level down.
 		if (Array.isArray(option.options)) return selectValues(option.options);
-		return entry(option.value, option.name);
+		// Dropped whenever its id, or a name it does give, is unsafe.
+		const entry = sanitizeModelEntry(option.value, option.name);
+		return entry ? [entry] : [];
 	});
+}
+
+/** Whether a config option is the `key` select: by its id or its category. */
+function isOption(entry: unknown, key: "mode" | "model" | "thought_level"): entry is Record<string, unknown> {
+	return isRecord(entry) && (entry.id === key || entry.category === key);
 }
 
 /** The select whose id or category is `key` ("mode", "model" or "thought_level"). */
 export function findConfigOption(configOptions: unknown, key: "mode" | "model" | "thought_level"): ConfigSelect | null {
 	if (!Array.isArray(configOptions)) return null;
-	const option = configOptions.find((entry) => isRecord(entry) && (entry.id === key || entry.category === key));
+	const option = configOptions.find((entry) => isOption(entry, key));
 	if (!isRecord(option) || typeof option.id !== "string") return null;
 	return { configId: option.id, currentValue: typeof option.currentValue === "string" ? option.currentValue : undefined, values: selectValues(option.options) };
 }
 
-/** The models a session/new result (or a config_option_update) offers through its model config option,
- *  or null when it has none. Older shapes (`models.availableModels`) are not read. */
-export function modelsFrom(result: unknown): AgentModel[] | null {
-	if (!isRecord(result)) return null;
-	const values = findConfigOption(result.configOptions, "model")?.values;
+/** `options` with every mode select showing `modeId` as its current value. */
+export function withModeOverride(options: unknown[], modeId: string): unknown[] {
+	return options.map((option) => (isOption(option, "mode") ? { ...option, currentValue: modeId } : option));
+}
+
+/** The models these config options offer through their model option, or null when they have none.
+ *  Older shapes (`models.availableModels`) are not read. */
+export function modelsFromOptions(configOptions: unknown): AgentModel[] | null {
+	const values = findConfigOption(configOptions, "model")?.values;
 	if (!values) return null;
 	const seen = new Set<string>();
 	return values.filter((model) => !seen.has(model.id) && seen.add(model.id));
+}
+
+/** The models a session/new result (or a config_option_update) offers: modelsFromOptions of its configOptions. */
+export function modelsFrom(result: unknown): AgentModel[] | null {
+	if (!isRecord(result)) return null;
+	return modelsFromOptions(result.configOptions);
+}
+
+/**
+ * Whether pictures can go to the agent as image blocks: the tools switch is on, the model takes images,
+ * and the agent's handshake (when it is known) accepts image prompts.
+ */
+export function canUsePromptImages(model: Model<Api>, handshake: { promptImages: boolean } | undefined): boolean {
+	return antigravityToolsOn() && model.input.includes("image") && (handshake === undefined || handshake.promptImages);
 }
 
 /** The thinking levels offered by these options (for the model they currently select), and the selected one. */

@@ -42,8 +42,7 @@ export interface ReplayedMessage {
 	images?: string[];
 	/** An assistant message's thinking, verbatim: not sent, but part of what a session remembers. */
 	thinking?: string[];
-	/** What a lone user message is sent as: its plain text. */
-	plain?: string;
+	/** What a lone user message is sent as: its plain content, images in place. */
 	plainParts?: Part[];
 }
 
@@ -66,6 +65,16 @@ export function firstMessageHash(messages: readonly ReplayedMessage[]): string {
 /** The tools pi declares for this request (the source the Claude Code provider uses). */
 export function declaredTools(messages: readonly Message[]): Tool[] {
 	return getCurrentTools(messages);
+}
+
+/** A SHA-256 of these strings, in order (none can run into the next). */
+export function hashStrings(values: readonly string[]): string {
+	return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+}
+
+/** Whether a user message or tool result in `messages` carries an image. */
+export function messagesHaveImages(messages: readonly Message[]): boolean {
+	return messages.some((message) => (message.role === "user" || message.role === "toolResult") && typeof message.content !== "string" && message.content.some((block) => block.type === "image"));
 }
 
 /** A SHA-256 of the tools' declarations, in order; "" for no tools. */
@@ -138,7 +147,7 @@ function replayed(message: Message): ReplayedMessage {
 		parts,
 		...(images.length ? { images } : {}),
 		...(thinking.length ? { thinking } : {}),
-		...(plainParts ? { plain: renderParts(plainParts), plainParts } : {}),
+		...(plainParts ? { plainParts } : {}),
 	};
 }
 
