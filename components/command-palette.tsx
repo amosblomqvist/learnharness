@@ -7,7 +7,7 @@ import { HostDialog } from "@/components/host-dialog";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { shortAgo } from "@/components/session-time";
 import { filterPalette, paletteItems, PALETTE_GROUPS, type PaletteItem } from "@/components/palette-items";
-import { bindingForAction, formatBinding, kbdEventForAction, type ChatListItem, type PracticeSummary } from "@/src/core";
+import { bindingForAction, formatBinding, kbdEventForAction, type ChatListItem, type PracticeSummary, type VideoSummary } from "@/src/core";
 
 /** ⌘K: every action and place in the app, over whatever you are doing. */
 export function CommandPalette() {
@@ -15,6 +15,7 @@ export function CommandPalette() {
 	const [query, setQuery] = useState("");
 	const [chats, setChats] = useState<ChatListItem[]>([]);
 	const [practice, setPractice] = useState<PracticeSummary[]>([]);
+	const [videos, setVideos] = useState<VideoSummary[]>([]);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const router = useRouter();
 	const pathname = usePathname();
@@ -32,6 +33,10 @@ export function CommandPalette() {
 				.then((r) => r.json() as Promise<{ sets: PracticeSummary[] }>)
 				.then((d) => setPractice(d.sets ?? []))
 				.catch(() => {});
+			void fetch("/api/videos", { cache: "no-store" })
+				.then((r) => r.json() as Promise<{ videos: VideoSummary[] }>)
+				.then((d) => setVideos(d.videos ?? []))
+				.catch(() => {});
 		};
 		const name = kbdEventForAction("command-palette");
 		window.addEventListener(name, onOpen);
@@ -45,7 +50,7 @@ export function CommandPalette() {
 		};
 		return { new: k("new-session"), sidebar: k("toggle-sidebar"), settings: k("open-settings"), graph: k("jump-graph") };
 	}, []);
-	const items = useMemo(() => paletteItems({ chats, practice, pathname, keys, when: (iso) => shortAgo(iso) }), [chats, practice, pathname, keys]);
+	const items = useMemo(() => paletteItems({ chats, practice, videos, pathname, keys, when: (iso) => shortAgo(iso) }), [chats, practice, videos, pathname, keys]);
 	const shown = useMemo(() => filterPalette(items, query), [items, query]);
 
 	const close = useCallback(() => setOpen(false), []);

@@ -1,4 +1,4 @@
-import type { ChatListItem, PracticeSummary } from "@/src/core";
+import type { ChatListItem, PracticeSummary, VideoSummary } from "@/src/core";
 
 /** The Continue row's state line: only when it says something useful. */
 export function continueMeta(chat: Pick<ChatListItem, "busy" | "compacting" | "pendingQuestion" | "pendingProblem">): string {
@@ -15,4 +15,17 @@ export function practiceContinueMeta(s: Pick<PracticeSummary, "status" | "kind">
 	if (s.status === "failed") return "Needs another try";
 	if (s.status === "ready") return s.kind === "exam" ? "Exam to hand in" : "Quiz to hand in";
 	return null;
+}
+
+/** A video's Continue line. Finished videos are done, so they are not continued. */
+export function videoContinueMeta(v: Pick<VideoSummary, "status" | "progress">): string | null {
+	switch (v.status) {
+		case "writing": return "Writing the script";
+		case "review": return "Script to review";
+		case "queued": return "Waiting to render";
+		case "making": return v.progress ?? "Making";
+		case "failed": return "Needs another try";
+		case "stopped": return "Stopped";
+		case "ready": return null;
+	}
 }

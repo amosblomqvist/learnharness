@@ -6,8 +6,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { ClapperboardIcon, NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { PracticeRows, usePracticeSummaries } from "@/components/practice/sidebar-practice";
+import { VideoRows, useVideoSummaries } from "@/components/videos/sidebar-videos";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { shortAgo } from "@/components/session-time";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -367,6 +368,7 @@ function SessionsSidebar() {
 	// Quizzes and exams (project 2) lead the Practice section; older
 	// conversational practice sessions follow them.
 	const practiceSets = usePracticeSummaries(open);
+	const videos = useVideoSummaries(open);
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -546,6 +548,10 @@ function SessionsSidebar() {
 							<WaypointsIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">Knowledge graph</span>
 						</Link>
+						<Link href="/videos/new" data-testid="nav-videos" className={navClass}>
+							<ClapperboardIcon className="size-4 shrink-0 text-jlt-mute" />
+							<span className="min-w-0 truncate">Videos</span>
+						</Link>
 					</PluginSidebarActions>
 				</div>
 
@@ -557,9 +563,10 @@ function SessionsSidebar() {
 							{practice && renderRows(practice)}
 						</SessionSection>
 					)}
+					{videos && videos.length > 0 && <SessionSection label="Videos"><VideoRows videos={videos} /></SessionSection>}
 					{shown === null ? (
 						<div className="px-3 py-4 text-xs text-jlt-faint">Loading</div>
-					) : shown.length === 0 && (practiceSets?.length ?? 0) === 0 && (
+					) : shown.length === 0 && (practiceSets?.length ?? 0) === 0 && (videos?.length ?? 0) === 0 && (
 						<div className="px-3 py-4 text-xs text-jlt-faint">No sessions yet</div>
 					)}
 				</OverlayScrollArea>

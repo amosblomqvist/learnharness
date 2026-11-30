@@ -32,6 +32,7 @@ export function UsagePage() {
 	const [summary, setSummary] = useState<UsageSummary | null>(null);
 	const [graph, setGraph] = useState<number | null>(null);
 	const [practiceRow, setPracticeRow] = useState<{ tokens: number; cost: number | null } | null>(null);
+	const [videoRow, setVideoRow] = useState<{ tokens: number; cost: number | null } | null>(null);
 	useEffect(() => {
 		let live = true;
 		void (async () => {
@@ -52,6 +53,12 @@ export function UsagePage() {
 					base = folded.summary;
 					if (live) setPracticeRow(folded.row);
 				} catch { /* practice costs are optional */ }
+				try {
+					const { usage } = (await (await fetch("/api/videos?usage=1", { cache: "no-store" })).json()) as { usage?: PracticeUsage[] };
+					const folded = withPracticeUsage(base, usage ?? [], new Date());
+					base = folded.summary;
+					if (live) setVideoRow(folded.row);
+				} catch { /* video costs are optional */ }
 				if (live) setSummary(base);
 			} catch {
 				if (live) setSummary({ week: null, month: null, sessions: [] });
@@ -98,6 +105,13 @@ export function UsagePage() {
 							<td className="border-b border-border py-2.5 pr-4 text-jlt-strong">Quizzes and exams</td>
 							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{formatTokens(practiceRow.tokens)}</td>
 							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{money(practiceRow.cost)}</td>
+						</tr>
+					)}
+					{videoRow && (
+						<tr>
+							<td className="border-b border-border py-2.5 pr-4 text-jlt-strong">Videos</td>
+							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{formatTokens(videoRow.tokens)}</td>
+							<td className="border-b border-border py-2.5 text-right font-mono text-xs text-jlt-body">{money(videoRow.cost)}</td>
 						</tr>
 					)}
 					{graph !== null && (

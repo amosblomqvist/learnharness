@@ -479,3 +479,12 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 		},
 	};
 }
+
+/** Spend on videos for Settings → Usage: each video's cost (null when unpriced, like Claude Code) and tokens. */
+export function videoUsage(): { id: string; title: string; at: string; cost: number | null; tokens: number }[] {
+	return listVideos(root()).map((r) => {
+		let tokens = 0;
+		for (const u of Object.values(r.usage)) if (u) tokens += (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
+		return { id: r.id, title: r.title, at: r.updatedAt, cost: videoCost(r), tokens };
+	});
+}

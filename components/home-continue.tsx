@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ChatListItem } from "@/src/core";
-import { continueMeta, practiceContinueMeta } from "@/components/continue-meta";
+import { continueMeta, practiceContinueMeta, videoContinueMeta } from "@/components/continue-meta";
+import { useVideoSummaries } from "@/components/videos/sidebar-videos";
 import { usePracticeSummaries } from "@/components/practice/sidebar-practice";
 import { shortAgo } from "@/components/session-time";
 import { useServerEvent, useServerResync } from "@/components/server-events";
@@ -32,10 +33,12 @@ export function ContinueList({ limit = 6, initial }: { limit?: number; initial?:
 	useServerResync(() => void refresh());
 
 	const practice = usePracticeSummaries(true);
+	const videos = useVideoSummaries(true);
 	type Row = { key: string; href: string; title: string; meta: string; at: string };
 	const rows: Row[] = [
 		...(chats ?? []).map((c) => ({ key: c.id, href: `/chat/${c.id}`, title: c.title, meta: continueMeta(c), at: c.updatedAt })),
 		...(practice ?? []).flatMap((p) => { const meta = practiceContinueMeta(p); return meta ? [{ key: p.id, href: `/practice/${p.id}`, title: p.title, meta, at: p.updatedAt }] : []; }),
+		...(videos ?? []).flatMap((v) => { const meta = videoContinueMeta(v); return meta ? [{ key: v.id, href: `/videos/${v.id}`, title: v.title, meta, at: v.updatedAt }] : []; }),
 	].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
 	if (rows.length === 0) return null;
 	return (

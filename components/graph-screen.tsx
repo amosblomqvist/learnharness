@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PanelLeftIcon } from "lucide-react";
 import { SurfaceRegion, usePageSurfaceBoundary } from "./plugin-surfaces";
 import { useInteractionLayer } from "./interaction-layers";
@@ -16,6 +16,7 @@ import { texPlain } from "@/components/graph/inline-tex";
 import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
 import { fieldBranches, fieldGroupOf, useFieldTags } from "@/components/graph/use-field-tags";
 import { usePracticeLaunch } from "@/components/practice/use-practice-launch";
+import { seedVideo } from "@/components/videos/video-seed";
 import { kbdEventForAction } from "@/src/core";
 
 const PANEL_KEY = "jlt:graph-fields-open";
@@ -36,6 +37,11 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 	const api = useRef<GraphStageApi | null>(null);
 	const launch = usePracticeLaunch(initialConfigured);
 	const topicFor = (ids: string[], label: string) => [{ label, claimIds: ids }];
+	const router = useRouter();
+	const makeVideo = (ids: string[], label: string, from: string) => {
+		seedVideo({ sources: [{ kind: "claims", label, claimIds: ids }], from });
+		router.push("/videos/new");
+	};
 
 	const [panelOpen, setPanelOpen] = useState(true);
 	useEffect(() => { setPanelOpen(readPanelOpen()); }, []);
@@ -116,7 +122,8 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 					<div ref={groupRef} className="h-full">
 						<GroupPanel model={model} group={group} title={fields.view ? "Fields" : "Sources"} branches={branches} onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
 							onPractice={(ids) => launch.openForm(topicFor(ids, group?.name ?? "These claims"), group ? `${group.name} in the Fields panel` : undefined)}
-							onQuiz={(ids) => void launch.quickQuiz(topicFor(ids, group?.name ?? "These claims"))} />
+							onQuiz={(ids) => void launch.quickQuiz(topicFor(ids, group?.name ?? "These claims"))}
+							onVideo={(ids) => makeVideo(ids, group?.name ?? "These claims", group ? `${group.name} in the Fields panel` : "the graph")} />
 					</div>
 				)}
 				<main data-testid="graph-main" className="relative min-w-0 flex-1">
@@ -143,6 +150,10 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 							onPractice={(ids) => {
 								const name = texPlain(model.byId.get(ids[0]!)?.name ?? "This claim");
 								launch.openForm(topicFor(ids, name), `the claim "${name}"`);
+							}}
+							onVideo={(ids) => {
+								const name = texPlain(model.byId.get(ids[0]!)?.name ?? "This claim");
+								makeVideo(ids, name, `the claim "${name}"`);
 							}} />
 					</div>
 				)}

@@ -1,6 +1,6 @@
-import { formatScore, fuzzyScore, type ChatListItem, type PracticeSummary } from "@/src/core";
+import { formatClock, formatScore, fuzzyScore, type ChatListItem, type PracticeSummary, type VideoSummary } from "@/src/core";
 
-export type PaletteGroup = "Actions" | "Go to" | "Lessons" | "Practice" | "Plugins";
+export type PaletteGroup = "Actions" | "Go to" | "Lessons" | "Practice" | "Videos" | "Plugins";
 
 /** What choosing an item does; the palette component performs it. */
 export type PaletteEffect =
@@ -20,7 +20,7 @@ export type PaletteItem = {
 	effect: PaletteEffect;
 };
 
-export const PALETTE_GROUPS: readonly PaletteGroup[] = ["Actions", "Go to", "Lessons", "Practice", "Plugins"];
+export const PALETTE_GROUPS: readonly PaletteGroup[] = ["Actions", "Go to", "Lessons", "Practice", "Videos", "Plugins"];
 
 /** Every command and place, for the current page. */
 export function paletteItems(input: {
@@ -31,12 +31,15 @@ export function paletteItems(input: {
 	plugins?: readonly PaletteItem[];
 	/** Quizzes and exams (project 2), shown with their scores. */
 	practice?: readonly PracticeSummary[];
+	/** Videos (project 3), with their length once made. */
+	videos?: readonly VideoSummary[];
 }): PaletteItem[] {
 	const chatId = /^\/chat\/([^/]+)$/.exec(input.pathname)?.[1];
 	const inSession = chatId !== undefined && chatId !== "new";
 	const items: PaletteItem[] = [
 		{ id: "new-lesson", group: "Actions", label: "New lesson", keys: input.keys?.new, effect: { kind: "navigate", href: "/chat/new" } },
 		{ id: "new-practice", group: "Actions", label: "New quiz or exam", effect: { kind: "navigate", href: "/practice/new" } },
+		{ id: "new-video", group: "Actions", label: "New video", effect: { kind: "navigate", href: "/videos/new" } },
 		...(inSession
 			? [{ id: "export-session", group: "Actions" as const, label: "Export this session as Markdown", effect: { kind: "download" as const, href: `/api/chats/${chatId}/markdown` } }]
 			: []),
@@ -56,6 +59,15 @@ export function paletteItems(input: {
 			effect: { kind: "navigate", href: `/practice/${p.id}` },
 		});
 	}
+	for (const v of input.videos ?? []) {
+		items.push({
+			id: `video-${v.id}`,
+			group: "Videos",
+			label: v.title,
+			meta: v.status === "ready" && v.durationSeconds ? formatClock(v.durationSeconds * 1000) : input.when?.(v.updatedAt),
+			effect: { kind: "navigate", href: `/videos/${v.id}` },
+		});
+	}
 	for (const c of input.chats) {
 		items.push({
 			id: `chat-${c.id}`,
@@ -73,9 +85,9 @@ export function paletteItems(input: {
 export function filterPalette(items: readonly PaletteItem[], query: string, recentSessions = 5): PaletteItem[] {
 	const q = query.trim();
 	if (!q) {
-		const seen = { Lessons: 0, Practice: 0 } as Record<string, number>;
+		const seen = { Lessons: 0, Practice: 0, Videos: 0 } as Record<string, number>;
 		return items.filter((i) => {
-			if (i.group !== "Lessons" && i.group !== "Practice") return true;
+			if (i.group !== "Lessons" && i.group !== "Practice" && i.group !== "Videos") return true;
 			seen[i.group] = (seen[i.group] ?? 0) + 1;
 			return seen[i.group]! <= recentSessions;
 		});

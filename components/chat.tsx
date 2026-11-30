@@ -26,6 +26,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { RevealText } from "@/components/reveal-text";
+import { MakeVideoButton } from "@/components/videos/make-video-button";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
@@ -1706,6 +1707,7 @@ export function Chat({
 					</>
 					)}
 					<PathProgress messages={messages} />
+					{messages.length > 0 && <MakeVideoButton chatId={chatId} title={titleText} />}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 

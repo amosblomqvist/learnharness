@@ -1,10 +1,11 @@
-import { createVideo, listVideoSummaries } from "@/src/server";
+import { createVideo, listVideoSummaries, videoUsage } from "@/src/server";
 import { parseVideoSettings } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
 /** Every video, newest activity first. */
-export async function GET() {
+export async function GET(request: Request) {
+	if (new URL(request.url).searchParams.has("usage")) return Response.json({ usage: videoUsage() });
 	return Response.json({ videos: listVideoSummaries() });
 }
 
