@@ -114,3 +114,47 @@ test("every status change emits runtime-changed", async () => {
 	off();
 	assert.ok(n >= 8, `expected many emits, got ${n}`);
 });
+
+test("status is known piece by piece on a machine that is already set up", async () => {
+	const env = tempEnv();
+	const root = env.LH_RUNTIME_DIR!;
+	const calls: Record<string, number> = {};
+	const pieces = fakePieces(calls);
+	fs.mkdirSync(path.join(root, "bin"), { recursive: true });
+	for (const id of IDS) fs.writeFileSync(path.join(root, "bin", id), "x");
+	fs.writeFileSync(path.join(root, "state.json"), JSON.stringify(Object.fromEntries(IDS.map((id) => [id, "1"]))));
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	let reached!: () => void;
+	const atUv = new Promise<void>((resolve) => { reached = resolve; });
+	const uv = pieces.find((p) => p.id === "uv")!;
+	const verify = uv.verify.bind(uv);
+	uv.verify = async (p) => { reached(); await gate; return verify(p); };
+
+	startRuntimeSetup(opts(env, pieces));
+	assert.equal(runtimeStatus().checked, false, "nothing is known before the first check");
+	await atUv;
+	const mid = runtimeStatus();
+	assert.equal(mid.checked, false);
+	assert.equal(mid.ready.practice, true, "tex is known as soon as its own check passes");
+	assert.equal(mid.ready.videos, false);
+	release();
+	await runtimeSetupIdle();
+	const done = runtimeStatus();
+	assert.equal(done.checked, true);
+	assert.equal(done.ready.videos, true);
+	assert.deepEqual(calls, {}, "nothing is reinstalled");
+});
+
+test("a setup that cannot start marks every piece failed", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-setup-"));
+	const file = path.join(dir, "not-a-folder");
+	fs.writeFileSync(file, "x");
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts({ LH_RUNTIME_DIR: path.join(file, "runtime") } as unknown as NodeJS.ProcessEnv, fakePieces(calls)));
+	await runtimeSetupIdle();
+	const s = runtimeStatus();
+	assert.equal(s.checked, true);
+	assert.ok(s.pieces.every((p) => p.state === "failed" && p.error));
+	assert.deepEqual(calls, {});
+});

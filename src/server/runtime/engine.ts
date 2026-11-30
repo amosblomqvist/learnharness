@@ -18,7 +18,9 @@ import { runtimeEnv, type RuntimePaths } from "./paths.ts";
 export type RunOptions = {
 	paths: RuntimePaths;
 	signal: AbortSignal;
-	onStatus(s: PieceStatus[]): void;
+	/** `checked` is false until every piece's state is known (ready or not), which
+	 *  is learned piece by piece, each reported as soon as it is checked. */
+	onStatus(s: PieceStatus[], checked: boolean): void;
 	fetch?: typeof fetch;
 	retryDelaysMs?: number[];
 	/** How often a runner waiting on another live process's lock looks again. */
@@ -35,24 +37,35 @@ const PARTIAL = ".part";
 
 export async function runPieces(pieces: Piece[], o: RunOptions): Promise<PieceStatus[]> {
 	const statuses: PieceStatus[] = pieces.map((p) => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes }));
-	const emit = () => o.onStatus(statuses.map((s) => ({ ...s })));
-	const setAll = (state: PieceStatus["state"]) => {
-		for (const s of statuses) s.state = state;
-		emit();
-	};
-	if (!(await takeLock(o, () => setAll("waiting")))) {
-		if (statuses.some((s) => s.state === "waiting")) setAll("missing");
-		return statuses;
-	}
-	try {
+	let checked = false;
+	const emit = () => o.onStatus(statuses.map((x) => ({ ...x })), checked);
+	/** Read-only: state.json plus each piece's own verify. Safe without the lock. */
+	const checkAll = async () => {
 		const state = readState(o.paths.state);
 		for (const [i, piece] of pieces.entries()) {
 			const s = statuses[i]!;
 			const ready = state[piece.id] === piece.version && (await piece.verify(o.paths).catch(() => false));
 			s.state = ready ? "ready" : "missing";
 			s.doneBytes = ready ? piece.bytes : 0;
+			if (i === pieces.length - 1) checked = true;
+			emit();
 		}
+		if (pieces.length === 0) checked = true;
+	};
+	const whileWaiting = async () => {
+		await checkAll();
+		for (const s of statuses) if (s.state !== "ready") s.state = "waiting";
 		emit();
+	};
+	if (!(await takeLock(o, whileWaiting))) {
+		if (statuses.some((s) => s.state === "waiting")) {
+			for (const s of statuses) if (s.state === "waiting") s.state = "missing";
+			emit();
+		}
+		return statuses;
+	}
+	try {
+		await checkAll();
 		for (const [i, piece] of pieces.entries()) {
 			const s = statuses[i]!;
 			if (s.state === "ready") continue;
@@ -213,13 +226,13 @@ function run(cmd: string, args: string[], cwd: string | undefined, o: RunOptions
 }
 
 /** Waits for the lock (calling `onWaiting` once if another live process holds it); false when aborted. */
-async function takeLock(o: RunOptions, onWaiting: () => void): Promise<boolean> {
+async function takeLock(o: RunOptions, onWaiting: () => Promise<void>): Promise<boolean> {
 	let waiting = false;
 	while (!o.signal.aborted) {
 		if (tryLock(o.paths.lock)) return true;
 		if (!waiting) {
 			waiting = true;
-			onWaiting();
+			await onWaiting();
 		}
 		await sleep(o.lockPollMs ?? LOCK_POLL_MS, o.signal);
 	}

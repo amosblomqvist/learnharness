@@ -14,6 +14,8 @@ export type Feature = "practice" | "videos" | "dictation";
 
 export type RuntimeStatus = {
 	supported: boolean;
+	/** False until every piece's state is known; the UI shows nothing before then. */
+	checked: boolean;
 	pieces: PieceStatus[];
 	doneBytes: number;
 	totalBytes: number;
@@ -42,8 +44,10 @@ type Job = {
 	pieces: Piece[];
 	paths: RuntimePaths;
 	statuses: PieceStatus[];
-	/** Whether `statuses` came from state.json + verify (or a job) yet. */
+	/** Whether a background check was started (or a job ran) yet. */
 	computed: boolean;
+	/** Every piece's state is known. */
+	checked: boolean;
 	running: Promise<void> | null;
 	abort: AbortController | null;
 	signalsHooked: boolean;
@@ -65,6 +69,7 @@ function job(o: SetupOptions = {}): Job {
 		paths: runtimePaths(runtimeRoot(env)),
 		statuses: missing(pieces),
 		computed: false,
+		checked: false,
 		running: null,
 		abort: null,
 		signalsHooked: false,
@@ -72,9 +77,10 @@ function job(o: SetupOptions = {}): Job {
 	});
 }
 
-function set(j: Job, statuses: PieceStatus[]): void {
+function set(j: Job, statuses: PieceStatus[], checked = j.checked): void {
 	j.statuses = statuses;
 	j.computed = true;
+	j.checked = checked;
 	emit("runtime-changed", {});
 }
 
@@ -95,9 +101,13 @@ function run(j: Job): void {
 	if (!j.supported || j.skip || j.running) return;
 	const abort = (j.abort = new AbortController());
 	hookSignals(j);
-	j.running = runPieces(j.pieces, { paths: j.paths, signal: abort.signal, retryDelaysMs: j.retryDelaysMs, onStatus: (s) => set(j, s) })
-		.then((s) => set(j, s))
-		.catch((err) => console.error("[runtime] setup failed:", err))
+	j.running = runPieces(j.pieces, { paths: j.paths, signal: abort.signal, retryDelaysMs: j.retryDelaysMs, onStatus: (s, checked) => set(j, s, checked) })
+		.then((s) => set(j, s, true))
+		.catch((err) => {
+			console.error("[runtime] setup failed:", err);
+			const error = err instanceof Error ? err.message : String(err);
+			set(j, j.statuses.map((p) => (p.state === "ready" ? p : { ...p, state: "failed", error })), true);
+		})
 		.finally(() => {
 			j.running = null;
 		});
@@ -145,9 +155,10 @@ export async function refreshRuntimeStatus(): Promise<RuntimeStatus> {
 			if (state[piece.id] === piece.version && (await piece.verify(j.paths).catch(() => false))) {
 				next[i] = { ...next[i]!, state: "ready", doneBytes: piece.bytes };
 			}
+			// A job may have started meanwhile; its statuses win.
+			if (j.running) break;
+			set(j, [...next], i === j.pieces.length - 1);
 		}
-		// A job may have started meanwhile.
-		if (!j.running) set(j, next);
 	}
 	return summarize(j);
 }
@@ -176,6 +187,7 @@ function summarize(j: Job): RuntimeStatus {
 	}
 	return {
 		supported: j.supported,
+		checked: !j.supported || j.checked,
 		pieces: j.statuses.map((s) => ({ ...s })),
 		doneBytes: j.statuses.reduce((n, s) => n + s.doneBytes, 0),
 		totalBytes: j.statuses.reduce((n, s) => n + s.totalBytes, 0),

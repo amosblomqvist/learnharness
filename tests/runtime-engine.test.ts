@@ -167,6 +167,30 @@ test("a second runner waits on the lock instead of installing", async () => {
 	assert.equal(fs.existsSync(paths.lock), false);
 });
 
+test("while waiting on another process's lock, installed pieces report ready", async () => {
+	const paths = tempPaths();
+	fs.mkdirSync(paths.root, { recursive: true });
+	fs.mkdirSync(paths.bin, { recursive: true });
+	fs.writeFileSync(path.join(paths.bin, "tex"), BLOB);
+	fs.writeFileSync(paths.state, JSON.stringify({ tex: "1" }));
+	fs.writeFileSync(paths.lock, String(process.ppid)); // another live process
+	const calls = { install: 0 };
+	const pieces = [filePiece("tex", { from: url("blob"), calls }), filePiece("uv", { from: url("blob"), calls })];
+	const abort = new AbortController();
+	let seen!: (s: PieceStatus[]) => void;
+	const waiting = new Promise<PieceStatus[]>((resolve) => { seen = resolve; });
+	const run = runPieces(pieces, {
+		paths, signal: abort.signal, lockPollMs: 10,
+		onStatus(s, checked) { if (checked && s.some((x) => x.state === "waiting")) seen(s); },
+	});
+	const s = await waiting;
+	abort.abort();
+	await run;
+	fs.rmSync(paths.lock);
+	assert.deepEqual(states(s), { tex: "ready", uv: "waiting" });
+	assert.equal(calls.install, 0);
+});
+
 test("a stale lock from a dead process is removed", async () => {
 	const paths = tempPaths();
 	const dead = spawnSync(process.execPath, ["-e", ""]).pid;
