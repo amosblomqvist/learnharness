@@ -282,16 +282,30 @@ test("an own copy that failed its check blocks its feature with the reason and i
 	assert.equal(s.failure.dictation, reason);
 });
 
-test("own copies imply their feature without a request", async () => {
-	const reason = "Your Video Python no longer works: can't import manim";
-	startRuntimeSetup({ ...opts(tempEnv(), withNeeds(fakePieces({}))), ownCopies: own([["tex", null], ["video-env", reason], ["whisper-model", null]]) });
+test("an own copy alone shows its feature's failure but downloads nothing without a request", async () => {
+	const pointed = new Map<PieceId, string | null>([["whisper-env", null]]);
+	startRuntimeSetup({ ...opts(tempEnv(), withNeeds(fakePieces({}))), ownCopies: () => pointed });
 	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex"], "never the Dictation model, uv or Python");
+	assert.equal(runtimeStatus().totalBytes, 100, "only TeX is counted");
+	const reason = "Your Dictation Python no longer works: can't import mlx_whisper";
+	pointed.set("whisper-env", reason);
 	const s = runtimeStatus();
-	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: true });
-	assert.equal(s.failure.videos, reason);
-	assert.equal(s.pieces.find((p) => p.id === "kokoro")?.state, "skipped", "Kokoro would download with the broken Python");
-	assert.deepEqual(installs, ["uv", "python", "ffmpeg", "whisper-env"]);
-	assert.equal(s.ready.dictation, true);
+	assert.equal(s.wanted.dictation, true);
+	assert.equal(s.failure.dictation, reason);
+});
+
+test("Retry checks own copies again before it runs, so a fixed copy unblocks its pieces at once", async () => {
+	const pointed = new Map<PieceId, string | null>([["whisper-env", "Your Dictation Python no longer works: can't import mlx_whisper"]]);
+	const recheckOwn = async () => { await new Promise((r) => setTimeout(r, 20)); pointed.set("whisper-env", null); };
+	startRuntimeSetup({ ...opts(tempEnv(), withNeeds(fakePieces({}))), ownCopies: () => pointed, recheckOwn });
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex"]);
+	await retryRuntimeSetup();
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex", "whisper-model"]);
+	assert.equal(runtimeStatus().ready.dictation, true);
 });
 
 test("switching an item back to download requests its feature once", async () => {
@@ -388,7 +402,7 @@ test("skipped in tests and CI", async () => {
 test("unsupported machines report supported: false and never install", async () => {
 	const calls: Record<string, number> = {};
 	startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls)), supported: false });
-	retryRuntimeSetup();
+	await retryRuntimeSetup();
 	await runtimeSetupIdle();
 	assert.deepEqual(calls, {});
 	const s = runtimeStatus();
@@ -428,7 +442,7 @@ test("retry restarts only pieces that are not ready", async () => {
 	assert.equal(kokoro?.reason, "Couldn't install Voice model.");
 	fail.clear();
 	for (const k of Object.keys(calls)) calls[k] = 0;
-	retryRuntimeSetup();
+	await retryRuntimeSetup();
 	await runtimeSetupIdle();
 	assert.deepEqual(Object.fromEntries(Object.entries(calls).filter(([, n]) => n > 0)), { kokoro: 1 });
 	assert.equal(runtimeStatus().ready.videos, true);

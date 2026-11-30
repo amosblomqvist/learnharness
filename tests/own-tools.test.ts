@@ -20,7 +20,7 @@ const setup = await import("../src/server/runtime/setup.ts");
 const route = await import("../app/api/tools/route.ts");
 const { latexDeps, compileTex } = await import("../src/server/latex.ts");
 const { whisperDeps } = await import("../src/server/whisper.ts");
-const { checkOwnCopy, ownCopyRoots, toolPaths, recheckOwnCopies, forgetOwnChecks, ownToolsDeps, nativeFiles, ownPieces } = own;
+const { checkOwnCopy, ownCopyRoots, toolPaths, recheckOwnCopies, forgetOwnChecks, ownToolsDeps, ownPieces } = own;
 
 const tmp = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `jlt-own-${name}-`));
 /** Install roots must pass the sandbox's checks, which refuse system temp and the repo: these live in ~/.cache. */
@@ -41,6 +41,7 @@ const exe = (file: string, body = "exit 0") => {
 /** A stand-in interpreter: answers the check's one question from probe.json beside it. */
 function fakePython(dir: string, probe: { bad?: string[]; prefix?: string; base?: string; espeak?: string | null } = {}): string {
 	const python = exe(path.join(dir, "bin", "python3"), 'cat "$(dirname "$0")/probe.json"');
+	fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
 	setProbe(python, probe);
 	return python;
 }
@@ -118,28 +119,25 @@ test("Video Python: the import check includes spaCy's English model, so narratio
 	assert.deepEqual(await checkOwnCopy("videoPython", python), { ok: false, problem: "can't import manim, kokoro, pydub, soundfile, fitz, pptx, en_core_web_sm" });
 });
 
-test("a broad prefix is refused before anything under it is read; the scan is async and bounded", async () => {
+test("a broad prefix is refused before anything under it is read", async () => {
 	const python = fakePython(tmp("venv"), { prefix: "/usr", base: "/usr" });
 	const t = Date.now();
 	const result = await checkOwnCopy("videoPython", python);
 	assert.match(result.ok ? "" : result.problem, /^The sandbox won't open \/usr to your tools/);
 	assert.ok(Date.now() - t < 1500, `took ${Date.now() - t} ms`);
-	// What is scanned is scanned without blocking, within bounds: entries visited, depth, no folder links.
-	const dir = tmp("scan");
-	let deep = dir;
-	for (let i = 1; i <= 8; i++) {
-		deep = path.join(deep, `d${i}`);
-		fs.mkdirSync(deep);
-		fs.writeFileSync(path.join(deep, `lib${i}.so`), "x");
-	}
-	fs.symlinkSync(dir, path.join(dir, "loop"));
-	const pending = nativeFiles(dir);
-	assert.ok(pending instanceof Promise, "never blocks the event loop");
-	const depths = (await pending).map((f) => path.relative(dir, f).split(path.sep).length - 1).sort();
-	assert.deepEqual(depths, [1, 2, 3, 4, 5, 6], "no deeper than 6 folders, never through the link");
-	const wide = tmp("wide");
-	for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(wide, `m${i}.so`), "x");
-	assert.equal((await nativeFiles(wide, { maxEntries: 10 })).length, 10, "stops after the entries cap, matches or not");
+});
+
+test("a library scan that would pass its cap fails the check instead of reading part of it", async () => {
+	const venv = cached("venv");
+	const python = fakePython(venv);
+	for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(venv, "lib", `m${i}.so`), "x");
+	ownToolsDeps.maxScanEntries = 3;
+	assert.deepEqual(await checkOwnCopy("videoPython", python), { ok: false, problem: "too many files to check" });
+});
+
+test("an interpreter reporting a prefix that isn't there is not found", async () => {
+	const python = fakePython(tmp("venv"), { prefix: "/nowhere/venv" });
+	assert.deepEqual(await checkOwnCopy("videoPython", python), { ok: false, problem: "not found" });
 });
 
 test("checks run in a fresh temp folder that is removed after, and a hung interpreter is killed with what it started", async () => {

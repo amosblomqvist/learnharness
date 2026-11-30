@@ -5,7 +5,7 @@ import { writeFileAtomicSync } from "../../store/atomic-write.ts";
 import { classifyFailure, releaseLock, runPieces } from "./engine.ts";
 import { PIECES, withLegacyState, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
 import { runtimePaths, runtimeRoot, runtimeSupported, type RuntimePaths } from "./paths.ts";
-import { forgetOwnChecks, ownPieces } from "../own-tools.ts";
+import { ownPieces, refreshOwnChecks } from "../own-tools.ts";
 
 /**
  * The one setup job per process: installs the pieces of the features that are
@@ -88,6 +88,8 @@ export type SetupOptions = {
 	freeBytes?: (dir: string) => number;
 	/** Test seam: the pieces the user's own copies stand in for, with their failed check's reason. */
 	ownCopies?: () => OwnPieces;
+	/** Test seam: checks every own copy again (Retry waits for it). */
+	recheckOwn?: () => Promise<unknown>;
 };
 
 type Job = {
@@ -110,6 +112,7 @@ type Job = {
 	lockPollMs?: number;
 	freeBytes?: (dir: string) => number;
 	ownPieces: () => OwnPieces;
+	recheckOwn: () => Promise<unknown>;
 };
 
 const g = globalThis as typeof globalThis & { __jltRuntime?: Job; __jltRuntimeSignals?: Set<NodeJS.Signals> };
@@ -122,8 +125,8 @@ const ownStatus = (p: Piece, reason: string | null = null): PieceStatus =>
 		: { id: p.id, label: p.label, state: "ready", doneBytes: 0, totalBytes: 0, own: true };
 
 function job(o: SetupOptions = {}): Job {
-	// A job left by a hot reload of older code lacks `ownPieces`: start a fresh one (the lock keeps them apart).
-	if (g.__jltRuntime?.ownPieces) return g.__jltRuntime;
+	// A job left by a hot reload of older code lacks `recheckOwn`: start a fresh one (the lock keeps them apart).
+	if (g.__jltRuntime?.recheckOwn) return g.__jltRuntime;
 	const env = o.env ?? process.env;
 	const pieces = o.pieces ?? PIECES;
 	return (g.__jltRuntime = {
@@ -142,6 +145,7 @@ function job(o: SetupOptions = {}): Job {
 		lockPollMs: o.lockPollMs,
 		freeBytes: o.freeBytes,
 		ownPieces: o.ownCopies ?? ownPieces,
+		recheckOwn: o.recheckOwn ?? refreshOwnChecks,
 	});
 }
 
@@ -167,20 +171,26 @@ function readRequested(p: RuntimePaths): Set<RequestableFeature> {
 	return new Set(Array.isArray(list) ? REQUESTABLE.filter((f) => list.includes(f)) : []);
 }
 
-/** Which features are wanted (requested, or implied by an installed piece or an own copy of
- *  one of theirs), the pieces they need (`ids`) and the pieces to install for them: not own
- *  copies, nor pieces an own copy that failed its check stands in the way of. */
+/** Which features are wanted and the pieces they need (`ids`), for the status: requested, or
+ *  implied by an installed piece or an own copy of one of theirs. Which pieces to install
+ *  (`pieces`): only for features requested or implied by an installed piece, since an own copy
+ *  never starts a download (R-A7); never own copies, nor pieces behind an own copy that failed its check. */
 function wantedNow(j: Job): { features: Record<Feature, boolean>; ids: Set<PieceId>; pieces: Piece[]; own: OwnPieces } {
 	const own = j.ownPieces();
 	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false };
+	const downloads: Record<Feature, boolean> = { ...features };
 	if (j.supported) {
 		const state = withLegacyState(readState(j.paths.state), j.pieces);
 		const requested = readRequested(j.paths);
-		features.practice = true;
-		for (const f of REQUESTABLE) features[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined || own.has(id));
+		features.practice = downloads.practice = true;
+		for (const f of REQUESTABLE) {
+			downloads[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined);
+			features[f] = downloads[f] || IMPLIED_BY[f].some((id) => own.has(id));
+		}
 	}
-	const ids = new Set((Object.keys(FEATURES) as Feature[]).filter((f) => features[f]).flatMap((f) => featurePieces(f, own)));
-	return { features, ids, pieces: j.pieces.filter((p) => ids.has(p.id) && !own.has(p.id) && !blockedBy(p, own)), own };
+	const needed = (want: Record<Feature, boolean>) => new Set((Object.keys(FEATURES) as Feature[]).filter((f) => want[f]).flatMap((f) => featurePieces(f, own)));
+	const install = needed(downloads);
+	return { features, ids: needed(features), pieces: j.pieces.filter((p) => install.has(p.id) && !own.has(p.id) && !blockedBy(p, own)), own };
 }
 
 function set(j: Job, statuses: PieceStatus[], checked = j.checked): void {
@@ -299,12 +309,13 @@ export function requestFeature(feature: Feature): void {
 	}
 }
 
-/** Restarts the job for the wanted pieces (the engine skips pieces that are already ready)
- *  and checks the user's own copies again. */
-export function retryRuntimeSetup(): void {
+/** Checks the user's own copies again, then restarts the job for the wanted pieces (the engine
+ *  skips pieces that are already ready), so a fixed copy unblocks its pieces in one Retry. */
+export async function retryRuntimeSetup(): Promise<void> {
 	try {
-		forgetOwnChecks();
-		safeRun(job(), "retry setup");
+		const j = job();
+		await j.recheckOwn().catch((err: unknown) => console.error("[runtime] could not check own copies:", err));
+		safeRun(j, "retry setup");
 	} catch (err) {
 		console.error("[runtime] could not retry setup:", err);
 	}

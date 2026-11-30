@@ -63,6 +63,8 @@ export const ownToolsDeps = {
 	saved: (): ToolsSettings => readSettings()?.tools ?? {},
 	/** How long one program a check runs may take. */
 	checkTimeoutMs: 180_000,
+	/** Entries a Video Python's library scan may look at before the check gives up. */
+	maxScanEntries: 500_000,
 };
 
 /** Whether own copies are used here at all (elsewhere they are ignored and none can be saved). */
@@ -189,15 +191,23 @@ async function checkPython(python: string, modules: string[], sandboxed: boolean
 	const bad = modules.filter((m) => p.bad.includes(m));
 	if (bad.length) return fail(`can't import ${bad.join(", ")}`);
 	if (!sandboxed) return pass();
+	if (!isDir(p.prefix) || !isDir(p.base)) return fail("not found");
 	// Its own folders first: nothing under a folder the sandbox wouldn't open is ever read.
 	const own = sandboxRoots([p.prefix, p.base]);
 	if ("problem" in own) return fail(own.problem);
 	const prefixes = own.roots;
 	// Its compiled modules may load libraries from elsewhere (a Homebrew Python's ssl, a
-	// pip-built pycairo's cairo): the sandbox opens those libraries' prefixes too.
+	// pip-built pycairo's cairo): the sandbox opens those libraries' prefixes too. The scan
+	// covers each prefix's lib/ completely, or the check fails: a partial scan would miss some.
 	const framework = path.join(prefixes.at(-1)!, "Python");
 	const native = [real(python), ...(isFile(framework, false) ? [framework] : [])];
-	for (const d of prefixes) native.push(...(await nativeFiles(d)));
+	let budget = ownToolsDeps.maxScanEntries;
+	for (const d of prefixes) {
+		const scan = await nativeFiles(path.join(d, "lib"), budget);
+		if (!scan) return fail("too many files to check");
+		native.push(...scan.files);
+		budget -= scan.seen;
+	}
 	const libs = await linkedLibraries(native, prefixes);
 	const r = sandboxRoots(libs.map(libraryPrefix));
 	return "problem" in r ? fail(r.problem) : pass([...new Set([...prefixes, ...r.roots])], p.espeak);
@@ -250,26 +260,23 @@ function hasOtool(): Promise<boolean> {
 
 const MAX_LIBRARIES = 1000;
 
-/** The compiled code (.so and .dylib files) under `dir`, read without blocking the event loop:
- *  at most `maxEntries` entries looked at (matching or not), `maxDepth` folders down, never
- *  through a folder link. */
-export async function nativeFiles(dir: string, o: { maxEntries?: number; maxDepth?: number } = {}): Promise<string[]> {
-	const maxEntries = o.maxEntries ?? 20_000;
-	const maxDepth = o.maxDepth ?? 6;
-	const out: string[] = [];
+/** The compiled code (.so and .dylib files) under `dir`, read without blocking the event loop
+ *  and never through a folder link; null when it holds more than `maxEntries` entries. */
+async function nativeFiles(dir: string, maxEntries: number): Promise<{ files: string[]; seen: number } | null> {
+	const files: string[] = [];
 	let seen = 0;
-	const walk = async (folder: string, depth: number): Promise<void> => {
+	const walk = async (folder: string): Promise<boolean> => {
 		let entries: fs.Dirent[];
-		try { entries = await fs.promises.readdir(folder, { withFileTypes: true }); } catch { return; }
+		try { entries = await fs.promises.readdir(folder, { withFileTypes: true }); } catch { return true; }
 		for (const e of entries) {
-			if (++seen > maxEntries) return;
+			if (++seen > maxEntries) return false;
 			const p = path.join(folder, e.name);
-			if (e.isDirectory()) { if (depth < maxDepth) await walk(p, depth + 1); }
-			else if (e.isFile() && /\.(so|dylib)$/.test(e.name)) out.push(p);
+			if (e.isDirectory()) { if (!(await walk(p))) return false; }
+			else if (e.isFile() && /\.(so|dylib)$/.test(e.name)) files.push(p);
 		}
+		return true;
 	};
-	await walk(dir, 0);
-	return out;
+	return (await walk(dir)) ? { files, seen } : null;
 }
 
 /** The libraries `files` load, and the ones those load, outside /usr/lib, /System and the
@@ -385,9 +392,15 @@ export async function ownCopyResults(): Promise<Partial<Record<ToolItem, { path:
 	return out;
 }
 
-/** Retry: every copy is checked again; the last results stand until the new ones land. */
+/** Every copy is to be checked again; the last results stand until the new ones land. */
 export function forgetOwnChecks(): void {
 	for (const c of O.checked.values()) c.at = 0;
+}
+
+/** Retry: checks every saved copy again now, and resolves when all are known. */
+export async function refreshOwnChecks(): Promise<void> {
+	forgetOwnChecks();
+	await Promise.all(savedChecks().map(({ item, path: p }) => checkNow(item, p)));
 }
 
 /** The realpath'd install roots of your LaTeX, Video Python (sys.prefix and sys.base_prefix)
