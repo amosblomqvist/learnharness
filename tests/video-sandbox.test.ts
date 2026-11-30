@@ -72,7 +72,9 @@ test("an install root that would open the system, the user's files, the app or a
 		// A folder right in the home folder holds the user's files, not one tool.
 		path.join(home, "Documents"), path.join(home, "Desktop"), path.join(home, "Downloads"), path.join(home, "Library"), path.join(home, ".ssh"), path.join(home, "tools"),
 		// System temp and config (each lands under /private once realpath'd), and every run's temp folder.
-		"/private/var", "/private/tmp", "/private/etc", "/var", "/tmp", "/etc", os.tmpdir(), path.join(os.tmpdir(), "jlt-run-x", "tools"), path.dirname(os.tmpdir()),
+		"/private/var", "/private/tmp", "/private/etc", "/var", "/tmp", "/etc", os.tmpdir(),
+		// Nothing below system temp either: real installs never live there.
+		"/private/tmp/tools/ffmpeg", "/tmp/tools/ffmpeg", "/private/var/db/tools", "/var/tools/python", path.join(os.tmpdir(), "jlt-run-x", "tools"), path.dirname(os.tmpdir()),
 		// Other users' files.
 		"/Users/Shared", "/Users/Shared/tools/.venv", path.join("/Users", `not-${path.basename(home)}`, "tools", ".venv"),
 	];

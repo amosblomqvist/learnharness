@@ -84,8 +84,9 @@ const inside = (p: string, dir: string) => p === dir || p.startsWith(dir === "/"
 
 /** An install root the sandbox may re-allow, realpath'd; throws for one that would open up far
  *  more than a tool: a protected folder or one holding it, a folder right in the home folder,
- *  anything in another user's home folder or /Users/Shared, or anything in the system temp
- *  folder (where every sandboxed run's own temp folder lives). */
+ *  anything in another user's home folder or /Users/Shared, or anything in system temp
+ *  (/private/tmp, /private/var, the temp folder where every sandboxed run's own temp folder
+ *  lives): real installs never live there. */
 function installRoot(root: string): string {
 	const real = realish(root);
 	const refuse = () => new Error(`The sandbox won't open ${real} to your tools: point at the tool's own install folder instead.`);
@@ -94,7 +95,7 @@ function installRoot(root: string): string {
 	if (inside(real, home) && path.relative(home, real).split(path.sep).length < 2) throw refuse();
 	const user = inside(real, "/Users") ? path.relative("/Users", real).split(path.sep)[0] : undefined;
 	if (user !== undefined && (user === "Shared" || !inside(real, home))) throw refuse();
-	if (inside(real, os.tmpdir()) || inside(real, realish(os.tmpdir()))) throw refuse();
+	if ([os.tmpdir(), realish(os.tmpdir()), "/private/tmp", "/private/var"].some((t) => inside(real, t))) throw refuse();
 	return real;
 }
 
