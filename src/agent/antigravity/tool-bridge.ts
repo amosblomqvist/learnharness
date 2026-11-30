@@ -115,34 +115,103 @@ function sameSecret(actual: string | undefined, expected: Buffer): boolean {
 	return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-type Endpoint = {
-	authorization: Buffer;
-	transport: StreamableHTTPServerTransport;
-	server: Server;
-	held: Map<string, (result: CallToolResult) => void>;
-	/** Requests in flight by internal id (passed to the handler as authInfo.token), so a dropped one aborts what it holds. */
-	requests: Map<string, LiveRequest>;
-	/** JSON-RPC ids of the tools/call requests in flight. */
-	callIds: Set<string | number>;
-	hooks: EndpointHooks;
-	/** Requests in flight, so closing never leaves the agent waiting on a response that won't come. */
-	open: Set<http.ServerResponse>;
-	closed: boolean;
-	/** Tell the MCP handler the endpoint is closed. */
-	markClosed: () => void;
-};
+/** A held call: how it is answered, and the HTTP response its answer goes out on. */
+type HeldEntry = { settle: (result: CallToolResult) => void; res: http.ServerResponse };
 
-/** Let answered calls' responses go out, then cut whatever is still open. */
-async function shutDown(endpoint: Endpoint): Promise<void> {
-	await new Promise((resolve) => setTimeout(resolve, 20));
-	for (const res of endpoint.open) res.destroy();
-	endpoint.open.clear();
-	await endpoint.server.close().catch(() => { /* already closed */ });
+/** One agent session's endpoint: its MCP server, the calls it holds, and the requests in flight. */
+class BridgeEndpoint implements SessionEndpoint {
+	readonly server = new Server({ name: BRIDGE_SERVER_NAME, version: "1.0.0" }, { capabilities: { tools: {} } });
+	readonly transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
+	/** Held calls by LearnHarness's own call id. */
+	private readonly held = new Map<string, HeldEntry>();
+	/** Requests in flight by internal id (passed to the handler as authInfo.token), so a dropped one aborts what it holds. */
+	readonly requests = new Map<string, LiveRequest>();
+	/** JSON-RPC ids of the tools/call requests in flight. */
+	readonly callIds = new Set<string | number>();
+	/** Requests in flight, so closing never leaves the agent waiting on a response that won't come. */
+	readonly open = new Set<http.ServerResponse>();
+	/** Closed: the HTTP side and the MCP handler accept nothing more. */
+	closed = false;
+
+	constructor(
+		readonly serverName: string,
+		readonly mcpServer: McpServerEntry,
+		readonly authorization: Buffer,
+		readonly hooks: EndpointHooks,
+		tools: readonly Tool[],
+		/** Takes the endpoint off its bridge (it is closing). */
+		private readonly remove: () => void,
+	) {
+		const declared = new Map(tools.map((tool) => [tool.name, tool]));
+		this.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...declared.values()].map(toMcpTool) }));
+		this.server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
+			const { name } = request.params;
+			const args = request.params.arguments ?? {};
+			if (!declared.has(name) || !isRecord(args)) {
+				hooks.onInvalid(declared.has(name) ? "malformed tool arguments" : "undeclared tool");
+				throw new McpError(ErrorCode.InvalidParams, "That tool is not available.");
+			}
+			// Hold only a call whose request is still alive, on an endpoint still open: a dead one is never handed over.
+			const live = typeof extra.authInfo?.token === "string" ? this.requests.get(extra.authInfo.token) : undefined;
+			if (this.closed || !live || extra.signal.aborted || !responseAlive(live.res)) {
+				return { content: [{ type: "text", text: "The call ended before LearnHarness could take it." }], isError: true };
+			}
+			const call: HeldCall = { id: randomUUID(), name, arguments: args as JsonObject };
+			return new Promise<CallToolResult>((resolve) => {
+				const settle = (result: CallToolResult) => {
+					live.aborts.delete(aborted);
+					if (!this.held.delete(call.id)) return;
+					extra.signal.removeEventListener("abort", aborted);
+					resolve(result);
+				};
+				const aborted = () => {
+					if (!this.held.has(call.id)) return;
+					settle({ content: [{ type: "text", text: "The call was cancelled." }], isError: true });
+					hooks.onAbort(call);
+				};
+				this.held.set(call.id, { settle, res: live.res });
+				live.aborts.add(aborted);
+				extra.signal.addEventListener("abort", aborted, { once: true });
+				toolBridgeTestHooks.onHeld?.(call, live.res);
+				if (!hooks.onCall(call)) {
+					settle({ content: [{ type: "text", text: "LearnHarness did not accept this call." }], isError: true });
+				}
+			});
+		});
+	}
+
+	canResolve(id: string): boolean {
+		const entry = this.held.get(id);
+		return !this.closed && entry !== undefined && responseAlive(entry.res);
+	}
+
+	resolve(id: string, result: ToolResultMessage): boolean {
+		const entry = this.held.get(id);
+		if (this.closed || !entry || !responseAlive(entry.res)) return false;
+		entry.settle({ content: toMcpContent(result.content), isError: result.isError });
+		return true;
+	}
+
+	failHeld(reason: string): void {
+		for (const { settle } of [...this.held.values()]) settle({ content: [{ type: "text", text: reason }], isError: true });
+	}
+
+	async close(): Promise<void> {
+		if (this.closed) return;
+		this.closed = true;
+		this.failHeld("The session ended.");
+		this.remove();
+		// Let answered calls' responses go out, then cut whatever is still open.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		for (const res of this.open) res.destroy();
+		this.open.clear();
+		await this.server.close().catch(() => { /* already closed */ });
+	}
 }
 
 /** One listener per agent process; endpoints come and go with sessions. */
 export class ToolBridge {
-	private readonly endpoints = new Map<string, Endpoint>();
+	private readonly endpoints = new Map<string, BridgeEndpoint>();
 	/** Every server name this process was given, so none is used twice. */
 	private readonly serverNames = new Set<string>();
 	private closed = false;
@@ -174,93 +243,20 @@ export class ToolBridge {
 		do serverName = `lh${randomBytes(SERVER_NAME_BYTES).toString("hex")}`;
 		while (this.serverNames.has(serverName));
 		this.serverNames.add(serverName);
-		const declared = new Map(tools.map((tool) => [tool.name, tool]));
-		const held = new Map<string, (result: CallToolResult) => void>();
-		const responses = new Map<string, http.ServerResponse>();
-		const requests = new Map<string, LiveRequest>();
-		let closed = false;
-		const server = new Server({ name: BRIDGE_SERVER_NAME, version: "1.0.0" }, { capabilities: { tools: {} } });
-		server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...declared.values()].map(toMcpTool) }));
-		server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
-			const { name } = request.params;
-			const args = request.params.arguments ?? {};
-			if (!declared.has(name) || !isRecord(args)) {
-				hooks.onInvalid(declared.has(name) ? "malformed tool arguments" : "undeclared tool");
-				throw new McpError(ErrorCode.InvalidParams, "That tool is not available.");
-			}
-			// Hold only a call whose request is still alive, on an endpoint still open: a dead one is never handed over.
-			const live = typeof extra.authInfo?.token === "string" ? requests.get(extra.authInfo.token) : undefined;
-			if (closed || !live || extra.signal.aborted || !responseAlive(live.res)) {
-				return { content: [{ type: "text", text: "The call ended before LearnHarness could take it." }], isError: true };
-			}
-			const call: HeldCall = { id: randomUUID(), name, arguments: args as JsonObject };
-			return new Promise<CallToolResult>((resolve) => {
-				const settle = (result: CallToolResult) => {
-					live.aborts.delete(aborted);
-					responses.delete(call.id);
-					if (!held.delete(call.id)) return;
-					extra.signal.removeEventListener("abort", aborted);
-					resolve(result);
-				};
-				const aborted = () => {
-					if (!held.has(call.id)) return;
-					settle({ content: [{ type: "text", text: "The call was cancelled." }], isError: true });
-					hooks.onAbort(call);
-				};
-				held.set(call.id, settle);
-				responses.set(call.id, live.res);
-				live.aborts.add(aborted);
-				extra.signal.addEventListener("abort", aborted, { once: true });
-				toolBridgeTestHooks.onHeld?.(call, live.res);
-				if (!hooks.onCall(call)) {
-					settle({ content: [{ type: "text", text: "LearnHarness did not accept this call." }], isError: true });
-				}
-			});
-		});
-		const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID() });
-		await server.connect(transport);
+		const mcpServer: McpServerEntry = { type: "http", name: serverName, url: `http://${LOOPBACK_HOST}:${this.port}/mcp/${segment}`, headers: [{ name: "Authorization", value: `Bearer ${token}` }] };
+		const endpoint = new BridgeEndpoint(serverName, mcpServer, Buffer.from(`Bearer ${token}`), hooks, tools, () => this.endpoints.delete(segment));
+		await endpoint.server.connect(endpoint.transport);
 		// The bridge may have closed while the server was connecting: then this endpoint never opens.
-		if (this.closed) { await server.close().catch(() => {}); throw new Error("tool bridge closed"); }
-		const endpoint: Endpoint = { authorization: Buffer.from(`Bearer ${token}`), transport, server, held, requests, callIds: new Set(), hooks, open: new Set(), closed: false, markClosed: () => { closed = true; } };
+		if (this.closed) { await endpoint.server.close().catch(() => {}); throw new Error("tool bridge closed"); }
 		this.endpoints.set(segment, endpoint);
-		const failHeld = (reason: string) => {
-			for (const settle of [...held.values()]) settle({ content: [{ type: "text", text: reason }], isError: true });
-		};
-		return {
-			serverName,
-			mcpServer: { type: "http", name: serverName, url: `http://${LOOPBACK_HOST}:${this.port}/mcp/${segment}`, headers: [{ name: "Authorization", value: `Bearer ${token}` }] },
-			canResolve: (id) => {
-				const res = responses.get(id);
-				return !endpoint.closed && held.has(id) && res !== undefined && responseAlive(res);
-			},
-			resolve: (id, result) => {
-				const settle = held.get(id);
-				const res = responses.get(id);
-				if (endpoint.closed || !settle || !res || !responseAlive(res)) return false;
-				settle({ content: toMcpContent(result.content), isError: result.isError });
-				return true;
-			},
-			failHeld,
-			close: async () => {
-				if (endpoint.closed) return;
-				endpoint.closed = true;
-				endpoint.markClosed();
-				failHeld("The session ended.");
-				this.endpoints.delete(segment);
-				await shutDown(endpoint);
-			},
-		};
+		return endpoint;
 	}
 
 	async close(): Promise<void> {
 		if (this.closed) return;
 		this.closed = true;
-		for (const endpoint of this.endpoints.values()) {
-			endpoint.closed = true;
-			endpoint.markClosed();
-			for (const settle of [...endpoint.held.values()]) settle({ content: [{ type: "text", text: "The session ended." }], isError: true });
-			await shutDown(endpoint);
-		}
+		// One after the other, as each endpoint's own close.
+		for (const endpoint of [...this.endpoints.values()]) await endpoint.close();
 		this.endpoints.clear();
 		this.http.closeAllConnections();
 		await new Promise<void>((resolve) => this.http.close(() => resolve()));
