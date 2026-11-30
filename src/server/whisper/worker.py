@@ -1,7 +1,7 @@
 """On-device dictation worker (Just Learn Things): Whisper on Apple silicon via mlx-whisper.
 
-Started by src/server/whisper.ts as
-    uv run --quiet --with mlx-whisper python worker.py <model repo>
+Started by src/server/whisper.ts with the runtime's whisper env, offline, as
+    python -I worker.py <model snapshot folder>
 Reads one JSON request per line on stdin: {"id": str, "path": str, "language": str | null}
 (path is a 16 kHz mono 16-bit WAV). Writes one JSON reply per line on stdout:
 {"id": str, "text": str} or {"id": str, "error": str}. The first line written is

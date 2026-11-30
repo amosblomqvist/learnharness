@@ -44,24 +44,38 @@ test("latex errors are the ! lines with their line numbers", () => {
 	assert.equal(latexErrors("ok\n! Undefined control sequence.\nl.12 $\\foo\nmore\n! Missing $ inserted."), "! Undefined control sequence.\nl.12 $\\foo\n! Missing $ inserted.");
 });
 
-test("no TeX installed: a message that says what to install", async () => {
-	const original = latexDeps.findLatexmk;
-	latexDeps.findLatexmk = () => null;
+test("no TeX installed (not Apple silicon): a message that says what to install", async () => {
+	const original = { ...latexDeps };
+	Object.assign(latexDeps, { supported: () => false, findLatexmk: () => null });
 	try {
 		const r = await compileTex(tmp());
 		assert.equal(r.ok, false);
 		assert.match((r as { error: string }).error, /Install MacTeX/);
-	} finally { latexDeps.findLatexmk = original; }
+	} finally { Object.assign(latexDeps, original); }
+});
+
+test("Apple silicon, TeX still being set up: says how far along it is", async () => {
+	const original = { ...latexDeps };
+	Object.assign(latexDeps, { supported: () => true, setup: () => ({ ready: false, percent: 42 }) });
+	try {
+		const r = await compileTex(tmp());
+		assert.deepEqual(r, { ok: false, error: "LaTeX is still being set up (42%). Try again in a minute.", log: "" });
+	} finally { Object.assign(latexDeps, original); }
 });
 
 test("compiles a document, and reports a broken one", { skip: latexDeps.findLatexmk() === null && "no latexmk here" }, async () => {
-	const dir = tmp();
-	fs.writeFileSync(path.join(dir, "set.tex"), "\\documentclass{article}\\begin{document}Hi $x^2$\\end{document}\n");
-	const good = await compileTex(dir);
-	assert.equal(good.ok, true);
-	fs.writeFileSync(path.join(dir, "set.tex"), "\\documentclass{article}\\begin{document}$\\notacommand$\\end{document}\n");
-	const bad = await compileTex(dir);
-	assert.equal(bad.ok, false);
-	assert.match((bad as { error: string }).error, /Undefined control sequence/);
-	assert.equal(fs.existsSync(path.join(dir, "set.pdf")), false, "the old PDF is gone");
+	// The runtime's TeX is installed (findLatexmk found it); don't wait for its status check.
+	const original = latexDeps.setup;
+	latexDeps.setup = () => ({ ready: true, percent: 100 });
+	try {
+		const dir = tmp();
+		fs.writeFileSync(path.join(dir, "set.tex"), "\\documentclass{article}\\begin{document}Hi $x^2$\\end{document}\n");
+		const good = await compileTex(dir);
+		assert.equal(good.ok, true);
+		fs.writeFileSync(path.join(dir, "set.tex"), "\\documentclass{article}\\begin{document}$\\notacommand$\\end{document}\n");
+		const bad = await compileTex(dir);
+		assert.equal(bad.ok, false);
+		assert.match((bad as { error: string }).error, /Undefined control sequence/);
+		assert.equal(fs.existsSync(path.join(dir, "set.pdf")), false, "the old PDF is gone");
+	} finally { latexDeps.setup = original; }
 });

@@ -20,7 +20,8 @@ import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVi
 import { gatherSources, type GatheredSources } from "./video-sources.ts";
 import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene } from "./video-media.ts";
 import { killTree, runSandboxed, toolsRoot } from "./video-sandbox.ts";
-import { videoPython, videoToolsStatus } from "./video-tools.ts";
+import { videoPython } from "./video-tools.ts";
+import { runtimeStatus } from "./runtime/setup.ts";
 import { jobCost } from "./pricing.ts";
 import { stores } from "./stores.ts";
 
@@ -54,7 +55,7 @@ export const videoDeps = {
 		const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 		return spec ? piEngineForSpec(spec, true) : undefined;
 	},
-	tools: videoToolsStatus,
+	tools: runtimeStatus,
 	gather: gatherSources,
 	write: writeScript,
 	clarity: reviewClarity,
@@ -285,8 +286,9 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 	const steps = VIDEO_STEPS.slice(VIDEO_STEPS.indexOf(from));
 	let current: VideoStep = from;
 	try {
-		const tools = await videoDeps.tools();
-		if (!tools.ready) throw new Error(`Missing: ${tools.missing.map((m) => `${m.what} (${m.install})`).join("; ")}`);
+		const tools = videoDeps.tools();
+		if (!tools.supported) throw new Error("Videos need a Mac with Apple silicon.");
+		if (!tools.ready.videos) throw new Error(`Setting up… (${tools.percent.videos}%)`);
 		const main = () => { const e = videoDeps.engine("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return e; };
 		let record = read(id)!;
 		const runPython = (paths: ProjectPaths) => async (code: string) => {

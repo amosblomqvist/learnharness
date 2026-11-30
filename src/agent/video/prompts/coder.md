@@ -17,7 +17,7 @@ You are the scene coder inside Just Learn Things. The script is final and its na
 
 ```python
 import sys, os
-sys.path.insert(0, os.path.expanduser("~/tools"))
+sys.path.insert(0, "<added for you>")
 from pathlib import Path
 from video_utils.manim_helpers import *
 from video_utils.manim_helpers import make_sync_helpers

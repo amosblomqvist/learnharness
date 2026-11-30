@@ -4,21 +4,24 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { ROOT } from "../../config.ts";
+import { PINS } from "./runtime/manifest.ts";
+import { runtimeEnv, runtimePaths } from "./runtime/paths.ts";
+import { hfSnapshot } from "./runtime/pieces/common.ts";
+import { runtimeStatus } from "./runtime/setup.ts";
 
 /**
  * On-device dictation (Just Learn Things, plan 6): Whisper Large v3 Turbo
  * through mlx-whisper, in one long-lived Python worker that keeps the model
- * loaded. Audio never leaves the machine. The worker runs through `uv`, so
- * mlx-whisper needs no global install; the model comes from the Hugging
- * Face cache (downloaded on first use if it is not there yet).
+ * loaded. Audio never leaves the machine. The worker is the runtime's
+ * whisper env, and the model its pinned snapshot in the runtime, loaded
+ * offline.
  */
 
-export const WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo";
 export const WHISPER_MODEL_LABEL = "Whisper Large v3 Turbo";
 
 export type WhisperState =
 	| { state: "unsupported"; message: string }
-	| { state: "missing-uv"; message: string }
+	| { state: "setting-up"; percent: number }
 	| { state: "idle" | "starting" | "ready" }
 	| { state: "failed"; message: string };
 
@@ -27,27 +30,17 @@ type Pending = { resolve: (text: string) => void; reject: (error: Error) => void
 /** Test seams. */
 export const whisperDeps = {
 	platform: () => `${process.platform}-${process.arch}`,
-	findUv: (): string | null => {
-		const home = os.homedir();
-		const candidates = [process.env.LH_UV_PATH, "/opt/homebrew/bin/uv", "/usr/local/bin/uv", path.join(home, ".local", "bin", "uv"), path.join(home, ".cargo", "bin", "uv")];
-		return candidates.find((p): p is string => !!p && fs.existsSync(p)) ?? null;
+	/** The runtime's dictation piece: ready, or how far its setup is. */
+	setup: (): { ready: boolean; percent: number } => {
+		const s = runtimeStatus();
+		return { ready: s.ready.dictation, percent: s.percent.dictation };
 	},
-	/** The cached model's snapshot folder (config + weights), or null. */
-	modelPath: (): string | null => {
-		const hub = process.env.HF_HUB_CACHE ?? path.join(process.env.HF_HOME ?? path.join(os.homedir(), ".cache", "huggingface"), "hub");
-		const snapshots = path.join(hub, `models--${WHISPER_MODEL.replace("/", "--")}`, "snapshots");
-		try {
-			for (const name of fs.readdirSync(snapshots)) {
-				const dir = path.join(snapshots, name);
-				if (fs.existsSync(path.join(dir, "config.json")) && fs.readdirSync(dir).some((f) => f.endsWith(".safetensors") || f.endsWith(".npz"))) return dir;
-			}
-		} catch { /* not cached */ }
-		return null;
-	},
-	/** `model` is a local snapshot folder when cached, else the repo id (downloads once). */
-	spawnWorker: (uv: string, model: string): ChildProcessWithoutNullStreams =>
-		spawn(uv, ["run", "--quiet", "--with", "mlx-whisper", "python", path.join(/* turbopackIgnore: true */ ROOT, "src", "server", "whisper", "worker.py"), model], {
-			env: { ...process.env, PYTHONUNBUFFERED: "1" },
+	python: (): string => runtimePaths().whisperPython,
+	/** The pinned model's snapshot folder (config + weights) in the runtime. */
+	modelPath: (): string => hfSnapshot(runtimePaths(), PINS.whisper.model),
+	spawnWorker: (python: string, model: string): ChildProcessWithoutNullStreams =>
+		spawn(python, ["-I", path.join(/* turbopackIgnore: true */ ROOT, "src", "server", "whisper", "worker.py"), model], {
+			env: { ...runtimeEnv(process.env), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1" },
 			stdio: ["pipe", "pipe", "pipe"],
 		}),
 };
@@ -62,7 +55,10 @@ const pending = W.pending;
 
 export function whisperState(): WhisperState {
 	if (whisperDeps.platform() !== "darwin-arm64") return { state: "unsupported", message: "On-device dictation needs a Mac with Apple silicon." };
-	if (W.state.state === "idle" && !whisperDeps.findUv()) return { state: "missing-uv", message: "On-device dictation needs uv (brew install uv)." };
+	if (W.state.state === "idle") {
+		const setup = whisperDeps.setup();
+		if (!setup.ready) return { state: "setting-up", percent: setup.percent };
+	}
 	return W.state;
 }
 
@@ -77,11 +73,11 @@ function fail(message: string) {
 /** Start the worker (and load the model) if it is not running. */
 export function warmWhisper(): Promise<void> {
 	const current = whisperState();
-	if (current.state === "unsupported" || current.state === "missing-uv") return Promise.reject(new Error(current.message));
+	if (current.state === "unsupported") return Promise.reject(new Error(current.message));
+	if (current.state === "setting-up") return Promise.reject(new Error(`Setting up… (${current.percent}%)`));
 	if (W.ready) return W.ready;
-	const uv = whisperDeps.findUv()!;
 	W.state = { state: "starting" };
-	const child = whisperDeps.spawnWorker(uv, whisperDeps.modelPath() ?? WHISPER_MODEL);
+	const child = whisperDeps.spawnWorker(whisperDeps.python(), whisperDeps.modelPath());
 	W.worker = child;
 	let stderr = "";
 	W.ready = new Promise<void>((resolve, reject) => {

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { runtimePaths } from "./runtime/paths.ts";
 import { toolsRoot } from "./video-sandbox.ts";
 
 /** Is the notes-to-video toolchain on this machine? Each missing piece
@@ -30,21 +31,22 @@ export const videoToolsDeps = {
 
 export type VideoToolsStatus = { ready: boolean; missing: { what: string; install: string }[] };
 
-export function videoPython(root = videoToolsDeps.root()): string {
-	return path.join(root, ".venv", "bin", "python");
+/** The runtime's video env (Manim, Kokoro, ffmpeg helpers). */
+export function videoPython(): string {
+	return runtimePaths().videoPython;
 }
 
 export async function videoToolsStatus(): Promise<VideoToolsStatus> {
 	const root = videoToolsDeps.root();
 	const missing: { what: string; install: string }[] = [];
-	const python = videoPython(root);
+	const python = videoPython();
 	if (!videoToolsDeps.exists(python)) {
 		missing.push({ what: `A Python 3.12 environment at ${path.join(root, ".venv")}`, install: `uv venv --seed --python 3.12 ${path.join(root, ".venv")}` });
 	} else {
 		const r = await videoToolsDeps.run(python, ["-c", "import manim, kokoro, pydub, soundfile"]);
 		if (r.code !== 0) missing.push({ what: "Python packages (manim, kokoro, pydub, soundfile)", install: `${python} -m pip install manim pydub "kokoro>=0.9.4" soundfile` });
 		// Captions and the shorts' rewind need an ffmpeg with libass; Homebrew's has none (the skill's setup).
-		const libass = await videoToolsDeps.run(python, ["-I", "-c", `import sys; sys.path.insert(0, ${JSON.stringify(root)}); from video_utils.captions import ffmpeg_with_libass; ffmpeg_with_libass()`]);
+		const libass = await videoToolsDeps.run(python, ["-B", "-I", "-c", `import sys; sys.path.insert(0, ${JSON.stringify(root)}); from video_utils.captions import ffmpeg_with_libass; ffmpeg_with_libass()`]);
 		if (libass.code !== 0) missing.push({ what: "An ffmpeg that can burn captions (libass)", install: `${python} -m pip install imageio-ffmpeg` });
 	}
 	if (!videoToolsDeps.exists(path.join(root, "video_utils", "manim_helpers.py"))) {

@@ -26,7 +26,8 @@ process.stdin.on("data", (c) => {
 function fakeWorker() {
 	Object.assign(whisperDeps, {
 		platform: () => "darwin-arm64",
-		findUv: () => "/fake/uv",
+		setup: () => ({ ready: true, percent: 100 }),
+		python: () => "/fake/python",
 		modelPath: () => "/fake/model",
 		spawnWorker: () => spawn(process.execPath, ["-e", FAKE], { stdio: ["pipe", "pipe", "pipe"] }),
 	});
@@ -43,17 +44,17 @@ it("transcribes segments through one warm worker and reports errors per request"
 	assert.equal(fs.readdirSync(os.tmpdir()).some((f: string) => f.startsWith("jlt-dictation-")), false, "temp audio is removed");
 });
 
-it("explains when this machine cannot run it", async () => {
+it("explains when this machine cannot run it, or is still setting it up", async () => {
 	Object.assign(whisperDeps, { platform: () => "linux-x64" });
 	assert.deepEqual(whisperState(), { state: "unsupported", message: "On-device dictation needs a Mac with Apple silicon." });
-	Object.assign(whisperDeps, { platform: () => "darwin-arm64", findUv: () => null });
-	assert.equal(whisperState().state, "missing-uv");
-	await assert.rejects(warmWhisper(), /needs uv/);
+	Object.assign(whisperDeps, { platform: () => "darwin-arm64", setup: () => ({ ready: false, percent: 37 }) });
+	assert.deepEqual(whisperState(), { state: "setting-up", percent: 37 });
+	await assert.rejects(warmWhisper(), /^Error: Setting up… \(37%\)$/);
 });
 
 it("a worker that dies fails its requests with a message", async () => {
 	Object.assign(whisperDeps, {
-		platform: () => "darwin-arm64", findUv: () => "/fake/uv", modelPath: () => null,
+		platform: () => "darwin-arm64", setup: () => ({ ready: true, percent: 100 }), modelPath: () => "/fake/model",
 		spawnWorker: () => spawn(process.execPath, ["-e", "console.error('no mlx here'); process.exit(3)"], { stdio: ["pipe", "pipe", "pipe"] }),
 	});
 	await assert.rejects(warmWhisper(), /stopped \(3\): no mlx here/);

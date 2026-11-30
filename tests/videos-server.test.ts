@@ -9,6 +9,7 @@ import {
 import { LayoutCapError } from "../src/agent/video/coder.ts";
 import { writeVideo, newVideoId } from "../src/store/videos.ts";
 import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+import type { RuntimeStatus } from "../src/server/runtime/setup.ts";
 
 const original = { ...videoDeps };
 let root = "";
@@ -30,6 +31,11 @@ const durationsOf = (seconds: number) => ({
 const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
 	kind: "full", sources: [{ kind: "claims", label: "SGD", claimIds: ["c1"] }], minutes: 5, voice: "am_puck", review: false, concept: "", ...over,
 });
+/** The runtime's status with the video pieces `percent` done. */
+const runtime = (percent: number, supported = true): RuntimeStatus => ({
+	supported, checked: true, pieces: [], doneBytes: 0, totalBytes: 0,
+	ready: { practice: true, videos: percent === 100, dictation: true }, percent: { practice: 100, videos: percent, dictation: 100 },
+});
 const deferred = () => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };
 const waitFor = async (cond: () => boolean, ms = 3000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 5)); } };
 
@@ -39,7 +45,7 @@ beforeEach(() => {
 	Object.assign(videoDeps, {
 		root: () => root,
 		engine: () => ({ model: { input: ["text", "image"] } }) as never,
-		tools: async () => ({ ready: true, missing: [] }),
+		tools: () => runtime(100),
 		gather: async () => ({ text: [{ name: "x", body: "y" }], claims: [], assets: [] }),
 		write: async () => { log.push("write"); return script(); },
 		narrate: async () => { log.push("narrate"); return durationsOf(300); },
@@ -244,14 +250,22 @@ test("a short from a video keeps its sources and links back", async () => {
 	await videoIdle(s.id);
 });
 
-test("missing tools fail the video at its step, naming what to install", async () => {
-	videoDeps.tools = async () => ({ ready: false, missing: [{ what: "ffmpeg", install: "brew install ffmpeg" }] });
+test("while the runtime is being set up, a video doesn't start and says how far setup is", async () => {
+	videoDeps.tools = () => runtime(40);
 	const v = createVideo(settings());
 	await videoIdle(v.id);
 	const r = getVideo(v.id)!;
 	assert.equal(r.status, "failed");
 	assert.equal(r.error?.step, "sources");
-	assert.match(r.error!.message, /ffmpeg \(brew install ffmpeg\)/);
+	assert.equal(r.error!.message, "Setting up… (40%)");
+	assert.deepEqual(log, [], "no step ran");
+});
+
+test("on a machine the runtime doesn't support, a video says it needs Apple silicon", async () => {
+	videoDeps.tools = () => runtime(0, false);
+	const v = createVideo(settings());
+	await videoIdle(v.id);
+	assert.equal(getVideo(v.id)!.error?.message, "Videos need a Mac with Apple silicon.");
 });
 
 test("a planted link stops the video before the app's own steps touch the folder", async () => {

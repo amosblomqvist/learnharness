@@ -45,11 +45,13 @@ test("prompts carry the skill's Manim rules; shorts add the short format", () =>
 	assert.match(coderSystem("full"), /Motion Polish/);
 	assert.doesNotMatch(coderSystem("full"), /Short mechanics/);
 	assert.match(coderSystem("short"), /Short mechanics/);
+	assert.match(coderSystem("full"), /sys\.path\.insert\(0, "<added for you>"\)/, "the app adds the path");
+	assert.doesNotMatch(coderSystem("full"), /~\/tools/);
 });
 
 test("the fixed header: imports, sync helpers, vertical() for shorts only", () => {
-	const full = sceneHeader({ toolsRoot: "/Users/x/tools", durations: paths.durations, kind: "full" });
-	assert.match(full, /sys\.path\.insert\(0, "\/Users\/x\/tools"\)/);
+	const full = sceneHeader({ toolsRoot: "/repo/python", durations: paths.durations, kind: "full" });
+	assert.match(full, /sys\.path\.insert\(0, "\/repo\/python"\)/);
 	assert.match(full, /from video_utils\.manim_helpers import \*/);
 	assert.match(full, /DURATIONS_FILE = Path\("\/v\/intermediate\/audio\/video_gd\/durations\.json"\)/);
 	assert.match(full, /seg_dur, cue_t, until, sync, fill = make_sync_helpers\(DURATIONS_FILE\)/);
@@ -69,11 +71,11 @@ test("submit needs a clean check; the written file starts with the header; cue t
 		call("submit", {}, "s1"),
 	]);
 	const tools = fakeTools([2, 0]);
-	const out = await codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/Users/x/tools" });
+	const out = await codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/repo/python" });
 	assert.match(firstPrompt, /EQ at 3\.2 s/);
 	assert.match(firstPrompt, /Scene1_Why/);
 	assert.match(afterEarlySubmit, /validate\(\) has not reported 0 issues/);
-	assert.ok(tools.written[0]!.startsWith(sceneHeader({ toolsRoot: "/Users/x/tools", durations: paths.durations, kind: "full" })));
+	assert.ok(tools.written[0]!.startsWith(sceneHeader({ toolsRoot: "/repo/python", durations: paths.durations, kind: "full" })));
 	assert.equal(out.rounds, 1, "one failing check before the clean one");
 	assert.equal(tools.screenshotsTaken, 1);
 });

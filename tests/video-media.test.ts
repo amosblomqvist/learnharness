@@ -6,6 +6,8 @@ import { afterEach, beforeEach, test } from "node:test";
 import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene } from "../src/server/video-media.ts";
 import { projectPaths } from "../src/store/videos.ts";
 import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+import { videoPython } from "../src/server/video-tools.ts";
+import { runtimePaths } from "../src/server/runtime/paths.ts";
 
 const original = { ...mediaDeps };
 type Call = { kind: "python" | "ffmpeg" | "sandboxed"; args: string[]; input?: string; cwd?: string };
@@ -160,13 +162,22 @@ test("the app's own Python never runs from the model-writable folder and never i
 	assert.match(body(call), /NOTES_TO_VIDEO_TTS[^\n]*kokoro/, "Kokoro is pinned; no voice clone");
 });
 
-test("live: a planted json.py next to the app's Python is not imported", { skip: !fs.existsSync(path.join(os.homedir(), "tools", ".venv", "bin", "python")) && "no ~/tools/.venv" }, async () => {
+test("live: a planted json.py next to the app's Python is not imported", { skip: !fs.existsSync(videoPython()) && "no runtime video env" }, async () => {
 	Object.assign(mediaDeps, original);
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-plant-"));
 	fs.writeFileSync(path.join(dir, "json.py"), "print('PLANTED')\n");
 	const r = await mediaDeps.python(["-c", "import json; print('clean')"], { cwd: dir });
 	assert.match(r.stdout, /clean/);
 	assert.doesNotMatch(r.stdout, /PLANTED/);
+});
+
+test("live: the app's own Python leaves no bytecode beside what it imports (python/video_utils stays clean)", { skip: !fs.existsSync(videoPython()) && "no runtime video env" }, async () => {
+	Object.assign(mediaDeps, original);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-pyc-"));
+	fs.writeFileSync(path.join(dir, "helper.py"), "X = 1\n");
+	const r = await mediaDeps.python(["-c", `import sys; sys.path.insert(0, ${JSON.stringify(dir)}); import helper; print(helper.X)`], { cwd: dir });
+	assert.match(r.stdout, /1/);
+	assert.equal(fs.existsSync(path.join(dir, "__pycache__")), false);
 });
 
 test("full videos re-encode every scene the same way, so the joined file has no seams", async () => {
@@ -185,7 +196,7 @@ test("frames to review: every segment's end and every cue, in scene time", () =>
 	assert.deepEqual(frameTimes(durations, { name: "Scene1_A", segments: [{ key: "s1_seg1" }, { key: "s1_seg2" }] }), [3, 7.95, 10.5, 19.95]);
 });
 
-test("live: stopping the app's own Python kills what it started too", { skip: !fs.existsSync(path.join(os.homedir(), "tools", ".venv", "bin", "python")) && "no ~/tools/.venv" }, async () => {
+test("live: stopping the app's own Python kills what it started too", { skip: !fs.existsSync(videoPython()) && "no runtime video env" }, async () => {
 	Object.assign(mediaDeps, original);
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-kill-"));
 	const ctl = new AbortController();
@@ -196,4 +207,10 @@ test("live: stopping the app's own Python kills what it started too", { skip: !f
 	await run;
 	await new Promise((r) => setTimeout(r, 300));
 	assert.throws(() => process.kill(Number(fs.readFileSync(pidFile, "utf8")), 0));
+});
+
+test("live: captions use CMU Concrete from the runtime's TeX", { skip: !fs.existsSync(path.join(runtimePaths().texBin, "kpsewhich")) && "no runtime TeX" }, () => {
+	const dir = original.captionFontsDir();
+	assert.ok(dir.startsWith(runtimePaths().texRoot + path.sep), dir);
+	assert.ok(fs.existsSync(path.join(dir, "cmunorm.otf")));
 });

@@ -2,6 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { ROOT } from "../../config.ts";
+import { runtimePaths, type RuntimePaths } from "./runtime/paths.ts";
 
 /**
  * Model-written Python (videos, Just Learn Things project 3) runs through
@@ -10,26 +12,37 @@ import * as path from "node:path";
  * sees an API key. The server's own fixed video_utils calls run outside.
  */
 
-/** The notes-to-video toolchain (`~/tools`): its venv, video_utils and fonts. */
+/** The repo's python/ folder: video_utils, the skill's helpers (the toolchain itself is the runtime's). */
 export function toolsRoot(): string {
-	return process.env.LH_VIDEO_TOOLS ? path.resolve(process.env.LH_VIDEO_TOOLS) : path.join(os.homedir(), "tools");
+	return path.join(/* turbopackIgnore: true */ ROOT, "python");
 }
 
 const SECRET = /KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE|CREDENTIAL/i;
 
-/** The parent environment minus anything secret or app-internal. */
 export type Env = Record<string, string | undefined>;
 
-export function scrubbedEnv(env: Env, tmpDir: string): Env {
+/** The parent environment minus anything secret or app-internal. */
+export function withoutSecrets(env: Env): Env {
 	const out: Env = {};
 	for (const [k, v] of Object.entries(env)) {
 		if (v === undefined || SECRET.test(k) || k.startsWith("LH_") || k.startsWith("npm_")) continue;
 		out[k] = v;
 	}
-	const extra = ["/Library/TeX/texbin", "/opt/homebrew/bin", "/usr/local/bin"];
-	out.PATH = [...extra, ...(env.PATH ?? "/usr/bin:/bin").split(path.delimiter).filter((p) => !extra.includes(p))].join(path.delimiter);
+	return out;
+}
+
+/** A sandboxed run's environment: no secrets, the runtime's tools first, and every
+ *  cache (TeX's, dvisvgm's, fontconfig's) in its own temp folder, since the
+ *  sandbox can't write the runtime. */
+export function scrubbedEnv(env: Env, tmpDir: string, p: RuntimePaths = runtimePaths()): Env {
+	const out = withoutSecrets(env);
+	const extra = [p.bin, p.texBin];
+	out.PATH = [...extra, ...(env.PATH ?? "/usr/bin:/bin").split(path.delimiter).filter((d) => !extra.includes(d))].join(path.delimiter);
 	out.TMPDIR = tmpDir;
 	out.MPLCONFIGDIR = tmpDir;
+	out.XDG_CACHE_HOME = tmpDir;
+	out.TEXMFVAR = tmpDir;
+	out.TEXMFCONFIG = tmpDir;
 	out.PYTHONDONTWRITEBYTECODE = "1";
 	return out;
 }
@@ -38,7 +51,7 @@ const q = (p: string) => JSON.stringify(p);
 
 /** The SBPL profile: deny by default; read system and rendering paths; write only `writable`.
  *  A `listable` folder's names may be listed but none of its files read (Python lists
- *  ~/tools to find video_utils; the rest of ~/tools stays private). */
+ *  python/ to find video_utils; the rest of python/ stays unread). */
 export function sandboxProfile(o: { writable: string[]; readable: string[]; listable?: string[] }): string {
 	const read = [
 		"/usr", "/bin", "/sbin", "/System", "/Library/Frameworks", "/Library/Fonts", "/Library/TeX", "/usr/local/texlive",
@@ -63,20 +76,11 @@ export function sandboxProfile(o: { writable: string[]; readable: string[]; list
 	].join("\n");
 }
 
-/** Paths rendering reads: the toolchain's venv and video_utils, its Python install, fonts.
- *  Not all of ~/tools (private scripts, voice samples), not the HF cache (it holds a token). */
-export function sandboxReadable(root = toolsRoot()): string[] {
-	const home = os.homedir();
-	const out = [path.join(root, ".venv"), path.join(root, "video_utils"), path.join(home, "Library", "Fonts"), "/opt/homebrew", "/usr/local/opt", "/usr/local/lib", "/usr/local/share", "/usr/local/Cellar"];
-	try {
-		// The venv's interpreter lives elsewhere (uv, Homebrew, python.org): read its whole install.
-		const prefix = path.dirname(path.dirname(fs.realpathSync(path.join(root, ".venv", "bin", "python"))));
-		const tooBroad = prefix === "/" || prefix === home || home.startsWith(`${prefix}${path.sep}`);
-		if (!tooBroad) out.push(prefix);
-	} catch { /* no venv: the tools check reports it */ }
-	const uv = path.join(home, ".local", "share", "uv", "python");
-	if (fs.existsSync(uv)) out.push(uv);
-	return out;
+/** Paths rendering reads: the runtime's Python, video env, TeX and tools, video_utils, the
+ *  user's fonts. Narration runs outside the sandbox, so no model folder (hf/) is readable,
+ *  nor the Whisper env, staging or the rest of the runtime. */
+export function sandboxReadable(p: RuntimePaths = runtimePaths()): string[] {
+	return [p.pythonInstalls, p.videoEnv, path.join(toolsRoot(), "video_utils"), p.texRoot, p.bin, path.join(os.homedir(), "Library", "Fonts")];
 }
 
 export type SandboxResult = { code: number | null; stdout: string; stderr: string; denied: string[]; timedOut: boolean };

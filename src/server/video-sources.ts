@@ -11,6 +11,7 @@ import { stores } from "./stores.ts";
 import { graphView } from "./graph.ts";
 import { toolsRoot } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
+import { serverEnv } from "./video-media.ts";
 
 /** Step 1 of a video: everything it is made from, as text, plus the graph
  *  claims it may cover. Server-owned code (not sandboxed). */
@@ -37,7 +38,7 @@ export const videoSourceDeps = {
 	extractPptx: (file: string, outDir: string): Promise<string> =>
 		new Promise((resolve, reject) => {
 			fs.mkdirSync(outDir, { recursive: true });
-			execFile(videoPython(), [path.join(toolsRoot(), "video_utils", "extract_pptx.py"), file, outDir], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 }, (error, _stdout, stderr) => {
+			execFile(videoPython(), [path.join(toolsRoot(), "video_utils", "extract_pptx.py"), file, outDir], { timeout: 180_000, maxBuffer: 16 * 1024 * 1024, env: serverEnv() }, (error, _stdout, stderr) => {
 				if (error) {
 					const last = String(stderr).trim().split("\n").at(-1) ?? error.message;
 					reject(new Error(/No module named/.test(last) ? `Reading slides needs python-pptx and pymupdf: ${videoPython()} -m pip install python-pptx pymupdf` : `Couldn't read the slides: ${last}`));

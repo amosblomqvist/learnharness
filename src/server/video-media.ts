@@ -4,8 +4,9 @@ import * as path from "node:path";
 import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
-import { killTree, runSandboxed, scrubbedEnv, toolsRoot, type SandboxResult } from "./video-sandbox.ts";
-import { videoPython, videoToolsDeps } from "./video-tools.ts";
+import { runtimeEnv, runtimePaths } from "./runtime/paths.ts";
+import { killTree, runSandboxed, toolsRoot, withoutSecrets, type SandboxResult } from "./video-sandbox.ts";
+import { videoPython } from "./video-tools.ts";
 
 /**
  * The mechanical steps of a video (project 3), through the skill's own
@@ -35,31 +36,28 @@ function run(cmd: string, args: string[], o: RunOpts, env: NodeJS.ProcessEnv): P
 	});
 }
 
-/** Server-owned processes: no secrets, but the network is allowed (Kokoro's first download). */
-const serverEnv = () => {
-	const env = scrubbedEnv(process.env, process.env.TMPDIR ?? "/tmp") as NodeJS.ProcessEnv;
-	delete env.MPLCONFIGDIR;
-	return env;
-};
+/** Server-owned processes: no secrets, the runtime's tools and caches, and Hugging Face
+ *  offline, so Kokoro loads its pinned snapshot and never fetches or moves refs. */
+export const serverEnv = (): NodeJS.ProcessEnv => ({ ...runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONDONTWRITEBYTECODE: "1" });
 
 export const mediaDeps = {
-	/** The app's own Python: always isolated (-I), so nothing in its working folder is ever imported. */
-	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), args[0] === "-I" ? args : ["-I", ...args], o, serverEnv()),
-	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(videoToolsDeps.which("ffmpeg") ?? "ffmpeg", args, o, serverEnv()),
+	/** The app's own Python: always isolated (-I), so nothing in its working folder is ever imported,
+	 *  and writing no bytecode (-B; -I ignores PYTHONDONTWRITEBYTECODE), so python/video_utils stays clean. */
+	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), ["-B", ...(args[0] === "-I" ? args : ["-I", ...args])], o, serverEnv()),
+	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(runtimePaths().ffmpeg, args, o, serverEnv()),
 	sandboxed: runSandboxed,
 	/** A media file's length in seconds (ffprobe); 0 when it can't be read. */
 	probe: async (file: string): Promise<number> => {
-		const r = await run(videoToolsDeps.which("ffprobe") ?? "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeoutMs: 30_000 }, serverEnv());
+		const r = await run(runtimePaths().ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file], { timeoutMs: 30_000 }, serverEnv());
 		const n = Number(r.stdout.trim());
 		return Number.isFinite(n) ? n : 0;
 	},
-	/** The folder holding CMU Concrete's OTF files (TeX Live's cm-unicode). */
+	/** The folder holding CMU Concrete's OTF files (the runtime TeX's cm-unicode). */
 	captionFontsDir: (): string => {
-		const fallback = "/usr/local/texlive/2026/texmf-dist/fonts/opentype/public/cm-unicode";
-		const kpse = videoToolsDeps.which("kpsewhich");
-		if (!kpse) return fallback;
+		const p = runtimePaths();
+		const fallback = path.join(p.texRoot, "texmf-dist", "fonts", "opentype", "public", "cm-unicode");
 		try {
-			const out = execFileSync(kpse, ["cmunorm.otf"], { encoding: "utf8" });
+			const out = execFileSync(path.join(p.texBin, "kpsewhich"), ["cmunorm.otf"], { encoding: "utf8", env: serverEnv() });
 			return out.trim() ? path.dirname(out.trim()) : fallback;
 		} catch { return fallback; }
 	},

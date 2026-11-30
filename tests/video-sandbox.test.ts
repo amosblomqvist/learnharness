@@ -5,7 +5,9 @@ import path from "node:path";
 import { afterEach, test } from "node:test";
 import { runSandboxed, sandboxProfile, sandboxReadable, scrubbedEnv, toolsRoot } from "../src/server/video-sandbox.ts";
 import { sceneHeader } from "../src/agent/video/coder.ts";
-import { videoToolsDeps, videoToolsStatus } from "../src/server/video-tools.ts";
+import { videoPython, videoToolsDeps, videoToolsStatus } from "../src/server/video-tools.ts";
+import { runtimePaths } from "../src/server/runtime/paths.ts";
+import { ROOT } from "../config.ts";
 
 const original = { ...videoToolsDeps };
 afterEach(() => { Object.assign(videoToolsDeps, original); });
@@ -27,13 +29,13 @@ test("the environment loses every key and token", () => {
 	assert.equal(env.LANG, "en_US.UTF-8");
 	assert.equal(env.TMPDIR, "/tmp/run");
 	assert.equal(env.MPLCONFIGDIR, "/tmp/run");
-	assert.match(env.PATH!, /\/Library\/TeX\/texbin/);
+	assert.deepEqual(env.PATH!.split(path.delimiter).slice(0, 3), [runtimePaths().bin, runtimePaths().texBin, "/bin"]);
 });
 
 test("the tools check names what's missing with its install line", async () => {
 	Object.assign(videoToolsDeps, {
 		root: () => "/fake/tools",
-		exists: (p: string) => p === "/fake/tools/.venv/bin/python" || p.endsWith("video_utils/manim_helpers.py"),
+		exists: (p: string) => p === videoPython() || p.endsWith("video_utils/manim_helpers.py"),
 		run: async () => ({ code: 0, stdout: "", stderr: "" }),
 		which: (name: string) => (name === "latex" ? "/Library/TeX/texbin/latex" : null),
 	});
@@ -50,10 +52,10 @@ test("the tools check names what's missing with its install line", async () => {
 	assert.match(noKokoro.missing[0]!.install, /pip install manim pydub "kokoro>=0\.9\.4" soundfile/);
 });
 
-const python = path.join(toolsRoot(), ".venv", "bin", "python");
+const python = videoPython();
 const live = fs.existsSync("/usr/bin/sandbox-exec") && fs.existsSync(python);
 
-test("live: model code writes only its own folder, has no network, and Manim still renders math", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+test("live: model code writes only its own folder, has no network, and Manim still renders math", { skip: !live && "no sandbox-exec or runtime video env" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
 	const outside = path.join(os.homedir(), "Documents", `jlt-sbx-probe-${process.pid}`);
 	const code = `
@@ -79,7 +81,7 @@ print("mathtex:", len(m.submobjects) > 0)
 	assert.equal(r.code, 0);
 });
 
-test("live: a denied read reports the path", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+test("live: a denied read reports the path", { skip: !live && "no sandbox-exec or runtime video env" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
 	const secret = path.join(os.homedir(), ".ssh", "config");
 	const r = await runSandboxed([python, "-c", `open(${JSON.stringify(secret)}).read()`], { cwd: videoDir, writeDir: videoDir, timeoutMs: 30_000 });
@@ -87,18 +89,18 @@ test("live: a denied read reports the path", { skip: !live && "no sandbox-exec o
 	assert.ok(r.denied.some((d) => d.includes(".ssh")), `denied: ${JSON.stringify(r.denied)} stderr: ${r.stderr.slice(-400)}`);
 });
 
-test("live: a timeout kills the run", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+test("live: a timeout kills the run", { skip: !live && "no sandbox-exec or runtime video env" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
 	const r = await runSandboxed([python, "-c", "import time; time.sleep(30)"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 1500 });
 	assert.equal(r.timedOut, true);
 });
 
-test("reads are narrow: the toolchain's venv and video_utils, never the whole tools folder, the HF token, home or root", () => {
-	const r = sandboxReadable("/x/tools");
-	assert.ok(r.includes("/x/tools/.venv") && r.includes("/x/tools/video_utils"));
-	assert.equal(r.includes("/x/tools"), false, "not ~/tools/private or voices");
-	assert.equal(r.some((p) => p.includes(".cache/huggingface")), false);
-	assert.equal(r.some((p) => p === "/" || p === os.homedir()), false);
+test("reads are narrow: the runtime's Python, video env, TeX and tools, and video_utils; never a model, home or root", () => {
+	const p = runtimePaths("/r");
+	const r = sandboxReadable(p);
+	assert.deepEqual(r, ["/r/python", "/r/envs/video", path.join(ROOT, "python", "video_utils"), "/r/tex", "/r/bin", path.join(os.homedir(), "Library", "Fonts")]);
+	assert.equal(r.some((x) => x.includes(".cache/huggingface")), false);
+	assert.equal(r.some((x) => x === "/" || x === os.homedir()), false);
 });
 
 test("a listable folder may be listed, never read: a literal file-read-data rule, not a subpath", () => {
@@ -107,25 +109,32 @@ test("a listable folder may be listed, never read: a literal file-read-data rule
 	assert.doesNotMatch(p, /\(subpath "\/x\/tools"\)/);
 });
 
-test("live: the scene header loads in the sandbox, and the rest of ~/tools stays unreadable", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+test("live: the scene header loads in the sandbox; the rest of python/, the models, the Whisper env and the user's files stay unreadable", { skip: !live && "no sandbox-exec or runtime video env" }, async () => {
 	const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
 	const durations = path.join(videoDir, "durations.json");
 	fs.writeFileSync(durations, "{}");
-	// A file in ~/tools outside the two readable folders (voices/, private/, ...), if any exists.
-	const outside = fs.readdirSync(toolsRoot(), { recursive: true, encoding: "utf8" })
-		.filter((n) => !/^(\.venv|video_utils)(\/|$)/.test(n))
-		.map((n) => path.join(toolsRoot(), n))
-		.find((p) => fs.statSync(p).isFile());
+	const p = runtimePaths();
+	const firstFile = (dir: string) => fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).map((n) => path.join(dir, n)).find((f) => fs.statSync(f).isFile());
+	const outside = [
+		path.join(toolsRoot(), "video-requirements.lock"), // python/ outside video_utils
+		firstFile(p.hfHome), // the models
+		path.join(p.whisperEnv, "pyvenv.cfg"),
+		p.state,
+		...(fs.existsSync(path.join(os.homedir(), "tools")) ? [firstFile(path.join(os.homedir(), "tools"))] : []),
+	].filter((f): f is string => !!f && fs.existsSync(f));
+	assert.ok(outside.length >= 3, JSON.stringify(outside));
 	const code = `${sceneHeader({ toolsRoot: toolsRoot(), durations, kind: "full" })}
 print("header: ok")
-${outside ? `try:
-    open(${JSON.stringify(outside)}).read(1); print("outside: ALLOWED")
-except Exception: print("outside: blocked")` : 'print("outside: blocked")'}
+for f in ${JSON.stringify(outside)}:
+    try:
+        open(f, "rb").read(1); print("ALLOWED", f)
+    except Exception: print("blocked", f)
 `;
 	fs.writeFileSync(path.join(videoDir, "scene.py"), code);
 	const r = await runSandboxed([python, "scene.py"], { cwd: videoDir, writeDir: videoDir, timeoutMs: 120_000 });
 	assert.match(r.stdout, /header: ok/, `stderr: ${r.stderr.slice(-1500)}`);
-	assert.match(r.stdout, /outside: blocked/);
+	assert.doesNotMatch(r.stdout, /ALLOWED/);
+	assert.equal(r.stdout.match(/^blocked /gm)?.length, outside.length);
 	assert.equal(r.code, 0);
 });
 
@@ -134,7 +143,7 @@ test("the profile refuses to launch apps or scripts outside the sandbox", () => 
 	for (const bin of ["/usr/bin/open", "/usr/bin/osascript"]) assert.match(p, new RegExp(`\\(deny process-exec[^\\n]*\\(literal "${bin.replace(/\//g, "\\/")}"\\)`));
 });
 
-test("live: only the write folder is writable, not its parent (the video record lives there)", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+test("live: only the write folder is writable, not its parent (the video record lives there)", { skip: !live && "no sandbox-exec or runtime video env" }, async () => {
 	const videoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
 	const intermediate = path.join(videoRoot, "intermediate");
 	fs.mkdirSync(intermediate);
@@ -156,7 +165,7 @@ except Exception: print("osascript: blocked")
 	assert.equal(fs.readFileSync(path.join(videoRoot, "video.json"), "utf8"), "{}");
 });
 
-test("live: stopping a run kills the programs it started too", { skip: !live && "no sandbox-exec or ~/tools/.venv" }, async () => {
+test("live: stopping a run kills the programs it started too", { skip: !live && "no sandbox-exec or runtime video env" }, async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-video-sbx-"));
 	const code = `import subprocess, time
 p = subprocess.Popen(["/bin/sleep", "60"])

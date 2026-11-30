@@ -7,6 +7,7 @@ import { BUILTIN_PHONEMES, pronunciationsFor } from "../src/core/pronunciations.
 import { generateNarration } from "../src/server/video-media.ts";
 import { projectPaths } from "../src/store/videos.ts";
 import type { VideoScript } from "../src/core/videos.ts";
+import { videoPython } from "../src/server/video-tools.ts";
 
 const script = (text: string, pronunciations?: VideoScript["pronunciations"]): VideoScript => ({
 	title: "t", slug: "t", check: "", claims: [], ...(pronunciations ? { pronunciations } : {}),
@@ -26,8 +27,7 @@ test("only words the script uses are sent; checked sounds win over the writer's 
 	assert.deepEqual(p.respell, { Nakamura: "nah kah moo rah" });
 });
 
-const python = path.join(os.homedir(), "tools", ".venv", "bin", "python");
-test("live: Kokoro is told the sound, and the captions keep the spelling", { skip: !fs.existsSync(python) && "no ~/tools/.venv" }, async () => {
+test("live: Kokoro is told the sound, and the captions keep the spelling", { skip: !fs.existsSync(videoPython()) && "no runtime video env" }, async () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-say-"));
 	const p = projectPaths("vid_say0001", "t", root);
 	fs.mkdirSync(p.intermediate, { recursive: true });

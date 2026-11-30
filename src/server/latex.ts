@@ -1,13 +1,26 @@
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { runtimeEnv, runtimePaths, runtimeSupported } from "./runtime/paths.ts";
+import { runtimeStatus } from "./runtime/setup.ts";
+import { withoutSecrets } from "./video-sandbox.ts";
 
-/** Typesetting practice sets with the learner's own TeX installation
- *  (MacTeX / TeX Live). latexmk drives pdflatex. */
+/** Typesetting practice sets: on Apple silicon with the runtime's TeX, elsewhere
+ *  with the learner's own TeX installation (MacTeX / TeX Live). latexmk drives pdflatex. */
 
 export const latexDeps = {
+	supported: (): boolean => runtimeSupported(),
+	/** The runtime's TeX: ready, or how far its setup is. */
+	setup: (): { ready: boolean; percent: number } => {
+		const s = runtimeStatus();
+		return { ready: s.ready.practice, percent: s.percent.practice };
+	},
 	/** latexmk's path, or null when TeX is not installed. */
 	findLatexmk: (): string | null => {
+		if (latexDeps.supported()) {
+			const latexmk = path.join(runtimePaths().texBin, "latexmk");
+			return fs.existsSync(latexmk) ? latexmk : null;
+		}
 		const dirs = [...(process.env.PATH ?? "").split(path.delimiter), "/Library/TeX/texbin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"];
 		for (const dir of dirs) {
 			if (!dir) continue;
@@ -35,6 +48,11 @@ export function latexErrors(log: string): string {
 
 /** Compile `<dir>/<base>.tex` to `<dir>/<base>.pdf`. */
 export async function compileTex(dir: string, base = "set"): Promise<CompileResult> {
+	const supported = latexDeps.supported();
+	if (supported) {
+		const tex = latexDeps.setup();
+		if (!tex.ready) return { ok: false, error: `LaTeX is still being set up (${tex.percent}%). Try again in a minute.`, log: "" };
+	}
 	const latexmk = latexDeps.findLatexmk();
 	if (!latexmk) return { ok: false, error: "LaTeX isn't installed. Install MacTeX (or TeX Live) to typeset quizzes and exams.", log: "" };
 	const texbin = path.dirname(latexmk);
@@ -44,7 +62,7 @@ export async function compileTex(dir: string, base = "set"): Promise<CompileResu
 		execFile(/* turbopackIgnore: true */ latexmk, ["-pdf", "-interaction=nonstopmode", "-halt-on-error", `${base}.tex`], {
 			cwd: dir,
 			timeout: latexDeps.timeoutMs,
-			env: { ...process.env, PATH: `${texbin}${path.delimiter}${process.env.PATH ?? ""}` },
+			env: supported ? runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv) : { ...process.env, PATH: `${texbin}${path.delimiter}${process.env.PATH ?? ""}` },
 			maxBuffer: 8 * 1024 * 1024,
 		}, () => resolve());
 	});
