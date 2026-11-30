@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { VIDEOS_DIR } from "../../config.ts";
-import type { VideoFile, VideoRecord } from "../core/videos.ts";
+import type { GatheredSources, VideoFile, VideoRecord } from "../core/videos.ts";
+export type { GatheredSources } from "../core/videos.ts";
 import { sessionMarkdown } from "../core/session-markdown.ts";
 import { MAX_VIDEO_UPLOAD_BYTES, projectPaths, sniffVideoFile, stageVideoFile, videoFilePath } from "../store/videos.ts";
 import { openPdfBytes, pdfExtract } from "../agent/subagents/pdf-ops.ts";
@@ -63,7 +64,6 @@ function capEvenly(parts: { name: string; body: string }[]): { name: string; bod
 	return parts.map((p) => (p.body.length > per ? { name: p.name, body: `${p.body.slice(0, per - marker.length)}${marker}` } : p));
 }
 
-export type GatheredSources = { text: { name: string; body: string }[]; claims: Claim[]; assets: string[] };
 
 export async function gatherSources(r: VideoRecord): Promise<GatheredSources> {
 	const root = videoSourceDeps.root();

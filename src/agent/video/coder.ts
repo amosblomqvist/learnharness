@@ -7,8 +7,7 @@ import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
-import { LAYOUT_ROUNDS, VIDEO_FPS, type VideoKind, type VideoRecord } from "../../core/videos.ts";
-import type { ProjectPaths } from "../../store/videos.ts";
+import { LAYOUT_ROUNDS, VIDEO_FPS, type ProjectPaths, type VideoKind, type VideoRecord } from "../../core/videos.ts";
 
 /** The scene coder (videos, project 3): writes the Manim classes for an
  *  approved script against its real narration timing, then validates and

@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import { VIDEOS_DIR } from "../../config.ts";
-import type { VideoFile, VideoRecord } from "../core/videos.ts";
+import type { ProjectPaths, VideoFile, VideoRecord } from "../core/videos.ts";
+export type { ProjectPaths } from "../core/videos.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /**
@@ -24,19 +25,6 @@ export function videoDir(id: string, root = VIDEOS_DIR): string {
 	if (!isVideoId(id)) throw new Error("bad video id");
 	return path.join(root, id);
 }
-
-export type ProjectPaths = {
-	root: string;
-	intermediate: string;
-	src: string;
-	assets: string;
-	audio: string;
-	review: string;
-	output: string;
-	final: string;
-	sceneFile: string;
-	durations: string;
-};
 
 /** The skill's project layout for one video, named by its slug. */
 export function projectPaths(id: string, slug: string, root = VIDEOS_DIR): ProjectPaths {

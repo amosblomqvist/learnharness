@@ -7,8 +7,7 @@ import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
-import { allocation, slugify, validateScript, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
-import type { GatheredSources } from "../../server/video-sources.ts";
+import { allocation, slugify, validateScript, type GatheredSources, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
 
 /** The script writer (videos, project 3): the skill's narration rules,
  *  one submit with the plan, narration, on-screen notes and the Python

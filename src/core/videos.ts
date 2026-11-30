@@ -105,6 +105,27 @@ export interface VideoRecord {
 	layoutRounds?: number;
 }
 
+/** The skill's project folder for one video (all absolute paths). */
+export type ProjectPaths = {
+	root: string;
+	intermediate: string;
+	src: string;
+	assets: string;
+	audio: string;
+	review: string;
+	output: string;
+	final: string;
+	sceneFile: string;
+	durations: string;
+};
+
+/** Everything a video is made from, as the writer reads it. */
+export type GatheredSources = {
+	text: { name: string; body: string }[];
+	claims: { id: string; name: string; statement: string }[];
+	assets: string[];
+};
+
 export interface VideoSummary {
 	id: string;
 	title: string;
