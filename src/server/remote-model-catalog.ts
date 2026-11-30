@@ -5,6 +5,7 @@ import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { hasApi, type Api, type Model } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import { PATHS } from "../../config.ts";
+import { syncChatGPTStatus } from "../agent/chatgpt-bridge.ts";
 import { setModelCatalogOverlay } from "../agent/models.ts";
 import { AUTH_PROVIDER_KEYS } from "../core/auth-keys.ts";
 import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
@@ -18,8 +19,9 @@ const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MAX_SHARD_ROWS = 2000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-// Only the picker’s builtin API-key chat providers. Existing dynamic/connected
-// routes (e.g. Radius, OAuth, Claude Code and user endpoints) are not pi.dev shards.
+// Built-in API-key chat providers; shards like `openai` also supply validated
+// OpenAI Responses metadata for connected ChatGPT subscriptions. Existing
+// dynamic/connected routes (e.g. Radius, OAuth, Claude Code, user endpoints) are not pi.dev shards.
 const keyProviders = new Set(AUTH_PROVIDER_KEYS.map(({ id }) => id));
 const builtins = new Map(builtinProviders().flatMap((provider) => {
 	const models = provider.getModels();
@@ -215,12 +217,15 @@ async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<
 }
 
 async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
-	const configured = AUTH_PROVIDER_KEYS.filter(({ id }) => builtins.has(id) && providerKeyPresent(id));
-	if (!configured.length) return "no-providers";
+	const configured = new Set(
+		AUTH_PROVIDER_KEYS.filter(({ id }) => builtins.has(id) && providerKeyPresent(id)).map(({ id }) => id),
+	);
+	if (builtins.has("openai") && await syncChatGPTStatus()) configured.add("openai");
+	if (!configured.size) return "no-providers";
 	const controller = new AbortController();
 	const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 	try {
-		const shards = await Promise.all(configured.map(async ({ id }) => [id, await fetchShard(id, signal)] as const));
+		const shards = await Promise.all([...configured].map(async (id) => [id, await fetchShard(id, signal)] as const));
 		signal.throwIfAborted();
 		const snapshot: Catalog = new Map(state.snapshot);
 		for (const [provider, models] of shards) {

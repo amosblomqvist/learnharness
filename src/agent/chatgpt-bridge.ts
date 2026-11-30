@@ -81,6 +81,18 @@ export function chatGPTRequest<T>(op: "status" | "models" | "lease", fields: Rec
 }
 export function chatGPTStatus(): ChatGPTStatus { return bridge().status; }
 export function chatGPTConnected(): boolean { const s = chatGPTStatus(); return runtimeConnected() && s.available && s.accounts.some((a) => a.id === s.activeId && a.connected && a.planEnabled === true); }
+/** Load local ChatGPT connection status if the runtime is connected and has not synced yet. */
+export async function syncChatGPTStatus(): Promise<boolean> {
+ const state = bridge();
+ if (!runtimeConnected()) return false;
+ if (chatGPTConnected()) return true;
+ if (state.status.available) return false;
+ try {
+  const value = await chatGPTRequest<StatusValue>("status");
+  acceptStatus(state, value);
+ } catch { /* unavailable */ }
+ return chatGPTConnected();
+}
 export function chatGPTBackgroundAllowed(): boolean { const s = chatGPTStatus(); return chatGPTConnected() && s.allowBackgroundUse === true; }
 export function onChatGPTChange(listener: () => void): () => void { bridge().listeners.add(listener); return () => { bridge().listeners.delete(listener); }; }
 export function chatGPTModels(): Model<"openai-responses">[] { return bridge().models; }
