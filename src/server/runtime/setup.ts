@@ -1,33 +1,57 @@
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { emit } from "../../core/events.ts";
-import { runPieces } from "./engine.ts";
+import { writeFileAtomicSync } from "../../store/atomic-write.ts";
+import { classifyFailure, releaseLock, runPieces } from "./engine.ts";
 import { PIECES, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
 import { runtimePaths, runtimeRoot, runtimeSupported, type RuntimePaths } from "./paths.ts";
 
 /**
- * The one setup job per process: installs every piece in the background and
- * keeps a status the UI reads. State lives on globalThis so dev hot reloads
- * and Next's separate module graphs share one job (and so one download).
+ * The one setup job per process: installs the pieces of the features that are
+ * wanted, in the background, and keeps a status the UI reads. Practice is
+ * always wanted; videos and dictation once requested (`requested.json`) or
+ * once one of their own pieces is installed. State lives on globalThis so dev
+ * hot reloads and Next's separate module graphs share one job (and so one
+ * download).
  */
 
 export type Feature = "practice" | "videos" | "dictation";
 
 export type RuntimeStatus = {
 	supported: boolean;
-	/** False until every piece's state is known; the UI shows nothing before then. */
+	/** Setup never runs here (CI, tests): the UI shows nothing. */
+	skipped: boolean;
+	/** False until every wanted piece's state is known; the UI shows nothing before then. */
 	checked: boolean;
+	/** Every piece; those no wanted feature needs stay `missing`. */
 	pieces: PieceStatus[];
+	/** Over the wanted features' pieces only. */
 	doneBytes: number;
 	totalBytes: number;
+	wanted: Record<Feature, boolean>;
 	ready: Record<Feature, boolean>;
 	percent: Record<Feature, number>;
 };
 
+/** What each feature downloads. Videos also need TeX, which practice brings. */
 const FEATURES: Record<Feature, PieceId[]> = {
 	practice: ["tex"],
-	videos: ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg"],
+	videos: ["uv", "python", "video-env", "kokoro", "ffmpeg"],
 	dictation: ["uv", "python", "whisper"],
 };
+/** Installed pieces that mean a feature was asked for: its own, not the shared uv and Python. */
+const IMPLIED_BY: Record<Feature, PieceId[]> = {
+	practice: [],
+	videos: ["video-env", "kokoro", "ffmpeg"],
+	dictation: ["whisper"],
+};
+const REQUESTABLE = ["videos", "dictation"] as const;
+export type RequestableFeature = (typeof REQUESTABLE)[number];
+
+/** Pieces the user's own copies stand in for: never installed, never counted, ready. */
+function ownCopies(): Set<PieceId> {
+	return new Set();
+}
 
 export type SetupOptions = {
 	env?: NodeJS.ProcessEnv;
@@ -36,6 +60,12 @@ export type SetupOptions = {
 	supported?: boolean;
 	/** Test seam: the engine's pause between tries. */
 	retryDelaysMs?: number[];
+	/** Test seam: how often a job waiting on another process's lock looks again. */
+	lockPollMs?: number;
+	/** Test seam: free bytes on the runtime's volume. */
+	freeBytes?: (dir: string) => number;
+	/** Test seam: the pieces the user's own copies stand in for. */
+	ownCopies?: () => Set<PieceId>;
 };
 
 type Job = {
@@ -46,20 +76,28 @@ type Job = {
 	statuses: PieceStatus[];
 	/** Whether a background check was started (or a job ran) yet. */
 	computed: boolean;
-	/** Every piece's state is known. */
+	/** Every wanted piece's state is known. */
 	checked: boolean;
 	running: Promise<void> | null;
+	/** The pieces the running job installs. */
+	runningFor: Set<PieceId>;
+	/** A feature was requested mid-run: run once more when this one ends. */
+	again: boolean;
 	abort: AbortController | null;
-	signalsHooked: boolean;
 	retryDelaysMs?: number[];
+	lockPollMs?: number;
+	freeBytes?: (dir: string) => number;
+	ownCopies: () => Set<PieceId>;
 };
 
-const g = globalThis as typeof globalThis & { __jltRuntime?: Job };
+const g = globalThis as typeof globalThis & { __jltRuntime?: Job; __jltRuntimeSignals?: Set<NodeJS.Signals> };
 
-const missing = (pieces: Piece[]): PieceStatus[] => pieces.map((p) => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes }));
+const missingStatus = (p: Piece): PieceStatus => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes });
+const ownStatus = (p: Piece): PieceStatus => ({ id: p.id, label: p.label, state: "ready", doneBytes: 0, totalBytes: 0, own: true });
 
 function job(o: SetupOptions = {}): Job {
-	if (g.__jltRuntime) return g.__jltRuntime;
+	// A job left by a hot reload of older code lacks `ownCopies`: start a fresh one (the lock keeps them apart).
+	if (g.__jltRuntime?.ownCopies) return g.__jltRuntime;
 	const env = o.env ?? process.env;
 	const pieces = o.pieces ?? PIECES;
 	return (g.__jltRuntime = {
@@ -67,14 +105,54 @@ function job(o: SetupOptions = {}): Job {
 		skip: Boolean(env.CI) || (env.NODE_ENV === "test" && !o.pieces),
 		pieces,
 		paths: runtimePaths(runtimeRoot(env)),
-		statuses: missing(pieces),
+		statuses: pieces.map(missingStatus),
 		computed: false,
 		checked: false,
 		running: null,
+		runningFor: new Set(),
+		again: false,
 		abort: null,
-		signalsHooked: false,
 		retryDelaysMs: o.retryDelaysMs,
+		lockPollMs: o.lockPollMs,
+		freeBytes: o.freeBytes,
+		ownCopies: o.ownCopies ?? ownCopies,
 	});
+}
+
+function readJson(file: string): unknown {
+	try {
+		return JSON.parse(fs.readFileSync(file, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+function readState(file: string): Record<string, unknown> {
+	const value = readJson(file);
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+const requestedFile = (p: RuntimePaths) => path.join(p.root, "requested.json");
+
+/** `requested.json`: `{"features": [...]}`; anything else reads as no requests. */
+function readRequested(p: RuntimePaths): Set<RequestableFeature> {
+	const value = readJson(requestedFile(p));
+	const list = value && typeof value === "object" ? (value as { features?: unknown }).features : null;
+	return new Set(Array.isArray(list) ? REQUESTABLE.filter((f) => list.includes(f)) : []);
+}
+
+/** Which features are wanted, and the pieces to install for them (own copies left out). */
+function wantedNow(j: Job): { features: Record<Feature, boolean>; pieces: Piece[]; own: Set<PieceId> } {
+	const own = j.ownCopies();
+	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false };
+	if (j.supported) {
+		const state = readState(j.paths.state);
+		const requested = readRequested(j.paths);
+		features.practice = true;
+		for (const f of REQUESTABLE) features[f] = requested.has(f) || IMPLIED_BY[f].some((id) => state[id] !== undefined);
+	}
+	const ids = new Set((Object.keys(FEATURES) as Feature[]).filter((f) => features[f]).flatMap((f) => FEATURES[f]));
+	return { features, pieces: j.pieces.filter((p) => ids.has(p.id) && !own.has(p.id)), own };
 }
 
 function set(j: Job, statuses: PieceStatus[], checked = j.checked): void {
@@ -84,14 +162,32 @@ function set(j: Job, statuses: PieceStatus[], checked = j.checked): void {
 	emit("runtime-changed", {});
 }
 
+/** Takes in the engine's statuses for its pieces. While the engine is still
+ *  checking, a piece already known ready stays ready instead of flickering. */
+function merge(j: Job, from: PieceStatus[], checked: boolean): void {
+	const byId = new Map(from.map((s) => [s.id, s]));
+	const next = j.statuses.map((old) => {
+		const s = byId.get(old.id);
+		if (!s) return old;
+		return !checked && old.state === "ready" && s.state === "missing" ? old : s;
+	});
+	set(j, next, j.checked || checked);
+}
+
 /** Detached children (tlmgr, uv) ignore the terminal's Ctrl-C, so abort them
- *  ourselves, then let the signal's default behavior go on. */
-function hookSignals(j: Job): void {
-	if (j.signalsHooked) return;
-	j.signalsHooked = true;
+ *  ourselves and release the lock (the process may be gone before the job's
+ *  own cleanup runs), then let the signal's default behavior go on. Hooked once
+ *  per process, for whichever job is current. */
+function hookSignals(): void {
+	const hooked = (g.__jltRuntimeSignals ??= new Set());
 	for (const sig of ["SIGINT", "SIGTERM"] as const) {
+		if (hooked.has(sig)) continue;
+		hooked.add(sig);
 		process.once(sig, () => {
-			j.abort?.abort();
+			hooked.delete(sig);
+			const j = g.__jltRuntime;
+			j?.abort?.abort();
+			if (j) releaseLock(j.paths.lock);
 			if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
 		});
 	}
@@ -99,17 +195,34 @@ function hookSignals(j: Job): void {
 
 function run(j: Job): void {
 	if (!j.supported || j.skip || j.running) return;
+	const { pieces, own } = wantedNow(j);
+	const ids = new Set(pieces.map((p) => p.id));
+	// Own copies are ready; pieces nothing wanted needs are missing; the rest keep what is known.
+	j.statuses = j.pieces.map((p, i) => (own.has(p.id) ? ownStatus(p) : !ids.has(p.id) ? missingStatus(p) : j.statuses[i]?.own ? missingStatus(p) : j.statuses[i]!));
+	if (pieces.length === 0) return set(j, j.statuses, true);
 	const abort = (j.abort = new AbortController());
-	hookSignals(j);
-	j.running = runPieces(j.pieces, { paths: j.paths, signal: abort.signal, retryDelaysMs: j.retryDelaysMs, onStatus: (s, checked) => set(j, s, checked) })
-		.then((s) => set(j, s, true))
+	hookSignals();
+	j.runningFor = ids;
+	j.running = runPieces(pieces, {
+		paths: j.paths, signal: abort.signal, retryDelaysMs: j.retryDelaysMs, lockPollMs: j.lockPollMs, freeBytes: j.freeBytes,
+		onStatus: (s, checked) => merge(j, s, checked),
+	})
+		.then((s) => merge(j, s, true))
 		.catch((err) => {
 			console.error("[runtime] setup failed:", err);
 			const error = err instanceof Error ? err.message : String(err);
-			set(j, j.statuses.map((p) => (p.state === "ready" ? p : { ...p, state: "failed", error })), true);
+			set(j, j.statuses.map((s) => {
+				const piece = pieces.find((p) => p.id === s.id);
+				return !piece || s.state === "ready" ? s : { ...s, state: "failed", error, reason: classifyFailure(err, piece) };
+			}), true);
 		})
 		.finally(() => {
 			j.running = null;
+			j.runningFor = new Set();
+			if (j.again && !abort.signal.aborted) {
+				j.again = false;
+				run(j);
+			}
 		});
 }
 
@@ -121,7 +234,28 @@ export function startRuntimeSetup(o: SetupOptions = {}): void {
 	}
 }
 
-/** Restarts the job; the engine skips pieces that are already ready. */
+/** Records that the user wants `feature` (kept across restarts) and installs its
+ *  pieces: now, or right after the running job, in this same process. Does
+ *  nothing where setup never runs (unsupported, CI, tests). */
+export function requestFeature(feature: RequestableFeature): void {
+	try {
+		const j = job();
+		if (!j.supported || j.skip) return;
+		const requested = readRequested(j.paths);
+		if (!requested.has(feature)) {
+			requested.add(feature);
+			fs.mkdirSync(j.paths.root, { recursive: true });
+			writeFileAtomicSync(requestedFile(j.paths), `${JSON.stringify({ features: REQUESTABLE.filter((f) => requested.has(f)) }, null, "\t")}\n`);
+		}
+		if (!j.running) run(j);
+		else if (wantedNow(j).pieces.some((p) => !j.runningFor.has(p.id))) j.again = true;
+		emit("runtime-changed", {}); // `wanted` changed
+	} catch (err) {
+		console.error("[runtime] could not request setup:", err);
+	}
+}
+
+/** Restarts the job for the wanted pieces; the engine skips pieces that are already ready. */
 export function retryRuntimeSetup(): void {
 	try {
 		run(job());
@@ -135,29 +269,23 @@ export async function runtimeSetupIdle(): Promise<void> {
 	while (g.__jltRuntime?.running) await g.__jltRuntime.running;
 }
 
-function readState(file: string): Record<string, unknown> {
-	try {
-		const value: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-		return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-	} catch {
-		return {};
-	}
-}
-
-/** Reads state.json and verifies each piece; installs nothing. Skipped while a
- *  job runs (its own statuses are fresher) and on unsupported machines. */
+/** Reads state.json and verifies each wanted piece; installs nothing. Skipped
+ *  while a job runs (its own statuses are fresher) and on unsupported machines. */
 export async function refreshRuntimeStatus(): Promise<RuntimeStatus> {
 	const j = job();
 	if (j.supported && !j.running) {
 		const state = readState(j.paths.state);
-		const next = missing(j.pieces);
-		for (const [i, piece] of j.pieces.entries()) {
+		const { pieces, own } = wantedNow(j);
+		const next = j.pieces.map((p) => (own.has(p.id) ? ownStatus(p) : missingStatus(p)));
+		if (pieces.length === 0) set(j, next, true);
+		for (const [n, piece] of pieces.entries()) {
+			const i = j.pieces.indexOf(piece);
 			if (state[piece.id] === piece.version && (await piece.verify(j.paths).catch(() => false))) {
 				next[i] = { ...next[i]!, state: "ready", doneBytes: piece.bytes };
 			}
 			// A job may have started meanwhile; its statuses win.
 			if (j.running) break;
-			set(j, [...next], i === j.pieces.length - 1);
+			set(j, [...next], n === pieces.length - 1);
 		}
 	}
 	return summarize(j);
@@ -175,22 +303,31 @@ export function runtimeStatus(): RuntimeStatus {
 	return summarize(j);
 }
 
+const doneOf = (s: PieceStatus) => (s.state === "ready" ? s.totalBytes : Math.min(s.doneBytes, s.totalBytes));
+
 function summarize(j: Job): RuntimeStatus {
+	const { features: wanted, pieces } = wantedNow(j);
 	const ready = {} as Record<Feature, boolean>;
 	const percent = {} as Record<Feature, number>;
 	for (const [feature, ids] of Object.entries(FEATURES) as [Feature, PieceId[]][]) {
 		const group = j.statuses.filter((s) => ids.includes(s.id));
 		const total = group.reduce((n, s) => n + s.totalBytes, 0);
-		const done = group.reduce((n, s) => n + (s.state === "ready" ? s.totalBytes : Math.min(s.doneBytes, s.totalBytes)), 0);
+		const done = group.reduce((n, s) => n + doneOf(s), 0);
 		ready[feature] = group.length > 0 && group.every((s) => s.state === "ready");
 		percent[feature] = ready[feature] ? 100 : total ? Math.min(99, Math.round((100 * done) / total)) : 0;
 	}
+	// Videos render with practice's TeX.
+	ready.videos &&= ready.practice;
+	if (!ready.videos) percent.videos = Math.min(percent.videos, 99);
+	const counted = j.statuses.filter((s) => pieces.some((p) => p.id === s.id));
 	return {
 		supported: j.supported,
+		skipped: j.skip,
 		checked: !j.supported || j.checked,
 		pieces: j.statuses.map((s) => ({ ...s })),
-		doneBytes: j.statuses.reduce((n, s) => n + s.doneBytes, 0),
-		totalBytes: j.statuses.reduce((n, s) => n + s.totalBytes, 0),
+		doneBytes: counted.reduce((n, s) => n + doneOf(s), 0),
+		totalBytes: counted.reduce((n, s) => n + s.totalBytes, 0),
+		wanted,
 		ready,
 		percent,
 	};

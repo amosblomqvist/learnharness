@@ -43,6 +43,21 @@ export type PieceStatus = {
 	doneBytes: number;
 	totalBytes: number;
 	error?: string;
+	/** Why it failed, in the words the UI shows under `Setup failed · Retry`. */
+	reason?: string;
+	/** The user's own copy stands in for this piece: never installed, never counted. */
+	own?: true;
+};
+
+/** How a failure reason names each piece: `Couldn't install {label}.` */
+export const REASON_LABELS: Record<PieceId, string> = {
+	tex: "LaTeX",
+	uv: "uv",
+	python: "Python",
+	"video-env": "Video tools",
+	kokoro: "Voice model",
+	ffmpeg: "ffmpeg",
+	whisper: "Dictation model",
 };
 
 /** Every download, pinned. Re-pin by changing a version here together with its

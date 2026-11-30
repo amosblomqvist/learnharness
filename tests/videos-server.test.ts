@@ -33,7 +33,8 @@ const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
 });
 /** The runtime's status with the video pieces `percent` done. */
 const runtime = (percent: number, supported = true): RuntimeStatus => ({
-	supported, checked: true, pieces: [], doneBytes: 0, totalBytes: 0,
+	supported, skipped: false, checked: true, pieces: [], doneBytes: 0, totalBytes: 0,
+	wanted: { practice: true, videos: true, dictation: true },
 	ready: { practice: true, videos: percent === 100, dictation: true }, percent: { practice: 100, videos: percent, dictation: 100 },
 });
 const deferred = () => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };

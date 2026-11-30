@@ -7,9 +7,10 @@ import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
-import { runPieces } from "../src/server/runtime/engine.ts";
+import { classifyFailure, runPieces } from "../src/server/runtime/engine.ts";
 import type { InstallCtx, Piece, PieceId, PieceStatus } from "../src/server/runtime/manifest.ts";
 import { runtimePaths, type RuntimePaths } from "../src/server/runtime/paths.ts";
+import { output } from "../src/server/runtime/pieces/common.ts";
 
 const BLOB = randomBytes(256 * 1024);
 const BLOB_SHA = createHash("sha256").update(BLOB).digest("hex");
@@ -148,7 +149,7 @@ test("a second runner waits on the lock instead of installing", async () => {
 
 	const first = runPieces([piece], { paths, signal: new AbortController().signal, onStatus() {} });
 	await started;
-	assert.equal(fs.readFileSync(paths.lock, "utf8").trim(), String(process.pid));
+	assert.equal(JSON.parse(fs.readFileSync(paths.lock, "utf8")).pid, process.pid);
 
 	let sawWaiting!: () => void;
 	const waiting = new Promise<void>((resolve) => { sawWaiting = resolve; });
@@ -221,4 +222,138 @@ test("run uses the runtime env and fails with stderr's last line", async () => {
 	const result = await runPieces([piece], { paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0] });
 	assert.equal(result[0]?.state, "failed");
 	assert.equal(result[0]?.error, "last words");
+});
+
+/** A piece that throws `error` on every try. */
+function throwing(id: PieceId, error: unknown): Piece {
+	return {
+		id, label: `Piece ${id}`, version: "1", bytes: 1, needs: [],
+		async install() { throw error; },
+		async verify() { return false; },
+	};
+}
+
+test("each failure gets its reason copy", async () => {
+	const paths = tempPaths();
+	const coded = (message: string, code: string) => Object.assign(new Error(message), { code });
+	const result = await runPieces([
+		throwing("uv", coded("getaddrinfo ENOTFOUND github.com", "ENOTFOUND")),
+		throwing("python", new TypeError("fetch failed", { cause: coded("connect ECONNREFUSED", "ECONNREFUSED") })),
+		throwing("tex", coded("ENOSPC: no space left on device, write", "ENOSPC")),
+		throwing("video-env", new Error("Videos need macOS 14 or later.")),
+		throwing("kokoro", new Error("huggingface_hub exploded")),
+		throwing("whisper", new Error("error: No space left on device (os error 28)")),
+		throwing("ffmpeg", new Error("download failed for ffmpeg.zip: getaddrinfo EAI_AGAIN ffmpeg.martin-riedl.de")),
+	], { paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0] });
+	assert.deepEqual(Object.fromEntries(result.map((s) => [s.id, s.reason])), {
+		uv: "No internet connection.",
+		python: "No internet connection.",
+		tex: "Not enough disk space.",
+		"video-env": "Videos need macOS 14 or later.",
+		kokoro: "Couldn't install Voice model.",
+		whisper: "Not enough disk space.",
+		ffmpeg: "No internet connection.",
+	});
+	assert.ok(result.every((s) => s.state === "failed" && s.error));
+});
+
+test("classifyFailure names each piece by its label", () => {
+	const labels = Object.fromEntries((["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"] as PieceId[]).map((id) => [id, classifyFailure(new Error("x"), throwing(id, null))]));
+	assert.deepEqual(labels, {
+		tex: "Couldn't install LaTeX.",
+		uv: "Couldn't install uv.",
+		python: "Couldn't install Python.",
+		"video-env": "Couldn't install Video tools.",
+		kokoro: "Couldn't install Voice model.",
+		ffmpeg: "Couldn't install ffmpeg.",
+		whisper: "Couldn't install Dictation model.",
+	});
+	for (const code of ["ENOTFOUND", "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EAI_AGAIN"]) {
+		assert.equal(classifyFailure(Object.assign(new Error("x"), { code }), throwing("uv", null)), "No internet connection.", code);
+	}
+});
+
+test("a piece fails with Not enough disk space. before downloading when free space is short", async () => {
+	const paths = tempPaths();
+	let fetches = 0;
+	const calls = { install: 0 };
+	const asked: string[] = [];
+	const piece = filePiece("tex", { from: url("blob"), calls });
+	const result = await runPieces([piece], {
+		paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0],
+		fetch: (async () => { fetches++; throw new Error("no"); }) as typeof fetch,
+		// One byte short of size × 2 + 2 GB.
+		freeBytes: (dir) => { asked.push(dir); return BLOB.length * 2 + 2e9 - 1; },
+	});
+	assert.equal(result[0]?.state, "failed");
+	assert.equal(result[0]?.reason, "Not enough disk space.");
+	assert.equal(fetches, 0);
+	assert.equal(calls.install, 0);
+	assert.deepEqual(asked, [paths.root]);
+	const enough = await runPieces([piece], { paths, signal: new AbortController().signal, onStatus() {}, freeBytes: () => BLOB.length * 2 + 2e9 });
+	assert.equal(enough[0]?.state, "ready");
+});
+
+test("a lock older than boot time is stale even if its PID is alive", async () => {
+	const paths = tempPaths();
+	fs.mkdirSync(paths.root, { recursive: true });
+	const beforeBoot = Date.now() - os.uptime() * 1000 - 60_000;
+	fs.writeFileSync(paths.lock, JSON.stringify({ pid: process.ppid, startedAt: beforeBoot }));
+	const seen: string[] = [];
+	const result = await runPieces([filePiece("kokoro", { from: url("blob") })], {
+		paths, signal: AbortSignal.timeout(5000), lockPollMs: 10, // fails instead of waiting forever
+		onStatus(s) { seen.push(...s.map((x) => x.state)); },
+	});
+	assert.equal(result[0]?.state, "ready");
+	assert.ok(!seen.includes("waiting"));
+	assert.equal(fs.existsSync(paths.lock), false);
+});
+
+test("a lock taken since boot by a live process is respected", async () => {
+	const paths = tempPaths();
+	fs.mkdirSync(paths.root, { recursive: true });
+	fs.writeFileSync(paths.lock, JSON.stringify({ pid: process.ppid, startedAt: Date.now() }));
+	const abort = new AbortController();
+	const seen: string[] = [];
+	await runPieces([filePiece("kokoro", { from: url("blob") })], {
+		paths, signal: abort.signal, lockPollMs: 10,
+		onStatus(s) { seen.push(...s.map((x) => x.state)); if (s.some((x) => x.state === "waiting")) abort.abort(); },
+	});
+	assert.ok(seen.includes("waiting"));
+	assert.equal(fs.existsSync(path.join(paths.bin, "kokoro")), false);
+	fs.rmSync(paths.lock);
+});
+
+test("installer children get no API keys and no UV_/PIP_/PYTHON* overrides, and UV_LINK_MODE=clone", async () => {
+	const paths = tempPaths();
+	fs.mkdirSync(paths.root, { recursive: true });
+	const set = { ANTHROPIC_API_KEY: "sk-secret", GITHUB_TOKEN: "t", UV_INDEX_URL: "http://evil", UV_LINK_MODE: "hardlink", PIP_INDEX_URL: "http://evil", PYTHONPATH: "/evil", PYTHONHOME: "/evil", LH_DATA_DIR_X: "x" };
+	const saved = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
+	Object.assign(process.env, set);
+	const dump = `process.stdout.write(JSON.stringify(process.env)); require("fs").writeFileSync(process.argv[1], JSON.stringify(process.env))`;
+	try {
+		const out = path.join(paths.root, "env.json");
+		const piece: Piece = {
+			id: "uv", label: "uv", version: "1", bytes: 1, needs: [],
+			async install(ctx) { await ctx.run(process.execPath, ["-e", dump, out]); },
+			async verify() { return fs.existsSync(out); },
+		};
+		const result = await runPieces([piece], { paths, signal: new AbortController().signal, onStatus() {} });
+		assert.equal(result[0]?.state, "ready");
+		const viaRun = JSON.parse(fs.readFileSync(out, "utf8")) as Record<string, string>;
+		const viaOutput = JSON.parse((await output(process.execPath, ["-e", dump, path.join(paths.root, "env2.json")], paths)) ?? "{}") as Record<string, string>;
+		for (const env of [viaRun, viaOutput]) {
+			const leaked = Object.keys(env).filter((k) => /KEY|TOKEN/.test(k) || k.startsWith("LH_") || k.startsWith("PIP_") || k.startsWith("PYTHON"));
+			assert.deepEqual(leaked, []);
+			assert.deepEqual(Object.keys(env).filter((k) => k.startsWith("UV_")).sort(), ["UV_CACHE_DIR", "UV_LINK_MODE", "UV_PYTHON_INSTALL_DIR"]);
+			assert.equal(env.UV_LINK_MODE, "clone");
+			assert.equal(env.UV_CACHE_DIR, paths.uvCache);
+			assert.equal(env.HF_HOME, paths.hfHome);
+		}
+	} finally {
+		for (const [k, v] of Object.entries(saved)) {
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+		}
+	}
 });

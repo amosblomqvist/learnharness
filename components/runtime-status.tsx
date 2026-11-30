@@ -10,6 +10,13 @@ import type { RuntimeStatus } from "@/src/server/runtime/setup";
 /** The pieces Videos needs (mirrors the server's feature table). */
 const VIDEO_PIECES = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg"];
 const DICTATION_PIECES = ["uv", "python", "whisper"];
+const FEATURE_PIECES: Record<keyof RuntimeStatus["wanted"], string[]> = { practice: ["tex"], videos: VIDEO_PIECES, dictation: DICTATION_PIECES };
+
+/** Every piece a wanted feature needs is ready; pieces nothing wanted needs stay missing. */
+export function wantedReady(status: RuntimeStatus): boolean {
+	const ids = new Set((Object.keys(FEATURE_PIECES) as (keyof RuntimeStatus["wanted"])[]).filter((f) => status.wanted[f]).flatMap((f) => FEATURE_PIECES[f]));
+	return status.pieces.every((p) => !ids.has(p.id) || p.state === "ready");
+}
 
 /** The status, refetched when the server says it changed and after a reconnect. */
 export function useRuntimeStatus(): RuntimeStatus | null {
@@ -67,7 +74,7 @@ export function RuntimeSetupView({ status }: { status: RuntimeStatus | null }) {
 	if (setupFailed(status)) {
 		return <p data-testid="runtime-setup" className="px-3 pb-1 font-ui text-xs text-jlt-mute">Setup failed · <RetryButton /></p>;
 	}
-	if (status.pieces.every((p) => p.state === "ready")) return null;
+	if (wantedReady(status)) return null;
 	return (
 		<p data-testid="runtime-setup" className="flex items-center gap-1.5 px-3 pb-1 font-ui text-xs text-jlt-mute">
 			<BrailleSpinner label="Setting up" className="text-jlt-mute" />

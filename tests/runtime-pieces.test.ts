@@ -86,7 +86,7 @@ test("a killed model download never leaves an .incomplete file in the model cach
 		'dir="$6/models--$(echo "$4" | sed "s|/|--|g")"',
 		'mkdir -p "$dir/blobs" "$dir/snapshots/$5"',
 		'echo partial > "$dir/blobs/c1.0a1b2c3d.incomplete"',
-		'if [ "$LH_FAKE_HF" = die ]; then echo "connection reset" >&2; exit 1; fi',
+		'if [ "$FAKE_HF" = die ]; then echo "connection reset" >&2; exit 1; fi',
 		'rm "$dir/blobs/c1.0a1b2c3d.incomplete"',
 		'echo config > "$dir/blobs/c1"; echo weights > "$dir/blobs/w1"',
 		'ln -s ../../blobs/c1 "$dir/snapshots/$5/config.json"',
@@ -96,11 +96,11 @@ test("a killed model download never leaves an .incomplete file in the model cach
 	const model = { repo: "hexgrad/Kokoro-82M", revision: "a".repeat(40), bytes: 100 };
 	const run = () => runPieces([kokoroPiece(model)], { paths, signal: new AbortController().signal, onStatus() {}, retryDelaysMs: [0, 0] });
 
-	process.env.LH_FAKE_HF = "die";
+	process.env.FAKE_HF = "die";
 	try {
 		assert.equal((await run())[0]!.state, "failed");
 	} finally {
-		delete process.env.LH_FAKE_HF;
+		delete process.env.FAKE_HF;
 	}
 	assert.deepEqual(incomplete(paths.hfHome), []);
 	assert.equal(incomplete(paths.staging).length, 1, "the leftover stays in the stage");

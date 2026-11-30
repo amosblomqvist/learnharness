@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ROOT } from "../../../../config.ts";
+import { withoutSecrets } from "../../video-sandbox.ts";
 import type { InstallCtx } from "../manifest.ts";
 import { runtimeEnv, type RuntimePaths } from "../paths.ts";
 
@@ -20,10 +21,19 @@ export function shortDigest(text: string | Buffer): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
-/** Runs a program with the runtime's environment and returns its stdout, or null when it fails. */
+/** The environment for installers and their checks: no secrets, none of the user's
+ *  uv, pip or Python settings (an index URL or PYTHONPATH would change what gets
+ *  installed), the runtime's own paths, and uv cloning files into envs. */
+export function installerEnv(base: NodeJS.ProcessEnv, p: RuntimePaths): NodeJS.ProcessEnv {
+	const env = withoutSecrets(base);
+	for (const k of Object.keys(env)) if (/^(UV_|PIP_|PYTHON)/.test(k)) delete env[k];
+	return { ...runtimeEnv(env as NodeJS.ProcessEnv, p), UV_LINK_MODE: "clone" };
+}
+
+/** Runs a program with the installer environment and returns its stdout, or null when it fails. */
 export function output(cmd: string, args: string[], p: RuntimePaths, timeoutMs = 120_000): Promise<string | null> {
 	return new Promise((resolve) => {
-		execFile(/* turbopackIgnore: true */ cmd, args, { cwd: p.root, env: runtimeEnv(process.env, p), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+		execFile(/* turbopackIgnore: true */ cmd, args, { cwd: p.root, env: installerEnv(process.env, p), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
 			resolve(error ? null : stdout);
 		});
 	});

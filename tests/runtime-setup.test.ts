@@ -5,7 +5,8 @@ import * as path from "node:path";
 import { beforeEach, test } from "node:test";
 import { subscribe } from "../src/core/events.ts";
 import type { Piece, PieceId } from "../src/server/runtime/manifest.ts";
-import { refreshRuntimeStatus, retryRuntimeSetup, runtimeSetupIdle, runtimeStatus, startRuntimeSetup } from "../src/server/runtime/setup.ts";
+import { refreshRuntimeStatus, requestFeature, retryRuntimeSetup, runtimeSetupIdle, runtimeStatus, startRuntimeSetup, type SetupOptions } from "../src/server/runtime/setup.ts";
+import { wantedReady } from "../components/runtime-status.tsx";
 
 const IDS: PieceId[] = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"];
 
@@ -17,8 +18,10 @@ function tempEnv(): NodeJS.ProcessEnv {
 	return { LH_RUNTIME_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "lh-setup-")) } as unknown as NodeJS.ProcessEnv;
 }
 
-/** Fake pieces: installing writes a marker file; `fail` ids throw until cleared. */
-function fakePieces(calls: Record<string, number>, fail = new Set<string>()): Piece[] {
+/** Fake pieces: installing writes a marker file; `fail` ids throw until cleared.
+ *  `active` counts installs running at once, across every fake. */
+const active = { now: 0, max: 0 };
+function fakePieces(calls: Record<string, number>, fail = new Set<string>(), gates: Partial<Record<PieceId, Promise<void>>> = {}): Piece[] {
 	return IDS.map((id) => ({
 		id,
 		label: id,
@@ -27,6 +30,12 @@ function fakePieces(calls: Record<string, number>, fail = new Set<string>()): Pi
 		needs: [],
 		async install(ctx) {
 			calls[id] = (calls[id] ?? 0) + 1;
+			active.max = Math.max(active.max, ++active.now);
+			try {
+				await gates[id];
+			} finally {
+				active.now--;
+			}
 			if (fail.has(id)) throw new Error("no network");
 			fs.mkdirSync(ctx.paths.bin, { recursive: true });
 			fs.writeFileSync(path.join(ctx.paths.bin, id), "x");
@@ -37,7 +46,20 @@ function fakePieces(calls: Record<string, number>, fail = new Set<string>()): Pi
 	}));
 }
 
-const opts = (env: NodeJS.ProcessEnv, pieces: Piece[]) => ({ env, pieces, supported: true, retryDelaysMs: [0, 0] });
+const opts = (env: NodeJS.ProcessEnv, pieces: Piece[]): SetupOptions => ({ env, pieces, supported: true, retryDelaysMs: [0, 0], lockPollMs: 10, freeBytes: () => Infinity });
+const VIDEO_INSTALLS = { tex: 1, uv: 1, python: 1, "video-env": 1, kokoro: 1, ffmpeg: 1 };
+const requestedFile = (env: NodeJS.ProcessEnv) => path.join(env.LH_RUNTIME_DIR!, "requested.json");
+/** A fresh process: the next start builds a new job from disk. */
+const restart = () => { delete (globalThis as { __jltRuntime?: unknown }).__jltRuntime; };
+const gate = () => {
+	let open!: () => void;
+	const promise = new Promise<void>((resolve) => { open = resolve; });
+	return { promise, open };
+};
+async function until(check: () => boolean): Promise<void> {
+	for (let i = 0; i < 500 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+	assert.ok(check(), "timed out");
+}
 
 test("starting twice runs one job", async () => {
 	const calls: Record<string, number> = {};
@@ -45,8 +67,184 @@ test("starting twice runs one job", async () => {
 	startRuntimeSetup(o);
 	startRuntimeSetup(o);
 	await runtimeSetupIdle();
-	assert.deepEqual(Object.values(calls), [1, 1, 1, 1, 1, 1, 1]);
+	assert.deepEqual(calls, { tex: 1 });
+	assert.equal(runtimeStatus().ready.practice, true);
+});
+
+test("first open installs only TeX", async () => {
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(tempEnv(), fakePieces(calls)));
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, { tex: 1 });
+	const s = runtimeStatus();
+	assert.deepEqual(s.wanted, { practice: true, videos: false, dictation: false });
+	assert.equal(s.skipped, false);
+	assert.deepEqual(s.ready, { practice: true, videos: false, dictation: false });
+	assert.deepEqual(Object.fromEntries(s.pieces.map((p) => [p.id, p.state])), { tex: "ready", uv: "missing", python: "missing", "video-env": "missing", kokoro: "missing", ffmpeg: "missing", whisper: "missing" });
+});
+
+test("first open counts only TeX's bytes, and the sidebar line clears once TeX is ready", async () => {
+	const tex = gate();
+	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(), { tex: tex.promise })));
+	await until(() => runtimeStatus().pieces[0]?.state === "installing");
+	const mid = runtimeStatus();
+	assert.equal(mid.totalBytes, 100, "only TeX's bytes");
+	assert.equal(wantedReady(mid), false);
+	tex.open();
+	await runtimeSetupIdle();
+	const done = runtimeStatus();
+	assert.equal(done.totalBytes, 100);
+	assert.equal(done.doneBytes, 100);
+	assert.equal(done.percent.practice, 100);
+	assert.equal(done.percent.videos, 0);
+	assert.ok(done.pieces.some((p) => p.id === "video-env" && p.state === "missing"));
+	assert.equal(wantedReady(done), true, "nothing wanted is missing");
+});
+
+test("requesting videos installs the video pieces once and persists the request", async () => {
+	const env = tempEnv();
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	await runtimeSetupIdle();
+	requestFeature("videos");
+	requestFeature("videos");
+	await runtimeSetupIdle();
+	requestFeature("videos");
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, VIDEO_INSTALLS);
+	assert.deepEqual(JSON.parse(fs.readFileSync(requestedFile(env), "utf8")), { features: ["videos"] });
+	let s = runtimeStatus();
+	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: false });
+	assert.equal(s.ready.videos, true);
+	assert.equal(s.totalBytes, 600);
+
+	restart();
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	await runtimeSetupIdle();
+	s = runtimeStatus();
+	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: false });
+	assert.equal(s.ready.videos, true);
+	assert.deepEqual(calls, VIDEO_INSTALLS, "nothing is reinstalled");
+});
+
+test("a request during a running job is installed by the same process, never two jobs at once", async () => {
+	const calls: Record<string, number> = {};
+	const tex = gate();
+	active.max = 0;
+	startRuntimeSetup(opts(tempEnv(), fakePieces(calls, new Set(), { tex: tex.promise })));
+	await until(() => calls.tex === 1);
+	requestFeature("videos");
+	assert.equal(runtimeStatus().wanted.videos, true);
+	tex.open();
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, VIDEO_INSTALLS);
+	assert.equal(active.max, 1);
 	assert.equal(runtimeStatus().ready.videos, true);
+});
+
+test("a request recorded while another process holds the lock is installed by the next run", async () => {
+	const env = tempEnv();
+	const root = env.LH_RUNTIME_DIR!;
+	const lock = path.join(root, "setup.lock");
+	fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, startedAt: Date.now() })); // another live server
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	await until(() => runtimeStatus().pieces[0]?.state === "waiting");
+	requestFeature("videos");
+	assert.deepEqual(JSON.parse(fs.readFileSync(requestedFile(env), "utf8")), { features: ["videos"] });
+	await new Promise((r) => setTimeout(r, 50));
+	assert.deepEqual(calls, {}, "the waiting server installs nothing");
+	fs.rmSync(lock);
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, VIDEO_INSTALLS);
+});
+
+test("a feature whose pieces are already installed counts as wanted without a request", async () => {
+	const env = tempEnv();
+	const root = env.LH_RUNTIME_DIR!;
+	fs.mkdirSync(path.join(root, "bin"), { recursive: true });
+	for (const id of ["tex", "kokoro"]) fs.writeFileSync(path.join(root, "bin", id), "x");
+	fs.writeFileSync(path.join(root, "state.json"), JSON.stringify({ tex: "1", kokoro: "1" }));
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: true, dictation: false });
+	assert.deepEqual(calls, { uv: 1, python: 1, "video-env": 1, ffmpeg: 1 });
+	assert.equal(runtimeStatus().ready.videos, true);
+	assert.equal(fs.existsSync(requestedFile(env)), false, "nothing is recorded");
+});
+
+test("installing dictation's pieces doesn't make videos wanted on the next start", async () => {
+	const env = tempEnv();
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, whisper: 1 });
+	assert.equal(runtimeStatus().ready.dictation, true);
+	restart();
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true });
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, whisper: 1 }, "no video piece");
+});
+
+test("an own copy is never installed or counted and counts as ready", async () => {
+	const calls: Record<string, number> = {};
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces(calls)), ownCopies: () => new Set<PieceId>(["tex"]) });
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, {});
+	const s = runtimeStatus();
+	assert.equal(s.ready.practice, true);
+	assert.equal(s.totalBytes, 0);
+	assert.deepEqual(s.pieces.find((p) => p.id === "tex"), { id: "tex", label: "tex", state: "ready", doneBytes: 0, totalBytes: 0, own: true });
+});
+
+test("skipped status on CI, and a request there records nothing", async () => {
+	const env = { ...tempEnv(), CI: "1" };
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	requestFeature("videos");
+	await runtimeSetupIdle();
+	assert.equal(runtimeStatus().skipped, true);
+	assert.deepEqual(calls, {});
+	assert.equal(fs.existsSync(requestedFile(env)), false);
+});
+
+test("a request on an unsupported machine records nothing and starts nothing", async () => {
+	const env = tempEnv();
+	const calls: Record<string, number> = {};
+	startRuntimeSetup({ ...opts(env, fakePieces(calls)), supported: false });
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, {});
+	assert.equal(fs.existsSync(requestedFile(env)), false);
+	const s = runtimeStatus();
+	assert.equal(s.skipped, false);
+	assert.deepEqual(s.wanted, { practice: false, videos: false, dictation: false });
+});
+
+test("the signal handler releases the lock before re-raising", async () => {
+	const env = tempEnv();
+	const lock = path.join(env.LH_RUNTIME_DIR!, "setup.lock");
+	const tex = gate();
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls, new Set(), { tex: tex.promise })));
+	await until(() => calls.tex === 1);
+	assert.equal(JSON.parse(fs.readFileSync(lock, "utf8")).pid, process.pid);
+	// Stands in for the default handler, so the test process survives the re-raise.
+	const reraised: string[] = [];
+	const stand = () => reraised.push(fs.existsSync(lock) ? "locked" : "released");
+	process.on("SIGTERM", stand);
+	try {
+		process.emit("SIGTERM");
+		assert.equal(fs.existsSync(lock), false, "released synchronously, inside the handler");
+	} finally {
+		process.off("SIGTERM", stand);
+		tex.open();
+	}
+	await runtimeSetupIdle();
+	assert.deepEqual(reraised, ["released"]);
 });
 
 test("skipped in tests and CI", async () => {
@@ -83,10 +281,10 @@ test("status groups pieces per feature", async () => {
 		assert.equal(s.ready.videos, false);
 		assert.equal(s.ready.dictation, false);
 		assert.equal(s.percent.practice, 100);
-		assert.equal(s.percent.videos, Math.round(100 / 6));
+		assert.equal(s.percent.videos, 0);
 		assert.equal(s.percent.dictation, 0);
 		assert.equal(s.doneBytes, 100);
-		assert.equal(s.totalBytes, 700);
+		assert.equal(s.totalBytes, 100, "only wanted pieces count");
 	}
 });
 
@@ -94,8 +292,11 @@ test("retry restarts only pieces that are not ready", async () => {
 	const calls: Record<string, number> = {};
 	const fail = new Set(["kokoro"]);
 	startRuntimeSetup(opts(tempEnv(), fakePieces(calls, fail)));
+	requestFeature("videos");
 	await runtimeSetupIdle();
-	assert.equal(runtimeStatus().pieces.find((p) => p.id === "kokoro")?.state, "failed");
+	const kokoro = runtimeStatus().pieces.find((p) => p.id === "kokoro");
+	assert.equal(kokoro?.state, "failed");
+	assert.equal(kokoro?.reason, "Couldn't install Voice model.");
 	fail.clear();
 	for (const k of Object.keys(calls)) calls[k] = 0;
 	retryRuntimeSetup();
@@ -110,6 +311,8 @@ test("every status change emits runtime-changed", async () => {
 		if (e.type === "runtime-changed") n++;
 	});
 	startRuntimeSetup(opts(tempEnv(), fakePieces({})));
+	requestFeature("videos");
+	requestFeature("dictation");
 	await runtimeSetupIdle();
 	off();
 	assert.ok(n >= 8, `expected many emits, got ${n}`);
@@ -146,7 +349,7 @@ test("status is known piece by piece on a machine that is already set up", async
 	assert.deepEqual(calls, {}, "nothing is reinstalled");
 });
 
-test("a setup that cannot start marks every piece failed", async () => {
+test("a setup that cannot start marks every wanted piece failed", async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-setup-"));
 	const file = path.join(dir, "not-a-folder");
 	fs.writeFileSync(file, "x");
@@ -155,6 +358,9 @@ test("a setup that cannot start marks every piece failed", async () => {
 	await runtimeSetupIdle();
 	const s = runtimeStatus();
 	assert.equal(s.checked, true);
-	assert.ok(s.pieces.every((p) => p.state === "failed" && p.error));
+	const tex = s.pieces.find((p) => p.id === "tex");
+	assert.ok(tex?.state === "failed" && tex.error);
+	assert.equal(tex.reason, "Couldn't install LaTeX.");
+	assert.ok(s.pieces.filter((p) => p.id !== "tex").every((p) => p.state === "missing"), "unwanted pieces stay missing");
 	assert.deepEqual(calls, {});
 });

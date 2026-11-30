@@ -24,7 +24,8 @@ const IDS = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper"] 
 const status = (over: Partial<RuntimeStatus> & { state?: string; failedId?: string } = {}): RuntimeStatus => {
 	const { state = "installing", failedId, ...rest } = over;
 	return {
-		supported: true, checked: true, doneBytes: 1.2e9, totalBytes: 3.5e9,
+		supported: true, skipped: false, checked: true, doneBytes: 1.2e9, totalBytes: 3.5e9,
+		wanted: { practice: true, videos: true, dictation: true },
 		pieces: IDS.map((id) => ({ id, label: id, state: (id === failedId ? "failed" : state) as never, doneBytes: 0, totalBytes: 1 })),
 		ready: { practice: false, videos: false, dictation: false },
 		percent: { practice: 10, videos: 40, dictation: 5 },
@@ -43,6 +44,15 @@ test("the sidebar line shows nothing when ready, unsupported, unchecked or unkno
 	assert.equal(html(<RuntimeSetupView status={status({ supported: false })} />), "");
 	assert.equal(html(<RuntimeSetupView status={status({ checked: false })} />), "");
 	assert.equal(html(<RuntimeSetupView status={null} />), "");
+});
+
+test("the sidebar line clears once every wanted piece is ready, while unwanted pieces stay missing", () => {
+	const firstOpen = status({ state: "missing", wanted: { practice: true, videos: false, dictation: false }, doneBytes: 100, totalBytes: 100 });
+	firstOpen.pieces[0]!.state = "ready";
+	assert.equal(html(<RuntimeSetupView status={firstOpen} />), "");
+	const dictating = status({ state: "missing", wanted: { practice: true, videos: false, dictation: true } });
+	dictating.pieces[0]!.state = "ready";
+	assert.match(text(<RuntimeSetupView status={dictating} />), /Setting up/, "whisper is wanted and missing");
 });
 
 test("a failed piece shows Setup failed with a Retry button; retry POSTs", async () => {

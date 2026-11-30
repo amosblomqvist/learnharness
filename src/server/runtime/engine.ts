@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { writeFileAtomicSync } from "../../store/atomic-write.ts";
-import type { InstallCtx, Piece, PieceStatus } from "./manifest.ts";
-import { runtimeEnv, type RuntimePaths } from "./paths.ts";
+import { REASON_LABELS, type InstallCtx, type Piece, type PieceStatus } from "./manifest.ts";
+import type { RuntimePaths } from "./paths.ts";
+import { installerEnv } from "./pieces/common.ts";
 
 /**
  * Installs pieces into the runtime folder, one at a time, under a lock that
@@ -12,7 +14,8 @@ import { runtimeEnv, type RuntimePaths } from "./paths.ts";
  * `staging/<id>` and moves its result into place itself as its last step; it
  * counts as ready only once `verify` passes and `state.json` holds its version.
  * Partial downloads (`<file>.part`) survive in the stage, so the next try or
- * the next run resumes them.
+ * the next run resumes them. A piece that would leave too little disk space
+ * fails before it starts, and every failure carries a short `reason` for the UI.
  */
 
 export type RunOptions = {
@@ -25,6 +28,8 @@ export type RunOptions = {
 	retryDelaysMs?: number[];
 	/** How often a runner waiting on another live process's lock looks again. */
 	lockPollMs?: number;
+	/** Free bytes on the volume holding `dir` (test seam). */
+	freeBytes?: (dir: string) => number;
 };
 
 const TRIES = 3;
@@ -34,6 +39,45 @@ const PROGRESS_EVERY_MS = 500;
 /** A lock file still empty after this long was left by a process that died while taking it. */
 const EMPTY_LOCK_STALE_MS = 10_000;
 const PARTIAL = ".part";
+/** Space a piece needs before it starts: twice its download (archive plus unpacked) and 2 GB to spare. */
+const SPARE_BYTES = 2e9;
+
+const NO_INTERNET = "No internet connection.";
+const NO_SPACE = "Not enough disk space.";
+const NETWORK = /\b(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN)\b|fetch failed/;
+const DISK_FULL = /\bENOSPC\b|No space left on device/i;
+/** Thrown by the video env on older macOS; shown as is. */
+const OLD_MACOS = "Videos need macOS 14 or later.";
+
+/** The one short line the UI shows under `Setup failed · Retry`. Looks through
+ *  the error, its code and its causes (fetch hides the network code in `cause`). */
+export function classifyFailure(error: unknown, piece: Pick<Piece, "id">): string {
+	const parts: string[] = [];
+	for (let e: unknown = error, depth = 0; e != null && depth < 5; depth++) {
+		if (typeof e === "object") {
+			const { message, code, cause } = e as { message?: unknown; code?: unknown; cause?: unknown };
+			parts.push(String(message ?? ""), String(code ?? ""));
+			e = cause;
+		} else {
+			parts.push(String(e));
+			break;
+		}
+	}
+	const text = parts.join("\n");
+	if (parts.includes(OLD_MACOS)) return OLD_MACOS;
+	if (DISK_FULL.test(text)) return NO_SPACE;
+	if (NETWORK.test(text)) return NO_INTERNET;
+	return `Couldn't install ${REASON_LABELS[piece.id]}.`;
+}
+
+function freeBytes(dir: string): number {
+	try {
+		const s = fs.statfsSync(dir);
+		return s.bavail * s.bsize;
+	} catch {
+		return Infinity; // unknown: let the install try
+	}
+}
 
 export async function runPieces(pieces: Piece[], o: RunOptions): Promise<PieceStatus[]> {
 	const statuses: PieceStatus[] = pieces.map((p) => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes }));
@@ -90,6 +134,14 @@ export async function runPieces(pieces: Piece[], o: RunOptions): Promise<PieceSt
 async function install(piece: Piece, s: PieceStatus, o: RunOptions, emit: () => void): Promise<void> {
 	const delays = o.retryDelaysMs ?? RETRY_DELAYS_MS;
 	const stage = path.join(o.paths.staging, piece.id);
+	delete s.error;
+	delete s.reason;
+	if ((o.freeBytes ?? freeBytes)(o.paths.root) < piece.bytes * 2 + SPARE_BYTES) {
+		s.state = "failed";
+		s.doneBytes = 0;
+		s.error = s.reason = NO_SPACE;
+		return emit();
+	}
 	s.state = "installing";
 	s.doneBytes = 0;
 	emit();
@@ -113,6 +165,7 @@ async function install(piece: Piece, s: PieceStatus, o: RunOptions, emit: () => 
 			if (attempt >= TRIES) {
 				s.state = "failed";
 				s.error = error instanceof Error ? error.message : String(error);
+				s.reason = classifyFailure(error, piece);
 				return emit();
 			}
 			await sleep(delays[attempt - 1] ?? 0, o.signal);
@@ -206,7 +259,7 @@ function run(cmd: string, args: string[], cwd: string | undefined, o: RunOptions
 	return new Promise((resolve, reject) => {
 		if (o.signal.aborted) return reject(o.signal.reason);
 		// Its own process group, so an abort also ends what it starts.
-		const child = spawn(cmd, args, { cwd, env: runtimeEnv(process.env, o.paths), stdio: ["ignore", "ignore", "pipe"], detached: true });
+		const child = spawn(cmd, args, { cwd, env: installerEnv(process.env, o.paths), stdio: ["ignore", "ignore", "pipe"], detached: true });
 		let stderr = "";
 		child.stderr.setEncoding("utf8").on("data", (c: string) => { stderr = (stderr + c).slice(-100_000); });
 		const kill = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } };
@@ -245,7 +298,7 @@ function tryLock(lock: string): boolean {
 		try {
 			const fd = fs.openSync(lock, "wx");
 			try {
-				fs.writeSync(fd, String(process.pid));
+				fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
 			} finally {
 				fs.closeSync(fd);
 			}
@@ -259,6 +312,24 @@ function tryLock(lock: string): boolean {
 	return false;
 }
 
+/** A lock's owner: `{pid, startedAt}`, or a bare PID from older versions. */
+function lockOwner(text: string): { pid: number; startedAt?: number } | null {
+	try {
+		const value: unknown = JSON.parse(text);
+		if (typeof value === "number") return { pid: value };
+		if (value && typeof value === "object") {
+			const { pid, startedAt } = value as { pid?: unknown; startedAt?: unknown };
+			if (typeof pid === "number") return { pid, startedAt: typeof startedAt === "number" ? startedAt : undefined };
+		}
+	} catch {
+		// not JSON
+	}
+	return null;
+}
+
+/** Stale when its process is gone, or when it was taken before this boot (the
+ *  PID may since belong to something else). A bare-PID lock is stale only when
+ *  its process is gone. */
 function lockIsStale(lock: string): boolean {
 	let text: string;
 	let age: number;
@@ -269,19 +340,21 @@ function lockIsStale(lock: string): boolean {
 		return true; // already gone
 	}
 	if (!text) return age > EMPTY_LOCK_STALE_MS; // its owner may be writing its PID right now
-	const pid = Number(text);
-	if (!Number.isInteger(pid) || pid <= 0) return true;
+	const owner = lockOwner(text);
+	if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0) return true;
+	if (owner.startedAt !== undefined && owner.startedAt < Date.now() - os.uptime() * 1000) return true;
 	try {
-		process.kill(pid, 0);
+		process.kill(owner.pid, 0);
 		return false;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "ESRCH"; // EPERM: alive, someone else's
 	}
 }
 
-function releaseLock(lock: string): void {
+/** Removes the lock if this process holds it. Synchronous, so a signal handler can call it. */
+export function releaseLock(lock: string): void {
 	try {
-		if (fs.readFileSync(lock, "utf8").trim() === String(process.pid)) fs.rmSync(lock, { force: true });
+		if (lockOwner(fs.readFileSync(lock, "utf8").trim())?.pid === process.pid) fs.rmSync(lock, { force: true });
 	} catch {
 		// already gone
 	}
