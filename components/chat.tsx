@@ -174,6 +174,12 @@ const OPAQUE_LIFT = TOP_FADE;
 // vs EXPAND_DIST absorbs trackpad drift.
 const COLLAPSE_DIST = 96;
 const EXPAND_DIST = 16;
+// A fold the learner asked for holds for this long. Folding at the bottom
+// re-clamps the transcript, that clamp arrives as a scroll event with the
+// distance already at zero, and the auto-expand fired on it: the sheet dropped
+// and popped straight back up. Same 2s window `expandIntentRef` uses, in the
+// other direction.
+const FOLD_INTENT_MS = 2000;
 
 /**
  * Server-sync channel for artifact renderers: the CENTRAL jobs poll in Chat
@@ -3226,6 +3232,7 @@ export function DockOverlay({
 		setFolding(true);
 		clearTimeout(foldTimerRef.current);
 		foldTimerRef.current = setTimeout(() => setFolding(false), 260);
+		stampFoldIntent();
 		setExpanded(false);
 	};
 	useEffect(() => () => clearTimeout(foldTimerRef.current), []);
@@ -3308,6 +3315,7 @@ export function DockOverlay({
 				}
 				if (!roomLeft) {
 					e.preventDefault();
+					stampFoldIntent();
 					setExpanded(false);
 					return;
 				}
@@ -3326,7 +3334,10 @@ export function DockOverlay({
 	// plain in-card gestures (it owns everything inside `blockRef`).
 	useEffect(() => {
 		const root = blockRef.current;
-		if (!root || !ownsDock) return;
+		// Board only (`hideWhenAway` is the board flag): in the vertical column the
+		// document is the transcript, so a click anywhere would fold the sheet the
+		// learner is reading.
+		if (!root || !ownsDock || !hideWhenAway) return;
 		// A popup over the sheet (plan, side thread, a dialog) keeps its own wheel
 		// and clicks; the sheet only claims what is behind it.
 		const onPopup = (target: EventTarget | null) =>
@@ -3378,7 +3389,7 @@ export function DockOverlay({
 			window.removeEventListener("wheel", onWheel, { capture: true });
 			window.removeEventListener("pointerdown", onPointerDown, { capture: true });
 		};
-	}, [ownsDock, expanded]);
+	}, [ownsDock, expanded, hideWhenAway]);
 
 	// Esc leaves an expanded sheet too (board round): the same way out as the
 	// collapse button. A field keeps its own Esc (dictation cancel), so only
@@ -3390,6 +3401,7 @@ export function DockOverlay({
 			if (event.key !== "Escape" || event.defaultPrevented) return;
 			const target = event.target as HTMLElement | null;
 			if (target && (target.tagName === "TEXTAREA" || target.isContentEditable || (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range"))) return;
+			stampFoldIntent();
 			setExpanded(false);
 		};
 		document.addEventListener("keydown", onKeyDown);
@@ -3407,6 +3419,12 @@ export function DockOverlay({
 	// same kind of motion".)
 	const expandIntentRef = useRef(false);
 	const intentTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	// When the learner folded the sheet: the auto-expand must not undo it while
+	// the fold's own re-clamp is still landing.
+	const foldIntentRef = useRef(0);
+	const stampFoldIntent = () => {
+		foldIntentRef.current = Date.now();
+	};
 	const suppressFoldDuringReveal = () => {
 		expandIntentRef.current = true;
 		clearTimeout(intentTimerRef.current);
@@ -3494,7 +3512,7 @@ export function DockOverlay({
 				// needs the distance AND stick-to-bottom agreeing the learner
 				// left the bottom.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (d < EXPAND_DIST) {
+			} else if (d < EXPAND_DIST && Date.now() - foldIntentRef.current > FOLD_INTENT_MS) {
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
 				if (requiresRevealRef.current && !revealedRef.current) return;
