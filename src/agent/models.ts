@@ -6,7 +6,6 @@ import {
 	type CacheRetention,
 	type Model,
 	type Models,
-	type Provider,
 	type MutableModels,
 	type Provider,
 	type StreamFunction,

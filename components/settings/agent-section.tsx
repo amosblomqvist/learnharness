@@ -61,6 +61,7 @@ import { defaultOrderLevel, populateLevel } from "@/components/thinking-default"
 import { RefreshCw } from "lucide-react";
 import { refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import type { ModelCatalogRefreshOutcome } from "@/src/core";
+import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
 import type React from "react";
 import {
