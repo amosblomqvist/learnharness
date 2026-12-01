@@ -176,8 +176,11 @@ export interface ColumnTrackProps {
 	onTrackElement?: (element: HTMLDivElement | null) => void;
 	/** Computed column width in px (`boardColumnWidth`); falls back to CSS `--lh-column-width`. */
 	columnWidthPx?: number;
-	/** Disables horizontal panning (wheel and scrollbar) while a question overlay is open. */
-	lockHorizontal?: boolean;
+	/** Disables horizontal panning (wheel and scrollbar) while a question overlay is open.
+	 * A subscribe/get pair rather than a boolean so the lock can change without
+	 * re-rendering the board: the panes re-render markdown and repaginate the
+	 * multicol, which is far too expensive to run on a wheel notch (2026-12-02). */
+	lock?: { get: () => boolean; subscribe: (listener: () => void) => () => void };
 }
 
 /** Minimal layout box metrics for vertical scroll containment checks. */
@@ -211,7 +214,7 @@ export function verticalScrollerAt(
 	return null;
 }
 
-export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx, lockHorizontal = false }: ColumnTrackProps) {
+export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnWidthPx, lock }: ColumnTrackProps) {
 	const trackRef = useRef<HTMLDivElement | null>(null);
 	const newestPaneRef = useRef<HTMLDivElement | null>(null);
 	const endAirRef = useRef<HTMLDivElement | null>(null);
@@ -322,8 +325,20 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 
 	// Route wheel gestures through hovered scrollbars and nested vertical scrollers
 	// before panning the board horizontally (non-passive so `preventDefault` works).
-	const lockRef = useRef(lockHorizontal);
-	lockRef.current = lockHorizontal;
+	const lockRef = useRef(false);
+	// The lock is applied from its source, not from render: `overflow-x` on the
+	// scroller is what keeps the browser from panning under an open question, and
+	// any prop change here would re-render every pane.
+	useEffect(() => {
+		if (!lock) return;
+		const apply = () => {
+			const locked = lock.get();
+			lockRef.current = locked;
+			trackRef.current?.classList.toggle("overflow-x-hidden", locked);
+		};
+		apply();
+		return lock.subscribe(apply);
+	}, [lock]);
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
@@ -371,7 +386,7 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				data-testid="column-track"
 				role="log"
 				aria-label="Transcript"
-				className={lockHorizontal ? "lh-column-track overflow-x-hidden" : "lh-column-track"}
+				className="lh-column-track"
 				style={columnWidthPx ? ({ "--lh-column-width": `${Math.round(columnWidthPx)}px` } as CSSProperties) : undefined}
 			>
 				{/* Sized to one column width so `column-width` resolves to the learner's

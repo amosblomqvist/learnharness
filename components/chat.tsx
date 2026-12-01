@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
@@ -283,6 +283,34 @@ const FADE_IN_MS = 500;
  *  on release (portable DOM substitute for Electron's native `resized` event). */
 const RESIZE_SETTLE_MS = 140;
 
+/* Is a question card open in the dock? The board's pan lock and the
+* jump-to-latest disc both read it, and nothing else does.
+*
+* It is a module-level store rather than state above the board (2026-12-02):
+* the board is the expensive subtree — every column re-renders markdown and the
+* multicol repaginates — so flipping this on the same wheel notch that folds the
+* sheet froze the pan that follows it (measured: 450-650ms main-thread blocks at
+* 61 columns and 365 message bodies). A subscriber outside the render path keeps
+* that gesture at frame rate. */
+const boardQuestionOpen = (() => {
+	let value = false;
+	const listeners = new Set<() => void>();
+	return {
+		get: () => value,
+		set(next: boolean) {
+			if (next === value) return;
+			value = next;
+			for (const listener of [...listeners]) listener();
+		},
+		subscribe(listener: () => void) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+})();
+
 export function Chat({
 	chatId,
 	title,
@@ -427,8 +455,7 @@ export function Chat({
 	   trees share no nodes, so the area fades out, is replaced, and fades back
 	   in. Set on every decision change and cleared after the beat; the first
 	   render is skipped so opening
-	/** True while a question card is open in the dock; locks board panning and hides jump-to-latest. */
-	const [questionOpen, setQuestionOpen] = useState(false);
+
 	/* ONE global fade (owner, 2026-11-29: "simplify, to global fade not per
 	   element"). The tree fades down, is replaced, and fades back in — no scrim,
 	   no per-element waves, and the fade in starts in the same frame the new tree
@@ -2182,7 +2209,7 @@ export function Chat({
 			   behave like question dock") so a pending question never locks scrolling
 			   across the whole window width. */
 			overBoard
-			onExpandedChange={setQuestionOpen}
+			onExpandedChange={boardQuestionOpen.set}
 			atBoardEnd={boardAtEnd}
 			hideWhenAway={columnsMode}
 			viewReader={inputViewReader}
@@ -2492,7 +2519,7 @@ export function Chat({
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
 							onTrackElement={setTranscriptElement}
-							lockHorizontal={questionOpen}
+							lock={boardQuestionOpen}
 							/* The board's document is the history and nothing else: no
 							   reserved column, no plan column, no spacer block (owner,
 							   2026-11-29: "drop custom pill, spacing columns and custom
@@ -2518,39 +2545,7 @@ export function Chat({
 						    as its own morph, so arriving at the latest is a state change
 						    rather than a pop. Hidden-at-the-end keeps the resting size and
 						    pointer-inert, so it costs nothing and cannot take a click. */}
-						<button
-							type="button"
-							/* Jump-to-latest control at the middle of the right edge (owner,
-							                            2026-11-29: "jump to latest should be moved to right side middle edge
-							                            replaced by black circle with white arrow pointing right"). Kept
-							                            mounted so opacity dissolves smoothly when reaching the right end. */
-							data-testid="board-jump-latest"
-							aria-label="Jump to the latest"
-							title="Jump to the latest"
-							/* Reachable without a mouse (oracle review, 2026-11-29): gating
-							   this on `arrowNear` (a mousemove-only flag) made the control
-							   invisible to keyboard and screen-reader users, and could put
-							   aria-hidden on a focused element. It is now present whenever
-							/* Gated only on `boardAtEnd || questionOpen` (not mouse-only `arrowNear`)
-							                               so keyboard and screen-reader users can discover and focus it
-							                               (oracle review, 2026-11-29). */
-							aria-hidden={boardAtEnd || questionOpen}
-							tabIndex={boardAtEnd || questionOpen ? -1 : 0}
-							onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
-							/* Rests as a subtle dot (`size-3 opacity-25`) and morphs into the 40px
-							   disc with arrow on pointer proximity or `:focus-visible` (owner,
-							   2026-11-29: "a thick black dot that expands (morph) into the circle on hover"). */
-							className={cn(
-								"group absolute top-1/2 right-4 z-20 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-foreground text-background shadow-lg transition-[opacity,translate,width,height] duration-300 ease-out motion-reduce:transition-none",
-								boardAtEnd || questionOpen
-									? "pointer-events-none size-3 translate-x-0 opacity-0"
-									: arrowNear
-										? "pointer-events-auto size-10 translate-x-0 opacity-100"
-										: "pointer-events-auto size-3 translate-x-0 opacity-25 focus-visible:size-10 focus-visible:opacity-100",
-							)}
-						>
-							<ArrowRightIcon className={cn("size-4 transition-opacity duration-300 ease-out", arrowNear && !boardAtEnd && !questionOpen ? "opacity-100" : "opacity-0 group-focus-visible:opacity-100")} />
-						</button>
+						<BoardJumpLatest boardAtEnd={boardAtEnd} arrowNear={arrowNear} transcriptElement={transcriptElement} />
 						{/* The floating dock layer: inert everywhere except on the dock
 						    itself (DockOverlay is pointer-events-none at its root), so
 						    the board still pans and its cards still take clicks. */}
@@ -3227,9 +3222,19 @@ export function DockOverlay({
 	// is 120ms; holding the dock in place keeps the away-slide from starting on
 	// top of it, which is what made those folds look like a cut.
 	const [folding, setFolding] = useState(false);
+	// A fold parks the bar (owner, 2026-12-02: folding with the pointer over the
+	// question "skips transitioning through the dock", while folding from the
+	// transcript collapsed to the bar and THEN slid the bar out — "in a pretty
+	// jarring way", the first being desirable). Over the question the pointer sits
+	// in the stay box, so that fold simply ends on the bar; from the transcript the
+	// pointer is far away and the away-slide started 260ms after the collapse. So a
+	// fold now counts as a reason to stay, and only a pointer move away from the
+	// dock hands it back to the auto-hide.
+	const [parked, setParked] = useState(false);
 	const foldTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const foldSheet = () => {
 		setFolding(true);
+		setParked(true);
 		clearTimeout(foldTimerRef.current);
 		foldTimerRef.current = setTimeout(() => setFolding(false), 260);
 		stampFoldIntent();
@@ -3237,7 +3242,7 @@ export function DockOverlay({
 	};
 	useEffect(() => () => clearTimeout(foldTimerRef.current), []);
 
-	const dockAway = !!hideWhenAway && !expanded && !nearEdge && !focusInside && !folding;
+	const dockAway = !!hideWhenAway && !expanded && !nearEdge && !focusInside && !folding && !parked;
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
 
@@ -3276,6 +3281,10 @@ export function DockOverlay({
 					&& event.clientY >= box.top - STAY_MARGIN && event.clientY <= box.bottom + STAY_MARGIN;
 			});
 			setNearEdge(atEdge || onDock);
+			// Any pointer move ends a fold's park (see foldSheet): from then on the
+			// usual edge/stay boxes decide again, so the bar slides away the moment the
+			// learner moves off it.
+			setParked(false);
 		};
 		window.addEventListener("mousemove", onMove, { passive: true });
 		return () => window.removeEventListener("mousemove", onMove);
@@ -3666,7 +3675,21 @@ export function DockOverlay({
 				   comes out of the plate instead of being sliced by it. */}
 				<div
 					aria-hidden="true"
-					className="pointer-events-none absolute inset-0 mx-auto w-full rounded-2xl bg-background"
+					/* Over the board the plate leaves WITH the content (owner, 2026-12-02:
+					   "when scrolling fast the background of card stays displayed for then
+					   disappears instead of it happening at once with the text animated").
+					   The shell's height morph keeps running, but a page-coloured rectangle
+					   and its glow must not outlive the card they belong to: in the vertical
+					   layout the same surface is invisible (page colour over the page) and
+					   the transcript simply reflows behind it, which is the effect wanted
+					   here — nothing rectangular left to watch shrinking. So in board mode
+					   the plate fades on the content's own 160ms curve instead of riding the
+					   morph down, and the collapsed bar keeps it (vertical unchanged). */
+					className={cn(
+						"pointer-events-none absolute inset-0 mx-auto w-full rounded-2xl bg-background",
+						overBoard && !expanded && "opacity-0",
+						overBoard && "transition-opacity duration-150 ease-out motion-reduce:transition-none",
+					)}
 					style={{
 						maxWidth: (adaptedW ?? DOCK_W) - 32,
 						boxShadow: "0 0 48px 24px var(--background)",
@@ -3877,5 +3900,56 @@ export function DockOverlay({
 			/>
 		</div>
 		</>
+	);
+}
+
+/* The jump-to-latest disc (owner, 2026-11-29: "jump to latest should be moved to
+ * right side middle edge replaced by black circle with white arrow pointing
+ * right"). Its own component so the board's question-open flag can hide it
+ * without re-rendering the transcript: it subscribes instead of taking state. */
+function BoardJumpLatest({
+	boardAtEnd,
+	arrowNear,
+	transcriptElement,
+}: {
+	boardAtEnd: boolean;
+	arrowNear: boolean;
+	transcriptElement: HTMLElement | null;
+}) {
+	const questionOpen = useSyncExternalStore(boardQuestionOpen.subscribe, boardQuestionOpen.get, boardQuestionOpen.get);
+	return (
+		<button
+			type="button"
+			/* Jump-to-latest control at the middle of the right edge (owner,
+			                            2026-11-29: "jump to latest should be moved to right side middle edge
+			                            replaced by black circle with white arrow pointing right"). Kept
+			                            mounted so opacity dissolves smoothly when reaching the right end. */
+			data-testid="board-jump-latest"
+			aria-label="Jump to the latest"
+			title="Jump to the latest"
+			/* Reachable without a mouse (oracle review, 2026-11-29): gating
+			   this on `arrowNear` (a mousemove-only flag) made the control
+			   invisible to keyboard and screen-reader users, and could put
+			   aria-hidden on a focused element. It is now present whenever
+			/* Gated only on `boardAtEnd || questionOpen` (not mouse-only `arrowNear`)
+			                               so keyboard and screen-reader users can discover and focus it
+			                               (oracle review, 2026-11-29). */
+			aria-hidden={boardAtEnd || questionOpen}
+			tabIndex={boardAtEnd || questionOpen ? -1 : 0}
+			onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
+			/* Rests as a subtle dot (`size-3 opacity-25`) and morphs into the 40px
+			   disc with arrow on pointer proximity or `:focus-visible` (owner,
+			   2026-11-29: "a thick black dot that expands (morph) into the circle on hover"). */
+			className={cn(
+				"group absolute top-1/2 right-4 z-20 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-foreground text-background shadow-lg transition-[opacity,translate,width,height] duration-300 ease-out motion-reduce:transition-none",
+				boardAtEnd || questionOpen
+					? "pointer-events-none size-3 translate-x-0 opacity-0"
+					: arrowNear
+						? "pointer-events-auto size-10 translate-x-0 opacity-100"
+						: "pointer-events-auto size-3 translate-x-0 opacity-25 focus-visible:size-10 focus-visible:opacity-100",
+			)}
+		>
+			<ArrowRightIcon className={cn("size-4 transition-opacity duration-300 ease-out", arrowNear && !boardAtEnd && !questionOpen ? "opacity-100" : "opacity-0 group-focus-visible:opacity-100")} />
+		</button>
 	);
 }
