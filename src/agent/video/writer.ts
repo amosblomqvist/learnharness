@@ -1,24 +1,19 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { Type } from "typebox";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
-import { SHORT_CLARITY_RULING } from "./clarity.ts";
+import { promptFor } from "./prompt-files.ts";
 import { SHORT_MAX_WORDS, allocation, slugify, validateScript, type GatheredSources, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
 
 /** The script writer (videos, project 3): the skill's narration rules,
  *  one submit with the plan, narration, on-screen notes and the Python
  *  check. */
 
-const PROMPTS = path.join(/* turbopackIgnore: true */ ROOT, "src", "agent", "video", "prompts");
-const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8").replace(/^<!--[\s\S]*?-->\n/, "");
 
 export function writerSystem(kind: VideoKind): string {
-	const base = kind === "short" ? `${read("writer.md")}\n\n${read("writer-short.md")}\n\n${SHORT_CLARITY_RULING}` : read("writer.md");
+	const base = promptFor("writer.md", kind);
 	// The rule that matters most goes last, so the visual rules never bury it.
 	const start = base.indexOf("- **Teach it the way 3Blue1Brown does");
 	const end = base.indexOf("- **Bridge every segment", start);

@@ -86,3 +86,11 @@ test("the writer can say how hard words sound; respellings for words it never us
 	const script = await writeScript({ settings: settings(), sources, target: 1896, engine, runPython: async () => "" });
 	assert.deepEqual(script.pronunciations, [{ word: "w1", sayLike: "double you one" }]);
 });
+
+test("one prompt file each: full videos stop at the shorts-only section, shorts get the whole file", async () => {
+	const { coderSystem } = await import("../src/agent/video/coder.ts");
+	for (const system of [writerSystem, coderSystem]) {
+		assert.doesNotMatch(system("full"), /# Shorts only: this video is a vertical short/);
+		assert.match(system("short"), /# Shorts only: this video is a vertical short/);
+	}
+});

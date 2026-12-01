@@ -3,8 +3,8 @@ import * as path from "node:path";
 import { Type } from "typebox";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
+import { promptFor } from "./prompt-files.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { LAYOUT_ROUNDS, VIDEO_FPS, type ProjectPaths, type VideoKind, type VideoRecord } from "../../core/videos.ts";
@@ -14,11 +14,9 @@ import { plainFileInside } from "../../store/videos.ts";
  *  approved script against its real narration timing, then validates and
  *  fixes until the layout check is clean. */
 
-const PROMPTS = path.join(/* turbopackIgnore: true */ ROOT, "src", "agent", "video", "prompts");
-const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8").replace(/^<!--[\s\S]*?-->\n/, "");
 
 export function coderSystem(kind: VideoKind): string {
-	return kind === "short" ? `${read("coder.md")}\n\n${read("coder-short.md")}` : read("coder.md");
+	return promptFor("coder.md", kind);
 }
 
 export class LayoutCapError extends Error {
