@@ -209,7 +209,7 @@ test("requesting voice installs only what it lacks, and needBytes counts only th
 	assert.deepEqual(JSON.parse(fs.readFileSync(requestedFile(env), "utf8")), { features: ["dictation", "voice"] });
 });
 
-test("installing voice (with the shared ffmpeg and Whisper model) doesn't make videos or dictation wanted on the next start", async () => {
+test("installing voice (with the shared ffmpeg) doesn't make videos wanted on the next start; dictation is there and downloads nothing more", async () => {
 	const env = tempEnv();
 	const calls: Record<string, number> = {};
 	startRuntimeSetup(opts(env, fakePieces(calls)));
@@ -218,8 +218,16 @@ test("installing voice (with the shared ffmpeg and Whisper model) doesn't make v
 	restart();
 	startRuntimeSetup(opts(env, fakePieces(calls)));
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: false, voice: true });
-	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, ffmpeg: 1, "whisper-model": 1, "zonos-env": 1, "zonos-model": 1 });
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true, voice: true });
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, ffmpeg: 1, "whisper-env": 1, "whisper-model": 1, "zonos-env": 1, "zonos-model": 1 });
+});
+
+test("requesting voice on a fresh runtime installs the Dictation Python before the Whisper model", async () => {
+	startRuntimeSetup(opts(tempEnv(), fakePieces({})));
+	requestFeature("voice");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex", "uv", "python", "ffmpeg", "whisper-env", "whisper-model", "zonos-env", "zonos-model"]);
+	assert.equal(runtimeStatus().ready.voice, true);
 });
 
 test("whisper split: dictation installs its env, then its model", async () => {

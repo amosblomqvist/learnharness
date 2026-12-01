@@ -51,8 +51,9 @@ const FEATURES: Record<Feature, PieceId[]> = {
 	practice: ["tex"],
 	videos: ["uv", "python", "video-env", "kokoro", "ffmpeg"],
 	dictation: ["uv", "python", "whisper-env", "whisper-model"],
-	// ffmpeg converts the uploaded clip; the Whisper model (dictation's) times the words.
-	voice: ["uv", "python", "ffmpeg", "zonos-env", "zonos-model", "whisper-model"],
+	// ffmpeg converts the uploaded clip; the Whisper model (dictation's) times the words, and
+	// downloads with the Dictation Python, so a Mac without dictation gets that too.
+	voice: ["uv", "python", "ffmpeg", "whisper-env", "zonos-env", "zonos-model", "whisper-model"],
 };
 /** Installed pieces that mean a feature was asked for: its own, not the shared uv and Python,
  *  nor ffmpeg and the Whisper model, which voice installs too. */
