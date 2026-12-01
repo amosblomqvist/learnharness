@@ -5,6 +5,7 @@ import { after, afterEach, test } from "node:test";
 import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
+import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { SetupDialog } from "../components/setup-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
@@ -23,6 +24,7 @@ Object.assign(globalThis, {
 });
 after(installModalDom(dom));
 dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+dom.window.getSelection = () => ({ anchorNode: null, anchorOffset: 0, focusNode: null, focusOffset: 0 }) as unknown as Selection;
 const originalFetch = globalThis.fetch;
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;
@@ -374,4 +376,51 @@ test("OpenCode's saved shared credential names both Pi providers without changin
 	assert.equal(providerKeyLabel("OPENCODE_API_KEY", [...providers].reverse()), "OpenCode (Zen / Go)");
 	assert.equal(providerKeyLabel("FIXTURE_KEY", [provider]), "Fixture");
 	assert.equal(classifyKeys([{ id: "OPENCODE_API_KEY", info: null, present: true, masked: "…fake", source: "file", shadowedByEnv: false }], providers).addable.length, 0);
+});
+
+
+test("provider filters preserve all-provider search and pick the selected provider even for shared model ids", async () => {
+	const picks: ModelCatalogEntry[] = [];
+	const other = { ...a, provider: "second-provider" };
+	const view = (models: ModelCatalogEntry[] | undefined, vision = false) => <ModelMenuList models={models} effectiveProvider={a.provider} effectiveId={a.id} vision={vision} onPick={model => { picks.push(model); }} />;
+	await render(view([a, other]));
+	assert.equal(element("model-provider-all").getAttribute("aria-pressed"), "true");
+	assert.equal(element("model-list").querySelectorAll("button").length, 2);
+	await click("model-provider-second-provider");
+	assert.equal(element("model-list").querySelectorAll("button").length, 1);
+	assert.match(element("model-list").textContent!, /second-provider/);
+	assert.equal(picks.length, 0, "filtering does not commit a model");
+	const search = element("model-search");
+	for (const key of ["ArrowDown", "Enter"]) await act(async () => {
+		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.assign(event, { key }); search.dispatchEvent(event);
+	});
+	assert.equal(picks.at(-1)?.provider, "second-provider");
+	await click("model-provider-all");
+	assert.equal(element("model-list").querySelectorAll("button").length, 2);
+	await click("model-provider-second-provider");
+	await render(view([a]));
+	assert.equal(element("model-list").querySelectorAll("button").length, 1);
+	assert.match(element("model-list").textContent!, /fixture/);
+	assert.equal(picks.at(-1)?.provider, "second-provider", "catalog changes never change the selected model");
+	await render(view(undefined));
+	assert.match(document.body.textContent!, /Loading models/);
+	await render(view([]));
+	assert.match(document.body.textContent!, /No models match/);
+	await render(view([a, { ...other, input: ["text"] }], true));
+	assert.equal(element("model-list").querySelectorAll("button").length, 1, "vision filtering still applies");
+	assert.equal(document.querySelector('[aria-label="Model providers"]'), null);
+});
+
+test("setup saves a model from an explicitly filtered provider", async () => {
+	installFetch();
+	const body = catalog();
+	body.models.push({ ...b, provider: "second-provider" });
+	await warm(body); await render(<><Reader />{setup()}</>); await answer(1, body);
+	await click("setup-trigger-strong");
+	await click("model-provider-second-provider");
+	await click("model-option-claude-opus-5-5");
+	await click("setup-save");
+	assert.equal(writes[0]?.strong?.model?.provider, "second-provider");
+	assert.equal(writes[0]?.cheap?.model?.provider, a.provider);
 });

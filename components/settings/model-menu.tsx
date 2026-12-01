@@ -66,10 +66,28 @@ export function ModelMenuList({
 	const visionItems = vision
 		? models?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
 		: models;
+	const [chosenProvider, setChosenProvider] = useState<string | null>(null);
+	const providers = [...new Set(visionItems?.map(model => model.provider))];
+	const activeProvider = chosenProvider && providers.includes(chosenProvider) ? chosenProvider : null;
+	const visibleItems = activeProvider ? visionItems?.filter(model => model.provider === activeProvider) : visionItems;
 	return (
 		<>
+			{providers.length > 1 && <div role="group" aria-label="Model providers" className="mb-2 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+				{[null, ...providers].map(provider => <button
+					key={provider === null ? "all-providers" : `provider:${provider}`}
+					type="button"
+					data-testid={`model-provider-${provider ?? "all"}`}
+					aria-pressed={activeProvider === provider}
+					onClick={() => setChosenProvider(provider)}
+					className={`rounded-full border px-2 py-1 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring ${activeProvider === provider ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted"}`}
+				>
+					{provider === null ? "All providers" : subscriptionLabel(`${provider}:`) ?? provider}
+					{provider !== null && ` (${visionItems?.filter(model => model.provider === provider).length})`}
+				</button>)}
+			</div>}
 			<SearchMenuList
-				items={visionItems}
+				key={activeProvider ?? "all"}
+				items={visibleItems}
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
 				compare={(a, b) => a.id.localeCompare(b.id)}
