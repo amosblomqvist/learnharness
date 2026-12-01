@@ -33,11 +33,7 @@ import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
-import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
-import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
-import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
-import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
@@ -48,15 +44,13 @@ import {
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
-import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
-import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
+import { persistTurn, triggerCheckExtraction, triggerLessonSwitchExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { hasProbeDone, hasUnresolvedQuestion } from "../core/native-messages.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -67,7 +61,6 @@ import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
-	assertPluginQuestionInputAllowed,
 	assertNativeSubmissionTarget,
 	inputAppends,
 	parseChatInput,
@@ -217,7 +210,6 @@ export async function handleChatInput(
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
-	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -225,36 +217,13 @@ export async function handleChatInput(
 	let record = initialRecord;
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
-	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
+	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer";
 	try {
-		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
-		if (input.type === "plugin-problem-submission") requirePluginProblemTarget(record, input);
-		if (input.type === "plugin-question-answer") {
-			const pending = pendingPluginQuestionOf(record.messages);
-			if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence))
-				throw new ChatInputError("This question is no longer pending. Sync the saved session before trying again.");
-		}
 	}
 	catch (err) {
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
-	}
-	if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
-		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-	let questionResolver: QuestionTypeResolver | undefined;
-	let problemResolver: ProblemTypeResolver | undefined;
-	if (input.type === "plugin-problem-submission") {
-		try {
-			const host = await getPluginHost();
-			problemResolver = (pluginId, typeId, version) => host.resolveProblemType(pluginId, typeId, version);
-		} catch { return Response.json({ error: "Problem unavailable" }, { status: 400 }); }
-	}
-	if (input.type === "plugin-question-answer") {
-		try {
-			const host = await getPluginHost();
-			questionResolver = (pluginId, typeId, version) => host.resolveQuestionType(pluginId, typeId, version);
-		} catch { return Response.json({ error: "Question unavailable" }, { status: 400 }); }
 	}
 
 	// Refuse an ineligible Retry before catalog refresh, compaction, or any
@@ -340,27 +309,7 @@ export async function handleChatInput(
 		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
-	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedConversation = JSON.stringify(conversation);
-	try {
-		switch (input.type) {
-			case "text": case "thinking":
-				input = { ...input, images: await prepareSubmissionImages(input.images, conversationEngine) };
-				break;
-			case "answer":
-				input = { ...input, answer: { ...input.answer, images: await prepareSubmissionImageChannels(input.answer.images, conversationEngine) } };
-				break;
-			case "plugin-problem-submission":
-				input = { ...input, images: await prepareProblemSubmissionImageChannels(input.images, conversationEngine) };
-				break;
-			case "plugin-question-answer":
-				input = { ...input, images: await prepareSubmissionImageChannels(input.images, conversationEngine) };
-				break;
-		}
-	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
-		throw err;
-	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
@@ -395,22 +344,6 @@ export async function handleChatInput(
 			systemPromptTokens,
 			projectMessages: (current) => {
 				try {
-					if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
-						// The processed result does not exist yet. Count only saved
-						// history + raw side cargo, never a guessed result or an early
-						// plugin callback. The exact assembled request is checked later.
-						if (input.type === "plugin-question-answer") {
-							const pending = pendingPluginQuestionOf(current.messages);
-							if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence)) return current.messages;
-							if (questionCallsOf(current.messages).length || pluginQuestionCallsOf(current.messages).some(call =>
-								(call.status === "answerable" || call.status === "unreadable") && !samePluginQuestionOccurrence(call.occurrence, pending.occurrence))) return current.messages;
-						} else {
-							requirePluginProblemTarget(current, input);
-							if (hasUnresolvedQuestion(current.messages)) return current.messages;
-						}
-						const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) });
-						return updates.length ? [...current.messages, ...updates] : current.messages;
-					}
 					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends(current, input);
 					const after = [...current.messages, ...next];
 					if (hasUnresolvedQuestion(after)) return current.messages;
@@ -427,14 +360,6 @@ export async function handleChatInput(
 		},
 		chatId,
 	);
-	let pluginContributions: AgentBuildOptions["pluginContributions"];
-	if (!buildAgent) {
-		try { pluginContributions = await getPluginAgentContributions(); }
-		catch (error) {
-			// Plugin startup failures must not make the native lesson unusable.
-			console.error("[plugins] Agent contributions unavailable:", error);
-		}
-	}
 	const compactedRecord = stores.chatStore.getChat(chatId);
 	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	record = compactedRecord;
@@ -442,23 +367,15 @@ export async function handleChatInput(
 	// the SAME conversation chain, never a parallel role catalog. No await
 	// may intervene before the save-only write or beginTurn/write below.
 	const staleSubmission = () => Response.json({ code: "submission-stale", error: "The submission target or selected model changed. Your input has been kept." }, { status: 412 });
-	const submissionIsCurrent = (checkModel = true) => {
+	const submissionIsCurrent = () => {
 		if (!freshSubmission) return true;
 		if (record.createdAt !== capturedSession.createdAt || record.kind !== capturedSession.kind) return false;
 		try {
-			if (checkModel) {
-				const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
-				if (!spec || JSON.stringify(spec) !== capturedConversation) return false;
-				const checked = piEngineForSpec(spec, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-				if (submissionImagePolicyKey(checked) !== capturedPolicy || checked.level !== conversationEngine.level) return false;
-			}
-			assertPluginQuestionInputAllowed(record.messages, input);
-			if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
-			if (input.type === "plugin-problem-submission") requirePluginProblemTarget(record, input);
-			if (input.type === "plugin-question-answer") {
-				const pending = pendingPluginQuestionOf(record.messages);
-				if (!pending || pending.questionId !== input.questionId || !samePluginQuestionOccurrence(pending.occurrence, input.occurrence)) return false;
-			}
+			const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
+			if (!spec || JSON.stringify(spec) !== capturedConversation) return false;
+			const checked = piEngineForSpec(spec, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
+			if (checked.level !== conversationEngine.level) return false;
+			assertNativeSubmissionTarget(record.messages, input);
 		} catch { return false; }
 		return true;
 	};
@@ -483,49 +400,20 @@ export async function handleChatInput(
 	// re-fire of an already-landed one) - with claimSteers gone, this wake
 	// input is the only steer appender; in-run delivery rides pi's own
 	// follow-up queue and never builds an input event at all.
-	let preparation: TurnPreparation | undefined;
 	let turnClaimed = false;
 	let handedOff = false;
-	let inputSaved = false;
-	const releaseOwnership = () => {
-		if (preparation) preparation.finish();
-		else { endTurn(chatId); unregisterTurn(chatId); }
-	};
-	// The entire owned region includes grading, persistence and construction.
+	const releaseOwnership = () => { endTurn(chatId); unregisterTurn(chatId); };
+	// The entire owned region includes persistence and construction.
 	// Every pre-handoff exit closes waiting views and releases its own claim.
 	try {
 	let appends;
 	try {
-		assertPluginQuestionInputAllowed(record.messages, input);
-		// A competing preflight can start compaction during the contribution
-		// await above. No await separates this structural check from ownership
-		// or the save-only sibling branch below.
+		// A competing preflight can start compaction during the awaits above.
+		// No await separates this structural check from ownership or the
+		// save-only sibling branch below.
 		if (compactionInFlight(chatId))
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-		if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
-			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
-			const questionSubmission = input.type === "plugin-question-answer" ? preparePluginQuestionSubmission({ id: chatId, messages: record.messages }, input, questionResolver!) : undefined;
-			const problemSubmission = input.type === "plugin-problem-submission" ? preparePluginProblemSubmission(record, input, problemResolver!) : undefined;
-			const submission = questionSubmission ?? problemSubmission!;
-			const work = questionSubmission?.grade ?? problemSubmission?.process;
-			if (work) {
-				const claim = claimPreparingTurn(chatId);
-				if (!claim) return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-				preparation = claim;
-				turnClaimed = true;
-				const outcome = await work(preparation.signal);
-				// No captured history may be written after asynchronous plugin processing.
-				const current = stores.chatStore.getChat(chatId);
-				if (!current || !preparation.isCurrent()) return staleSubmission();
-				record = current;
-				// Admission pins this submission's model/provider. Later picker
-				// changes apply to the next request, not to this accepted work.
-				if (!submissionIsCurrent(false)) return staleSubmission();
-				preparation.signal.throwIfAborted();
-				appends = submission.finish({ id: chatId, kind: record.kind, messages: record.messages }, outcome);
-			} else appends = submission.finish({ id: chatId, kind: record.kind, messages: record.messages });
-		} else appends = input.type === "steers"
+		appends = input.type === "steers"
 			? input.steers.filter((s) => !steerDelivered(record.messages, s.id))
 			: inputAppends(record, input);
 	} catch (err) {
@@ -545,9 +433,9 @@ export async function handleChatInput(
 	// the sibling question permanently pre-fix). Nothing else can generate
 	// while a question dangles (job wakes wait, continuation folds refuse,
 	// the composer gates), so adjacency holds by construction.
-	if ((input.type === "answer" || input.type === "plugin-question-answer") && hasUnresolvedQuestion([...record.messages, ...appends])) {
+	if (input.type === "answer" && hasUnresolvedQuestion([...record.messages, ...appends])) {
 		const merged = [...record.messages, ...appends];
-		try { stores.chatStore.saveMessages(chatId, merged); inputSaved = true; }
+		try { stores.chatStore.saveMessages(chatId, merged); }
 		catch (err) {
 			console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 			return new Response("Your input could not be saved. Please try again.", { status: 500 });
@@ -559,7 +447,7 @@ export async function handleChatInput(
 	// One turn per chat, ever. A second request while a turn runs means a
 	// stale/remounted client raced a live one — letting it through would
 	// double-run the teacher and clobber the first turn's persist.
-	if (!preparation && !beginTurn(chatId)) {
+	if (!beginTurn(chatId)) {
 		console.info(`[chat ${chatId}] turn already in flight — request rejected`);
 		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 	}
@@ -580,7 +468,7 @@ export async function handleChatInput(
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
 	}, afterInput);
-	const withSideQuestions = input.type === "answer" || input.type === "retry-question" || input.type === "plugin-question-answer" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
+	const withSideQuestions = input.type === "answer" || input.type === "retry-question" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
 	const prospective = [...record.messages, ...withSideQuestions].filter((message) => !retryOmissions.has(message.id));
 	const sideContextBlocked = sideQuestions.length > 0 && !fitsSideContext(prospective);
 	// An automatic batch has not been admitted; refuse it without persisting
@@ -601,13 +489,16 @@ export async function handleChatInput(
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
 	try {
-		if (!stagedAutomatic) {
-			stores.chatStore.saveMessages(chatId, merged);
-			inputSaved = true;
-		}
+		if (!stagedAutomatic) stores.chatStore.saveMessages(chatId, merged);
 	} catch (err) {
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
+	}
+	// LESSON END (owner, 2026-11-30): a learner submission in another
+	// session — a new lesson or practice — ends the previous lesson; its
+	// teaching no passed check claimed is added to the graph.
+	if (freshSubmission && extractionEnabled(effective.graph) && process.env.NODE_ENV !== "test") {
+		triggerLessonSwitchExtraction(stores, extraction, chatId);
 	}
 	// Visibility bookkeeping is not the canonical save. Its failure must
 	// neither misreport a saved input as lost nor prevent the turn running.
@@ -673,7 +564,6 @@ export async function handleChatInput(
 	});
 	let pendingSideBudgetError: Error | undefined;
 	const agentOpts: AgentBuildOptions = {
-		pluginContributions,
 		engine,
 		callPurpose,
 		requestCycle,
@@ -843,7 +733,6 @@ export async function handleChatInput(
 			},
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
-				if (preparation && !preparation.isCurrent()) return;
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
@@ -858,7 +747,6 @@ export async function handleChatInput(
 				settleSteers(chatId, persisted, true, constructed);
 			},
 			onFinish: (turnMessages, isAborted) => {
-				if (preparation && !preparation.isCurrent()) return;
 				// Wave B: append only messages past the temporary agent prefix.
 				// Retry's saved record still includes its earlier failed attempts.
 				// Unadmitted reference entries cannot become delivery watermarks
@@ -884,11 +772,14 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
-					// Fresh per-turn read of the graph section's chunk budget
-					// (extraction-UX redesign, 2026-09-24): the trigger compares
-					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+				// THE GRAPH FOLLOWS THE PLAN (owner, 2026-11-30): a turn carrying a
+				// check answer (or the teacher's pass_step) adds each passed step's prose (and the turn that
+				// first passes the goal ends the lesson — this turn's answers sit
+				// after the pre-turn record's last assistant message, siblings
+				// saved without a turn included). Skipped under tests: scripted
+				// chats are fixtures, not knowledge (the triggers are tested directly).
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph) && (input.type === "answer" || stamped.some((m) => m.role === "toolResult" && m.toolName === "pass_step")) && process.env.NODE_ENV !== "test") {
+					triggerCheckExtraction(stores, extraction, chatId, record.messages.findLastIndex((m) => m.role === "assistant") + 1);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
@@ -953,41 +844,24 @@ export async function handleChatInput(
 		// (POST /api/activity/abort, kind "turn"). Registration after the
 		// runPiTurn call is race-free: the agent loop only ticks in later
 		// microtasks, so settle (and thus unregister) cannot beat us here.
-		if (preparation) preparation.handoff(handle);
-		else registerTurn(chatId, handle);
+		registerTurn(chatId, handle);
 		handedOff = true;
 		// CONNECTION DIET B (owner, 2026-10-10 — the parallel-session freeze
 		// postmortem): the POST no longer holds the turn's SSE stream open for
 		// its whole duration. It acknowledges acceptance and CLOSES; the
 		// submitter attaches through GET /api/chats/[id]/stream — the same
 		// universal reattach wire a returning visitor uses. The browser's
-		// 6-connections-per-origin pool is the scarce resource. A graded
-		// submission is the explicit exception: its POST stays open through
-		// grading and the canonical save, then closes before teacher output. The
+		// 6-connections-per-origin pool is the scarce resource. The
 		// turn itself is a server-side process (ruling 2026-09-25) — it never
 		// needed this connection, only a view did.
 		if (stagedAutomatic && requestCycle && !(await requestCycle.admission)) return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		return Response.json({ ok: true });
 	} catch (err) {
 		console.error(`[chat ${chatId}] turn failed to start:`, err);
-		if (preparation && inputSaved) {
-			// The answer and outcome are already durable. Report the later
-			// teacher failure through the existing retained stream notice.
-			rememberTurnFailure(chatId, "Failed to start the turn");
-			return Response.json({ ok: true });
-		}
 		return Response.json({ error: "Failed to start the turn" }, { status: 500 });
 	}
 	} catch (err) {
-		if (preparation && inputSaved) {
-			console.error(`[chat ${chatId}] accepted answer continuation failed:`, err);
-			rememberTurnFailure(chatId, "Failed to start the turn");
-			return Response.json({ ok: true });
-		}
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
-		if (preparation?.signal.aborted) {
-			return Response.json({ error: preparation.signal.reason instanceof Error ? preparation.signal.reason.message : "Question unavailable" }, { status: 409 });
-		}
 		if (turnClaimed) {
 			console.error(`[chat ${chatId}] turn failed to start:`, err);
 			return Response.json({ error: "Failed to start the turn" }, { status: 500 });
@@ -996,10 +870,10 @@ export async function handleChatInput(
 	} finally {
 		if (turnClaimed && !handedOff) {
 			try {
-				if (!preparation || preparation.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
+				applyParkedDismissal(stores.chatStore, chatId);
 			} catch (err) { console.error(`[chat ${chatId}] parked dismissal failed:`, err); }
 			finally {
-				if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);
+				unregisterLiveAgent(chatId);
 				releaseOwnership();
 			}
 		}

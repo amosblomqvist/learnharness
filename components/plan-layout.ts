@@ -1,7 +1,7 @@
 /**
  * PLAN LAYOUT — where every plan box goes and how big it is. Pure: no DOM,
- * no React. Shared by the in-chat block, the popup and the dock marginalia
- * (components/plan-block.tsx, components/plan-window.tsx).
+ * no React. Used by the in-chat block
+ * (components/plan-block.tsx).
  *
  * Usage: `blockLayout(nodes, edges, measure)`. `measure` answers "where do
  * this title's lines break, how wide is each line, and at what font size?"

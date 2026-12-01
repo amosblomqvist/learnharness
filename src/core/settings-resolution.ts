@@ -37,7 +37,6 @@ import {
 	type BackgroundModelRole,
 	type DisclosureKind,
 	type FactorySettings,
-	type GeneralSettings,
 	type DictationSettings,
 	type CompactionSettings,
 	type CustomModel,
@@ -80,7 +79,6 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
-	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
 	agent: {
 		workerRequestConcurrency: number;
@@ -203,9 +201,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		models[role] = resolveModelSpec(role, agent.models?.[role], modelsSection);
 	}
 	return {
-		general: {
-			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
-		},
 		dictation: {
 			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
 		},
@@ -248,10 +243,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			// The RENDERING switch (owner, 2026-10-06): display-only — gates
 			// the home's main view (canvas vs chains), never the data.
 			rendering: graph.rendering ?? FACTORY_SETTINGS.graph.rendering,
-			// The chunk budget (extraction-UX redesign, 2026-09-24): absent
-			// (pre-redesign record, fresh install) resolves to the factory
-			// 4096; the sanitizer has already clamped/floored any stored value.
-			extractionChunkTokens: graph.extractionChunkTokens ?? FACTORY_SETTINGS.graph.extractionChunkTokens,
 		},
 		compaction: {
 			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,

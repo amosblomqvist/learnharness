@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { GraphScreen } from "../components/graph-screen.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { mountApp } from "./helpers/mount-app.tsx";
 
 const prop = (id: string, statement: string) => ({ id, name: id, statement, aliases: [], createdAt: "", provenance: [] });
 const snapshot = (n: number) => ({
@@ -24,7 +24,7 @@ async function mountGraph(n: number) {
 		if (url === "/api/models") return Response.json({ models: [], slots: {}, providers: [] });
 		return Response.json({});
 	}) as typeof globalThis.fetch;
-	const f = await mountPluginChrome({ activate() {} }, <SettingsDialogProvider><GraphScreen /></SettingsDialogProvider>, { pathname: "/graph", fetch });
+	const f = await mountApp(<SettingsDialogProvider><GraphScreen /></SettingsDialogProvider>, { pathname: "/graph", fetch });
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
 	return f;
 }

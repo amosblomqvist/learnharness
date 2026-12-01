@@ -2,19 +2,53 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { VIDEO_FPS, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
+import { VIDEO_FPS, cloneVoiceId, deletedVoiceMessage, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
-import { rewriteSceneHeader, sceneHeader } from "../agent/video/coder.ts";
+import { HEADER_BLOCK, sceneHeader } from "../agent/video/coder.ts";
 import { runtimePaths } from "./runtime/paths.ts";
 import { ownEspeakData, ownSandbox, ownVoiceHome, toolEnv, toolPaths } from "./own-tools.ts";
 import { killTree, runSandboxed, toolsRoot, withoutSecrets, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
+import { getVoice, voiceDeps } from "./voices.ts";
+
+/** Give a scene file today's `header` when its fixed header block (the file's start) differs:
+ *  old projects' headers point at a tools folder in the home folder that the app no longer uses.
+ *  Only that exact block is replaced; a file without it, or that is no plain file inside `dir`,
+ *  is left alone. The new text goes to a fresh file beside it that is renamed over the old one,
+ *  so a crash never leaves the model's code half-written. */
+export function rewriteSceneHeader(file: string, header: string, dir = path.dirname(file)): void {
+	const real = plainFileInside(file, dir);
+	if (!real) return;
+	let text: string;
+	let mode: number;
+	let fd: number;
+	try { fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return; }
+	try {
+		const st = fs.fstatSync(fd);
+		if (!st.isFile()) return;
+		mode = st.mode & 0o777;
+		text = fs.readFileSync(fd, "utf8");
+	} finally {
+		fs.closeSync(fd);
+	}
+	const block = HEADER_BLOCK.exec(text)?.[0];
+	if (block === undefined || block === header) return;
+	const tmp = path.join(path.dirname(real), `.${path.basename(real)}.${process.pid}.${Date.now()}.tmp`);
+	try {
+		fs.writeFileSync(tmp, `${header}${text.slice(block.length)}`, { flag: "wx", mode });
+		// Still the same plain file inside `dir`: never rename over something swapped in meanwhile.
+		if (plainFileInside(real, dir) !== real) return;
+		fs.renameSync(tmp, real);
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
+}
 
 /**
  * The mechanical steps of a video (project 3), through the skill's own
- * video_utils: narration (Kokoro), rendering (sandboxed Manim), joining
- * (ffmpeg, plus the rewind for shorts) and captions (always on, burned in,
+ * video_utils: narration (Kokoro, or a cloned voice with ZONOS3-Mini), rendering (sandboxed Manim), joining
+ * (ffmpeg) and captions (always on, burned in,
  * in CMU Concrete — the lessons' academic font — with an .srt alongside).
  */
 
@@ -47,6 +81,9 @@ export const mediaDeps = {
 	/** The app's own Python: always isolated (-I), so nothing in its working folder is ever imported,
 	 *  and writing no bytecode (-B; -I ignores PYTHONDONTWRITEBYTECODE), so python/video_utils stays clean. */
 	python: (args: string[], o: RunOpts): Promise<RunResult> => run(videoPython(), ["-B", ...(args[0] === "-I" ? args : ["-I", ...args])], o, { ...serverEnv(), ...o.env }),
+	/** The Voice clone Python (ZONOS3-Mini and mlx-whisper), isolated and writing no bytecode like the app's,
+	 *  with ZONOS3's tokenizer cache in the runtime (it would otherwise write ~/.cache/zonos3-mlx). */
+	zonosPython: (args: string[], o: RunOpts): Promise<RunResult> => run(toolPaths().zonosPython, ["-B", ...args], o, { ...serverEnv(), ZONOS3_MLX_CACHE: path.join(runtimePaths().cache, "zonos3-mlx"), ...o.env }),
 	ffmpeg: (args: string[], o: RunOpts): Promise<RunResult> => run(toolPaths().ffmpeg, args, o, serverEnv()),
 	sandboxed: runSandboxed,
 	/** A media file's length in seconds (ffprobe); 0 when it can't be read. */
@@ -118,7 +155,6 @@ export function frameTimes(durations: unknown, scene: { name: string; segments: 
 
 const TTS_PROGRAM = [
 	"import json, os, re, sys",
-	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro only: never the voice clone (owner)",
 	"cfg = json.load(sys.stdin)",
 	"sys.path.insert(0, cfg['root'])",
 	// misaki points espeak at the env's own data when it is imported; point it at the short copy instead.
@@ -165,16 +201,46 @@ async function withShortEspeakData<T>(run: (data: string) => Promise<T>): Promis
 	}
 }
 
+/** A cloned voice (ZONOS3-Mini): the voice's fingerprint, the GGUFs, and the dictation model that times the words.
+ *  Of the pronunciations, only the respellings apply (said as plain text); the sounds are Kokoro's own codes. */
+const CLONE_TTS_PROGRAM = [
+	"import json, sys",
+	"cfg = json.load(sys.stdin)",
+	"sys.path.insert(0, cfg['root'])",
+	"from video_utils.tts import generate_and_save",
+	"generate_and_save(cfg['scenes'], cfg['audio_dir'], short=cfg['short'], zonos=cfg['zonos'])",
+];
+
+/** A cloned voice's fingerprint, or a readable refusal: the voice was deleted, or its tools can't run here yet. */
+function cloneVoice(id: string, settings: VideoSettings): number[] {
+	const voice = getVoice(id);
+	if (!voice) throw new Error(deletedVoiceMessage(settings.voiceName));
+	const tools = voiceDeps.tools();
+	if (tools === "unsupported") throw new Error("Cloned voices need a Mac with Apple silicon.");
+	if (tools !== "ready") throw new Error("Voice tools aren't set up yet.");
+	return voice.embedding;
+}
+
 export async function generateNarration(script: Pick<VideoScript, "scenes" | "pronunciations">, paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<unknown> {
+	const clone = cloneVoiceId(settings.voice);
+	const embedding = clone ? cloneVoice(clone, settings) : null;
 	fs.rmSync(paths.audio, { recursive: true, force: true }); // never append to old audio
 	fs.mkdirSync(paths.audio, { recursive: true });
-	const { phonemes, respell } = pronunciationsFor(script);
-	// Your own voice model: Kokoro finds it by name in a Hugging Face home of its own for this run.
-	const voice = ownVoiceHome();
-	const r = await withShortEspeakData((espeak_data) => {
-		const input = JSON.stringify({ root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short", voice: settings.voice, phonemes, respell, espeak_data });
-		return mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000, ...(voice ? { env: { HF_HOME: voice.home } } : {}) });
-	}).finally(() => voice?.cleanup());
+	const base = { root: toolsRoot(), scenes: ttsScenes(script), audio_dir: paths.audio, short: settings.kind === "short" };
+	let r: RunResult;
+	if (embedding) {
+		const t = toolPaths();
+		const input = JSON.stringify({ ...base, zonos: { model_dir: t.zonosModel, embedding, whisper_model: t.dictationModel, respell: pronunciationsFor(script).respell } });
+		r = await mediaDeps.zonosPython(py(CLONE_TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
+	} else {
+		const { phonemes, respell } = pronunciationsFor(script);
+		// Your own voice model: Kokoro finds it by name in a Hugging Face home of its own for this run.
+		const voice = ownVoiceHome();
+		r = await withShortEspeakData((espeak_data) => {
+			const input = JSON.stringify({ ...base, voice: settings.voice, phonemes, respell, espeak_data });
+			return mediaDeps.python(py(TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000, ...(voice ? { env: { HF_HOME: voice.home } } : {}) });
+		}).finally(() => voice?.cleanup());
+	}
 	check(r, "Narration");
 	return JSON.parse(fs.readFileSync(paths.durations, "utf8")) as unknown;
 }
@@ -218,14 +284,6 @@ export async function renderScene(name: string, paths: ProjectPaths, settings: V
 
 // ─── Join ──────────────────────────────────────────────────────────────────
 
-const REWIND_PROGRAM = [
-	"import json, sys",
-	"cfg = json.load(sys.stdin)",
-	"sys.path.insert(0, cfg['root'])",
-	"from video_utils.rewind import add_rewind",
-	"add_rewind(cfg['video'], cfg['output'], duration=cfg['duration'])",
-];
-
 export async function joinVideo(sceneNames: string[], paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<{ video: string; cover?: string }> {
 	const slug = slugOf(paths);
 	fs.mkdirSync(paths.output, { recursive: true });
@@ -249,22 +307,20 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", muxed), "-c", "copy", video], o), "Joining the scenes");
 		return { video };
 	}
-	// Short: the picture, then its rewind; the narration padded with silence under the rewind.
+	// Short: the picture, held until the narration ends, with the narration over it.
 	const raw = path.join(paths.output, `${slug}_scenes.mp4`);
 	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("scenes.txt", sceneNames.map((n) => renderedPath(n, paths, settings))), "-c", "copy", raw], o), "Joining the scenes");
 	const narration = path.join(paths.output, `${slug}_narration.mp3`);
 	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("audio.txt", sceneNames.map((n) => path.join(paths.audio, `${n}.mp3`))), "-c", "copy", narration], o), "Joining the narration");
-	// The picture must last as long as the voice before the rewind is added, or the last words are cut.
+	// The picture must last as long as the voice, or the last words are cut.
 	let picture = raw;
 	const hold = await holdFor(raw, narration);
 	if (hold) {
 		picture = path.join(paths.output, `${slug}_padded.mp4`);
 		check(await mediaDeps.ffmpeg(["-y", "-i", raw, ...holdArgs(hold), "-an", picture], o), "Holding the last frame");
 	}
-	const rewound = path.join(paths.output, `${slug}_rewound.mp4`);
-	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.root, input: JSON.stringify({ root: toolsRoot(), video: picture, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
 	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
-	check(await mediaDeps.ffmpeg(["-y", "-i", rewound, "-i", narration, "-c:v", "copy", "-filter:a", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
+	check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", narration, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
 	const cover = path.join(paths.final, `${slug}_cover.png`);
 	check(await mediaDeps.ffmpeg(["-y", "-ss", "1", "-i", video, "-frames:v", "1", cover], o), "The cover frame");
 	return { video, cover };

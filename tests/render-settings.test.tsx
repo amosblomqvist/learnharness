@@ -59,7 +59,7 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(html.includes('aria-modal="true"'));
 		assert.ok(html.includes('aria-label="Close settings"'));
 		const buttons = [...document.querySelectorAll('[data-testid="settings-nav"] button')];
-		assert.deepEqual(buttons.map((b) => b.textContent), ["Models", "Providers and keys", "Dictation", "Tools", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts"]);
+		assert.deepEqual(buttons.map((b) => b.textContent), ["Models", "Providers and keys", "Dictation", "Tools", "Voice", "Usage", "Knowledge graph", "Prompts and tools", "Shortcuts"]);
 		assert.equal(document.querySelectorAll('[data-testid="settings-nav"] svg').length, 0, "plain labels, no icons");
 		assert.ok(tagOf(html, "settings-nav-models").includes('aria-current="true"'));
 		assert.match(html, /Settings<span[^>]*>\/<\/span><span[^>]*>Models<\/span>/, "the title bar names the page");
@@ -291,22 +291,6 @@ describe("GraphSection — master switch + chunk budget (wave 7 + 2026-10-02)", 
 	it("there is no graph rendering row (the chains view is gone)", () => {
 		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
 		assert.ok(!html.includes('data-testid="graph-row-rendering"'));
-	});
-
-	it("the chunk-budget row: unset shows EMPTY with the factory placeholder + hint — one truth with the trigger", () => {
-		const html = renderToStaticMarkup(<GraphSection graph={undefined} onSectionChange={() => true} />);
-		const input = tagOf(html, "input-chunk-tokens");
-		assert.ok(input.includes('placeholder="4096"'), "the placeholder IS the resolved factory default");
-		assert.ok(!/value="\d/.test(input), "unset renders EMPTY, not a materialized 4096");
-		assert.ok(html.includes("Every 4096 tokens of new conversation"), "the hint reports the resolved truth");
-	});
-
-	it("a stored budget shows its value and denominates the hint", () => {
-		const html = renderToStaticMarkup(
-			<GraphSection graph={{ enabled: true, extractionChunkTokens: 6000 }} onSectionChange={() => true} />,
-		);
-		assert.ok(tagOf(html, "input-chunk-tokens").includes('value="6000"'));
-		assert.ok(html.includes("Every 6000 tokens of new conversation"));
 	});
 });
 

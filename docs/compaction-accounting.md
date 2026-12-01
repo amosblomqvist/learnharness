@@ -22,7 +22,7 @@ Output is excluded; one-hour writes are a subset of writes and are not counted t
 
 ## Prompt-cache retention
 
-Under **Settings → Agent → Models → Show advanced settings**, each Strong/Cheap/Vision slot has a **Cache** dropdown. Hiding advanced settings does not reset it.
+Under **Settings → Models → Show advanced settings**, each Strong/Cheap/Vision slot has a **Cache** dropdown. Hiding advanced settings does not reset it.
 
 | Choice | Request behavior |
 | --- | --- |
@@ -31,7 +31,7 @@ Under **Settings → Agent → Models → Show advanced settings**, each Strong/
 | Short retention | Pass Pi's `short` preference. |
 | Long retention | Pass Pi's `long` preference; cache writes may cost more. |
 
-These are **provider-dependent preferences**, not fixed-duration or cache-hit promises. Some adapters ignore them, subscription transports may omit them, and custom endpoints may reject unsupported parameters. LearnHarness does not retry with a different preference.
+These are **provider-dependent preferences**, not fixed-duration or cache-hit promises. Some adapters ignore them, subscription transports may omit them, and custom endpoints may reject unsupported parameters. Just Learn Things does not retry with a different preference.
 
 Sessions inherit Strong's retention preference while keeping their own model choices. Background roles inherit their assigned slot's preference, even with a model override; summarization uses the conversation preference. Changes apply at the next model request, including an existing loop, without altering an in-flight call or issuing warm-up calls. Explicit choices override Pi's retention environment preference; Pi default removes the explicit choice.
 
@@ -58,11 +58,11 @@ Compaction summarizes older context for future requests; original messages remai
 
 [`src/core/compaction.ts`](../src/core/compaction.ts) ports cutoff selection and default sizing heuristics from **@earendil-works/pi-coding-agent 1.4.0**, without a coding-agent dependency. It walks backward to an approximate **20,000-token retained tail**, selecting a valid user/assistant boundary and preserving preceding calls when trailing results require them. Text/thinking/tool names/arguments use characters ÷ 4; images get a fixed 1,200-token allowance. Whole messages can overshoot; this is not an exact size guarantee, and encrypted signatures are not measured or stripped.
 
-LearnHarness retains its own educational summary prompt, plan continuity, scheduling, authorization, and persistence. A cut dropping no history does not summarize. Requests include the latest summary once, then the retained transcript; later summaries receive the prior summary once plus newly superseded material. Unresolved cutoffs retain the existing full-history fallback. Output-limit (`length`) summaries fail rather than checkpointing incomplete output.
+Just Learn Things retains its own educational summary prompt, plan continuity, scheduling, authorization, and persistence. A cut dropping no history does not summarize. Requests include the latest summary once, then the retained transcript; later summaries receive the prior summary once plus newly superseded material. Unresolved cutoffs retain the existing full-history fallback. Output-limit (`length`) summaries fail rather than checkpointing incomplete output.
 
 ### Optional reasoning-aware estimates (OpenAI Responses only)
 
-Under **Settings → Agent → Context**, immediately below the compaction threshold,
+Under **Settings → Prompts and tools → Context**, immediately below the compaction threshold,
 **Include reasoning in token estimates (OpenAI Responses only)** enables a
 reasoning-aware extension to the native heuristic. It defaults **off**, including
 for existing settings without `compaction.includeReasoning`. Changes apply to

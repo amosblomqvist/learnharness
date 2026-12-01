@@ -3,15 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene } from "../src/server/video-media.ts";
+import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, renderScene, rewriteSceneHeader } from "../src/server/video-media.ts";
 import { projectPaths } from "../src/store/videos.ts";
 import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
 import { videoPython } from "../src/server/video-tools.ts";
-import { rewriteSceneHeader, sceneHeader } from "../src/agent/video/coder.ts";
+import { sceneHeader } from "../src/agent/video/coder.ts";
 import { toolsRoot } from "../src/server/video-sandbox.ts";
 import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
-import { checkOwnCopy, ownCopyRoots, ownToolsDeps } from "../src/server/own-tools.ts";
+import { checkOwnCopy, ownCopyRoots, ownToolsDeps, toolPaths } from "../src/server/own-tools.ts";
 import { PINS } from "../src/server/runtime/manifest.ts";
+import { voiceDeps } from "../src/server/voices.ts";
 
 const original = { ...mediaDeps };
 type Call = { kind: "python" | "ffmpeg" | "sandboxed"; args: string[]; input?: string; cwd?: string };
@@ -20,6 +21,13 @@ let root = "";
 /** Everything a call ran: its program (arguments) and its input. */
 const body = (c: Call) => `${c.args.join(" ")}\n${c.input ?? ""}`;
 const ok = { code: 0, stdout: "", stderr: "", denied: [], timedOut: false };
+/** What a narration program leaves behind: durations.json in its audio folder. */
+function writeDurations(input?: string) {
+	if (!input?.includes('"audio_dir"')) return;
+	const cfg = JSON.parse(input) as { audio_dir: string };
+	fs.mkdirSync(cfg.audio_dir, { recursive: true });
+	fs.writeFileSync(path.join(cfg.audio_dir, "durations.json"), JSON.stringify({ Scene1_A: { scene_duration: 3 }, segments: {} }));
+}
 
 beforeEach(() => {
 	root = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-media-"));
@@ -27,11 +35,7 @@ beforeEach(() => {
 	Object.assign(mediaDeps, {
 		python: async (args: string[], o: { input?: string; cwd?: string }) => {
 			calls.push({ kind: "python", args, input: o.input, cwd: o.cwd });
-			if (o.input?.includes('"audio_dir"')) {
-				const cfg = JSON.parse(o.input) as { audio_dir: string };
-				fs.mkdirSync(cfg.audio_dir, { recursive: true });
-				fs.writeFileSync(path.join(cfg.audio_dir, "durations.json"), JSON.stringify({ Scene1_A: { scene_duration: 3 }, segments: {} }));
-			}
+			writeDurations(o.input);
 			return ok;
 		},
 		ffmpeg: async (args: string[], o: { cwd?: string }) => { calls.push({ kind: "ffmpeg", args, cwd: o.cwd }); return ok; },
@@ -46,7 +50,8 @@ beforeEach(() => {
 	});
 });
 const savedTools = { ...ownToolsDeps };
-afterEach(() => { Object.assign(mediaDeps, original); Object.assign(ownToolsDeps, savedTools); });
+const savedVoices = { ...voiceDeps };
+afterEach(() => { Object.assign(mediaDeps, original); Object.assign(ownToolsDeps, savedTools); Object.assign(voiceDeps, savedVoices); });
 
 const script: VideoScript = { title: "GD", slug: "gd", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "Hi {X} there.", onScreen: "" }] }, { name: "Scene2_B", title: "B", part: "example", segments: [{ key: "s2_seg1", text: "Bye.", onScreen: "" }] }] };
 const settings = (kind: "full" | "short" = "full", voice: "am_puck" | "af_heart" = "am_puck"): VideoSettings => ({ kind, sources: [], minutes: kind === "short" ? 1 : 5, voice, review: false, concept: "" });
@@ -135,6 +140,31 @@ test("narration: your own voice model is the Kokoro-82M Kokoro loads by name, of
 	assert.ok(home);
 	assert.equal(fs.existsSync(home), false, "removed when the run ends");
 	assert.equal(fs.existsSync(voice), true, "your folder is never touched");
+});
+
+test("deleted voice fails narration readably", async () => {
+	voiceDeps.dataDir = () => root;
+	voiceDeps.tools = () => "ready";
+	const p = projectPaths("vid_abc123", "gd", root);
+	await assert.rejects(generateNarration(script, p, { ...settings(), voice: "clone:noah-a1b2c3", voiceName: "Noah" }), { message: 'The voice "Noah" was deleted. Pick another voice.' });
+	assert.equal(calls.length, 0, "nothing ran");
+});
+
+test("clone voice runs the zonos program with the voice's embedding, not Kokoro", async () => {
+	const embedding = Array.from({ length: 192 }, (_, i) => i / 192);
+	fs.mkdirSync(path.join(root, "voices"));
+	fs.writeFileSync(path.join(root, "voices", "noah-a1b2c3.json"), JSON.stringify({ id: "noah-a1b2c3", name: "Noah", embedding, createdAt: "2026-11-30T00:00:00.000Z" }));
+	voiceDeps.dataDir = () => root;
+	voiceDeps.tools = () => "ready";
+	let zonos: Call | undefined;
+	mediaDeps.zonosPython = async (args, o) => { zonos = { kind: "python", args, input: o.input }; writeDurations(o.input); return ok; };
+	const durations = await generateNarration(script, projectPaths("vid_abc123", "gd", root), { ...settings(), voice: "clone:noah-a1b2c3", voiceName: "Noah" });
+	assert.equal(calls.length, 0, "the app's Video Python (Kokoro) never runs");
+	const cfg = JSON.parse(zonos!.input!) as { zonos: { model_dir: string; embedding: number[]; whisper_model: string; respell: Record<string, string> }; voice?: string };
+	assert.deepEqual(cfg.zonos, { model_dir: toolPaths().zonosModel, embedding, whisper_model: toolPaths().dictationModel, respell: {} });
+	assert.equal(cfg.voice, undefined);
+	assert.match(body(zonos!), /generate_and_save\(.*zonos=cfg\['zonos'\]/);
+	assert.deepEqual(durations, { Scene1_A: { scene_duration: 3 }, segments: {} });
 });
 
 test("render alongside others: each scene gets its own Manim folder (LaTeX files can't collide) and lands where join looks", async () => {
@@ -296,7 +326,7 @@ test("render: a scene file that is a link is never followed by the header rewrit
 	assert.equal(fs.readFileSync(path.join(root, "elsewhere", path.basename(p.sceneFile)), "utf8"), text);
 });
 
-test("join: each scene muxed with its audio then concatenated; shorts rewind, then pad the narration", async () => {
+test("join: each scene muxed with its audio then concatenated; shorts mux the held picture with the narration, no rewind", async () => {
 	const p = projectPaths("vid_abc123", "gd", root);
 	const full = await joinVideo(["Scene1_A", "Scene2_B"], p, settings("full"));
 	assert.equal(full.video, path.join(p.final, "gd.mp4"));
@@ -306,9 +336,10 @@ test("join: each scene muxed with its audio then concatenated; shorts rewind, th
 	assert.ok(calls.some((c) => c.kind === "ffmpeg" && c.args.includes("concat")));
 	calls = [];
 	const short = await joinVideo(["Scene1_A"], p, settings("short"));
-	const order = calls.map((c) => (c.kind === "python" && body(c).includes("add_rewind") ? "rewind" : c.args.includes("apad") ? "apad" : c.args.includes("-frames:v") ? "cover" : "other"));
-	assert.ok(order.indexOf("rewind") < order.indexOf("apad"), order.join(","));
-	assert.match(body(calls.find((c) => body(c).includes("add_rewind"))!), /"duration": 1\.2/);
+	assert.ok(!calls.some((c) => body(c).includes("add_rewind")), "no rewind");
+	assert.ok(!calls.some((c) => c.args.includes("apad")), "no silence padding");
+	const narrationMux = calls.find((c) => c.kind === "ffmpeg" && c.args.includes(path.join(p.output, "gd_narration.mp3")) && c.args.includes("-shortest"))!;
+	assert.equal(narrationMux.args[narrationMux.args.indexOf("-i") + 1], path.join(p.output, "gd_scenes.mp4"));
 	assert.ok(short.cover?.endsWith("gd_cover.png"));
 });
 
@@ -345,8 +376,8 @@ test("when the voice outlasts the picture, the last frame holds instead of the w
 	assert.ok(mux.args.join(" ").includes("tpad=stop_mode=clone:stop_duration=2.5"), mux.args.join(" "));
 	calls = [];
 	await joinVideo(["Scene1_A"], p, settings("short"));
-	const rewindInput = JSON.parse(calls.find((c) => c.args.join(" ").includes("add_rewind"))!.input!) as { video: string };
-	assert.match(rewindInput.video, /_padded\.mp4$/, "the rewind starts from the padded picture");
+	const narrationMux = calls.find((c) => c.kind === "ffmpeg" && c.args.some((a) => a.endsWith("_narration.mp3")) && c.args.includes("-shortest"))!;
+	assert.match(narrationMux.args[narrationMux.args.indexOf("-i") + 1]!, /_padded\.mp4$/, "the narration goes over the held picture");
 	assert.ok(calls.some((c) => c.kind === "ffmpeg" && c.args.join(" ").includes("tpad=stop_mode=clone:stop_duration=2.5")));
 	calls = [];
 	mediaDeps.probe = async () => 10;
@@ -361,7 +392,6 @@ test("the app's own Python never runs from the model-writable folder and never i
 	assert.equal(call.args[0], "-I", "isolated mode: the working folder is not on sys.path");
 	assert.notEqual(call.cwd, p.intermediate);
 	assert.ok(!call.cwd?.startsWith(p.intermediate));
-	assert.match(body(call), /NOTES_TO_VIDEO_TTS[^\n]*kokoro/, "Kokoro is pinned; no voice clone");
 });
 
 test("live: a planted json.py next to the app's Python is not imported", { skip: !fs.existsSync(videoPython()) && "no runtime video env" }, async () => {

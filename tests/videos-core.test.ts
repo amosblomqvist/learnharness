@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	BEAT_GAP_WORDS, LEGEND_COLORS, allocation, allocationText, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentCues, segmentWords, slugify,
+	BEAT_GAP_WORDS, LEGEND_COLORS, allocation, allocationText, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentCues, segmentWords, shortRewriteTarget, slugify,
 	transcriptFrom, ttsScenes, validateScript, wordTarget,
 	type ScenePart, type VideoScene, type VideoScript, type VideoSegment, type VideoSettings,
 } from "../src/core/videos.ts";
@@ -52,11 +52,11 @@ test("the time split: ~10 % question, ~25 % worked example, ~5 % wrap, the build
 	assert.equal(allocationText(12), "1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap");
 });
 
-test("the word target follows the voice", () => {
-	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "am_puck" }), 1896);
-	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "af_heart" }), 1968);
-	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "am_puck" }), 155);
-	assert.equal(estimateSeconds(158, "am_puck"), 60);
+test("the word target: 150 words a minute for every voice", () => {
+	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "am_puck" }), 1800);
+	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "af_heart" }), 1800);
+	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "am_puck" }), 142);
+	assert.equal(estimateSeconds(150, "am_puck"), 60);
 });
 
 test("cue markers don't count as words; cues come out in order", () => {
@@ -76,7 +76,7 @@ test("script validation names the first problem", () => {
 	const claim = script();
 	claim.claims = ["nope"];
 	assert.match(check(claim)!, /unknown claim id nope/);
-	assert.match(check(script(undefined, 75))!, /600 words.*790/, "20 % under the target");
+	assert.match(check(script(undefined, 75))!, /600 words.*750/, "20 % under the target");
 	const edited = withSegment(script(), 1, 1, { text: "My own short words.", beats: [], edited: true });
 	assert.equal(check(edited), null, "the owner's edits are exempt from segment limits and the beat rules");
 });
@@ -94,7 +94,7 @@ test("full videos: a question first, then build, example and an optional wrap, i
 	const odd = script();
 	(odd.scenes[1] as { part: string }).part = "motivation";
 	assert.match(check(odd)!, /Scene2_Part: part "motivation" must be question, build, example or wrap/);
-	assert.equal(check(script([["build", 4]], 38, 20), { kind: "short", minutes: 1 }), null, "shorts have no part order");
+	assert.equal(check(script([["build", 4]], 36, 20), { kind: "short", minutes: 1 }), null, "shorts have no part order");
 });
 
 test("full videos: question and wrap scenes have 1–3 segments; build and example scenes 3–5", () => {
@@ -119,7 +119,7 @@ test("the legend: 1–7 entries, each named once, a legend colour used once, wit
 	assert.match(legend([{ name: "x", color: "YELLOW" as never, meaning: "m" }])!, /Legend "x": colour YELLOW isn't one of .*yellow is kept for highlights/);
 	assert.match(legend([{ name: "x", color: "BLUE", meaning: "m" }, { name: "y", color: "BLUE", meaning: "m" }])!, /gives BLUE to both "x" and "y"; use each colour once/);
 	assert.match(legend([{ name: "x", color: "BLUE", meaning: "" }])!, /Legend "x" has no meaning/);
-	const short = script([["build", 4]], 38, 20);
+	const short = script([["build", 4]], 36, 20);
 	short.legend = undefined;
 	assert.match(check(short, { kind: "short", minutes: 1 })!, /Give the video a legend/, "shorts too");
 });
@@ -156,9 +156,9 @@ test("beat density: at most 30 spoken words (full) or 20 (short) between beats, 
 	assert.match(at(`${words(31)} {A} ${words(30)} {B} ${words(30)}.`, ["A", "B"])!, /s2_seg1: 31 spoken words run from the segment's start to \{A\} with no beat; full videos keep it to 30/);
 	assert.match(at(`{A} ${words(20)} {B} ${words(40)} {C} ${words(20)}.`, ["A", "B", "C"])!, /40 spoken words run between \{B\} and \{C\}/);
 	assert.match(at(`{A} ${words(29)} {B} ${words(31)}.`, ["A", "B"])!, /31 spoken words run from \{B\} to the segment's end/);
-	const short = script([["build", 4]], 38, 20);
+	const short = script([["build", 4]], 36, 20);
 	assert.equal(check(short, { kind: "short", minutes: 1 }), null);
-	const tooSparse = withSegment(script([["build", 4]], 38, 20), 0, 0, { text: `{A} ${words(21)} {B} ${words(17)}.`, beats: [{ cue: "A", show: "a" }, { cue: "B", show: "b" }] });
+	const tooSparse = withSegment(script([["build", 4]], 36, 20), 0, 0, { text: `{A} ${words(21)} {B} ${words(17)}.`, beats: [{ cue: "A", show: "a" }, { cue: "B", show: "b" }] });
 	assert.match(check(tooSparse, { kind: "short", minutes: 1 })!, /s1_seg1: 21 spoken words run between \{A\} and \{B\} with no beat; shorts keep it to 20/);
 });
 
@@ -181,14 +181,14 @@ test("{PAUSE}: full videos only, right after a question mark, at most one per sc
 	const onlyLearner = withSegment(script(), 1, 1, { text: `${words(95)} so. {PAUSE} more.`, edited: true });
 	withSegment(onlyLearner, 1, 2, { text: `${words(95)} then. {PAUSE} more.`, edited: true });
 	assert.equal(check(onlyLearner), null, "the learner's own lines are never checked");
-	const short = withSegment(script([["build", 4]], 38, 20), 0, 0, { text: `{A} ${words(18)} right? {PAUSE} ${words(19)}.`, beats: beats(["A", "PAUSE"]) });
+	const short = withSegment(script([["build", 4]], 36, 20), 0, 0, { text: `{A} ${words(18)} right? {PAUSE} ${words(19)}.`, beats: beats(["A", "PAUSE"]) });
 	assert.match(check(short, { kind: "short", minutes: 1 })!, /s1_seg1: \{PAUSE\} is for full videos only/);
 });
 
-test("shorts: 20–50 word segments, at most 160 words", () => {
+test("shorts: 20–50 word segments, at most 147 words", () => {
 	const s = { kind: "short" as const, minutes: 1 };
-	assert.equal(check(script([["build", 4]], 38, 20), s), null);
-	assert.match(check(script([["build", 4]], 45, 20), s)!, /180 words.*160/);
+	assert.equal(check(script([["build", 4]], 36, 20), s), null);
+	assert.match(check(script([["build", 4]], 45, 20), s)!, /180 words.*147/);
 	assert.match(check(script([["build", 4]], 15, 20), s)!, /15 words.*20–50/);
 });
 
@@ -235,6 +235,18 @@ test("settings parsing", () => {
 	assert.equal(short.settings.review, false);
 });
 
+test("clone voices: parsing keeps clone:<id> (a valid id only); 150 words a minute", () => {
+	const src = [{ kind: "lesson", label: "GD", chatId: "chat_1" }];
+	const ok = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:noah-a1b2c3" });
+	assert.ok(ok.ok);
+	assert.equal(ok.settings.voice, "clone:noah-a1b2c3");
+	const bad = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:../x" });
+	assert.ok(bad.ok);
+	assert.equal(bad.settings.voice, "am_puck");
+	assert.equal(wordTarget({ kind: "full", minutes: 5, voice: "clone:noah-a1b2c3" }), 750);
+	assert.equal(estimateSeconds(150, "clone:noah-a1b2c3"), 60);
+});
+
 test("slugs", () => {
 	assert.equal(slugify("Gradient descent, explained!"), "gradient_descent_explain");
 	assert.equal(slugify("!!!"), "video");
@@ -272,4 +284,9 @@ test("inParallel lets the others finish before it rethrows the first error", asy
 		done.push(n);
 	}), /boom/);
 	assert.deepEqual(done.sort(), [2, 3]);
+});
+
+test("a short's rewrite target fits the voice's measured pace into a minute", () => {
+	assert.equal(shortRewriteTarget(139), 132);
+	assert.equal(shortRewriteTarget(170), 142);
 });

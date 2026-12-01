@@ -1,3 +1,5 @@
+import type { PieceId, PieceStatus } from "../../core/runtime-status.ts";
+export type { PieceId, PieceStatus } from "../../core/runtime-status.ts";
 import type { RuntimePaths } from "./paths.ts";
 import { PINS, TEX_PACKAGES } from "./pins.ts";
 import { ffmpegPiece } from "./pieces/ffmpeg.ts";
@@ -7,10 +9,9 @@ import { texPiece } from "./pieces/tex.ts";
 import { uvPiece } from "./pieces/uv.ts";
 import { videoEnvPiece } from "./pieces/video-env.ts";
 import { whisperEnvPiece, whisperModelPiece } from "./pieces/whisper.ts";
+import { zonosEnvPiece, zonosModelPiece } from "./pieces/zonos.ts";
 
 /** What the runtime folder holds: each piece is one tool, pinned and verified. */
-
-export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper-env" | "whisper-model";
 
 /** What a piece's `install` gets from the engine. */
 export type InstallCtx = {
@@ -40,19 +41,6 @@ export type Piece = {
 	verify(p: RuntimePaths): Promise<boolean>;
 };
 
-export type PieceStatus = {
-	id: PieceId;
-	label: string;
-	state: "missing" | "waiting" | "installing" | "ready" | "failed" | "skipped";
-	doneBytes: number;
-	totalBytes: number;
-	error?: string;
-	/** Why it failed, in the words the UI shows under `Setup failed · Retry`. */
-	reason?: string;
-	/** The user's own copy stands in for this piece: never installed, never counted. */
-	own?: true;
-};
-
 /** How a failure reason names each piece: `Couldn't install {label}.` */
 export const REASON_LABELS: Record<PieceId, string> = {
 	tex: "LaTeX",
@@ -63,6 +51,8 @@ export const REASON_LABELS: Record<PieceId, string> = {
 	ffmpeg: "ffmpeg",
 	"whisper-env": "Dictation Python",
 	"whisper-model": "Dictation model",
+	"zonos-env": "Voice clone Python",
+	"zonos-model": "Voice clone model",
 };
 
 /** `state.json` as the pieces read it: a piece with no entry of its own whose older
@@ -85,4 +75,6 @@ export const PIECES: Piece[] = [
 	ffmpegPiece(PINS.ffmpeg),
 	whisperEnvPiece(PINS.whisper),
 	whisperModelPiece(PINS.whisper),
+	zonosEnvPiece(PINS.zonos),
+	zonosModelPiece(PINS.zonos.model),
 ];

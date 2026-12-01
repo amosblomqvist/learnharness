@@ -336,15 +336,8 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 };
 
-/** General settings — app-level behavior. Version DISPLAY and plans login
- *  live outside the record (package.json / auth.json) by owner decision. */
-export interface GeneralSettings {
-	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
-	autoUpdate?: boolean;
-}
-
 /** The downloads the user can point at their own copy instead (Settings → Tools). */
-export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel"] as const;
+export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel", "clonePython", "cloneModel"] as const;
 export type ToolItem = (typeof TOOL_ITEMS)[number];
 /** A Settings → Tools row (`GET /api/tools`): downloaded, your own copy (`ok`: its last check
  *  passed, else `problem`), or not set up; `feature` is what its Download requests, and
@@ -352,7 +345,7 @@ export type ToolItem = (typeof TOOL_ITEMS)[number];
 export type ToolView = {
 	item: ToolItem;
 	label: string;
-	feature: "practice" | "videos" | "dictation";
+	feature: "practice" | "videos" | "dictation" | "voice";
 	state: "downloaded" | "yours" | "not-set-up";
 	path?: string;
 	ok?: boolean;
@@ -515,29 +508,6 @@ export interface GraphSettings {
 	 *  switch, not a data switch (the extraction master above is the
 	 *  data switch). Default on. */
 	rendering?: boolean;
-	/** The chunk budget (extraction-UX redesign, owner 2026-09-24): the
-	 *  transcript-token share of the extractor's context — a run fires
-	 *  when a chat's UNCOVERED tokens reach it, and the run batches the
-	 *  oldest uncovered messages into runs of ≤ this many tokens. It
-	 *  bounds both cost and chunk size (the extractor prompt also
-	 *  carries the whole graph + instructions, so a smaller budget means
-	 *  more, smaller runs — each paying that fixed overhead).
-	 *
-	 *  FACTORY DEFAULT 4096 (owner, 2026-10-13: halved back from the
-	 *  digest-era 8192 — the labeled passages + message anchors made
-	 *  smaller batches worth their overhead again; the pre-setting
-	 *  constant was 4096, vision-extraction-coverage.md, 2026-09-15).
-	 *  Only the FACTORY moves: an explicit user value always wins.
-	 *
-	 *  FLOOR 500 (EXTRACTION_CHUNK_TOKENS_FLOOR, the implementer's call
-	 *  per the owner's dispatch): every run pays the graph-carrying
-	 *  prompt overhead out of the write channel's money — a budget below
-	 *  ~500 tokens would fire penny-batches that cost more per extracted
-	 *  token than the content is worth, so the sanitizer clamps and the
-	 *  PUT rejects below it. NO CEILING on purpose: a large budget just
-	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
-	 *  not a misconfiguration to police. */
-	extractionChunkTokens?: number;
 }
 
 /**
@@ -565,7 +535,6 @@ export interface CompactionSettings {
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
 	version: number;
-	general?: GeneralSettings;
 	dictation?: DictationSettings;
 	/** Downloads pointed at the user's own copies (written only after their check passes). */
 	tools?: ToolsSettings;
@@ -590,7 +559,6 @@ export interface UserSettings {
 export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
-	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
@@ -618,7 +586,6 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
 	dictation: { language: "en" },
 	appearance: {
 		theme: "default",
@@ -636,14 +603,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
-
-/** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
- *  — see its doc for the penny-batch rationale; the settings PUT names this
- *  in its rejection, the sanitizer clamps to it). */
-export const EXTRACTION_CHUNK_TOKENS_FLOOR = 500;
 
 // ─── Sanitizer ─────────────────────────────────────────────────────────────
 
@@ -667,13 +629,6 @@ function sanitizeHexOrNull(value: unknown): string | null {
 
 const boolOrDrop = (value: unknown): boolean | undefined =>
 	typeof value === "boolean" ? value : undefined;
-
-function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
-	const out: GeneralSettings = {};
-	const autoUpdate = boolOrDrop(raw.autoUpdate);
-	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
-	return out;
-}
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"off",
@@ -916,21 +871,14 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	// write (PUT is replace-whole) persists the collapsed shape, and no
 	// active code ever looks at the stale fields.
 	//
-	// extractionChunkTokens (extraction-UX redesign, 2026-09-24): the chunk
-	// budget — clamp-never-reject (the bd68486 discipline): a finite
-	// positive number floors to EXTRACTION_CHUNK_TOKENS_FLOOR (fractions
-	// floor to integers), anything else drops to the factory default at
-	// resolution. A disk record below the floor (older app, hand edit)
-	// clamps UP — the floor is a cost protection, not data to honor.
+	// extractionChunkTokens (the token-budget trigger, 2026-09-24 →
+	// 2026-11-30): gone — the graph follows the lesson plan now. Old
+	// records' key is unread and dropped here, like the wave-7 rungs.
 	const out: GraphSettings = {};
 	const enabled = boolOrDrop(raw.enabled);
 	if (enabled !== undefined) out.enabled = enabled;
 	const rendering = boolOrDrop(raw.rendering);
 	if (rendering !== undefined) out.rendering = rendering;
-	const rawTokens = raw.extractionChunkTokens;
-	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
-		out.extractionChunkTokens = Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.floor(rawTokens));
-	}
 	return out;
 }
 
@@ -963,9 +911,6 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	const out: UserSettings = {
 		version: typeof r.version === "number" && Number.isInteger(r.version) && r.version >= 1 ? r.version : CURRENT_SETTINGS_VERSION,
 	};
-	if (r.general !== null && typeof r.general === "object" && !Array.isArray(r.general)) {
-		out.general = sanitizeGeneral(r.general as Record<string, unknown>);
-	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
 		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&

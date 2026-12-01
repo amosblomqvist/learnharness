@@ -11,18 +11,34 @@ export type VideoStatus = "writing" | "review" | "queued" | "making" | "ready" |
 export type VideoStep = "sources" | "script" | "review" | "narration" | "code" | "layout" | "render" | "join" | "captions";
 export const VIDEO_STEPS: readonly VideoStep[] = ["sources", "script", "review", "narration", "code", "layout", "render", "join", "captions"];
 
-export type VideoVoice = "am_puck" | "af_heart";
-export const VIDEO_VOICES: readonly VideoVoice[] = ["am_puck", "af_heart"];
-export const VOICE_LABEL: Record<VideoVoice, string> = { am_puck: "Kokoro, male", af_heart: "Kokoro, female" };
-/** Words per minute including gaps (the skill's Step 2a table). */
-export const VOICE_WPM: Record<VideoVoice, number> = { am_puck: 158, af_heart: 164 };
+export type KokoroVoice = "am_puck" | "af_heart";
+/** A Kokoro voice, or a cloned voice (ZONOS3-Mini) by its id in the voice store. */
+export type VideoVoice = KokoroVoice | `clone:${string}`;
+export const VIDEO_VOICES: readonly KokoroVoice[] = ["am_puck", "af_heart"];
+export const VOICE_LABEL: Record<KokoroVoice, string> = { am_puck: "Kokoro, male", af_heart: "Kokoro, female" };
+/** Every voice narrates at 150 words a minute, gaps included: narration is paced to it after TTS (video_utils/pace.py). */
+export const NARRATION_WPM = 150;
+const CLONE_VOICE = /^clone:([a-z0-9-]{1,64})$/;
+
+/** The voice id of a cloned voice (`clone:<id>`); null for a Kokoro voice. */
+export function cloneVoiceId(voice: string): string | null {
+	return CLONE_VOICE.exec(voice)?.[1] ?? null;
+}
+/** The refusal for a cloned voice that no longer exists. */
+export const deletedVoiceMessage = (name?: string): string => (name ? `The voice "${name}" was deleted. Pick another voice.` : "That voice was deleted. Pick another voice.");
+/** A saved cloned voice as the browser sees it (the fingerprint stays on the server). */
+export type VoiceSummary = { id: string; name: string; createdAt: string };
+/** What a video's voice is called: Kokoro's label, or a cloned voice's name (null if it has none stored). */
+export function voiceLabel(s: { voice: VideoVoice; voiceName?: string }): string | null {
+	return VOICE_LABEL[s.voice as KokoroVoice] ?? s.voiceName ?? null;
+}
 
 /** Every video (owner): 1080p at 30 fps, captions burned in plus an .srt. No choices. */
 export const VIDEO_FPS = 30;
 export const LENGTH_PRESETS = [5, 8, 12, 15, 20, 25, 30] as const;
-/** The skill's short: under a minute, about 150–160 words. */
-export const SHORT_WORD_TARGET = 155;
-export const SHORT_MAX_WORDS = 160;
+/** A short: under a minute at 150 WPM, about 142 words and at most 147. */
+export const SHORT_WORD_TARGET = 142;
+export const SHORT_MAX_WORDS = 147;
 export const LAYOUT_ROUNDS = 6;
 
 /** How many scenes to render at once (owner: "use whatever's fastest").
@@ -69,6 +85,8 @@ export interface VideoSettings {
 	/** Full videos: a length preset. Shorts: always 1. */
 	minutes: number;
 	voice: VideoVoice;
+	/** A cloned voice's name when the video was made, for the message if the voice is deleted later. */
+	voiceName?: string;
 	/** Approve the script before it renders. */
 	review: boolean;
 	/** Shorts: the concept to build it on (optional). */
@@ -215,8 +233,12 @@ export function allocationText(minutes: number): string {
 	return `${mss(a.question)} question → ${mss(a.build)} build → ${mss(a.example)} worked example → ${mss(a.wrap)} wrap`;
 }
 
+/** A short's rewrite target: the usual one, or fewer words when this voice's measured pace would run past a minute. */
+export function shortRewriteTarget(measuredWpm: number): number {
+	return Math.min(SHORT_WORD_TARGET, Math.floor((57 * measuredWpm) / 60));
+}
 export function wordTarget(s: Pick<VideoSettings, "kind" | "minutes" | "voice">): number {
-	return s.kind === "short" ? SHORT_WORD_TARGET : Math.round(s.minutes * VOICE_WPM[s.voice]);
+	return s.kind === "short" ? SHORT_WORD_TARGET : Math.round(s.minutes * NARRATION_WPM);
 }
 
 const CUE = /\{([^{}]*)\}/g;
@@ -235,8 +257,9 @@ export function scriptWords(script: Pick<VideoScript, "scenes">): number {
 	return script.scenes.reduce((n, sc) => n + sc.segments.reduce((m, sg) => m + segmentWords(sg.text), 0), 0);
 }
 
-export function estimateSeconds(words: number, voice: VideoVoice): number {
-	return Math.round((words / VOICE_WPM[voice]) * 60);
+/** Seconds of narration for `words`; every voice runs at NARRATION_WPM (`_voice` kept for callers). */
+export function estimateSeconds(words: number, _voice: VideoVoice): number {
+	return Math.round((words / NARRATION_WPM) * 60);
 }
 
 const SCENE_NAME = /^Scene\d+_[A-Za-z0-9_]+$/;
@@ -447,7 +470,7 @@ export function parseVideoSettings(raw: unknown): { ok: true; settings: VideoSet
 	const kind: VideoKind = r.kind === "short" ? "short" : "full";
 	const sources = (Array.isArray(r.sources) ? r.sources : []).map(parseSource).filter((s): s is VideoSource => s !== null).slice(0, 12);
 	if (sources.length === 0) return { ok: false, error: "Add a lesson, some claims or notes to make it from." };
-	const voice = VIDEO_VOICES.includes(r.voice as VideoVoice) ? (r.voice as VideoVoice) : "am_puck";
+	const voice: VideoVoice = VIDEO_VOICES.includes(r.voice as KokoroVoice) || (typeof r.voice === "string" && cloneVoiceId(r.voice)) ? (r.voice as VideoVoice) : "am_puck";
 	return {
 		ok: true,
 		settings: {

@@ -5,7 +5,7 @@ import { useNotifyHub } from "@/components/server-events";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { Button } from "@/components/ui/button";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
-import type { Feature, RuntimeStatus } from "@/src/server/runtime/setup";
+import type { Feature, RuntimeStatus } from "@/src/core";
 
 /** The runtime folder's setup, from the browser: everything renders from the server's
  *  `stage`, `percent` and `failure` per feature. */
@@ -79,10 +79,10 @@ export function useRequestFeature(feature: Feature): { pending: boolean; request
 }
 
 const gb = (bytes: number) => (bytes / 1e9).toFixed(1);
-const FEATURES: Feature[] = ["practice", "videos", "dictation"];
+const FEATURES: Feature[] = ["practice", "videos", "dictation", "voice"];
 
 /** Whether anything about setup is shown: nothing until every piece is known, nor where setup never runs. */
-const shown = (status: RuntimeStatus | null): status is RuntimeStatus => !!status && status.checked && !status.skipped;
+export const setupShown = (status: RuntimeStatus | null): status is RuntimeStatus => !!status && status.checked && !status.skipped;
 
 export function RetryButton({ className }: { className?: string }) {
 	const { pending, retry } = useRetry();
@@ -101,7 +101,7 @@ export function SetupFailed({ reason }: { reason: string | null | undefined }) {
 
 /** The sidebar line: while something sets up, or when a setup failed; nothing otherwise. */
 export function RuntimeSetupView({ status }: { status: RuntimeStatus | null }) {
-	if (!shown(status)) return null;
+	if (!setupShown(status)) return null;
 	const failed = FEATURES.find((f) => status.stage[f] === "failed");
 	if (failed) {
 		return <div data-testid="runtime-setup" className="px-3 pb-1 font-ui text-xs text-jlt-mute"><SetupFailed reason={status.failure[failed]} /></div>;
@@ -155,7 +155,7 @@ function VideoSetupCard() {
 
 /** What the Videos form says about setup: the setup card, progress, failure, or the Apple silicon note. */
 export function VideoSetupNote({ status }: { status: RuntimeStatus | null }) {
-	if (!shown(status)) return null;
+	if (!setupShown(status)) return null;
 	if (!status.supported) return <p role="alert" className={NOTE}>Videos need a Mac with Apple silicon.</p>;
 	if (status.stage.videos === "needs-choice") return <VideoSetupCard />;
 	return <SetupNote status={status} feature="videos" />;
@@ -163,7 +163,7 @@ export function VideoSetupNote({ status }: { status: RuntimeStatus | null }) {
 
 /** What the practice form says about TeX's setup. */
 export function PracticeSetupNote({ status }: { status: RuntimeStatus | null }) {
-	return shown(status) ? <SetupNote status={status} feature="practice" /> : null;
+	return setupShown(status) ? <SetupNote status={status} feature="practice" /> : null;
 }
 
 /** Dictation's setup, as the button and Settings show it: nothing while unchecked, unavailable or ready. */
@@ -172,7 +172,7 @@ export function dictationSetup(status: RuntimeStatus | null):
 	| { kind: "progress"; percent: number }
 	| { kind: "failed"; reason: string | null }
 	| null {
-	if (!shown(status)) return null;
+	if (!setupShown(status)) return null;
 	switch (status.stage.dictation) {
 		case "needs-choice": return { kind: "needs-choice" };
 		case "setting-up": return { kind: "progress", percent: status.percent.dictation };

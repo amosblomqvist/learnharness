@@ -1,3 +1,5 @@
+import type { Feature, FeatureStage, RuntimeStatus } from "../../core/runtime-status.ts";
+export type { Feature, FeatureStage, RuntimeStatus } from "../../core/runtime-status.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { emit } from "../../core/events.ts";
@@ -10,56 +12,37 @@ import { ownPieces, refreshOwnChecks } from "../own-tools.ts";
 /**
  * The one setup job per process: installs the pieces of the features that are
  * wanted, in the background, and keeps a status the UI reads. Practice is
- * always wanted; videos and dictation once requested (`requested.json`) or
+ * always wanted; videos, dictation and voice once requested (`requested.json`) or
  * once one of their own pieces is installed. A piece the user's own copy stands
  * in for (own-tools.ts) is never installed. State lives on globalThis so dev
  * hot reloads and Next's separate module graphs share one job (and so one
  * download).
  */
 
-export type Feature = "practice" | "videos" | "dictation";
 
-export type RuntimeStatus = {
-	supported: boolean;
-	/** Setup never runs here (CI, tests): the UI shows nothing. */
-	skipped: boolean;
-	/** False until every wanted piece's state is known; the UI shows nothing before then. */
-	checked: boolean;
-	/** Every piece; those no wanted feature needs stay `missing`. */
-	pieces: PieceStatus[];
-	/** Over the wanted features' pieces only. */
-	doneBytes: number;
-	totalBytes: number;
-	wanted: Record<Feature, boolean>;
-	ready: Record<Feature, boolean>;
-	percent: Record<Feature, number>;
-	/** Why a wanted feature can't be used: its first failed piece's reason (Videos: TeX's too),
-	 *  or `Your {item} no longer works: …` for an own copy that failed its check. */
-	failure: Record<Feature, string | null>;
-	/** What the UI shows for each feature (it renders from this, `percent` and `failure` only):
-	 *  unavailable (unsupported or skipped), failed, ready, setting-up (something it lacks is
-	 *  being installed), or needs-choice (it lacks something nothing will download yet). */
-	stage: Record<Feature, FeatureStage>;
-};
 
-export type FeatureStage = "ready" | "setting-up" | "needs-choice" | "failed" | "unavailable";
 
 /** What each feature downloads. Videos also need TeX, which practice brings. */
 const FEATURES: Record<Feature, PieceId[]> = {
 	practice: ["tex"],
 	videos: ["uv", "python", "video-env", "kokoro", "ffmpeg"],
 	dictation: ["uv", "python", "whisper-env", "whisper-model"],
+	// ffmpeg converts the uploaded clip; the Whisper model (dictation's) times the words, and
+	// downloads with the Dictation Python, so a Mac without dictation gets that too.
+	voice: ["uv", "python", "ffmpeg", "whisper-env", "zonos-env", "zonos-model", "whisper-model"],
 };
-/** Installed pieces that mean a feature was asked for: its own, not the shared uv and Python. */
+/** Installed pieces that mean a feature was asked for: its own, not the shared uv and Python,
+ *  nor ffmpeg and the Whisper model, which voice installs too. */
 const IMPLIED_BY: Record<Feature, PieceId[]> = {
 	practice: [],
-	videos: ["video-env", "kokoro", "ffmpeg"],
-	dictation: ["whisper-env", "whisper-model"],
+	videos: ["video-env", "kokoro"],
+	dictation: ["whisper-env"],
+	voice: ["zonos-env", "zonos-model"],
 };
-const REQUESTABLE = ["videos", "dictation"] as const;
+const REQUESTABLE = ["videos", "dictation", "voice"] as const;
 export type RequestableFeature = (typeof REQUESTABLE)[number];
-/** The env uv and Python build for a feature. */
-const ENV_OF: Partial<Record<Feature, PieceId>> = { videos: "video-env", dictation: "whisper-env" };
+/** The envs uv and Python build for a feature. */
+const ENVS_OF: Partial<Record<Feature, PieceId[]>> = { videos: ["video-env"], dictation: ["whisper-env"], voice: ["whisper-env", "zonos-env"] };
 const BUILDERS: PieceId[] = ["uv", "python"];
 
 /** Pieces own copies stand in for, each with why its copy failed its check (null: it works). */
@@ -75,10 +58,10 @@ function blockedBy(p: Piece, own: OwnPieces): string | null {
 	return null;
 }
 
-/** What a feature needs: uv and Python only while its env is built for the user rather than their own copy. */
+/** What a feature needs: uv and Python only while one of its envs is built for the user rather than their own copy. */
 function featurePieces(feature: Feature, own: OwnPieces): PieceId[] {
-	const env = ENV_OF[feature];
-	return FEATURES[feature].filter((id) => !BUILDERS.includes(id) || (env !== undefined && !own.has(env)));
+	const built = (ENVS_OF[feature] ?? []).some((env) => !own.has(env));
+	return FEATURES[feature].filter((id) => !BUILDERS.includes(id) || built);
 }
 
 export type SetupOptions = {
@@ -183,7 +166,7 @@ function readRequested(p: RuntimePaths): Set<RequestableFeature> {
  *  never starts a download (R-A7); never own copies, nor pieces behind an own copy that failed its check. */
 function wantedNow(j: Job): { features: Record<Feature, boolean>; ids: Set<PieceId>; pieces: Piece[]; own: OwnPieces } {
 	const own = j.ownPieces();
-	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false };
+	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false, voice: false };
 	const downloads: Record<Feature, boolean> = { ...features };
 	if (j.supported) {
 		const state = withLegacyState(readState(j.paths.state), j.pieces);
@@ -383,11 +366,13 @@ function summarize(j: Job): RuntimeStatus {
 	const ready = {} as Record<Feature, boolean>;
 	const percent = {} as Record<Feature, number>;
 	const failure = {} as Record<Feature, string | null>;
+	const needBytes = {} as Record<Feature, number>;
 	for (const feature of Object.keys(FEATURES) as Feature[]) {
 		const ids = featurePieces(feature, own);
 		const group = statuses.filter((s) => ids.includes(s.id));
 		const total = group.reduce((n, s) => n + s.totalBytes, 0);
 		const done = group.reduce((n, s) => n + doneOf(s), 0);
+		needBytes[feature] = group.filter((s) => !own.has(s.id) && s.state !== "ready").reduce((n, s) => n + s.totalBytes, 0);
 		ready[feature] = group.length > 0 && group.every((s) => s.state === "ready");
 		percent[feature] = ready[feature] ? 100 : total ? Math.min(99, Math.round((100 * done) / total)) : 0;
 		// Videos render with practice's TeX, so its failure is theirs too.
@@ -423,5 +408,6 @@ function summarize(j: Job): RuntimeStatus {
 		percent,
 		failure,
 		stage,
+		needBytes,
 	};
 }

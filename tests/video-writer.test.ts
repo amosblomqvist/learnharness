@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
 import { keepEdits, writeScript, writerPrompt, writerSystem } from "../src/agent/video/writer.ts";
-import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+import { SHORT_MAX_WORDS, type VideoScript, type VideoSettings } from "../src/core/videos.ts";
 
 function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
@@ -34,10 +34,10 @@ const payload = (per: number) => ({
 
 test("the prompts carry the skill's rules verbatim and the targets", () => {
 	const sys = writerSystem("full");
-	assert.match(sys, /Explain it like a normal person explaining it to a friend \(TOP RULE, user preference\)/);
-	assert.match(sys, /## Video structure: question first, name it last \(MANDATORY\)/);
-	assert.doesNotMatch(sys, /The user's short format/);
-	assert.match(writerSystem("short"), /The user's short format/);
+	assert.match(sys, /Teach it the way 3Blue1Brown does\.\*\* Above everything else/);
+	assert.match(sys, /## Structure: question first, simple to complex, name it last \(MANDATORY\)/);
+	assert.doesNotMatch(sys, /Short format \(MANDATORY for every short\)/);
+	assert.match(writerSystem("short"), /Short format \(MANDATORY for every short\)/);
 	const p = writerPrompt({ settings: settings(), sources, target: 1896 });
 	assert.match(p, /1896 words/);
 	assert.match(p, /Time split: ~12 min: 1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap\./);
@@ -46,6 +46,7 @@ test("the prompts carry the skill's rules verbatim and the targets", () => {
 	assert.match(short, /55–59 s/);
 	assert.match(short, /step size/);
 	assert.doesNotMatch(short, /Time split/);
+	assert.match(short, new RegExp(`never more than ${SHORT_MAX_WORDS}`));
 });
 
 test("a revision shows the current script with its legend, visuals and beats", () => {
@@ -147,4 +148,12 @@ test("the writer can say how hard words sound; respellings for words it never us
 	const engine = fauxEngine([fauxAssistantMessage([fauxToolCall("submit_script", body, { id: "s1" })], { stopReason: "toolUse" })]);
 	const script = await writeScript({ settings: settings(), sources, target: 1896, engine, runPython: async () => "" });
 	assert.deepEqual(script.pronunciations, [{ word: "w1", sayLike: "double you one" }]);
+});
+
+test("one prompt file each: full videos stop at the shorts-only section, shorts get the whole file", async () => {
+	const { coderSystem } = await import("../src/agent/video/coder.ts");
+	for (const system of [writerSystem, coderSystem]) {
+		assert.doesNotMatch(system("full"), /# Shorts only: this video is a vertical short/);
+		assert.match(system("short"), /# Shorts only: this video is a vertical short/);
+	}
 });

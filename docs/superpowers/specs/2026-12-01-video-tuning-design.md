@@ -265,3 +265,10 @@ A `{PAUSE}` cue adds 2500 ms of silence after the sentence it follows (on top of
 - A frames-only quiz metric.
 - A saturation post-pass.
 - Changing the short format's structure.
+
+## 6. Merged with the `videos` branch (2026-12-01)
+
+The `videos` branch landed alongside this work. The merge keeps everything there and puts this design on top:
+- **Prompts.** One `writer.md` and one `coder.md`; each kind's short rules sit under `# Shorts only:` (the files above named `*-short.md` are gone). The writer keeps that branch's "Teach it the way 3Blue1Brown does" top rule and its Elaboration Theory sequencing, mapped onto this design's four parts (the epitome and elaborations are the build; the synthesis closes each scene and the wrap). The coder's full-video rules are this design's.
+- **Pacing.** Narration is paced to 150 words a minute for every voice by `video_utils/pace.py`. When it stretches speech it keeps every gap as it was, so a `{PAUSE}` keeps its 2.5 s and the cues after it stay on their words. Cloned voices (`tts_zonos.py`) honour `{PAUSE}` the same way as Kokoro.
+- **New video form.** That branch removed all the form's subtext, the time split included; the split stays in the writer's prompt only.

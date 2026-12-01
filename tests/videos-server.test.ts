@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import {
-	approveVideo, beatFrames, createVideo, getVideo, makeShortFrom, retryVideo, reviseScript, stopVideo, updateScript, videoDeps, videoIdle,
+	approveVideo, beatFrames, createVideo, getVideo, listVideoSummaries, makeShortFrom, retryVideo, reviseScript, stopVideo, updateScript, videoDeps, videoIdle,
 } from "../src/server/videos.ts";
 import { LayoutCapError, sceneHeader } from "../src/agent/video/coder.ts";
 import { mediaDeps } from "../src/server/video-media.ts";
@@ -37,10 +37,11 @@ const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
 /** The runtime's status with the video pieces `percent` done. */
 const runtime = (percent: number, supported = true): RuntimeStatus => ({
 	supported, skipped: false, checked: true, pieces: [], doneBytes: 0, totalBytes: 0,
-	wanted: { practice: true, videos: true, dictation: true },
-	ready: { practice: true, videos: percent === 100, dictation: true }, percent: { practice: 100, videos: percent, dictation: 100 },
-	failure: { practice: null, videos: null, dictation: null },
-	stage: { practice: "ready", videos: !supported ? "unavailable" : percent === 100 ? "ready" : "setting-up", dictation: "ready" },
+	wanted: { practice: true, videos: true, dictation: true, voice: false },
+	ready: { practice: true, videos: percent === 100, dictation: true, voice: false }, percent: { practice: 100, videos: percent, dictation: 100, voice: 0 },
+	failure: { practice: null, videos: null, dictation: null, voice: null },
+	stage: { practice: "ready", videos: !supported ? "unavailable" : percent === 100 ? "ready" : "setting-up", dictation: "ready", voice: "needs-choice" },
+	needBytes: { practice: 0, videos: 0, dictation: 0, voice: 0 },
 });
 const deferred = () => { let resolve!: () => void; const p = new Promise<void>((r) => { resolve = r; }); return { p, resolve }; };
 const waitFor = async (cond: () => boolean, ms = 3000) => { const t = Date.now(); while (!cond()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 5)); } };
@@ -248,12 +249,20 @@ test("edits are kept word for word through Ask for changes", async () => {
 test("a short from a video keeps its sources and links back", async () => {
 	const v = createVideo(settings());
 	await videoIdle(v.id);
-	const s = makeShortFrom(v.id)!;
+	const s = makeShortFrom(v.id) as VideoRecord;
 	assert.equal(s.kind, "short");
 	assert.equal(s.parent, v.id);
 	assert.equal(s.settings.concept, "Gradient descent");
 	assert.deepEqual(s.settings.sources, getVideo(v.id)!.settings.sources);
 	await videoIdle(s.id);
+});
+
+test("a short from a video whose cloned voice was deleted is refused before anything is created", async () => {
+	const v = createVideo(settings({ voice: "clone:gone", voiceName: "Mum" }));
+	await videoIdle(v.id);
+	const before = listVideoSummaries().length;
+	assert.deepEqual(makeShortFrom(v.id), { error: 'The voice "Mum" was deleted. Pick another voice.' });
+	assert.equal(listVideoSummaries().length, before);
 });
 
 test("while the runtime is being set up, a video doesn't start and says how far setup is", async () => {

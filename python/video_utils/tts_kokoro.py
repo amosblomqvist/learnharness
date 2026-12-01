@@ -1,6 +1,6 @@
 """Local TTS with Kokoro-82M and exact word-timestamp cues.
 
-Same interface and durations.json schema as tts_edge, but:
+Word-timed cues in durations.json:
 - Runs fully offline on CPU (Apple Silicon / CUDA also fine). No API key.
 - Cue times come from Kokoro's per-word timestamps, not character-ratio estimates.
 
@@ -12,12 +12,16 @@ Usage:
     from video_utils.tts_kokoro import generate_and_save
     timing = generate_and_save(SCENES, AUDIO_DIR, voice="am_puck")
 """
+from __future__ import annotations
+
 import json
 import re
 from pathlib import Path
 
 import numpy as np
-from pydub import AudioSegment
+
+# pydub is imported where audio is assembled, so tts_zonos can reuse the sentence and cue
+# helpers below in the Voice clone Python, which has no pydub.
 
 VOICE = "am_puck"    # American English, upbeat. Others: af_heart, af_bella, am_michael, am_fenrir, bm_george (see Kokoro VOICES.md)
 SPEED = 1.0
@@ -65,6 +69,7 @@ def _gen_one(text: str, voice: str, speed: float) -> tuple[np.ndarray, list[dict
 
 
 def _to_segment(audio: np.ndarray) -> AudioSegment:
+    from pydub import AudioSegment
     pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
     return AudioSegment(pcm.tobytes(), frame_rate=SR, sample_width=2, channels=1)
 
@@ -163,6 +168,7 @@ def generate_segment(seg_key: str, narration: str, audio_dir: Path,
     A {PAUSE} cue adds PAUSE_MS of silence after the sentence it follows (on top of the
     sentence gap; appended at the segment's end); its time is where that silence starts.
     """
+    from pydub import AudioSegment
     audio_dir = Path(audio_dir)
     audio_dir.mkdir(parents=True, exist_ok=True)
 
@@ -261,6 +267,7 @@ def generate_scene(scene_name: str, segments: dict[str, str], audio_dir: Path,
                    voice: str = VOICE, speed: float = SPEED,
                    gap_ms: int = GAP_MS, segment_gap_ms: int = SCENE_GAP_MS) -> dict:
     """Generate TTS for all segments of a scene."""
+    from pydub import AudioSegment
     audio_dir = Path(audio_dir)
     scene_audio = AudioSegment.empty()
     scene_gap = AudioSegment.silent(duration=segment_gap_ms, frame_rate=SR)

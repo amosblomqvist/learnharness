@@ -29,10 +29,9 @@ import {
 	problemInputForConclude,
 	SEND_TO_USER_TOOL,
 	userFacingTextOf,
-	pluginQuestionResultMatches,
+	isOldPluginResult,
+	oldPluginHistory,
 } from "./native-messages.ts";
-import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
-import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 
 /** The practice join context (owner-approved, 2026-10-06 export round):
@@ -46,6 +45,8 @@ export interface MarkdownContext {
 	/** toolCallId → the call part's name + arguments. */
 	calls: Map<string, { name: string; args: Record<string, unknown> | undefined }>;
 	failedOutputCalls?: ReadonlySet<string>;
+	/** Results of hidden old plugin calls (oldPluginHistory). */
+	oldPluginResults?: ReadonlySet<LhMessage>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
@@ -64,7 +65,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages) };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), oldPluginResults: oldPluginHistory(messages).results };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -75,21 +76,6 @@ function outcomeLabel(outcome: string): string {
 
 /** One tool result's learner-visible outcome, rendered as body lines. */
 function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
-	const pluginAnswer = readPluginQuestionAnswer(result.details);
-	const cancellation = readPluginQuestionCancellation(result.details);
-	if (pluginAnswer || cancellation) {
-		const bound = ctx?.messages.some(message => message.role === "assistant" && Array.isArray(message.content) && message.content.some((block, contentIndex) => {
-			if (block.type !== "toolCall") return false;
-			const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
-			return annotation.status !== "absent" && pluginQuestionResultMatches(result as LhMessage, { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name }, annotation);
-		}));
-		if (!bound) return { heading: "Question", body: ["Question unavailable"] };
-		if (cancellation) return { heading: "Question", body: ["The question was cancelled without a learner answer."] };
-		const body = [`**Answer:** ${typeof pluginAnswer!.answer === "string" ? pluginAnswer!.answer : JSON.stringify(pluginAnswer!.answer)}`];
-		if (pluginAnswer!.thinking !== undefined) body.push(`**Thinking:** ${pluginAnswer!.thinking}`);
-		if (pluginAnswer!.readingThinking !== undefined) body.push(`**Reading thinking:** ${pluginAnswer!.readingThinking}`);
-		return { heading: "Learner answer", body };
-	}
 	const out = result.details as
 		| Partial<{
 				questionText: string;
@@ -100,6 +86,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 				answers: string[];
 				other: string;
 				dismissed: boolean;
+				skipped: boolean;
 		  }>
 		| undefined;
 
@@ -119,7 +106,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 						: "Recall check"; // explain — the teach free-recall name
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body = [`**Q:** ${question}`];
-		if (out?.dismissed === true) body.push("The learner skipped this check.");
+		if (out?.dismissed === true || out?.skipped === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
 		else if (out?.correct === true) body.push("The learner answered correctly.");
 		else if (out?.correct === false) body.push("The learner answered incorrectly.");
@@ -128,10 +115,6 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		return { heading, body };
 	}
 
-	const pluginProblem = readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
-	if (pluginProblem && ctx && pluginProblemById(ctx.messages, pluginProblem.problemId)) {
-		return { heading: "Problem", body: [pluginProblem.input.statement] };
-	}
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {
 		const statement = ctx.calls.get(result.toolCallId)?.args?.statement;
 		return {
@@ -164,7 +147,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		];
 		if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered: ${out.text.trim()}`);
 		else if (chosen.length > 0) body.push(`The learner chose: ${chosen.join(", ")}`);
-		else if (out?.dismissed === true) body.push("The learner skipped this question.");
+		else if (out?.dismissed === true || out?.skipped === true) body.push("The learner skipped this question.");
 		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
 		return { heading: "Question", body };
 	}
@@ -188,10 +171,7 @@ export function messageMarkdown(
 	const anchor = anchors ? ` · ${mid}` : "";
 	const parts: string[] = [];
 
-	if (message.role === "custom" && message.customType === "plugin-problem-submission") {
-		const submitted = readPluginProblemSubmission(message.details);
-		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
-	} else if (role === "user") {
+	if (role === "user") {
 		for (const text of userFacingTextOf((message as { content: unknown }).content)) {
 			parts.push(`### Learner${anchor}\n\n${citationsToReadableText(text).trim()}`);
 		}
@@ -199,16 +179,10 @@ export function messageMarkdown(
 		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]))) {
 			parts.push(`### Teacher${anchor}\n\n${text.trim()}`);
 		}
-		if (message.role === "assistant" && Array.isArray(message.content)) {
-			for (const [contentIndex, block] of message.content.entries()) {
-				if (block.type !== "toolCall") continue;
-				const annotation = readPluginQuestionMessageAnnotation(message, contentIndex);
-				if (annotation.status === "posed") parts.push(`### Question${anchor}\n\n${annotation.snapshot.input.question}`);
-			}
-		}
 	} else if (role === "toolResult") {
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
+		if (isOldPluginResult(message) || ctx?.oldPluginResults?.has(message)) return null; // old plugin data is not exported
 		const { heading, body } = toolResultBody(result, ctx);
 		parts.push(`### ${heading}${anchor}\n\n${citationsToReadableText(body.join("\n\n"))}`);
 	}

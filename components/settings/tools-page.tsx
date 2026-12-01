@@ -5,7 +5,7 @@ import type { ToolView } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { useNotifyHub } from "@/components/server-events";
 import { SetupFailed, useRequestFeature, useRuntimeStatus } from "@/components/runtime-status";
-import type { RuntimeStatus } from "@/src/server/runtime/setup";
+import type { RuntimeStatus } from "@/src/core";
 import { SettingsRow } from "./controls";
 
 /** Settings → Tools: every download the app needs, each downloaded or pointed at your own copy

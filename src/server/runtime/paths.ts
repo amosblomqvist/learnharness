@@ -45,6 +45,10 @@ export type RuntimePaths = {
 	videoPython: string;
 	whisperEnv: string;
 	whisperPython: string;
+	zonosEnv: string;
+	zonosPython: string;
+	/** The voice clone model: a folder with backbone-ptq.gguf, spk-encoder.gguf and zac-keep2.gguf. */
+	zonosModel: string;
 	hfHome: string;
 	/** XDG_CACHE_HOME for the tools (dvisvgm's font cache and the like). */
 	cache: string;
@@ -59,6 +63,7 @@ export function runtimePaths(root = runtimeRoot()): RuntimePaths {
 	const texRoot = path.join(root, "tex");
 	const videoEnv = path.join(root, "envs", "video");
 	const whisperEnv = path.join(root, "envs", "whisper");
+	const zonosEnv = path.join(root, "envs", "zonos");
 	return {
 		root,
 		staging: path.join(root, "staging"),
@@ -72,6 +77,9 @@ export function runtimePaths(root = runtimeRoot()): RuntimePaths {
 		videoPython: path.join(videoEnv, "bin", "python"),
 		whisperEnv,
 		whisperPython: path.join(whisperEnv, "bin", "python"),
+		zonosEnv,
+		zonosPython: path.join(zonosEnv, "bin", "python"),
+		zonosModel: path.join(root, "zonos"),
 		hfHome: path.join(root, "hf"),
 		cache: path.join(root, "cache"),
 		uvCache: path.join(root, "uv-cache"),

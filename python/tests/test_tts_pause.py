@@ -36,7 +36,9 @@ def spoken(n_words):
     return round(HEAD + WORD * n_words + TAIL, 3)
 
 
-class PauseTest(unittest.TestCase):
+class _Synthetic(unittest.TestCase):
+    """Kokoro replaced by synthetic audio, in a fresh folder."""
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="tts-pause-"))
         self._gen, self._export = K._gen_one, AudioSegment.export
@@ -53,6 +55,8 @@ class PauseTest(unittest.TestCase):
     def gen(self, text, key="s1_seg1"):
         return K.generate_segment(key, text, self.dir, gap_ms=350)
 
+
+class PauseTest(_Synthetic):
     def test_pause_after_a_question(self):
         # "What is two plus two?" is under 25 characters: without the pause it would merge with the next
         r = self.gen("What is two plus two? {PAUSE} {REVEAL} It is four.")
@@ -115,6 +119,39 @@ class PauseTest(unittest.TestCase):
         s1 = r["sentences"][0]
         mid = int((s1["end"] + 1.25) * 1000)
         self.assertEqual(audio[mid - 100:mid + 100].max, 0)              # silence inside the pause
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "pace.py needs ffmpeg on PATH")
+class PaceKeepsPausesTest(_Synthetic):
+    """pace.py rebuilds each segment from its sentences: a {PAUSE}'s silence must survive that."""
+
+    def setUp(self):
+        super().setUp()
+        AudioSegment.export = self._export          # ffmpeg is here: real mp3s, as the scene audio reads them
+
+    def test_pacing_keeps_each_gap_and_the_pause_cues(self):
+        from video_utils.pace import apply_pace
+        scenes = {"Scene1_X": {"segments": {
+            "s1_seg1": "What is two plus two? {PAUSE} {REVEAL} It is four, as you probably guessed already.",
+            "s1_seg2": "{Q} Can you guess the answer here before I say it? {PAUSE}"}}}
+        before = K.generate_and_save(scenes, self.dir, gap_ms=350, segment_gap_ms=500)
+        old = json.loads(json.dumps(before))
+        after = apply_pace(before, self.dir)
+        f = after["meta"]["pace"]
+        self.assertNotEqual(f, 1.0)                     # synthetic speech is fast: it gets slowed down
+        one, two = (after["Scene1_X"]["segments"][k] for k in ("s1_seg1", "s1_seg2"))
+        o_one, o_two = (old["Scene1_X"]["segments"][k] for k in ("s1_seg1", "s1_seg2"))
+        a, b = one["sentences"]
+        oa, ob = o_one["sentences"]
+        self.assertAlmostEqual(b["start"] - a["end"], ob["start"] - oa["end"], places=2)   # 0.35 + 2.5 kept
+        # cue times come from the ideal stretch, the audio from ffmpeg's: within a frame
+        self.assertAlmostEqual(one["cues"]["PAUSE"], a["end"], delta=0.03)
+        self.assertAlmostEqual(one["cues"]["REVEAL"], b["start"] + HEAD / f, delta=0.03)
+        self.assertAlmostEqual(one["duration"], b["end"], places=2)
+        (c,) = two["sentences"]
+        self.assertAlmostEqual(two["cues"]["PAUSE"], c["end"], delta=0.03)
+        self.assertAlmostEqual(two["duration"], c["end"] + K.PAUSE_MS / 1000, places=2)    # the trailing pause kept
+        self.assertAlmostEqual(c["duration"], o_two["sentences"][0]["duration"] / f, delta=0.02)
 
 
 if __name__ == "__main__":

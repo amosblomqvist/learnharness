@@ -4,7 +4,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createButtonLabel, currentSentence, makingSteps, reviewLength, segmentTags } from "../components/videos/video-view-model.ts";
 import { ScriptReview } from "../components/videos/script-review.tsx";
-import { LengthSplit } from "../components/videos/create-form.tsx";
 import type { VideoRecord, VideoScript } from "../src/core/videos.ts";
 
 test("narration splits into words and cue tags", () => {
@@ -31,9 +30,9 @@ test("the create button says what will happen", () => {
 });
 
 test("the review counter compares words with the target", () => {
-	assert.deepEqual(reviewLength(1940, 1896, "am_puck"), { words: 1940, seconds: 737, state: "ok" });
-	assert.equal(reviewLength(2200, 1896, "am_puck").state, "over");
-	assert.equal(reviewLength(1500, 1896, "am_puck").state, "under");
+	assert.deepEqual(reviewLength(1940, 1800, "am_puck"), { words: 1940, seconds: 776, state: "ok" });
+	assert.equal(reviewLength(2200, 1800, "am_puck").state, "over");
+	assert.equal(reviewLength(1500, 1800, "am_puck").state, "under");
 });
 
 const rec = (over: Partial<VideoRecord>): VideoRecord => ({
@@ -118,9 +117,4 @@ test("an older script still reviews: its concepts and worked example groups, its
 	assert.doesNotMatch(html, /Beats in/);
 	const exampleFirst = reviewHtml({ title: "t", slug: "t", check: "x1 = 1.8", claims: [], scenes: [{ name: "Scene1_B", title: "Example", part: "example", segments: [{ key: "s1_seg1", text: "c" }] }] });
 	assert.match(plain(exampleFirst), /Python check:\s*x1 = 1\.8/, "the check shows on the first worked example scene");
-});
-
-test("the create form shows the split in minutes and seconds", () => {
-	assert.equal(plain(renderToStaticMarkup(createElement(LengthSplit, { minutes: 5, words: 790 }))), "~5 min: 0:30 question → 3:00 build → 1:15 worked example → 0:15 wrap. About 790 words.");
-	assert.equal(plain(renderToStaticMarkup(createElement(LengthSplit, { minutes: 12, words: 1896 }))), "~12 min: 1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap. About 1,896 words.");
 });

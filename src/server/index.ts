@@ -18,7 +18,6 @@ export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";
 export * from "./commit-positions.ts";
 export * from "./jobs.ts";
-export { prepareSubmissionImages, prepareSubmissionImageChannels } from "./submission-images.ts";
 export * from "./stores.ts";
 export { refreshWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
 export { readRenderSettings, writeRenderSettings } from "../store/render-settings.ts";
@@ -55,15 +54,10 @@ export * from "./compaction.ts";
 export { sideChats, createSideChatService, type SideChatService, type SideChatDeps, type SideStreamEvent } from "./side-chat.ts";
 export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from "./pi/ui-stream.ts";
 export * from "./observability.ts";
-export { abortPluginWorkerActivity } from "./plugin-worker-activity.ts";
 export * from "./model-catalog.ts";
 export { refreshModelCatalog } from "./remote-model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
-export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
-export { createPluginDocumentRoute } from "./plugin-transport.ts";
-export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
-export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
@@ -80,3 +74,4 @@ export * from "./video-files.ts";
 export * from "./video-read.ts";
 export { startRuntimeSetup, retryRuntimeSetup, requestFeature, runtimeStatus, type RuntimeStatus } from "./runtime/setup.ts";
 export { TOOL_FEATURES, TOOL_LABELS, TOOL_PIECES, ownCopiesActive, ownCopyResults, forgetOwnCopy, saveOwnCopy, type CheckResult } from "./own-tools.ts";
+export * from "./voices.ts";

@@ -1,8 +1,8 @@
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
-import { coverageOf } from "../core/coverage.ts";
+import { coverageOf, planSteps } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
-import { titleFromPrompt } from "../core/contracts.ts";
+import { isBuiltinJobKind, titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -82,8 +82,9 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	// Legacy records kept completed workers running until delivery. A saved
 	// result without a live loop is pending session data, not computing work;
 	// deletion must not depend on a prior recovery poll to recognize it.
+	// Old plugin-kind records never run again and never block deletion.
 	const runningJobs = stores.jobStore.listJobs(chatId).filter((job) =>
-		job.status === "running" && (!job.result || isJobLive(job.id)));
+		isBuiltinJobKind(job.kind) && job.status === "running" && (!job.result || isJobLive(job.id)));
 	if (runningJobs.length > 0) {
 		return {
 			ok: false,
@@ -202,6 +203,10 @@ export interface SessionCoverage {
 	running: boolean;
 	/** ISO of the newest fold in this session's coverage rows; null before any. */
 	lastFoldedAt: string | null;
+	/** The plan's steps in plan order (graph-follows-plan, 2026-11-30):
+	 *  inGraph = the step's check was passed and its extraction completed
+	 *  (core/coverage.ts planSteps). Empty when the session has no plan. */
+	steps: { slug: string; title: string; inGraph: boolean }[];
 }
 
 /** The per-session coverage block (see SessionCoverage). Null when the
@@ -226,5 +231,6 @@ export function sessionCoverage(chatId: string): SessionCoverage | null {
 		uncoveredTokens: cov.uncoveredTokens,
 		running: extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId),
 		lastFoldedAt,
+		steps: planSteps(record.tree, record.messages, entries, chatId),
 	};
 }

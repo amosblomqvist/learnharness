@@ -1,0 +1,11 @@
+# Voice clone env (Python 3.12, aarch64-apple-darwin). Re-lock: see README.md.
+# zonos3, zonos3-mlx and fusealign-hub are ZONOS3-Mini's own packages at commit
+# a50e14117d99181ba7f28047b451ba03ba1a09a9, not on PyPI: they come from wheels/,
+# built by `bash scripts/build-python-wheels.sh zonos`, which also writes the
+# lock with the versions ZONOS3-Mini's uv.lock pins. mlx-whisper (word timings)
+# is the dictation env's version.
+--find-links wheels
+zonos3-mlx==0.1.0
+zonos3==0.1.0
+fusealign-hub==0.1.0
+mlx-whisper==0.4.3

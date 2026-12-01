@@ -41,6 +41,33 @@ export const PINS = {
 		envBytes: 250_000_000,
 		model: { repo: "mlx-community/whisper-large-v3-turbo", revision: "a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb", bytes: 1_613_979_758 },
 	},
+	// Voice cloning: the env from python/zonos-requirements.lock (ZONOS3-Mini's packages at commit
+	// a50e14117d99181ba7f28047b451ba03ba1a09a9, built into python/wheels) and the three GGUFs
+	// embedding mode needs, from Zyphra/ZONOS3-Mini at a pinned commit (SHA-256: the files' LFS ids).
+	zonos: {
+		python: "3.12.12",
+		envBytes: 325_000_000,
+		model: {
+			revision: "2921b8821772b0bd10a04456863d21abf9d2f283",
+			files: [
+				{
+					url: "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/backbone-ptq.gguf",
+					sha256: "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
+					bytes: 663_150_624,
+				},
+				{
+					url: "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/spk-encoder.gguf",
+					sha256: "9539f340b70be246005403b9c254732e180e85e0b3c57fb1973f0d6bc6c59bdc",
+					bytes: 45_385_728,
+				},
+				{
+					url: "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/zac-keep2.gguf",
+					sha256: "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+					bytes: 452_325_440,
+				},
+			],
+		},
+	},
 } as const;
 
 /** tlmgr packages beyond TinyTeX's own: practice's preamble (fontenc and

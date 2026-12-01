@@ -8,11 +8,42 @@ import { PIECES, PINS, TEX_PACKAGES, withLegacyState } from "../src/server/runti
 import { runtimePaths } from "../src/server/runtime/paths.ts";
 import { buildEnv } from "../src/server/runtime/pieces/common.ts";
 import { kokoroPiece } from "../src/server/runtime/pieces/kokoro.ts";
+import { zonosModelPiece } from "../src/server/runtime/pieces/zonos.ts";
 import { texRepository } from "../src/server/runtime/pieces/tex.ts";
 import { assertMacos14 } from "../src/server/runtime/pieces/video-env.ts";
 
 test("the pieces come in the fixed order", () => {
-	assert.deepEqual(PIECES.map((p) => p.id), ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"]);
+	assert.deepEqual(PIECES.map((p) => p.id), ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model", "zonos-env", "zonos-model"]);
+});
+
+test("voice clone: its env from a hash lock, its model as three GGUFs at a pinned commit", () => {
+	const env = PIECES.find((p) => p.id === "zonos-env")!;
+	const model = PIECES.find((p) => p.id === "zonos-model")!;
+	assert.deepEqual([env.label, model.label], ["Voice clone Python", "Voice clone model"]);
+	assert.match(env.version, /^3\.12\.12\+[0-9a-f]{12}$/, "the lock's digest");
+	assert.equal(model.version, PINS.zonos.model.revision);
+	assert.deepEqual(PINS.zonos.model.files.map((f) => f.url), ["backbone-ptq.gguf", "spk-encoder.gguf", "zac-keep2.gguf"].map((f) => `https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/${PINS.zonos.model.revision}/gguf/${f}`));
+});
+
+test("the voice clone model's three files land in runtime/zonos", async () => {
+	const paths = runtimePaths(fs.mkdtempSync(path.join(os.tmpdir(), "lh-zonos-")));
+	const stage = path.join(paths.staging, "zonos-model");
+	const files = [1, 2, 3].map((n) => ({ url: `https://h/resolve/r/gguf/f${n}.gguf`, sha256: "0".repeat(64), bytes: n }));
+	const piece = zonosModelPiece({ ...PINS.zonos.model, files });
+	await piece.install({
+		paths, stage, signal: new AbortController().signal, progress: () => {}, run: async () => {},
+		download: async (url) => {
+			fs.mkdirSync(stage, { recursive: true });
+			const file = path.join(stage, path.basename(url));
+			fs.writeFileSync(file, url);
+			return file;
+		},
+	});
+	assert.deepEqual(fs.readdirSync(paths.zonosModel).sort(), ["f1.gguf", "f2.gguf", "f3.gguf"]);
+	assert.equal(await piece.verify(paths), true);
+	fs.rmSync(path.join(paths.zonosModel, "f3.gguf"));
+	assert.equal(await piece.verify(paths), false);
+	fs.rmSync(paths.root, { recursive: true, force: true });
 });
 
 test("dictation installs its env, then downloads its model with that env's Python", () => {
@@ -68,7 +99,7 @@ test("every download is https and pinned by SHA-256", () => {
 });
 
 test("Hugging Face models are pinned to a commit", () => {
-	for (const model of [PINS.kokoro, PINS.whisper.model]) assert.match(model.revision, /^[0-9a-f]{40}$/, model.repo);
+	for (const revision of [PINS.kokoro.revision, PINS.whisper.model.revision, PINS.zonos.model.revision]) assert.match(revision, /^[0-9a-f]{40}$/);
 });
 
 test("TeX packages cover practice, Manim and the captions", () => {

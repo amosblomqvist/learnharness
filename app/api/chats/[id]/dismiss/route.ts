@@ -16,16 +16,14 @@
  * dismissal). A RUNNING turn no longer refuses (owner, 2026-10-04 — the
  * GLM practice-loop incident): the dismissal is PARKED server-side and
  * the turn's settle path applies it against the persisted record, so
- * ESC-discard now doubles as the turn abort's bookkeeper. Builtin
- * dismissals retain the client-abort contract; plugin dismissals validate
- * the current saved occurrence, then park and abort the owner here.
+ * ESC-discard now doubles as the turn abort's bookkeeper (the client
+ * aborts the turn).
  */
-import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
-import { abortTurn, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility } from "@/src/server";
+import { ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
+import { getChat, isTurnRunning, parkDismissal, stores } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
-	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
@@ -40,34 +38,21 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		throw err;
 	}
 
-	// Body parsing yields: validate against current truth for every target,
-	// never overwrite entries appended while this body was arriving. Plugin
-	// targets additionally require exact saved-occurrence authority below.
+	// Body parsing yields: validate against current truth, never overwrite
+	// entries appended while this body was arriving.
 	chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
-	let appends;
-	try {
-		assertPluginQuestionInputAllowed(chat.messages, input);
-		if (input.type === "dismiss-plugin-question") appends = preparePluginQuestionDismissal(chat, input);
-	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
-		throw err;
-	}
-
-	// A running turn owns persistence. Native targets can still materialize
-	// at settle, so retain their park-only behavior. Plugin targets were
-	// validated above: no await separates that check, the park, and abort.
-	// Preparation keeps ownership until its actual callback cleanup; the
-	// existing settle/finally path applies the parked cancellation.
+	// A running turn owns persistence. The target can still materialize at
+	// settle, so the dismissal is parked; the settle path applies it.
 	if (isTurnRunning(id)) {
 		parkDismissal(id, input);
-		if (input.type === "dismiss-plugin-question") abortTurn(id);
 		return Response.json({ ok: true, parked: true }, { status: 202 });
 	}
 
+	let appends;
 	try {
-		appends ??= dismissAppends(chat, input);
+		appends = dismissAppends(chat, input);
 	} catch (err) {
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;

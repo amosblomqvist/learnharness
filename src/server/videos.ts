@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import { VIDEOS_DIR } from "../../config.ts";
 import {
-	VIDEO_STEPS, chaptersFrom, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
+	VIDEO_STEPS, chaptersFrom, cloneVoiceId, deletedVoiceMessage, shortRewriteTarget, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
 	type VideoRecord, type VideoScene, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
 } from "../core/videos.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
@@ -24,6 +24,7 @@ import { videoPython } from "./video-tools.ts";
 import { ownSandbox, recheckOwnCopies, VIDEO_ITEMS } from "./own-tools.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
 import { jobCost } from "./pricing.ts";
+import { getVoice } from "./voices.ts";
 import { stores } from "./stores.ts";
 
 /**
@@ -169,9 +170,12 @@ export function createVideo(settings: VideoSettings, o: { parent?: VideoRecord }
 		return claimed ? { ...s, file: claimed } : null;
 	}).filter((s): s is NonNullable<typeof s> => s !== null);
 	const title = settings.kind === "short" && settings.concept ? settings.concept : settings.sources[0]?.label ?? "New video";
+	// A cloned voice's name, kept so a later narration can say which voice was deleted.
+	const clone = cloneVoiceId(settings.voice);
+	const voiceName = clone ? getVoice(clone)?.name ?? settings.voiceName : undefined;
 	const r = save({
 		version: 1, id, title, kind: settings.kind, createdAt: now, updatedAt: now,
-		settings: { ...settings, sources }, status: "writing", step: "sources", progress: PROGRESS.script, steps: {}, usage: {},
+		settings: { ...settings, sources, voiceName }, status: "writing", step: "sources", progress: PROGRESS.script, steps: {}, usage: {},
 		...(o.parent ? { parent: o.parent.id } : {}),
 	});
 	start(id, "sources");
@@ -187,9 +191,11 @@ function copyParentFile(parentId: string, id: string, file: NonNullable<VideoSet
 }
 
 /** "Make a short from this": the same sources, built on the video's subject. */
-export function makeShortFrom(id: string): VideoRecord | null {
+export function makeShortFrom(id: string): VideoRecord | { error: string } | null {
 	const parent = read(id);
 	if (!parent) return null;
+	const clone = cloneVoiceId(parent.settings.voice);
+	if (clone && !getVoice(clone)) return { error: deletedVoiceMessage(parent.settings.voiceName) };
 	return createVideo({ ...parent.settings, kind: "short", minutes: 1, concept: parent.title }, { parent });
 }
 
@@ -367,7 +373,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					const measuredWpm = scriptWords(script) / (audioSeconds(durations, script) / 60);
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
 					const next = keepEdits(await videoDeps.write({
-						settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
+						settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: record.settings.kind === "short" ? shortRewriteTarget(measuredWpm) : wordTarget(record.settings),
 						previous: script, measuredWpm, runPython: runPython(paths), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
 					}), script);
 					update(id, (r) => ({ ...r, script: next, progress: PROGRESS.narration }));
@@ -455,7 +461,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					...r, status: "ready", progress: undefined, error: undefined,
 					outputs: { ...r.outputs, srt: cap.srt, captioned: cap.captioned },
 					chapters: chaptersFrom(durations, script),
-					durationSeconds: Math.round((audioSeconds(durations, script) + (record.settings.kind === "short" ? 1.2 : 0)) * 10) / 10,
+					durationSeconds: Math.round(audioSeconds(durations, script) * 10) / 10,
 				}));
 				end(id, step);
 			}

@@ -9,7 +9,6 @@ import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dictationSetup, useRequestFeature, useRetry, useRuntimeStatus } from "@/components/runtime-status";
 import { Segmenter } from "@/components/dictation-segmenter";
-import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
 
 /**
@@ -110,7 +109,6 @@ let recordingOwner: symbol | null = null;
 let recordingTarget: ((text: string) => unknown) | null = null;
 const controllers = new Map<symbol, { primary: boolean; toggle: () => void; cancel: () => void }>();
 function toggleGlobalDictation() {
-	if (dispatchFocusedPluginShortcut("toggle-dictation")) return;
 	for (const controller of controllers.values()) {
 		if (controller.primary) {
 			controller.toggle();
@@ -209,8 +207,7 @@ export function appendToPrimaryInput(text: string): boolean {
 }
 
 /* The CORE finisher registry: the pending question's dock needs finish()
- * without a prop bridge. Explicit plugin controllers never register here;
- * their submit paths await their own controller.finish(). */
+ * without a prop bridge. */
 let dictationFinisher: (() => Promise<void>) | null = null;
 
 /** Finish the core page's dictation before continuing (see Dictation.finish). */
@@ -228,20 +225,6 @@ export function joinDictation(current: string, final: string): string {
  * unmount guard is identity-based so dev-mode double-invoked effects
  * can't clear another claimant.
  */
-export function usePluginQuestionDictationTarget(append: (text: string) => void | Promise<void>, claimed: boolean) {
-	useEffect(() => {
-		if (!claimed) return;
-		questionTarget = append;
-		return () => {
-			if (questionTarget === append) {
-				// Cancel/discard an obsolete capture before releasing its destination.
-				if (recordingTarget === append) cancelGlobalDictation();
-				questionTarget = null;
-			}
-		};
-	}, [append, claimed]);
-}
-
 export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
@@ -296,17 +279,9 @@ export type Dictation = {
 
 /**
  * Shared capture engine with one synchronous window-wide recording owner.
- * Each primary run captures its main/question or explicit side destination.
- * Explicit plugin controllers never claim the primary target or finisher;
- * their asynchronous transcript delivery is part of finishing.
+ * Each run captures its main/question or explicit side destination.
  */
-export function useDictation({ append, destination = "primary", disabled = false }: {
-	append: (text: string) => void;
-	/** Explicit destinations never register or consult the core primary target. */
-	destination?: "primary" | "explicit";
-	disabled?: boolean;
-}): Dictation {
-	const primary = destination === "primary";
+export function useDictation({ append }: { append: (text: string) => void }): Dictation {
 	const owner = useRef(Symbol("dictation")).current;
 	const { getLanguage } = useDictationLanguage();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
@@ -317,8 +292,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 	const [destinationId, setDestinationId] = useState("main");
 	const destinationRef = useRef<DictationDestination | null>(null);
-	const disabledRef = useRef(disabled);
-	disabledRef.current = disabled;
 	const [error, setError] = useState<string | null>(null);
 	/** Latest RMS from the worklet — the meter samples this (dictate pattern). */
 	const levelRef = useRef(0);
@@ -326,13 +299,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const appendRef = useRef(append);
 	appendRef.current = append;
 	useEffect(() => {
-		if (!primary) return;
 		const target = (text: string) => appendRef.current(text);
 		composerTarget = target;
 		return () => {
 			if (composerTarget === target) composerTarget = null;
 		};
-	}, [primary]);
+	}, []);
 
 	// Live machinery (non-render values). The MediaStream tracks stop and
 	// the per-run nodes disconnect on teardown; the socket is recreated per
@@ -404,8 +376,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 				setDictationActive(false);
 			}
 			setPhase("idle");
-			// A plugin's async onTranscript is part of finishing, not a
-			// fire-and-forget notification: send must see its controlled text.
+			// An async transcript delivery is part of finishing, not a
+			// fire-and-forget notification: send must see the delivered text.
 			for (const waiter of waitersRef.current.splice(0)) {
 				if (failed) waiter.reject(failed.error);
 				else waiter.resolve();
@@ -436,12 +408,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 
 	const start = useCallback(async (destination?: DictationDestination) => {
-		if (disabledRef.current || phaseRef.current !== "idle") return;
+		if (phaseRef.current !== "idle") return;
 		if (recordingOwner !== null && recordingOwner !== owner) {
 			setError(DICTATION_ACTIVE_ELSEWHERE);
 			return;
 		}
-		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
+		const target = destination ?? { id: "main", append: questionTarget ?? appendRef.current };
 		destinationRef.current = target;
 		setDestinationId(target.id);
 		recordingOwner = owner;
@@ -533,7 +505,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 		if (gen !== genRef.current) return;
 		setPhase("recording");
-	}, [enqueue, cleanup, getLanguage, owner, primary, setPhase]);
+	}, [enqueue, cleanup, getLanguage, owner, setPhase]);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -593,12 +565,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 	// Publish finish() for the sibling subtrees (the pending question's
 	// dock) — registered for as long as this page owns the hook.
 	useEffect(() => {
-		if (!primary) return;
 		dictationFinisher = finish;
 		return () => {
 			if (dictationFinisher === finish) dictationFinisher = null;
 		};
-	}, [finish, primary]);
+	}, [finish]);
 
 	const toggleFor = useCallback((destination?: DictationDestination) => {
 		if (phaseRef.current === "idle") void start(destination);
@@ -609,7 +580,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
 
 	// One shared pair of shortcut listeners, regardless of widget count:
-	// focused plugin control first, otherwise core fallback; Esc always
+	// the primary controller toggles; Esc always
 	// cancels the actual recording owner rather than the focused widget.
 	useEffect(() => {
 		return () => {
@@ -619,7 +590,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			cleanup(false);
 		};
 	}, [cleanup]);
-	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
+	useEffect(() => registerController(owner, { primary: true, toggle, cancel }), [owner, toggle, cancel]);
 
 	return {
 		phase,
@@ -649,7 +620,7 @@ export function useDictation({ append, destination = "primary", disabled = false
  *   error     the wide button again, label swapped for the failure reason
  *             (full text in the tooltip), cleared on the next click.
  */
-export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
+export function DictationBar({ dictation }: { dictation: Dictation }) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const runtime = useRuntimeStatus();
@@ -724,7 +695,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 							toggle();
 						}
 					}}
-					disabled={disabled || blocked || setup?.kind === "progress" || retrying || requesting}
+					disabled={blocked || setup?.kind === "progress" || retrying || requesting}
 					aria-label={setupLabel ?? (error ? `Dictation failed: ${error}` : "Start dictation")}
 					data-testid="dictation-toggle"
 					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-sm border border-border font-ui text-xs text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground"

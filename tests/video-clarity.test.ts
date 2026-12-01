@@ -4,7 +4,7 @@ import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseSt
 import type { PiEngine } from "../src/agent/models.ts";
 import { clarityFeedback, claritySystem, reviewClarity } from "../src/agent/video/clarity.ts";
 import { writerSystem } from "../src/agent/video/writer.ts";
-import type { VideoScript } from "../src/core/videos.ts";
+import { SHORT_WORD_TARGET, type VideoScript } from "../src/core/videos.ts";
 
 function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
@@ -20,7 +20,7 @@ const script: VideoScript = {
 };
 
 test("the editor reads with the skill's top rule, word for word; shorts add the short's narration rules", () => {
-	assert.match(claritySystem("full"), /Explain it like a normal person explaining it to a friend \(TOP RULE, user preference\)/);
+	assert.match(claritySystem("full"), /Teach it the way 3Blue1Brown does\.\*\* Above everything else/);
 	assert.match(claritySystem("full"), /would a friend with no background follow every sentence on first hearing/);
 	assert.match(claritySystem("short"), /Narration: a clear story that scales up/);
 });
@@ -29,8 +29,8 @@ test("the writer's prompt ends on the top rule, so it isn't buried under the vis
 	for (const kind of ["full", "short"] as const) {
 		const sys = writerSystem(kind);
 		const last = sys.slice(sys.lastIndexOf("\n# "));
-		assert.match(last, /plain, clear English/);
-		assert.match(last, /Explain it like a normal person explaining it to a friend/);
+		assert.match(last, /it makes sense on first hearing/);
+		assert.match(last, /Teach it the way 3Blue1Brown does\.\*\* Above everything else/);
 	}
 });
 
@@ -59,9 +59,9 @@ test("problems on edited lines or unknown keys are dropped", async () => {
 
 test("shorts: clarity wins over math in the narration (owner), for the writer and the editor", () => {
 	const writer = writerSystem("short");
-	const ruling = writer.indexOf("Clarity wins in shorts");
-	assert.ok(ruling > writer.indexOf("The user's short format"), "the ruling comes after the skill's short format, so it overrides it");
 	assert.match(writer, /never reads a symbol, a variable name or a formula aloud/);
-	assert.doesNotMatch(writerSystem("full"), /Clarity wins in shorts/);
+	assert.match(writer, new RegExp(`A short has about ${SHORT_WORD_TARGET} words`), "the prompt states the current short target");
+	assert.doesNotMatch(writerSystem("full"), /never reads a symbol, a variable name or a formula aloud/);
+	assert.match(claritySystem("short"), /never reads a symbol, a variable name or a formula aloud/, "the editor gets the short's narration rules");
 	assert.match(claritySystem("short"), /any symbol, variable name or formula read aloud/);
 });

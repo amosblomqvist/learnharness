@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible } from "./interaction-scope";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -15,7 +14,6 @@ import { QuestionPreview } from "@/components/question-preview";
 import { cn } from "@/lib/utils";
 import {
 	buildAnswer,
-	toClientQuestion,
 	normalizeQuizType,
 	CONFIDENCE_STOPS,
 	DEFAULT_CONFIDENCE_INDEX,
@@ -41,7 +39,6 @@ import {
 	type SelectMode,
 	type Phase3,
 } from "@/src/core";
-import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { CONFIDENCE_CHOICES, CONFIDENCE_LABEL, DEFAULT_CONFIDENCE_CHOICE, confidenceValue } from "@/components/confidence-choice";
 import {
 	ANSWER_COLUMN_FRAME,
@@ -54,6 +51,14 @@ import {
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
+
+export interface BuiltinSubmissionCapture {
+	question: QuestionData;
+	capture(): AnswerRequest;
+	isCurrent(): boolean;
+}
+export type PrepareBuiltinSubmission = (capture: BuiltinSubmissionCapture) => void;
+export type PrepareThinkingSubmission = (capture: () => string, onAccepted: (captured: string) => void) => void;
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
@@ -162,8 +167,6 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
  */
 
 export interface QuestionDockProps {
-	/** Private click-time view read: no draft save or dictation flush. */
-	viewReader?: ViewReaderRef<NativeQuestionViewState>;
 	toolName: "quiz" | "probe" | "ask_user_question" | "explain" | "recall";
 	toolCallId: string;
 	input: QuizToolInput | AskToolInput | ExplainToolInput;
@@ -179,7 +182,6 @@ export interface QuestionDockProps {
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
-	hasPendingInput?: (question: QuestionData) => boolean;
 	preparing?: boolean;
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
@@ -213,7 +215,6 @@ export interface QuestionDockProps {
 }
 
 export function QuestionDock({
-	viewReader,
 	toolName,
 	toolCallId,
 	input,
@@ -222,7 +223,6 @@ export function QuestionDock({
 	onExpand,
 	onSubmit,
 	onPrepareSubmission,
-	hasPendingInput,
 	preparing,
 	initialDraft,
 	onSaveDraft,
@@ -274,7 +274,6 @@ export function QuestionDock({
 			)}
 			<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
 				<QuestionDockForm
-					viewReader={viewReader}
 					toolName={toolName}
 					toolCallId={toolCallId}
 					input={parsed}
@@ -282,7 +281,6 @@ export function QuestionDock({
 					active={expanded}
 					onSubmit={onSubmit}
 					onPrepareSubmission={onPrepareSubmission}
-					hasPendingInput={hasPendingInput}
 					preparing={preparing}
 					initialDraft={initialDraft}
 					onSaveDraft={onSaveDraft}
@@ -369,7 +367,6 @@ export function QuestionDockBar({
 
 /** The expanded question: label, question, options, and the unified bottom row. */
 function QuestionDockForm({
-	viewReader,
 	toolName,
 	toolCallId,
 	input,
@@ -377,7 +374,6 @@ function QuestionDockForm({
 	active,
 	onSubmit,
 	onPrepareSubmission,
-	hasPendingInput,
 	preparing,
 	initialDraft,
 	onSaveDraft,
@@ -505,30 +501,15 @@ function QuestionDockForm({
 
 	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
 
-	const nativeCanSubmit =
+	const canSubmit =
 		qd.mode === "text"
 			? text.trim().length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
-	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 	const formValues = useRef({ sel, other, confIdx }); formValues.current = { sel, other, confIdx };
-	useLayoutEffect(() => {
-		if (!viewReader) return;
-		const read = (): NativeQuestionViewState => {
-			const { sel, other, confIdx } = formValues.current;
-			return { question: qd, draft: { dontKnow: sel.dontKnow,
-				values: [...sel.selected].flatMap(index => qd.options[index] ? [qd.options[index]!.value] : []),
-				otherSelected: sel.otherSelected, other, text: answerTextRef.current, thinking: thinkingTextRef.current,
-				...(kind === "quiz" ? { confidence: confidencePercent(confIdx) } : {}) } };
-		};
-		viewReader.current = read;
-		return () => { if (viewReader.current === read) viewReader.current = null; };
-	}, [viewReader, qd, kind]);
-	const viewPresentationKey = JSON.stringify({ ...toClientQuestion(qd), questionType: qd.questionType });
-	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
 	const submit = () => {
 		if (!canSubmit || compactionRunning || preparing) return;
 		if (onPrepareSubmission) {
@@ -1109,6 +1090,17 @@ function QuestionDockForm({
 						/>
 					)}
 					</div>
+				{(toolName === "probe" || toolName === "recall") && (
+					<Button
+						type="button"
+						variant="ghost"
+						disabled={compactionRunning || preparing}
+						onClick={() => onSubmit(buildAnswer(qd, { skipped: true }, toolName))}
+						className="h-9 shrink-0 rounded-sm px-3.5 font-ui text-sm text-jlt-mute"
+					>
+						Skip: start from the basics
+					</Button>
+				)}
 				<Button
 					type="submit"
 					disabled={!canSubmit || compactionRunning || preparing}

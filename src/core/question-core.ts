@@ -20,7 +20,7 @@
 import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
 import { expandCitationsForModel } from "./citations.ts";
-import type { PluginSubmissionImages } from "./plugin-submissions.ts";
+import type { ImageContent } from "@earendil-works/pi-ai";
 
 // ─── shared types ───────────────────────────────────────────────────────────
 
@@ -465,14 +465,21 @@ export interface QuestionAnswerData {
 	 *  2026-10-03) — a separate channel from `thinking`, captured by the
 	 *  reading field and riding the check answer. Absent when empty. */
 	readingThinking?: string;
-	/** Host-owned explicit image channels; never inferred from text or paths. */
-	images?: PluginSubmissionImages;
+	/** Learner images on answers saved before images were dropped from
+	 *  answers. Rendering only; new answers never carry them. */
+	images?: {
+		readonly answer?: readonly Readonly<ImageContent>[];
+		readonly thinking?: readonly Readonly<ImageContent>[];
+		readonly readingThinking?: readonly Readonly<ImageContent>[];
+	};
 	confidence?: number; // quiz only: the learner's stated probability (0-100, raw) that his selected answer is correct — never sent on "I don't know" (owner, 2026-10-01)
 	correct?: boolean; // quiz only
 	correctIndices?: number[]; // quiz only (rendering)
 	committed?: string; // explain only (rendering): the model's committed answer
 	explanation?: string; // quiz only (rendering)
 	dismissed?: boolean;
+	/** Probe-phase built-in "Skip: start from the basics" (owner): ungraded, no answer, nothing revealed. */
+	skipped?: boolean;
 	answeredAt: string;
 }
 
@@ -488,6 +495,7 @@ export interface ClientQuestion {
 
 /** What the server passes to the bridge when the learner answers. */
 export interface AnswerRequest {
+	skipped?: boolean; // probe/recall built-in skip — never graded
 	dontKnow?: boolean;
 	values?: string[]; // option values
 	other?: string; // ask "Other"
@@ -767,6 +775,7 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 		}
 		base.answers.sort((a, b) => a.index - b.index);
 	}
+	if (req.skipped === true) return { kind: qd.kind, ...(tool ? { tool } : {}), questionText: qd.question, dontKnow: false, answers: [], skipped: true, answeredAt: base.answeredAt };
 	if (req.other?.trim()) base.other = req.other.trim();
 	if (req.text?.trim()) base.text = req.text.trim();
 
@@ -817,6 +826,7 @@ export function dismissedAnswer(kind: QuestionKind, questionText: string): Quest
 
 export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, unknown> {
 	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
+	if (ad.skipped) return { kind: ad.kind, skipped: true };
 	const out: Record<string, unknown> = { kind: ad.kind };
 	if (ad.dontKnow) out.dontKnow = true;
 	// Array.isArray: the seam is called with `unknown` answers (test

@@ -5,7 +5,6 @@ import { Type, type Static, type TSchema } from "typebox";
 import { toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import {
-	FACTORY_SETTINGS,
 	ModelsNotConfiguredError,
 	ProviderKeyMissingError,
 	ROLE_SLOT,
@@ -773,14 +772,23 @@ export interface ExtractionModels {
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
 }
 
+/** The batch budget: the transcript-token share of the extractor's
+ *  context — batches fill to it. It was the graph.extractionChunkTokens
+ *  setting's factory value (4096, owner 2026-10-13); the setting died
+ *  when the graph started following the lesson plan (2026-11-30), the
+ *  batch budget stays. */
+export const EXTRACTION_BATCH_TOKENS = 4096;
+
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
-	/** The chunk budget — the transcript-token share of the extractor's
-	 *  context; batches fill to it (the trigger fires on the same number,
-	 *  read fresh per turn by the composition root). OPTIONAL with the
-	 *  factory default (4096) so test fixtures stay minimal; the server
-	 *  callers wire the live effective settings (extraction-UX redesign,
-	 *  2026-09-24). */
+	/** Test seam: overrides EXTRACTION_BATCH_TOKENS. */
 	getChunkTokens?: () => number;
+}
+
+/** Narrows one chat run to some of its messages (a plan step's prose —
+ *  the lesson-plan triggers, server/turn-service.ts). Already-covered
+ *  messages are skipped either way. Absent = every uncovered message. */
+export interface ExtractionScope {
+	messageIds?: ReadonlySet<string>;
 }
 
 export interface NotesImportInput {
@@ -808,7 +816,7 @@ export class NotesImportError extends Error {
 export interface ExtractionPipeline {
 	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
 	 *  the merger's append stats (or throws — no checkpoint on failure). */
-	runExtraction(chatId: string): Promise<EmissionStats>;
+	runExtraction(chatId: string, scope?: ExtractionScope): Promise<EmissionStats>;
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
 	 *  path, so re-importing the same file re-runs extraction against the
@@ -1133,7 +1141,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return stats;
 	}
 
-	async function runExtraction(chatId: string): Promise<EmissionStats> {
+	async function runExtraction(chatId: string, scope?: ExtractionScope): Promise<EmissionStats> {
 		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
 		inFlight.add(chatId);
 		const t0 = performance.now();
@@ -1154,18 +1162,20 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			refuseIfStagesUnready();
 			const covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
 			const failedOutputCalls = failedOutputCallIds(record.messages);
-			if (covered.uncovered.length === 0) {
+			const scoped = scope?.messageIds;
+			const uncovered = scoped ? covered.uncovered.filter((i) => scoped.has(covered.slots[i]!.message.id)) : covered.uncovered;
+			if (uncovered.length === 0) {
 				console.info(`[extraction ${chatId}] nothing uncovered — no-op`);
 				return { nodes: 0, chains: 0 };
 			}
-			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
+			const chunkTokens = deps.getChunkTokens?.() ?? EXTRACTION_BATCH_TOKENS;
 			// The batcher's one rule (owner, Wave D): a tool-call message and
 			// its result message(s) are INSEPARABLE — one chunk, covered
 			// together, read together (core/coverage.ts batchRuns).
-			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
+			const batches = batchRuns(covered.slots, uncovered, chunkTokens);
 			console.info(
-				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
-					`${covered.uncoveredCount} messages, ${batches.length} batch(es) of ≤${chunkTokens} tok`,
+				`[extraction ${chatId}] pipeline start — ${uncovered.length} uncovered messages` +
+					`${scoped ? " (scoped)" : ""}, ${batches.length} batch(es) of ≤${chunkTokens} tok`,
 			);
 			// PER-CHUNK JOBS (owner, 2026-09-28), SERIALIZED PER SOURCE (owner,
 			// 2026-09-30 evening): every batch is its own job — registry row,
@@ -1351,7 +1361,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			// standalone extract → audit → merge, so no single call carries a
 			// whole large file. Abort mid-run keeps earlier chunks merged
 			// (same doctrine as chat batches).
-			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
+			const chunkTokens = deps.getChunkTokens?.() ?? EXTRACTION_BATCH_TOKENS;
 			const chunks = chunkNotes(input.text, chunkTokens);
 			console.info(
 				`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s) of ≤${chunkTokens} tok`,

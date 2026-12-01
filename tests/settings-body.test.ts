@@ -1,6 +1,6 @@
 /**
  * Tests for the section parsers (settings-storage wave, 2026-09-19):
- * src/server/settings-body.ts — general/agent/appearance/graph strictness.
+ * src/server/settings-body.ts — agent/appearance/graph strictness.
  * Same discipline as parseSettingsBody (its tests live in
  * default-settings.test.ts): every known field is strict (bad type/shape
  * → 400-style error, never a silent clamp), unknown keys drop, absent
@@ -13,27 +13,10 @@ import {
 	parseAgentSettingsBody,
 	parseModelsSettingsBody,
 	parseAppearanceSettingsBody,
-	parseGeneralSettingsBody,
 	parseCompactionSettingsBody,
 	parseGraphSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
-
-describe("parseGeneralSettingsBody", () => {
-	it("parses {} and {autoUpdate} replace-whole", () => {
-		const empty = parseGeneralSettingsBody({});
-		assert.ok(empty.ok);
-		assert.deepEqual(empty.settings, {});
-		const on = parseGeneralSettingsBody({ autoUpdate: true });
-		assert.ok(on.ok);
-		assert.deepEqual(on.settings, { autoUpdate: true });
-	});
-
-	it("rejects non-objects and non-boolean autoUpdate", () => {
-		assert.equal(parseGeneralSettingsBody("x").ok, false);
-		assert.equal(parseGeneralSettingsBody({ autoUpdate: "yes" }).ok, false);
-	});
-});
 
 describe("parseAgentSettingsBody", () => {
 	it("worker concurrency accepts positive safe integers only; absent resets to the default", () => {
@@ -219,28 +202,6 @@ describe("parseGraphSettingsBody", () => {
 		assert.equal(parseGraphSettingsBody({ rendering: "off" }).ok, false, "rendering must be a boolean");
 	});
 
-	it("extractionChunkTokens: whole tokens ≥ the 500 floor (extraction-UX redesign, 2026-09-24)", () => {
-		const ok = parseGraphSettingsBody({ enabled: true, extractionChunkTokens: 2048 });
-		assert.ok(ok.ok);
-		assert.deepEqual(ok.settings, { enabled: true, extractionChunkTokens: 2048 });
-		// absent = unset — replace-whole keeps the factory default at resolution
-		const absent = parseGraphSettingsBody({ enabled: true });
-		assert.ok(absent.ok);
-		assert.deepEqual(absent.settings, { enabled: true });
-		// fractions floor to whole tokens
-		const fraction = parseGraphSettingsBody({ extractionChunkTokens: 1024.9 });
-		assert.ok(fraction.ok);
-		assert.equal(fraction.settings.extractionChunkTokens, 1024);
-		// below the cost floor: 400 with the floor named (penny-batches)
-		const tiny = parseGraphSettingsBody({ extractionChunkTokens: 100 });
-		assert.equal(tiny.ok, false, "below-floor rejected");
-		assert.match(tiny.ok === false ? tiny.error : "", /at least 500/);
-		// junk shapes: 400
-		assert.equal(parseGraphSettingsBody({ extractionChunkTokens: "4096" }).ok, false);
-		assert.equal(parseGraphSettingsBody({ extractionChunkTokens: NaN }).ok, false);
-		assert.equal(parseGraphSettingsBody({ extractionChunkTokens: null }).ok, false);
-	});
-
 	it("the dead wave-6 rungs in a body are ignored — the section collapses on write", () => {
 		// Old clients may still send {embedding: true, embeddingModel: …};
 		// the parser reads ONLY the master switch — the dead keys are not
@@ -293,7 +254,7 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
+			["chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
 		);
 	});
 });

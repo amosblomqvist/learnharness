@@ -21,6 +21,7 @@ export function WatchView({ data }: { data: VideoResponse }) {
 	const router = useRouter();
 	const player = useRef<HTMLVideoElement>(null);
 	const [t, setT] = useState(0);
+	const [shortError, setShortError] = useState("");
 	const { snapshot } = useGraphSnapshot();
 	const fields = useFieldTags();
 	const model = useMemo(() => (snapshot ? buildGraphModel(snapshot, fields.view ? fieldGroupOf(fields.view) : undefined) : null), [snapshot, fields.view]);
@@ -78,8 +79,9 @@ export function WatchView({ data }: { data: VideoResponse }) {
 					</div>
 				</>}
 				<div className="mt-6 flex flex-wrap gap-2 px-1">
-					{v.kind === "full" && <button type="button" className={quiet} onClick={() => void videoActions.short(v.id).then((s) => router.push(`/videos/${s.id}`))}>Make a short from this</button>}
+					{v.kind === "full" && <button type="button" className={quiet} onClick={() => { setShortError(""); videoActions.short(v.id).then((s) => router.push(`/videos/${s.id}`), (e: unknown) => setShortError(e instanceof Error ? e.message : String(e))); }}>Make a short from this</button>}
 					<button type="button" className={quiet} onClick={practice}>Practice this</button>
+					{shortError && <p className="w-full font-ui text-[12.5px] text-jlt-mute">{shortError}</p>}
 				</div>
 			</aside>
 		</div>

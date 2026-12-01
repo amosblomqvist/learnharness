@@ -29,7 +29,7 @@ function walk(dir: string): string[] {
 }
 
 describe("vendored video_utils", () => {
-	for (const f of ["manim_helpers.py", "validate_scenes.py", "tts.py", "captions.py", "rewind.py", "extract_pptx.py"]) {
+	for (const f of ["manim_helpers.py", "validate_scenes.py", "tts.py", "captions.py", "pace.py", "extract_pptx.py"]) {
 		it(`has ${f}`, () => assert.ok(fs.existsSync(path.join(py, "video_utils", f))));
 	}
 	it("has no bytecode caches", () => {
@@ -39,7 +39,7 @@ describe("vendored video_utils", () => {
 });
 
 describe("python lock files", () => {
-	for (const lock of ["video-requirements.lock", "whisper-requirements.lock"]) {
+	for (const lock of ["video-requirements.lock", "whisper-requirements.lock", "zonos-requirements.lock"]) {
 		it(`${lock} exists and every requirement carries a hash`, () => {
 			const entries = requirementLines(lock);
 			assert.ok(entries.length > 0);

@@ -1,15 +1,12 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { Type } from "typebox";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
-import { SHORT_CLARITY_RULING } from "./clarity.ts";
+import { promptFor } from "./prompt-files.ts";
 import {
-	LEGEND_COLORS, SCENE_PARTS, allocationText, slugify, validateScript,
+	LEGEND_COLORS, SCENE_PARTS, SHORT_MAX_WORDS, allocationText, slugify, validateScript,
 	type GatheredSources, type LegendColor, type ScenePart, type VideoKind, type VideoScript, type VideoSegment, type VideoSettings,
 } from "../../core/videos.ts";
 
@@ -17,16 +14,14 @@ import {
  *  with the plan (parts, each scene's visual, the colour legend), narration,
  *  the beats keyed to its cues, and the Python check. */
 
-const PROMPTS = path.join(/* turbopackIgnore: true */ ROOT, "src", "agent", "video", "prompts");
-const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8").replace(/^<!--[\s\S]*?-->\n/, "");
 
 export function writerSystem(kind: VideoKind): string {
-	const base = kind === "short" ? `${read("writer.md")}\n\n${read("writer-short.md")}\n\n${SHORT_CLARITY_RULING}` : read("writer.md");
+	const base = promptFor("writer.md", kind);
 	// The rule that matters most goes last, so the visual rules never bury it.
-	const start = base.indexOf("- **Explain it like a normal person");
+	const start = base.indexOf("- **Teach it the way 3Blue1Brown does");
 	const end = base.indexOf("- **Bridge every segment", start);
 	const top = start >= 0 ? base.slice(start, end > start ? end : undefined).trim() : "";
-	return `${base}\n\n# Most important: plain, clear English\n\nAbove every other rule here, the narration must be clear to a friend with no background on first hearing. A clarity editor will read it aloud before anything is recorded and send back every sentence that breaks this rule.\n\n${top}`;
+	return `${base}\n\n# Most important: it makes sense on first hearing\n\nAbove every other rule here, the narration must make sense to a viewer with no background on first hearing, taught the way the rule below says. A clarity editor will read it aloud before anything is recorded and send back every sentence that breaks it.\n\n${top}`;
 }
 
 export interface WriterInput {
@@ -45,7 +40,7 @@ export function writerPrompt(i: WriterInput): string {
 	const s = i.settings;
 	const parts: string[] = [];
 	if (s.kind === "short") {
-		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than 160, one idea with its math, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most exam-relevant concept and name it in the title."}`);
+		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than ${SHORT_MAX_WORDS}, one idea, its math shown on screen, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most relevant concept and name it in the title."}`);
 	} else {
 		parts.push(`Write a full landscape explainer of about ${s.minutes} minutes: ${i.target} words in all (within 15 %).`);
 		parts.push(`Time split: ~${s.minutes} min: ${allocationText(s.minutes)}.`);

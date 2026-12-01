@@ -35,11 +35,9 @@ import { useEffect, useRef, useState } from "react";
 import {
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
-	EXTRACTION_CHUNK_TOKENS_FLOOR,
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
-	resolveSettings,
 	THEME_COLOR_KEYS,
 	type AppearanceSettings,
 	type DisclosureKind,
@@ -550,15 +548,7 @@ export function GraphSection({
 	// Wave 7 collapse (owner ruling 2026-09-23): the section is the MASTER
 	// SWITCH — the embedding/clustering/labeling rungs are gone; clustering
 	// is the free birth-session partition derived on read, labels ARE session
-	// names. The chunk budget (2026-10-02) joined it as the section's second
-	// and only other control: it denominates the coverage ring AND gates the
-	// auto-extraction trigger (turn settle ≥ budget fires the run).
-	//
-	// Resolved through the SAME core resolver the server's effective
-	// settings use (one source of truth, the 4096-fallback fix 2026-10-02):
-	// the hint and placeholder report exactly the number the trigger waits
-	// for — never a second hand-rolled default.
-	const resolved = resolveSettings(graph === undefined ? null : { version: 1, graph }).graph;
+	// names.
 	return (
 		<>
 			{/* EXTRACTION (renamed, owner 2026-10-06): this switch is the DATA
@@ -577,35 +567,6 @@ export function GraphSection({
 					// row's arrival: the old { enabled: on } wiped a stored budget).
 						onSectionChange({ ...graph, enabled: on })
 					}
-				/>
-			</SettingsRow>
-			<SettingsRow
-				label="Extract after"
-				hint={`Every ${resolved.extractionChunkTokens} tokens of new conversation`}
-				testid="graph-row-chunk-tokens"
-			>
-				<CommitInput
-					type="number"
-					value={String(graph?.extractionChunkTokens ?? "")}
-					placeholder={String(resolved.extractionChunkTokens)}
-					ariaLabel="extraction chunk budget"
-					testid="input-chunk-tokens"
-					onCommit={(v) => {
-						// Empty = factory default (the fix-wave discipline): absence is
-						// the unset for numbers — Number("") is 0, so clamping would
-						// write the floor instead of unsetting.
-						if (v === "") {
-							return onSectionChange({ ...graph, extractionChunkTokens: undefined });
-						}
-						const n = Number(v);
-						if (!Number.isFinite(n) || n <= 0) return false; // bad input: no write
-						// Mirror the server sanitize exactly: floor only (cost
-						// protection), no ceiling — a big budget is the user's call.
-						return onSectionChange({
-							...graph,
-							extractionChunkTokens: Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.round(n)),
-						});
-					}}
 				/>
 			</SettingsRow>
 		</>

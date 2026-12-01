@@ -23,12 +23,9 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { PluginWidgets } from "@/components/plugins";
-import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { RuntimeSetupLine } from "@/components/runtime-status";
-import { StartupMessage, type StartupMessageOffer } from "@/components/startup-message";
 
 /**
  * Toggleable sidebar — NOT a modal drawer: no backdrop, no focus theft. It
@@ -56,7 +53,6 @@ const STORAGE_KEY = "lh:sidebar-open";
  * Mirrors SIDEBAR_AUTOCLOSE in electron/main.cjs — keep in sync.
  */
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
-import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
 const SIDEBAR_AUTOCLOSE = 928;
 
@@ -85,15 +81,7 @@ declare global {
 			/** The zoom truth (owner round 7): subscribes to "lh:zoom" pushes; returns unsubscribe. */
 			onZoom?: (cb: (factor: number) => void) => () => void;
 			getZoom?: () => Promise<number>;
-			/** Observational update events and a snapshot for late subscribers. */
-			onUpdateStatus?: (cb: (status: UpdateState) => void) => () => void;
-			getUpdateState?: () => Promise<UpdateState>;
-			/** Explicit manual check also downloads and stages available updates. */
-			checkForUpdates?: () => Promise<void>;
-			installUpdate?: () => void;
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
-			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
-			dismissStartupMessage?: (id: string) => Promise<boolean>;
 		};
 	}
 }
@@ -533,9 +521,8 @@ function SessionsSidebar() {
 					</Hint>
 				</div>
 
-				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<div className="px-2 pt-1">
-					<PluginSidebarActions>
+					<div data-testid="sidebar-actions" className="flex shrink-0 flex-col gap-0.5">
 						<button type="button" data-testid="new-session" onClick={() => router.push("/chat/new")} className={navClass}>
 							<PlusIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">New lesson</span>
@@ -553,7 +540,7 @@ function SessionsSidebar() {
 							<ClapperboardIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">Videos</span>
 						</Link>
-					</PluginSidebarActions>
+					</div>
 				</div>
 
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-1 flex-col px-2">
@@ -655,8 +642,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
 				<CommandPalette />
-				<PluginWidgets />
-				<StartupMessage />
 			</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>

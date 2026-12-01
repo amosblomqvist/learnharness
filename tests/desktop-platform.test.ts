@@ -218,7 +218,7 @@ describe("desktop window chrome", () => {
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"chatgpt", "chooseAttachmentFolder", "expandWindow", "getPathForFile", "getZoom", "onOpenSettings", "onZoom", "platform", "setAppearance", "subscriptions",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
@@ -227,22 +227,18 @@ describe("desktop window chrome", () => {
 	});
 });
 
-describe("update preload bridge", () => {
-	it("buffers the menu request, unsubscribes safely, and uses the matching snapshot/check channels", async () => {
+describe("settings-menu preload bridge", () => {
+	it("buffers the menu request and unsubscribes safely", async () => {
 		let bridge!: {
 			onOpenSettings: (cb: (section: string) => void) => () => void;
-			getUpdateState: () => Promise<unknown>;
-			checkForUpdates: () => Promise<void>;
 		};
 		const handlers = new Map<string, (event: unknown, value: string) => void>();
-		const invoked: string[] = [];
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), {
 			process: { platform: "darwin" },
 			require: () => ({
 				contextBridge: { exposeInMainWorld: (_: string, value: typeof bridge) => { bridge = value; } },
 				ipcRenderer: {
 					on: (channel: string, listener: (event: unknown, value: string) => void) => handlers.set(channel, listener),
-					invoke: async (channel: string) => { invoked.push(channel); },
 				},
 			}),
 		});
@@ -256,8 +252,6 @@ describe("update preload bridge", () => {
 		assert.deepEqual(next, ["general"]);
 		off(); send(); assert.equal(next.length, 2, "old cleanup cannot remove a newer subscriber");
 		offNext();
-		await bridge.getUpdateState(); await bridge.checkForUpdates();
-		assert.deepEqual(invoked, ["lh:update:get", "lh:update:check"]);
 	});
 });
 
