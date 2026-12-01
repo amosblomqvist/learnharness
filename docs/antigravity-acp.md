@@ -21,9 +21,11 @@ LearnHarness integrates with Google Antigravity strictly as a **third-party ACP 
 * **Executable discovery (`src/agent/antigravity/binary.ts`):** Locates `agy.exe` (Windows) or `agy` (POSIX) on `PATH` or standard install directories (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`). Direct `spawn()` with no shell (`windowsHide: true`).
 * **Exact command & flags:**
   ```text
-  agy acp --stdio --include-default-customizations=false --dangerously-skip-permissions
+  agy acp --stdio --include-default-customizations=false --sandbox
   ```
-* **Working directory:** Fresh empty temporary directory (`lh-agy-acp-*` under `os.tmpdir()`), deleted when the turn ends.
+* **Scoped ACP permissions:** Handles `session/request_permission` by approving only `mcp_learnharness_*` tool calls and declining unintended built-in shell/filesystem tools.
+* **Persistent per-chat sessions:** Keeps one live `agy acp` session per `chatId` (15-minute idle expiry, reset automatically on phase/tool/system-prompt changes) so follow-up learner turns send only new delta messages and preserve prompt caching.
+* **Working directory:** Fresh empty temporary directory (`lh-agy-acp-*` under `os.tmpdir()`), deleted when the session closes.
 * **Environment:** `externalCliEnv()` (`src/core/auth-env.ts`), which strips API keys injected by LearnHarness's own key store and leaves the user's native OS/CLI environment untouched.
 * **Version probe (`src/agent/antigravity/installation.ts`):** Settings → Providers → External CLI only runs `agy --version` (5s timeout, no auth or model calls). Minimum required version: `1.5.16`.
 

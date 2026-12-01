@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MODELS, toAcpModelId } from "../src/agent/antigravity/provider.ts";
@@ -63,4 +64,11 @@ test("toAcpPromptBlocks preserves text and images", () => {
 		{ type: "text", text: "What is in this diagram?" },
 		{ type: "image", data: "AAAA", mimeType: "image/png" },
 	]);
+});
+
+test("isLearnHarnessPermissionRequest approves only mcp_learnharness_* tools", () => {
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "mcp_learnharness_ask_user_question" } }), true);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { title: "Run mcp_learnharness_probe" } }), true);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "ls" } }), false);
+	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "run_command", title: "Run shell" } }), false);
 });

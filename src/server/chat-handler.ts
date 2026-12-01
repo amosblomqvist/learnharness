@@ -815,7 +815,7 @@ export async function handleChatInput(
 		// LH_PROVIDER_EVENTS=1.
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
 		const turnAgent = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER
-			? createAcpFrontendAgent(constructed, collectUsage)
+			? createAcpFrontendAgent(constructed, { chatId, onUsage: collectUsage })
 			: constructed;
 		const handle = runPiTurn({
 			agent: turnAgent,

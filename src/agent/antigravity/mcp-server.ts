@@ -25,6 +25,7 @@ export type DirectMcpCallbacks = {
 
 export type DirectMcpServer = {
 	mcpServer: AcpMcpServerConfig;
+	updateHandlers(tools: readonly AgentTool<any, any>[], callbacks?: DirectMcpCallbacks): void;
 	close(): Promise<void>;
 };
 
@@ -83,8 +84,9 @@ export async function createDirectMcpServer(
 ): Promise<DirectMcpServer> {
 	const authorization = `Bearer ${randomBytes(TOKEN_BYTES).toString("hex")}`;
 	const expected = Buffer.from(authorization);
-	const byName = new Map(tools.map((tool) => [tool.name, tool]));
-	const mcpTools = tools.map(toMcpTool);
+	let byName = new Map(tools.map((tool) => [tool.name, tool]));
+	let mcpTools = tools.map(toMcpTool);
+	let activeCallbacks = callbacks;
 
 	const httpServer = http.createServer(async (req, res) => {
 		if (req.url?.startsWith("/.well-known/")) {
@@ -164,11 +166,11 @@ export async function createDirectMcpServer(
 				if (!res.writableEnded) controller.abort();
 			});
 
-			callbacks?.onToolStart?.(toolCallId, name, args);
+			activeCallbacks?.onToolStart?.(toolCallId, name, args);
 
 			try {
 				const result = await tool.execute(toolCallId, args, controller.signal);
-				callbacks?.onToolEnd?.(toolCallId, name, result, false);
+				activeCallbacks?.onToolEnd?.(toolCallId, name, result, false);
 				sendJson(res, 200, {
 					jsonrpc: "2.0",
 					id,
@@ -183,7 +185,7 @@ export async function createDirectMcpServer(
 					content: [{ type: "text", text: message }],
 					details: null,
 				};
-				callbacks?.onToolEnd?.(toolCallId, name, errorResult, true);
+				activeCallbacks?.onToolEnd?.(toolCallId, name, errorResult, true);
 				sendJson(res, 200, {
 					jsonrpc: "2.0",
 					id,
@@ -214,6 +216,11 @@ export async function createDirectMcpServer(
 			name: ACP_MCP_SERVER_NAME,
 			url: `http://${LOOPBACK_HOST}:${port}/mcp`,
 			headers: [{ name: "Authorization", value: authorization }],
+		},
+		updateHandlers: (nextTools, nextCallbacks) => {
+			byName = new Map(nextTools.map((tool) => [tool.name, tool]));
+			mcpTools = nextTools.map(toMcpTool);
+			activeCallbacks = nextCallbacks;
 		},
 		close: async () => {
 			httpServer.closeAllConnections();

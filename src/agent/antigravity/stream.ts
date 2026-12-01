@@ -144,7 +144,7 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 
 			try {
 				const child = runAgy(
-					["acp", "--stdio", "--include-default-customizations=false", "--dangerously-skip-permissions"],
+					["acp", "--stdio", "--include-default-customizations=false", "--sandbox"],
 					{ cwd: tempDir, env: externalCliEnv() },
 				);
 				if (!child) {
@@ -218,10 +218,15 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 					sessionParams._meta = { antigravity: { systemPrompt: { append: systemPrompt } } };
 				}
 
-				const created = await acpClient.request<{ sessionId: string }>("session/new", sessionParams);
+				const created = await acpClient.request<{
+					sessionId: string;
+					models?: { currentModelId?: string };
+				}>("session/new", sessionParams);
 				acpSessionId = created.sessionId;
 
-				await acpClient.request("session/set_model", { sessionId: acpSessionId, modelId: acpModelId });
+				if (created.models?.currentModelId !== acpModelId) {
+					await acpClient.request("session/set_model", { sessionId: acpSessionId, modelId: acpModelId });
+				}
 
 				const result = await acpClient.request<AcpPromptResult>("session/prompt", {
 					sessionId: acpSessionId,
