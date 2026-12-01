@@ -15,7 +15,9 @@ import { createPluginInference } from "./plugin-inference.ts";
 import { createPluginBackgroundTool, recoverPluginBackgroundJob } from "./plugin-background-tools.ts";
 import { registerPluginWorkerActivity } from "./plugin-worker-activity.ts";
 import { deliverJobResult, setPluginJobRecovery } from "./jobs.ts";
-import { createPluginHost } from "./plugin-host.ts";
+import { createPluginHost, recordTrustedCommunityPlugin, trustedPluginsPathFor } from "./plugin-host.ts";
+import { setRestoreSwapping } from "../core/restore-gate.ts";
+import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { configureDirectoryAvailabilityResolver, directoryService } from "./directory.ts";
 import { workspaceKey } from "../core/organization.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
@@ -36,7 +38,7 @@ const core = {
 const coreData = { directory: core.dataDirectory, ids: core.ids };
 type Host = ReturnType<typeof createPluginHost>;
 interface Runtime { host: Host; ready: Promise<void> }
-interface PluginGlobal { __lhPlugins?: Runtime }
+interface PluginGlobal { __lhPlugins?: Runtime; __lhPluginsReloading?: Promise<{ restartRequired: boolean }> }
 
 /** Single composition for every Next entry. Importing this module does not load
  * plugin code or touch plugin storage; instrumentation (or a route) initializes it. */
@@ -91,6 +93,32 @@ function runtime(): Runtime {
 		subscribeEvents: subscribe,
 		onChange: () => emit("plugins-changed", {}),
 		onNotification: (notification) => emit("plugin-message", notification),
+		onApproveCommunityPlugin(id, revision) {
+			recordTrustedCommunityPlugin(trustedPluginsPathFor(pluginDirectory), id, revision);
+			const syncGlobal = (globalThis as typeof globalThis & {
+				__lhSyncEngine?: { prunePendingPluginApproval?: (pluginId: string) => void };
+			}).__lhSyncEngine;
+			if (syncGlobal?.prunePendingPluginApproval) {
+				syncGlobal.prunePendingPluginApproval(id);
+			} else {
+				const syncStateFile = path.join(/* turbopackIgnore: true */ PATHS.data, "sync", "state.json");
+				if (fs.existsSync(/* turbopackIgnore: true */ syncStateFile)) {
+					try {
+						const raw = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ syncStateFile, "utf8")) as Record<string, unknown>;
+						if (Array.isArray(raw.pendingPluginApprovals)) {
+							const filtered = raw.pendingPluginApprovals.filter(
+								(entry) => !(entry && typeof entry === "object" && (entry as { id?: unknown }).id === id),
+							);
+							if (filtered.length !== raw.pendingPluginApprovals.length) {
+								raw.pendingPluginApprovals = filtered;
+								writeFileAtomicSync(syncStateFile, `${JSON.stringify(raw, null, 2)}\n`);
+								emit("sync-changed", {});
+							}
+						}
+					} catch { /* ignore unreadable sync state */ }
+				}
+			}
+		},
 	});
 	// Defer recovery/activation until the process-wide holder is published.
 	const ready = Promise.resolve().then(async () => {
@@ -115,11 +143,48 @@ function runtime(): Runtime {
 	return global.__lhPlugins;
 }
 
-export async function initializePlugins(): Promise<void> { await runtime().ready; }
+export async function initializePlugins(): Promise<void> {
+	const global = globalThis as typeof globalThis & PluginGlobal;
+	if (global.__lhPluginsReloading) {
+		await global.__lhPluginsReloading;
+		return;
+	}
+	await runtime().ready;
+}
 export async function getPluginHost(): Promise<Host> {
+	const global = globalThis as typeof globalThis & PluginGlobal;
+	if (global.__lhPluginsReloading) {
+		await global.__lhPluginsReloading;
+	}
 	const { host, ready } = runtime();
 	await ready;
 	return host;
+}
+export async function reloadPluginsAfterRestore(): Promise<{ restartRequired: boolean }> {
+	const global = globalThis as typeof globalThis & PluginGlobal;
+	if (global.__lhPluginsReloading) {
+		return global.__lhPluginsReloading;
+	}
+	const task = (async () => {
+		const existing = global.__lhPlugins;
+		if (existing) {
+			await existing.ready.catch(() => {});
+			await existing.host.dispose();
+			global.__lhPlugins = undefined;
+		}
+		setRestoreSwapping(false);
+		const next = runtime();
+		await next.ready;
+		return { restartRequired: next.host.hasRestartRequired() };
+	})();
+	global.__lhPluginsReloading = task;
+	try {
+		return await task;
+	} finally {
+		if (global.__lhPluginsReloading === task) {
+			global.__lhPluginsReloading = undefined;
+		}
+	}
 }
 /** Await startup once; actual factories run synchronously during per-turn Agent construction. */
 export async function getPluginAgentContributions(): Promise<NonNullable<AgentBuildOptions["pluginContributions"]>> {

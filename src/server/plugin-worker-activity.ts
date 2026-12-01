@@ -1,6 +1,7 @@
 /** Live metadata only. Never read task history to render the activity feed. */
 import type { PluginWorkerActivityMetadata } from "../agent/plugin-workers.ts";
 import { emit } from "../core/events.ts";
+import { registerActiveWorkProbe } from "../core/restore-gate.ts";
 
 export interface PluginWorkerActivity extends Omit<PluginWorkerActivityMetadata, "id" | "status"> {
 	status: "queued" | "running";
@@ -61,6 +62,7 @@ export function registerPluginWorkerActivity(deps: {
 export function pluginWorkerActivities(): PluginWorkerActivity[] {
 	return [...registry().values()].flatMap(activation => [...activation.rows.values()].map(row => structuredClone(row)));
 }
+registerActiveWorkProbe("plugin-workers", () => pluginWorkerActivities().length > 0);
 
 /** Only the currently active service may receive END. Storage/cancellation errors propagate. */
 export function abortPluginWorkerActivity(id: string): boolean {

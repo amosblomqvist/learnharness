@@ -12,6 +12,7 @@ import {
 	ProviderKeyMissingError,
 } from "../core/settings.ts";
 import { emit } from "../core/events.ts";
+import { isRestoreBlocked } from "../core/restore-gate.ts";
 import { runTopicAssign } from "../agent/subagents/topic-assign.ts";
 import { piEngineForSpec } from "../agent/models.ts";
 
@@ -40,6 +41,9 @@ export async function refreshGraphTopics(options?: {
 }): Promise<
 	{ topics: number; message?: string } | { error: string; status: number; code?: string }
 > {
+	if (isRestoreBlocked()) {
+		return { error: "Restore in progress", status: 409, code: "restore_in_progress" };
+	}
 	const mode = options?.mode ?? "full";
 	const graph = getGraph(stores.graphStore);
 	if (graph.nodes.length === 0) {

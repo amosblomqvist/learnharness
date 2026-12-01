@@ -12,8 +12,8 @@
  * Thin wrapper over the server barrel (the import law); tests drive
  * createSideChatService directly.
  */
-import { parseSideAskInput, SideChatInputError } from "@/src/core";
-import { sideChats } from "@/src/server";
+import { parseSideAskInput, SideChatInputError, tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, sideChats } from "@/src/server";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
@@ -23,13 +23,19 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-	const { id } = await ctx.params;
-	let input;
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
 	try {
-		input = parseSideAskInput(await request.json().catch(() => null));
-	} catch (err) {
-		if (err instanceof SideChatInputError) return Response.json({ error: err.message }, { status: 400 });
-		throw err;
+		const { id } = await ctx.params;
+		let input;
+		try {
+			input = parseSideAskInput(await request.json().catch(() => null));
+		} catch (err) {
+			if (err instanceof SideChatInputError) return Response.json({ error: err.message }, { status: 400 });
+			throw err;
+		}
+		return await sideChats.ask(id, input);
+	} finally {
+		release();
 	}
-	return sideChats.ask(id, input);
 }

@@ -120,3 +120,5 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 export * from "./visual-explanation-validator.ts";
 export * from "./visual-primitives.ts";
+export * from "./sync.ts";
+export * from "./restore-gate.ts";

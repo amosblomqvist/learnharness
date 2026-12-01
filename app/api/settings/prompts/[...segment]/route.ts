@@ -25,8 +25,10 @@
  * (PUT /api/settings/agent) — file presence alone is never the override.
  */
 
+import { tryEnterAdmittedWrite } from "@/src/core";
 import {
 	allSegmentPaths,
+	assertNotRestoring,
 	isValidSegmentPath,
 	promptOverrides,
 	readSettingsRecord,
@@ -43,38 +45,50 @@ function segmentPathFrom(segments: string[]): string | null {
 }
 
 export async function PUT(request: Request, ctx: { params: Promise<{ segment: string[] }> }) {
-	const { segment } = await ctx.params;
-	const path = segmentPathFrom(segment);
-	if (!path) return Response.json({ error: "invalid segment path" }, { status: 400 });
-	const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
-	if (!body || typeof body.text !== "string") {
-		return Response.json({ error: "body must be {text: string}" }, { status: 400 });
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
+		const { segment } = await ctx.params;
+		const path = segmentPathFrom(segment);
+		if (!path) return Response.json({ error: "invalid segment path" }, { status: 400 });
+		const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
+		if (!body || typeof body.text !== "string") {
+			return Response.json({ error: "body must be {text: string}" }, { status: 400 });
+		}
+		if (!new Set(allSegmentPaths()).has(path)) {
+			return Response.json(
+				{ error: `"${path}" is not a current source segment`, supported: allSegmentPaths() },
+				{ status: 400 },
+			);
+		}
+		promptOverrides.writeOverride(path, body.text);
+		return Response.json({ path, text: body.text });
+	} finally {
+		release();
 	}
-	if (!new Set(allSegmentPaths()).has(path)) {
-		return Response.json(
-			{ error: `"${path}" is not a current source segment`, supported: allSegmentPaths() },
-			{ status: 400 },
-		);
-	}
-	promptOverrides.writeOverride(path, body.text);
-	return Response.json({ path, text: body.text });
 }
 
 export async function DELETE(_request: Request, ctx: { params: Promise<{ segment: string[] }> }) {
-	const { segment } = await ctx.params;
-	const path = segmentPathFrom(segment);
-	if (!path) return Response.json({ error: "invalid segment path" }, { status: 400 });
-	// Clear the record's switch FIRST (crash between the two leaves "off +
-	// file" — valid — never an orphaned ON), then unlink the file.
-	const record = readSettingsRecord();
-	const hadSwitch = record?.agent?.prompts?.[path] === true;
-	if (record && record.agent?.prompts?.[path] !== undefined) {
-		const prompts = { ...record.agent.prompts };
-		delete prompts[path];
-		writeSettingsRecord({ ...record, agent: { ...record.agent, prompts } });
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
+		const { segment } = await ctx.params;
+		const path = segmentPathFrom(segment);
+		if (!path) return Response.json({ error: "invalid segment path" }, { status: 400 });
+		// Clear the record's switch FIRST (crash between the two leaves "off +
+		// file" — valid — never an orphaned ON), then unlink the file.
+		const record = readSettingsRecord();
+		const hadSwitch = record?.agent?.prompts?.[path] === true;
+		if (record && record.agent?.prompts?.[path] !== undefined) {
+			const prompts = { ...record.agent.prompts };
+			delete prompts[path];
+			writeSettingsRecord({ ...record, agent: { ...record.agent, prompts } });
+		}
+		promptOverrides.deleteOverride(path);
+		// switchCleared tells the caller their on-switch went off WITH the file
+		// (additive; the GET view derives the same truth from record+file).
+		return Response.json({ path, deleted: true, switchCleared: hadSwitch });
+	} finally {
+		release();
 	}
-	promptOverrides.deleteOverride(path);
-	// switchCleared tells the caller their on-switch went off WITH the file
-	// (additive; the GET view derives the same truth from record+file).
-	return Response.json({ path, deleted: true, switchCleared: hadSwitch });
 }

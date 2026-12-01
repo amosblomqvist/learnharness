@@ -2,7 +2,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { z } from "zod";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { validatePluginSchema } from "../core/plugin-validation.ts";
 import { createPluginQuestionParameters, preparePluginQuestionType } from "../core/plugin-questions.ts";
@@ -69,6 +71,7 @@ export interface PluginHostDependencies {
 	workspaceStateStore?: PluginWorkspaceStateStore;
 	onWorkspaceDeleted?: (id: WorkspaceId) => void;
 	onWorkspaceChanged?: () => void;
+	onApproveCommunityPlugin?: (id: string, revision: string) => void | Promise<void>;
 }
 interface Instructions { agents: Set<PluginAgentKind>; text: string }
 interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
@@ -197,11 +200,103 @@ const mimeTypes: Record<string, string> = {
 	".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
 };
 
+const TrustedPluginsSchema = z.object({
+	version: z.literal(1),
+	approved: z.record(z.string(), z.object({
+		revision: z.string().min(1),
+		approvedAt: z.string(),
+	})),
+});
+
+interface LhPluginBackendGlobal {
+	__lhLoadedPluginBackends?: Map<string, string>;
+}
+
+function loadedPluginBackends(): Map<string, string> {
+	const g = globalThis as typeof globalThis & LhPluginBackendGlobal;
+	return (g.__lhLoadedPluginBackends ??= new Map<string, string>());
+}
+
+export function trustedPluginsPathFor(pluginDirectory: string): string {
+	return path.resolve(/* turbopackIgnore: true */ pluginDirectory, "..", "sync", "trusted-plugins.json");
+}
+
+export function readTrustedCommunityRevisions(trustFile: string): Record<string, string> {
+	try {
+		const stat = fs.lstatSync(/* turbopackIgnore: true */ trustFile);
+		if (stat.isSymbolicLink() || !stat.isFile()) return {};
+		const raw = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ trustFile, "utf8"));
+		const parsed = TrustedPluginsSchema.safeParse(raw);
+		if (!parsed.success) return {};
+		const out: Record<string, string> = Object.create(null);
+		for (const [id, entry] of Object.entries(parsed.data.approved)) {
+			out[id] = entry.revision;
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+export function recordTrustedCommunityPlugin(trustFile: string, id: string, revision: string): void {
+	const syncDir = path.dirname(trustFile);
+	try {
+		const dirStat = fs.lstatSync(/* turbopackIgnore: true */ syncDir);
+		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+			throw new PluginHostError(500, "Unsafe sync trust directory");
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (error instanceof PluginHostError) throw error;
+			throw new PluginHostError(500, "Unsafe sync trust directory");
+		}
+	}
+	let data: z.infer<typeof TrustedPluginsSchema> = { version: 1, approved: {} };
+	let fileExists = false;
+	try {
+		const stat = fs.lstatSync(/* turbopackIgnore: true */ trustFile);
+		if (stat.isSymbolicLink() || !stat.isFile()) {
+			throw new PluginHostError(500, "Unsafe trusted-plugins.json");
+		}
+		fileExists = true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (error instanceof PluginHostError) throw error;
+			throw new PluginHostError(500, "Unsafe trusted-plugins.json");
+		}
+	}
+	if (fileExists) {
+		try {
+			const parsed = TrustedPluginsSchema.safeParse(JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ trustFile, "utf8")));
+			if (!parsed.success) throw new PluginHostError(500, "Corrupt trusted-plugins.json");
+			data = parsed.data;
+		} catch (error) {
+			if (error instanceof PluginHostError) throw error;
+			throw new PluginHostError(500, "Corrupt trusted-plugins.json");
+		}
+	}
+	data.approved[id] = { revision, approvedAt: new Date().toISOString() };
+	fs.mkdirSync(syncDir, { recursive: true });
+	writeFileAtomicSync(trustFile, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+export function computeCommunityPluginRevision(rootDirectory: string, id: string, appVersion: string): string {
+	return snapshot(rootDirectory, id, appVersion, "community").info.revision;
+}
+
 /** Injectable, trusted-local-code host. Importing this module does no IO. */
 export function createPluginHost(deps: PluginHostDependencies) {
 	// Installed packages/state are runtime inputs, not build-time dependencies.
 	const directory = path.resolve(/* turbopackIgnore: true */ deps.directory);
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
+	const trustFile = trustedPluginsPathFor(directory);
+	const approveCommunityPlugin = async (id: string, revision: string): Promise<void> => {
+		if (deps.onApproveCommunityPlugin) {
+			await deps.onApproveCommunityPlugin(id, revision);
+			return;
+		}
+		recordTrustedCommunityPlugin(trustFile, id, revision);
+	};
 	const core = deps.core ? { ...deps.core, ids: Object.freeze([...deps.core.ids]) } : undefined;
 	const coreIds = new Set(core?.ids ?? []);
 	if (core && (coreIds.size !== core.ids.length || core.ids.some(id => typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)))) throw new Error("Invalid core plugin catalog");
@@ -250,6 +345,30 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (!pkg.info.manifest || pkg.blocked || pkg.restart) {
 			pkg.info.status = "error";
 			return;
+		}
+		if (pkg.info.origin === "community") {
+			const trusted = readTrustedCommunityRevisions(trustFile);
+			if (!pkg.info.revision || trusted[pkg.info.id] !== pkg.info.revision) {
+				pkg.info.status = "error";
+				pkg.info.error = "Community plugin approval required: re-enable this plugin in Settings → Community plugins to trust and activate it.";
+				return;
+			}
+		}
+		if (pkg.info.manifest.backend) {
+			try {
+				const entry = regularFile(pkg.directory, pkg.info.manifest.backend);
+				const loadedRevision = loadedPluginBackends().get(`${pkg.info.id}:${entry}`);
+				if (loadedRevision !== undefined && loadedRevision !== pkg.info.revision) {
+					pkg.restart = "Restart required: plugin backend code changed since it was loaded";
+					pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
+					pkg.info.status = "error";
+					return;
+				}
+			} catch (e) {
+				pkg.info.status = "error";
+				pkg.info.error = errorText(e);
+				return;
+			}
 		}
 		const manifest = pkg.info.manifest;
 		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), modes: new Map(), dataDirectory: "", ready: false };
@@ -366,6 +485,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
 					pkg.backend = loader.load(entry);
 					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
+					loadedPluginBackends().set(`${manifest.id}:${entry}`, pkg.info.revision);
 				}
 				const returned = await pkg.backend.activate(ctx);
 				if (returned !== undefined) cleanup(returned);
@@ -382,7 +502,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 	}
 
-	async function discover(state: State): Promise<void> {
+	async function discover(state: State, approvedRevisions?: Record<string, string>): Promise<void> {
 		const installationErrors = deps.installationErrors ?? {};
 		const failed = (id: string) => Object.hasOwn(installationErrors, id);
 		const communityIds = fs.readdirSync(/* turbopackIgnore: true */ directory).filter(id => {
@@ -418,7 +538,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			}
 			candidate.info.enabled = state.enabled[id] === true;
 			packages.set(id, candidate);
-			if (candidate.info.enabled && !candidate.blocked) await activate(candidate);
+			if (approvedRevisions && Object.hasOwn(approvedRevisions, id) && candidate.info.revision !== approvedRevisions[id]) {
+				candidate.blocked = true;
+				candidate.info.status = "error";
+				candidate.info.error = "Community plugin package changed during approval; re-enable to trust the current version.";
+			} else if (candidate.info.enabled && !candidate.blocked) {
+				await activate(candidate);
+			}
 		}
 		for (const [id, pkg] of packages) if (!ids.has(id)) {
 			pkg.restart = "Restart required: plugin package removed";
@@ -860,19 +986,38 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				assertOpen(); await initializeInternal();
 				if (!PLUGIN_ID_PATTERN.test(id) || typeof enabled !== "boolean") throw new PluginHostError(400, "Invalid plugin enable request");
 				const pkg = get(id);
-				const state = readState(stateFile); // Recheck before overwriting externally changed state.
-				state.enabled[id] = enabled; writeState(stateFile, state);
-				if (enabled && pkg.activation?.ready) return;
-				pkg.info.enabled = enabled;
-				if (!enabled) {
+				if (enabled) {
+					let approvedRevisions: Record<string, string> | undefined;
+					if (pkg.info.origin === "community") {
+						let candidate: Package | undefined;
+						try {
+							candidate = (pkg.blocked && !pkg.info.manifest)
+								? snapshot(pkg.rootDirectory, id, deps.appVersion, "community")
+								: pkg;
+						} catch {
+							candidate = undefined;
+						}
+						if (candidate && !candidate.blocked && !candidate.restart && candidate.info.revision.length > 0) {
+							await approveCommunityPlugin(id, candidate.info.revision);
+							approvedRevisions = { [id]: candidate.info.revision };
+						}
+					}
+					const state = readState(stateFile); // Recheck before overwriting externally changed state.
+					state.enabled[id] = true; writeState(stateFile, state);
+					if (pkg.activation?.ready) return;
+					pkg.info.enabled = true;
+					// Discover edits BEFORE first native evaluation or reactivation.
+					await discover(state, approvedRevisions);
+					const current = get(id);
+					if (current === pkg) await activate(current);
+				} else {
+					const state = readState(stateFile); // Recheck before overwriting externally changed state.
+					state.enabled[id] = false; writeState(stateFile, state);
+					pkg.info.enabled = false;
 					delete pkg.contributionWarning;
 					const failures = await deactivate(pkg);
 					pkg.info.status = failures.length || pkg.blocked ? "error" : "disabled";
 					pkg.info.error = failures.length ? `Cleanup: ${failures.join("; ")}` : (pkg.restart || (pkg.blocked ? pkg.info.error : undefined));
-				} else {
-					// Discover edits BEFORE first native evaluation or reactivation.
-					await discover(state);
-					await activate(pkg);
 				}
 				change();
 				deps.onWorkspaceChanged?.();
@@ -933,21 +1078,27 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const pkg = packages.get(id);
 			if (!pkg) throw new PluginHostError(404, "Plugin not found");
 			const candidates = [
-				pkg.info.manifest?.readme ? path.join(pkg.rootDirectory, pkg.info.manifest.readme) : null,
-				path.join(pkg.rootDirectory, "README.md"),
-				path.join(pkg.directory, "README.md"),
-				path.join(pkg.rootDirectory, "readme.md"),
-				path.join(pkg.directory, "readme.md"),
+				pkg.info.manifest?.readme ? path.join(/* turbopackIgnore: true */ pkg.rootDirectory, pkg.info.manifest.readme) : null,
+				path.join(/* turbopackIgnore: true */ pkg.rootDirectory, "README.md"),
+				path.join(/* turbopackIgnore: true */ pkg.directory, "README.md"),
+				path.join(/* turbopackIgnore: true */ pkg.rootDirectory, "readme.md"),
+				path.join(/* turbopackIgnore: true */ pkg.directory, "readme.md"),
 			].filter(Boolean) as string[];
 
 			for (const file of candidates) {
 				try {
-					if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-						return fs.readFileSync(file, "utf8");
+					if (fs.existsSync(/* turbopackIgnore: true */ file) && fs.statSync(/* turbopackIgnore: true */ file).isFile()) {
+						return fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
 					}
 				} catch {}
 			}
 			return null;
+		},
+		hasRestartRequired(): boolean {
+			for (const pkg of packages.values()) {
+				if (pkg.restart) return true;
+			}
+			return false;
 		},
 		dispose(): Promise<void> {
 			if (disposing) return disposing;

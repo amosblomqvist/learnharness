@@ -22,6 +22,7 @@
  */
 
 import { emit } from "../core/events.ts";
+import { isRestoreBlocked } from "../core/restore-gate.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 
 interface TurnOwner {
@@ -57,6 +58,7 @@ const MAX_TURN_MS = 30 * 60_000;
  * the existing TTL behavior and need not pass an owner.
  */
 export function beginTurn(chatId: string, preparationOwner?: object): boolean {
+	if (isRestoreBlocked()) return false;
 	if (isTurnRunning(chatId)) return false;
 	clearTurnFailure(chatId);
 	if (preparationOwner) owners().set(chatId, { token: preparationOwner, preparing: true });
@@ -110,3 +112,13 @@ export function isTurnRunning(chatId: string): boolean {
 	}
 	return true;
 }
+
+import { registerActiveWorkProbe } from "../core/restore-gate.ts";
+
+export function hasActiveTurns(): boolean {
+	for (const chatId of [...inFlight.keys()]) {
+		if (isTurnRunning(chatId)) return true;
+	}
+	return false;
+}
+registerActiveWorkProbe("turns", hasActiveTurns);

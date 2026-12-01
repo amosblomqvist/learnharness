@@ -39,7 +39,7 @@ function isValidInterval(v: unknown): v is StudyInterval {
 function readIntervals(): StudyInterval[] {
 	let raw: string;
 	try {
-		raw = fs.readFileSync(STUDY_FILES.intervals, "utf-8");
+		raw = fs.readFileSync(/* turbopackIgnore: true */ STUDY_FILES.intervals, "utf-8");
 	} catch {
 		return [];
 	}
@@ -66,9 +66,9 @@ function appendIntervals(list: StudyInterval[]): void {
 	fs.mkdirSync(path.dirname(STUDY_FILES.intervals), { recursive: true });
 	let prefix = "";
 	try {
-		const size = fs.statSync(STUDY_FILES.intervals).size;
+		const size = fs.statSync(/* turbopackIgnore: true */ STUDY_FILES.intervals).size;
 		if (size > 0) {
-			const fd = fs.openSync(STUDY_FILES.intervals, "r");
+			const fd = fs.openSync(/* turbopackIgnore: true */ STUDY_FILES.intervals, "r");
 			try {
 				const last = Buffer.alloc(1);
 				fs.readSync(fd, last, 0, 1, size - 1);
@@ -80,14 +80,14 @@ function appendIntervals(list: StudyInterval[]): void {
 	} catch {
 		/* no file yet */
 	}
-	fs.appendFileSync(STUDY_FILES.intervals, prefix + list.map((i) => `${JSON.stringify(i)}\n`).join(""), "utf-8");
+	fs.appendFileSync(/* turbopackIgnore: true */ STUDY_FILES.intervals, prefix + list.map((i) => `${JSON.stringify(i)}\n`).join(""), "utf-8");
 }
 
 function readOpen(): OpenStudyTimers {
 	const empty: OpenStudyTimers = { v: 1, timers: {} };
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(fs.readFileSync(STUDY_FILES.open, "utf-8"));
+		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ STUDY_FILES.open, "utf-8"));
 	} catch {
 		return empty;
 	}
@@ -122,19 +122,19 @@ function readOpen(): OpenStudyTimers {
  *  half-written open.json (the graph store's rewriteLedgers pattern). */
 function writeOpen(open: OpenStudyTimers): void {
 	fs.mkdirSync(path.dirname(STUDY_FILES.open), { recursive: true });
-	const tmp = `${STUDY_FILES.open}.tmp-${crypto.randomUUID().slice(0, 8)}`;
+	const tmp = path.join(/* turbopackIgnore: true */ path.dirname(STUDY_FILES.open), `${path.basename(STUDY_FILES.open)}.tmp-${crypto.randomUUID().slice(0, 8)}`);
 	try {
-		const fd = fs.openSync(tmp, "w");
+		const fd = fs.openSync(/* turbopackIgnore: true */ tmp, "w");
 		try {
 			fs.writeFileSync(fd, JSON.stringify(open), "utf-8");
 			fs.fsyncSync(fd);
 		} finally {
 			fs.closeSync(fd);
 		}
-		fs.renameSync(tmp, STUDY_FILES.open);
+		fs.renameSync(/* turbopackIgnore: true */ tmp, STUDY_FILES.open);
 	} catch (err) {
 		try {
-			fs.unlinkSync(tmp);
+			fs.unlinkSync(/* turbopackIgnore: true */ tmp);
 		} catch {
 			/* the rename either already happened or the tmp never existed */
 		}

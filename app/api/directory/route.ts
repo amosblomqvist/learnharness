@@ -1,4 +1,5 @@
-import { directoryService, readDirectoryAction, DirectoryInputError, initializePlugins } from "@/src/server";
+import { tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, directoryService, readDirectoryAction, DirectoryInputError, initializePlugins } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -22,19 +23,25 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
 	try {
-		await initializePlugins();
-	} catch {
-		// Non-blocking
-	}
-	try {
-		const action = await readDirectoryAction(request);
-		const result = directoryService.change(action);
-		return Response.json(result);
-	} catch (error) {
-		if (error instanceof DirectoryInputError) {
-			return Response.json({ error: error.message }, { status: 400 });
+		try {
+			await initializePlugins();
+		} catch {
+			// Non-blocking
 		}
-		return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+		try {
+			const action = await readDirectoryAction(request);
+			const result = directoryService.change(action);
+			return Response.json(result);
+		} catch (error) {
+			if (error instanceof DirectoryInputError) {
+				return Response.json({ error: error.message }, { status: 400 });
+			}
+			return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
+		}
+	} finally {
+		release();
 	}
 }

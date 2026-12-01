@@ -39,10 +39,10 @@ const RENAME_RETRY_MS = 100;
  *  untouched, except when the in-place fallback fails midway: then the temp
  *  file beside it keeps the complete new bytes. */
 export function writeFileAtomicSync(file: string, text: string, options?: { mode?: number; allowInPlaceFallback?: boolean }): void {
-	const tmp = `${file}${TEMP_MARKER}${randomUUID()}`;
+	const tmp = path.join(/* turbopackIgnore: true */ path.dirname(file), `${path.basename(file)}${TEMP_MARKER}${randomUUID()}`);
 	let target: number;
 	try {
-		const fd = fs.openSync(tmp, "wx", options?.mode ?? 0o666);
+		const fd = fs.openSync(/* turbopackIgnore: true */ tmp, "wx", options?.mode ?? 0o666);
 		try {
 			if (options?.mode !== undefined) fs.fchmodSync(fd, options.mode); // umask may have cleared bits of the create mode
 			fs.writeFileSync(fd, text, "utf-8");
@@ -52,7 +52,7 @@ export function writeFileAtomicSync(file: string, text: string, options?: { mode
 		}
 		// `file` goes to renameSync exactly as given: test fault hooks match on it.
 		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) return;
-		target = fs.openSync(file, "w"); // held past the retry: save in place, as before #403
+		target = fs.openSync(/* turbopackIgnore: true */ file, "w"); // held past the retry: save in place, as before #403
 	} catch (error) {
 		removeTemp(tmp); // the target was not touched
 		throw error;
@@ -66,20 +66,50 @@ export function writeFileAtomicSync(file: string, text: string, options?: { mode
 	removeTemp(tmp);
 }
 
+/**
+ * Move `fromPath` to `toPath` atomically when possible, creating `toPath`'s
+ * parent directory, retrying Windows sharing violations, and falling back to
+ * copy + fsync + atomic rename + unlink across filesystems (`EXDEV`).
+ */
+export function moveFileRetryingSync(fromPath: string, toPath: string): void {
+	fs.mkdirSync(path.dirname(toPath), { recursive: true });
+	try {
+		renameRetryingSync(fromPath, toPath, false);
+		return;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+	}
+	const tmp = path.join(/* turbopackIgnore: true */ path.dirname(toPath), `.tmp-move-${randomUUID()}`);
+	try {
+		fs.copyFileSync(/* turbopackIgnore: true */ fromPath, tmp);
+		const fd = fs.openSync(/* turbopackIgnore: true */ tmp, "r+");
+		try {
+			fs.fsyncSync(fd);
+		} finally {
+			fs.closeSync(fd);
+		}
+		renameRetryingSync(tmp, toPath, false);
+		fs.unlinkSync(/* turbopackIgnore: true */ fromPath);
+	} catch (error) {
+		removeTemp(tmp);
+		throw error;
+	}
+}
+
 /** Delete temp files that crashes left beside `file`. Call it after deleting `file`,
  *  or leftovers would keep the deleted record's newest bytes on disk. */
 export function removeLeftoverTemps(file: string): void {
 	const prefix = `${path.basename(file)}${TEMP_MARKER}`;
 	let names: string[];
 	try {
-		names = fs.readdirSync(path.dirname(file));
+		names = fs.readdirSync(/* turbopackIgnore: true */ path.dirname(file));
 	} catch (error) {
 		// No folder means no leftovers. Anything else is reported, not thrown:
 		// the record itself is already deleted.
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[store] could not look for temp files beside ${file}:`, error);
 		return;
 	}
-	for (const name of names) if (name.startsWith(prefix)) removeTemp(path.join(path.dirname(file), name));
+	for (const name of names) if (name.startsWith(prefix)) removeTemp(path.join(/* turbopackIgnore: true */ path.dirname(file), name));
 }
 
 /** True when the rename landed. False only when the caller allows the
@@ -88,14 +118,14 @@ function renameRetryingSync(tmp: string, file: string, allowInPlaceFallback: boo
 	const deadline = Date.now() + RENAME_RETRY_MS;
 	for (let delay = 5; ; delay = Math.min(delay * 2, 40)) {
 		try {
-			fs.renameSync(tmp, file);
+			fs.renameSync(/* turbopackIgnore: true */ tmp, file);
 			return true;
 		} catch (error) {
 			if (!isSharingViolation(error, file)) throw error;
 			if (Date.now() >= deadline) {
 				// Opening a symlink with "w" would truncate its referent instead of
 				// replacing the named path. Retrying may succeed; fallback must not.
-				if (allowInPlaceFallback && !fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+				if (allowInPlaceFallback && !fs.lstatSync(/* turbopackIgnore: true */ file, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
 				throw error;
 			}
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay); // sleep without spinning
@@ -111,7 +141,7 @@ function isSharingViolation(error: unknown, file: string): boolean {
 	if (process.platform !== "win32" || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) return false;
 	let stat: fs.Stats | undefined;
 	try {
-		stat = fs.statSync(file, { throwIfNoEntry: false });
+		stat = fs.statSync(/* turbopackIgnore: true */ file, { throwIfNoEntry: false });
 	} catch {
 		return false; // can't tell: report the rename error itself
 	}
@@ -121,7 +151,7 @@ function isSharingViolation(error: unknown, file: string): boolean {
 
 function removeTemp(tmp: string): void {
 	try {
-		fs.unlinkSync(tmp); // not rmSync: on Node 25 for Windows it silently skips paths with non-ASCII characters
+		fs.unlinkSync(/* turbopackIgnore: true */ tmp); // not rmSync: on Node 25 for Windows it silently skips paths with non-ASCII characters
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`[store] could not remove temp file ${tmp}:`, error); // harmless: listings skip it
 	}

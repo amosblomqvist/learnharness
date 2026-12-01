@@ -66,6 +66,8 @@ export interface ServerEvents {
     };
     "plugins-changed": Record<string, never>;
     "workspaces-changed": Record<string, never>;
+    "sync-changed": Record<string, never>;
+    "settings-changed": Record<string, never>;
     "plugin-message": {
         pluginId: string;
         topic: string;
@@ -97,6 +99,8 @@ export interface ServerEvents {
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["workspaces-changed"](#serverevents-workspaces-changed)
+- ["sync-changed"](#serverevents-sync-changed)
+- ["settings-changed"](#serverevents-settings-changed)
 - ["plugin-message"](#serverevents-plugin-message)
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
@@ -275,6 +279,22 @@ Host workspaces changed (create, rename, delete, recover).
 
 ```ts
 "workspaces-changed": Record<string, never>;
+```
+
+### ServerEvents "sync-changed"
+
+Cloud sync status, auth, or conflicts changed.
+
+```ts
+"sync-changed": Record<string, never>;
+```
+
+### ServerEvents "settings-changed"
+
+User settings changed (e.g. after sync restore or settings update).
+
+```ts
+"settings-changed": Record<string, never>;
 ```
 
 ### ServerEvents "plugin-message"

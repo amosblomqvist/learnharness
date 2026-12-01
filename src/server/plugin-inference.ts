@@ -9,6 +9,7 @@ import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } 
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
+import { isRestoreSwapping } from "../core/restore-gate.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 
 /** Complete dependency seam for off-network tests; production defaults are lazy
@@ -103,7 +104,7 @@ export function createPluginInference(
 		return deps;
 	};
 	const onUsage = (model: PluginModelSpec, usage: Usage) => {
-		if (signal.aborted || !usageWasAdmitted(usage)) return;
+		if (signal.aborted || isRestoreSwapping() || !usageWasAdmitted(usage)) return;
 		const spec = modelSpec(model);
 		// Explicit projection: never serialize transport models, request content,
 		// account leases, arbitrary caller properties, or credentials.

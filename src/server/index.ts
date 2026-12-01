@@ -82,3 +82,11 @@ export {
 	transcribeAntigravityDictation,
 } from "./antigravity-dictation.ts";
 export * from "./topics.ts";
+export { assertNotRestoring, hasActiveWork } from "./sync/active-work.ts";
+export { getSyncEngine, recoverPendingSyncRestore, SyncEngine } from "./sync/engine.ts";
+export {
+	deleteSyncCredentials,
+	getSyncCredentialMetadata,
+	getSyncProvider,
+	listSyncProviderDescriptors,
+} from "./sync/provider.ts";

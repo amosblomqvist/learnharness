@@ -15,6 +15,7 @@ import {
 	summarizeStudy,
 } from "../core/study-time.ts";
 import type { OpenStudyTimers, StudyInput, StudyInterval, StudyRangeKey, StudyResult, StudySummary } from "../core/contracts/study.ts";
+import { isRestoreBlocked } from "../core/restore-gate.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 
 const { studyStore, chatStore } = stores;
@@ -29,6 +30,7 @@ function persist(before: OpenStudyTimers, after: OpenStudyTimers, closed: StudyI
 }
 
 export function recordStudy(input: StudyInput, now = new Date()): StudyResult {
+	if (isRestoreBlocked()) return { ok: false, status: 409, error: "restore_in_progress" };
 	const idleMs = effectiveSettings().studyTime.idleMinutes * 60_000;
 	const original = studyStore.readOpen();
 	const stale = closeStale(original, now, idleMs);
@@ -77,12 +79,13 @@ export function studyHistory(tz: string, range: StudyRangeKey, now = new Date())
 	const { idleMinutes, weekStart } = effectiveSettings().studyTime;
 	const original = studyStore.readOpen();
 	const stale = closeStale(original, now, idleMinutes * 60_000);
-	persist(original, stale.open, stale.closed);
+	if (!isRestoreBlocked()) persist(original, stale.open, stale.closed);
 	return summarizeStudy({ intervals: studyStore.readIntervals(), tz, weekStart, range, now, idleMinutes });
 }
 
 /** SIGTERM/SIGINT: close every open timer at shutdown time. Never throws. */
 export function closeStudyOnShutdown(now = new Date()): void {
+	if (isRestoreBlocked()) return;
 	try {
 		const idleMs = effectiveSettings().studyTime.idleMinutes * 60_000;
 		const original = studyStore.readOpen();

@@ -1,4 +1,5 @@
-import { pluginTransport, workspaceService } from "@/src/server";
+import { tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, pluginTransport, workspaceService } from "@/src/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,12 @@ export function GET(request: Request) {
 	return Response.json(workspaceService.list());
 }
 
-export function POST(request: Request) {
-	return pluginTransport.createWorkspace(request);
+export async function POST(request: Request) {
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
+		return await pluginTransport.createWorkspace(request);
+	} finally {
+		release();
+	}
 }

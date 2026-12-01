@@ -1,6 +1,7 @@
 /** PR #62's connect/manual-model/offline-pin workflow, with host request,
  * credential-binding and optimistic-write boundaries. No secret reaches GET. */
 import { createHmac, randomBytes } from "node:crypto";
+import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import { normalizeBaseUrl, parseModelIds, sanitizeCustomModelOverrides, type CustomProviderSettings } from "../core/settings.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
 import { readCustomAuth } from "../store/auth.ts";
@@ -11,6 +12,7 @@ import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { discoverModels, mergeManualModels, syncCustomProvider } from "./custom-provider.ts";
 import { parseCustomModelOverridesBody } from "./settings-body.ts";
 import { CustomBodyLimitError, readBoundedJson } from "./custom-provider-body.ts";
+import { assertNotRestoring } from "./sync/active-work.ts";
 
 const revisionKey = Symbol.for("learnharness.custom-provider-revision");
 const globals = globalThis as typeof globalThis & { [revisionKey]?: Buffer };
@@ -84,6 +86,8 @@ function commit(cp: CustomProviderSettings | undefined, binding?: CustomAuthBind
 export async function customProviderMutation(request: Request): Promise<Response> {
 	if (!authorized(request)) return failure("Custom configuration requires a trusted same-origin request.", 403);
 	if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return failure("JSON content-type is required.", 415);
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? failure("Restore from sync is in progress", 409);
 	try {
 		// Next can represent an empty DELETE as a zero-byte stream rather
 		// than null. Bound it either way; only DELETE permits an empty body.
@@ -145,5 +149,7 @@ export async function customProviderMutation(request: Request): Promise<Response
 		return response({ ok: true, models });
 	} catch (error) {
 		return failure(error instanceof CustomBodyLimitError ? "Configuration body exceeds 64 KiB." : error instanceof SyntaxError ? "Invalid JSON body." : "Unable to save custom configuration. Reload configuration and retry.", error instanceof CustomBodyLimitError ? 413 : error instanceof SyntaxError ? 400 : 500);
+	} finally {
+		release();
 	}
 }

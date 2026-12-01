@@ -17,9 +17,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { AUTH_FILE } from "../../config.ts";
 import type { AuthStore } from "../core/ports.ts";
-import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
+import { CUSTOM_PROVIDER, isReservedAuthWriteKey } from "../core/auth-keys.ts";
 import { CUSTOM_AUTH_BINDING, parseCustomAuthBinding, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -64,23 +65,28 @@ export const authStore: AuthStore = {
 	},
 };
 
+function readStrictAuthMap(unavailableMessage: string): Record<string, unknown> {
+	let text: string;
+	try { text = fs.readFileSync(AUTH_FILE, "utf8"); }
+	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw new Error(unavailableMessage); }
+	let raw: unknown;
+	try { raw = JSON.parse(text); } catch { throw new Error(unavailableMessage); }
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(unavailableMessage);
+	return raw as Record<string, unknown>;
+}
+
 /** Custom writes must never turn an unreadable/corrupt private file into {}.
  * Other providers retain their existing adapter semantics. Unknown JSON values
  * survive custom-only updates, not just the ordinary string projection. */
 function readCustomMap(): Record<string, unknown> {
-	let text: string;
-	try { text = fs.readFileSync(AUTH_FILE, "utf8"); }
-	catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw new Error("Custom authorization storage unavailable"); }
-	let raw: unknown;
-	try { raw = JSON.parse(text); } catch { throw new Error("Custom authorization storage unavailable"); }
-	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Custom authorization storage unavailable");
-	const map = raw as Record<string, unknown>;
+	const map = readStrictAuthMap("Custom authorization storage unavailable");
 	if (Object.hasOwn(map, CUSTOM_AUTH_BINDING) && !parseCustomAuthBinding(map[CUSTOM_AUTH_BINDING])) throw new Error("Invalid custom authorization record");
 	if (Object.hasOwn(map, CUSTOM_PROVIDER.envVar) && typeof map[CUSTOM_PROVIDER.envVar] !== "string") throw new Error("Invalid custom credential record");
 	return map;
 }
 function assertOrdinaryVar(name: string): void {
 	if (name === CUSTOM_AUTH_BINDING || name === CUSTOM_PROVIDER.envVar) throw new Error("Use the custom endpoint editor");
+	if (isReservedAuthWriteKey(name)) throw new Error("Reserved authorization key");
 }
 /** One immutable file snapshot. Keyless callers never invoke fileKey(). */
 export function readCustomAuth() {
@@ -95,5 +101,61 @@ export function writeCustomAuth(binding: CustomAuthBinding | undefined, fileKey:
 	else Object.defineProperty(map, CUSTOM_PROVIDER.envVar, { value: fileKey, enumerable: true, configurable: true, writable: true });
 	if (binding === undefined) delete map[CUSTOM_AUTH_BINDING];
 	else Object.defineProperty(map, CUSTOM_AUTH_BINDING, { value: JSON.stringify(binding), enumerable: true, configurable: true, writable: true });
+	writeMap(map);
+}
+
+export const SyncAuthRecordSchema = z.object({
+	clientId: z.string().optional(),
+	clientSecret: z.string().optional(),
+	tokens: z.object({
+		access_token: z.string().optional(),
+		refresh_token: z.string().optional(),
+		expiry_date: z.number().optional(),
+		token_type: z.string().optional(),
+		scope: z.string().optional(),
+	}).optional(),
+	accountEmail: z.string().optional(),
+	accountName: z.string().optional(),
+});
+
+export type SyncAuthRecord = z.infer<typeof SyncAuthRecordSchema>;
+
+export function syncAuthKey(providerId: string): string {
+	return `SYNC_${providerId.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_AUTH`;
+}
+
+export function readSyncAuth(providerId: string): SyncAuthRecord | undefined {
+	const map = readStrictAuthMap("Sync authorization storage unavailable");
+	const key = syncAuthKey(providerId);
+	if (!Object.hasOwn(map, key) || map[key] === undefined) return undefined;
+	let candidate: unknown = map[key];
+	if (typeof candidate === "string") {
+		try { candidate = JSON.parse(candidate); }
+		catch { throw new Error("Invalid sync authorization record"); }
+	}
+	const parsed = SyncAuthRecordSchema.safeParse(candidate);
+	if (!parsed.success) throw new Error("Invalid sync authorization record");
+	return parsed.data;
+}
+
+export function writeSyncAuth(providerId: string, record: SyncAuthRecord): void {
+	const parsed = SyncAuthRecordSchema.safeParse(record);
+	if (!parsed.success) throw new Error("Invalid sync authorization record");
+	const map = readStrictAuthMap("Sync authorization storage unavailable");
+	const key = syncAuthKey(providerId);
+	Object.defineProperty(map, key, {
+		value: JSON.stringify(parsed.data),
+		enumerable: true,
+		configurable: true,
+		writable: true,
+	});
+	writeMap(map);
+}
+
+export function deleteSyncAuth(providerId: string): void {
+	const map = readStrictAuthMap("Sync authorization storage unavailable");
+	const key = syncAuthKey(providerId);
+	if (!Object.hasOwn(map, key)) return;
+	delete map[key];
 	writeMap(map);
 }

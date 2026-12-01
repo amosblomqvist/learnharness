@@ -34,6 +34,7 @@ import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
+import type { SyncProviderId } from "./contracts/sync.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
@@ -520,6 +521,12 @@ export interface StudyTimeSettings {
 	weekStart?: "monday" | "sunday";
 }
 
+export interface SyncSettings {
+	enabled?: boolean;
+	provider?: SyncProviderId;
+	autoSync?: boolean;
+}
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -537,6 +544,7 @@ export interface UserSettings {
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
 	studyTime?: StudyTimeSettings;
+	sync?: SyncSettings;
 	[key: string]: unknown;
 }
 
@@ -567,6 +575,7 @@ export interface FactorySettings {
 	graph: Required<Omit<GraphSettings, "topics">> & { topics: Required<TopicSettings> };
 	compaction: Required<CompactionSettings>;
 	studyTime: Required<StudyTimeSettings>;
+	sync: Required<SyncSettings>;
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -596,6 +605,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	},
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 	studyTime: { idleMinutes: 5, weekStart: "monday" },
+	sync: { enabled: false, provider: "google-drive", autoSync: true },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
@@ -924,6 +934,16 @@ function sanitizeStudyTime(raw: Record<string, unknown>): StudyTimeSettings {
 	return out;
 }
 
+function sanitizeSync(raw: Record<string, unknown>): SyncSettings {
+	const out: SyncSettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	if (raw.provider === "google-drive") out.provider = raw.provider;
+	const autoSync = boolOrDrop(raw.autoSync);
+	if (autoSync !== undefined) out.autoSync = autoSync;
+	return out;
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -977,6 +997,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
 	}
 	if (r.studyTime !== undefined && r.studyTime !== null && typeof r.studyTime === "object" && !Array.isArray(r.studyTime)) out.studyTime = sanitizeStudyTime(r.studyTime as Record<string, unknown>);
+	if (r.sync !== undefined && r.sync !== null && typeof r.sync === "object" && !Array.isArray(r.sync)) {
+		out.sync = sanitizeSync(r.sync as Record<string, unknown>);
+	}
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
 	// default-settings section) died with per-session models (owner,
