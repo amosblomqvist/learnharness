@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { prettyModel } from "@/components/usage-format";
-import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
+import { shortModelName } from "@/components/usage-format";
+import { ModelQuickMenu } from "@/components/model-quick-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
-import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { ModelPickerPill } from "@/components/model-picker-pill";
@@ -46,7 +45,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
-	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
+	const [open, setOpen] = useState<"model" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
@@ -264,7 +263,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// Stale-while-revalidate on manual open too (⌘K covers the keyboard
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
-	const openMenu = (kind: "model" | "thinking") => {
+	const openMenu = (kind: "model") => {
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
@@ -277,73 +276,47 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				action="open-model-picker"
 				side="bottom"
 			>
+				{/* One trigger, Claude-app style: "Opus 5.5 High". Effort lives in
+				    the menu's Effort flyout; ⇧⇥ still cycles it. */}
 				<ModelPickerPill
 					data-testid="stats-model"
 					onClick={() => openMenu("model")}
 					aria-expanded={open === "model"}
-				>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
-			</Hint>
-			<Hint
-				// "Thinking" + its real shortcut via the registry (owner interlude
-				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
-				// rebind-live like every Hint suffix.
-				label="Thinking"
-				action="cycle-thinking"
-				side="bottom"
-			>
-				<ModelPickerPill
-					data-testid="stats-thinking"
-					onClick={() => {
-						if (entry === undefined) return;
-						openMenu("thinking");
-					}}
-					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+				>
+					{effectiveId ? (
+						<>
+							{shortModelName(entry?.name, effectiveId)}
+							{effectiveLevel !== undefined && (
+								<span data-testid="stats-thinking" className="ml-1.5 text-muted-foreground">
+									{THINKING_LABEL[effectiveLevel] ?? effectiveLevel}
+								</span>
+							)}
+						</>
+					) : "—"}
+				</ModelPickerPill>
 			</Hint>
 
-			{/* The shared dropdown body (extracted 2026-09-20): the agent
-			    settings' slot selects and the setup dialog use the exact same
-			    one. */}
 			{open === "model" && (
-				<MenuShell
+				<ModelQuickMenu
 					anchorRef={containerRef}
-					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
-					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
-				>
-					{error && <div className="mb-1.5 text-destructive">{error}</div>}
-					<ModelMenuList
-						models={catalog?.models}
-						effectiveId={effectiveId}
-						effectiveProvider={effectiveProvider}
-						onPick={pickModel}
-						footer={
-							catalog && catalog.models.length === 0
-								? "No models — add a provider key in Keys"
-								: chatId
-									? "This session's model"
-									: "Strong tier — the default for new sessions"
-						}
-					/>
-				</MenuShell>
-			)}
-
-			{open === "thinking" && (
-				<MenuShell
-					anchorRef={containerRef}
-					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
-					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
-				>
-					<ThinkingMenuList
-						levels={catalog ? levels : []}
-						effectiveLevel={effectiveLevel}
-						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
-						footer="Levels this model actually supports"
-					/>
-					{error && <div className="mt-1 text-destructive">{error}</div>}
-				</MenuShell>
+					models={catalog?.models}
+					effectiveId={effectiveId}
+					effectiveProvider={effectiveProvider}
+					effectiveLevel={effectiveLevel}
+					levels={catalog ? levels : []}
+					levelsEmpty={catalog ? (effectiveId ? `${shortModelName(entry?.name, effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
+					moreFooter={
+						catalog && catalog.models.length === 0
+							? "No models — add a provider key in Keys"
+							: chatId
+								? "This session's model"
+								: "Strong tier — the default for new sessions"
+					}
+					error={error}
+					onPickModel={pickModel}
+					onPickLevel={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
+					onClose={() => setOpen(null)}
+				/>
 			)}
 		</div>
 	);

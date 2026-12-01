@@ -53,7 +53,7 @@ import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
-import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
+import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
 import { refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import type { ModelCatalogRefreshOutcome } from "@/src/core";
@@ -76,7 +76,7 @@ import {
 	type SearchEngineId,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { prettyModel } from "@/components/usage-format";
+import { shortModelName } from "@/components/usage-format";
 import { cn } from "@/lib/utils";
 import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedControl, Toggle, CommitInput } from "./controls.tsx";
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
@@ -643,7 +643,7 @@ export function AgentSection({
 							>
 								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
 								<MenuTrigger
-									value={modelId ? prettyModel(modelId) : ""}
+									value={modelId ? shortModelName(override?.model ? chosen?.name : undefined, modelId) : ""}
 									hint={modelId ? `${provider}:${modelId}` : undefined}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} model`}
@@ -656,7 +656,7 @@ export function AgentSection({
 									// Legacy display (chunk 2 item 4): no stored level + a known
 									// model → the RESOLVED level (the ordering's first supported —
 									// what the engine build runs). Display-only until a pick writes.
-									value={thinking || (chosen ? defaultOrderLevel(levels) : "")}
+									value={(() => { const level = thinking || (chosen ? defaultOrderLevel(levels) : ""); return level ? THINKING_LABEL[level] ?? level : ""; })()}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} thinking`}
 									testid={`slot-thinking-${slot}`}

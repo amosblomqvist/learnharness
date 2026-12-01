@@ -32,6 +32,14 @@ export function splitQualified(id: string): { provider: string | null; id: strin
 /** Model-only labels omit the vendor path, never versions, dates or variants.
  * Only usage callers pass `qualified`: a bare catalog id's colon belongs to
  * the model (e.g. :free), not a provider. Usage retains its provider suffix. */
+/** A model's display name: the catalog name without a leading "Claude "
+ *  ("Claude Opus 5.5" → "Opus 5.5"; "GPT-6.2 Sol" unchanged), or the id's
+ *  short form when the catalog has no name for it. */
+export function shortModelName(name: string | undefined, id: string): string {
+	const trimmed = name?.trim();
+	return trimmed ? trimmed.replace(/^Claude\s+/i, "") : prettyModel(id);
+}
+
 export function prettyModel(id: string, qualified = false): string {
 	const { provider, id: bare } = qualified ? splitQualified(id) : { provider: null, id };
 	const short = bare.includes("/") ? bare.slice(bare.lastIndexOf("/") + 1) : bare;
