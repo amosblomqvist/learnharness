@@ -21,7 +21,7 @@ const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8")
 /** The skill's TOP RULE block, verbatim (from the writer's copy of Step 3). */
 export function topRule(): string {
 	const text = read("writer.md");
-	const start = text.indexOf("- **Explain it like a normal person");
+	const start = text.indexOf("- **Teach it the way 3Blue1Brown does");
 	const end = text.indexOf("- **Bridge every segment", start);
 	return text.slice(start, end > start ? end : undefined).trim();
 }

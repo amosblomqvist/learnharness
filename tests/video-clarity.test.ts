@@ -20,7 +20,7 @@ const script: VideoScript = {
 };
 
 test("the editor reads with the skill's top rule, word for word; shorts add the short's narration rules", () => {
-	assert.match(claritySystem("full"), /Explain it like a normal person explaining it to a friend \(TOP RULE, user preference\)/);
+	assert.match(claritySystem("full"), /Teach it the way 3Blue1Brown does \(TOP RULE, owner\)/);
 	assert.match(claritySystem("full"), /would a friend with no background follow every sentence on first hearing/);
 	assert.match(claritySystem("short"), /Narration: a clear story that scales up/);
 });
@@ -30,7 +30,7 @@ test("the writer's prompt ends on the top rule, so it isn't buried under the vis
 		const sys = writerSystem(kind);
 		const last = sys.slice(sys.lastIndexOf("\n# "));
 		assert.match(last, /plain, clear English/);
-		assert.match(last, /Explain it like a normal person explaining it to a friend/);
+		assert.match(last, /Teach it the way 3Blue1Brown does \(TOP RULE, owner\)/);
 	}
 });
 

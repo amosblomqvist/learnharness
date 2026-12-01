@@ -20,7 +20,7 @@ const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8")
 export function writerSystem(kind: VideoKind): string {
 	const base = kind === "short" ? `${read("writer.md")}\n\n${read("writer-short.md")}\n\n${SHORT_CLARITY_RULING}` : read("writer.md");
 	// The rule that matters most goes last, so the visual rules never bury it.
-	const start = base.indexOf("- **Explain it like a normal person");
+	const start = base.indexOf("- **Teach it the way 3Blue1Brown does");
 	const end = base.indexOf("- **Bridge every segment", start);
 	const top = start >= 0 ? base.slice(start, end > start ? end : undefined).trim() : "";
 	return `${base}\n\n# Most important: plain, clear English\n\nAbove every other rule here, the narration must be clear to a friend with no background on first hearing. A clarity editor will read it aloud before anything is recorded and send back every sentence that breaks this rule.\n\n${top}`;

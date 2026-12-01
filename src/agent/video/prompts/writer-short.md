@@ -19,7 +19,7 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 **Use the course's exact formulation, constraints included (user preference).** If the project has the user's cheat sheet (`cheatsheet*.tex`) or the lecture's own formulation, copy that model's notation and form: same symbols, the full objective **and every constraint** with its quantifiers and "s.t." (e.g. `max Σ_{i,j} p_ij x_ij  s.t.  Σ_i x_ij ≤ B_j ∀j,  Σ_j x_ij ≤ 1 ∀i,  x_ij ∈ {0,1}`). Don't specialize a constraint to the toy example's numbers (writing `≤ 1` where the course has `≤ B_j`). Define each constraint's symbols in the narration as it appears ("only B j units of each option j"). Grep the cheat sheet for the topic before planning.
 
 **2. Narration: a clear story that scales up.**
-- Follow the Step 3 TOP RULE: talk like a person explaining to a friend, and explain every number with its meaning.
+- Follow the Step 3 TOP RULE: teach it the way 3Blue1Brown does, and say only the numbers the viewer needs, each with its meaning.
 - **Start from the smallest, unremarkable case** and say so ("Say a city has one apartment and one person who needs it. That's easy."). Then **grow one step at a time** (a second person and a voucher → the chances → the obvious pick → the better pick → a whole city's waitlist). The climb from "easy" to a citywide decision is the hook.
 - The reference shorts' **"If you…, you get…" chain** is a tool, not a rule. Use it only where it still sounds like natural speech. Clarity beats the formula: the rigid chain sounded stiff to the user.
 - **Climax on the method, named at the end,** tied to the picture the viewer just watched build up. Draw it simply and never reproduce brand logos.

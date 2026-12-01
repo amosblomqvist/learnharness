@@ -29,8 +29,8 @@ const payload = (per: number, scenes: number, editedText?: string) => ({
 
 test("the prompts carry the skill's rules verbatim and the targets", () => {
 	const sys = writerSystem("full");
-	assert.match(sys, /Explain it like a normal person explaining it to a friend \(TOP RULE, user preference\)/);
-	assert.match(sys, /Concepts First, Then a Worked Example/);
+	assert.match(sys, /Teach it the way 3Blue1Brown does \(TOP RULE, owner\)/);
+	assert.match(sys, /Video Structure: Simple to Complex \(MANDATORY\)/);
 	assert.doesNotMatch(sys, /The user's short format/);
 	assert.match(writerSystem("short"), /The user's short format/);
 	const p = writerPrompt({ settings: settings(), sources, target: 1896 });
