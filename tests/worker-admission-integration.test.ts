@@ -31,8 +31,6 @@ const { createTeacherAgent, createProberAgent, createPracticeAgent } = await imp
 const { kickCompaction, awaitCompaction } = await import("../src/server/compaction.ts");
 const { activeCompactionOf, newUserMessage } = await import("../src/core/index.ts");
 const { chatStore } = await import("../src/store/chats.ts");
-const { createPluginWorkerService } = await import("../src/agent/plugin-workers.ts");
-const { createPluginTaskRecordStore } = await import("../src/store/plugin-task-records.ts");
 const { createExtractionPipeline, extractionStatuses, abortExtraction } = await import("../src/agent/subagents/extraction.ts");
 after(() => {
 	configureWorkerRequestAdmission(() => 8);
@@ -258,36 +256,6 @@ test("auditor model requests share admission with other workers, independently o
 		assert.equal(called, true);
 		assert.equal(graphStore.readNodes().length, 1);
 	} finally { gate.resolve(); await Promise.allSettled([extraction, ...(sibling ? [sibling] : [])]); }
-});
-
-test("actual ctx.workers service admits user-purpose tasks and never dispatches cancelled queued transport", { timeout: 8_000 }, async () => {
-	configureWorkerRequestAdmission(() => 1);
-	const gate = deferred(), entered = deferred();
-	const worker = run(scripted([async () => { entered.resolve(); await gate.promise; return answer(); }]));
-	let calls = 0, usage = 0;
-	const service = createPluginWorkerService({
-		store: createPluginTaskRecordStore(path.join(scratch, "plugin-tasks")),
-		engineFor: () => submit("submit_result", { result: "answer" }, () => { calls++; }),
-		onUsage: () => { usage++; },
-	});
-	service.register({ id: "synthetic", instructions: "Return a synthetic result.", resultSchema: Type.String() });
-	try {
-		await entered.promise;
-		const options = { requestId: "queued-user", input: null, prompt: "Synthetic worker", model: { provider: "faux", id: "test" }, purpose: "user" as const, maxTurns: 1 };
-		const queued = service.start("synthetic", options);
-		await until(() => service.get(queued.id).status === "running");
-		await flush();
-		assert.equal(calls, 0, "worker classification is the execution boundary, not purpose=background");
-		service.cancel(queued.id);
-		assert.equal((await service.wait(queued.id)).status, "cancelled");
-		assert.equal(calls, 0);
-		assert.equal(usage, 0);
-		gate.resolve(); await worker;
-		const next = service.start("synthetic", { ...options, requestId: "next-user" });
-		assert.equal((await service.wait(next.id)).status, "succeeded");
-		assert.equal(calls, 1, "the same task runner dispatches after the shared pool clears");
-		assert.equal(usage, 1);
-	} finally { gate.resolve(); await worker; await service.dispose(); }
 });
 
 test("same injected engine stays ungated for direct teacher/prober/practice, raw inference and production compaction", { timeout: 8_000 }, async () => {

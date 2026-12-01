@@ -119,7 +119,7 @@ export function problemTool(
 	};
 }
 
-/** One synchronous admission for native AND plugin poses; no await can split the gate. */
+/** One synchronous admission for problem poses; no await can split the gate. */
 export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
 	if (graphNodes && input.target?.length) {
@@ -192,7 +192,7 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 
 /** The practice toolset (the practice agent's whole registry). */
 export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = createPracticeGate(ctx)): Record<string, AgentTool<any>> {
-	// ONE gate per turn, shared by native/plugin poses and conclude.
+	// ONE gate per turn, shared by poses and conclude.
 	// THE RARELY-NEEDED SET (owner round 10): read/ls/find/grep over the
 	// learner's files (always — the same read-only set the teacher and
 	// prober carry), the research + pdf jobs (available without search

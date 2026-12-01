@@ -205,7 +205,7 @@ function isAbortError(error: unknown): boolean {
 	return error instanceof Error && error.name === "AbortError";
 }
 
-/** Server-internal loading-task seam for lifecycle tests, not a plugin capability.
+/** Server-internal loading-task seam for lifecycle tests.
  * Both injected and default loaders use the same conversion and cleanup path. */
 export function createPdfConverter(loadTask: PdfTaskLoader = loadBytes) {
 	return async (data: Uint8Array, maxPages: number, options?: { signal?: AbortSignal }): Promise<PdfConversion> => {

@@ -1,4 +1,4 @@
-/** The native common practice pose fields, shared unchanged by plugin poses. */
+/** The native common practice pose fields. */
 import { Type } from "typebox";
 
 export const practiceProblemInputSchema = Type.Object({

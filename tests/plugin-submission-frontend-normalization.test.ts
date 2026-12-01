@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { SessionModel } from "../components/session-core.ts";
-import { newThinkingMessage, newUserMessage, type ChatInput, type LhMessage } from "../src/core/index.ts";
+import { newUserMessage, type LhMessage } from "../src/core/index.ts";
 
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; };
 function image(width: number, height: number): ImageContent {
@@ -16,17 +16,17 @@ function image(width: number, height: number): ImageContent {
 const original = image(8, 4), processed = image(2, 1);
 assert.notEqual(original.data, processed.data);
 
-for (const type of ["text", "thinking"] as const) {
+{
+	const type = "text";
 	test(`${type}: append-only canonical adoption must absorb a normalized image optimistic entry`, async () => {
 		const ack = deferred<Response>();
-		const canonical = { ...(type === "text" ? newUserMessage("same learner text", [processed]) : newThinkingMessage("problem", "same learner text", [processed])), id: "canonical-submission" } as LhMessage;
+		const canonical = { ...newUserMessage("same learner text", [processed]), id: "canonical-submission" } as LhMessage;
 		const model = new SessionModel({ chatId: "chat", initialMessages: [], fetch: async url => {
 			if (String(url) === "/api/chat") return ack.promise;
 			if (String(url).endsWith("/stream")) return new Response("data: [DONE]\n\n");
 			return Response.json({ messages: [canonical] });
 		} });
-		const input: ChatInput = type === "text" ? { type, text: "same learner text", images: [original] } : { type, problemCallId: "problem", text: "same learner text", images: [original] };
-		const sending = model.send(input);
+		const sending = model.send({ type, text: "same learner text", images: [original] });
 		assert.equal(model.getState().nativeMessages.length, 1, "instant original-image preview exists before acknowledgment");
 		model.adoptRecord([canonical]);
 		const busy = model.getState();
@@ -52,18 +52,18 @@ test("deferred append/replace GETs return no applied snapshot; read-only none re
 	assert.equal(model.getState().nativeMessages[0]!.id, "canonical");
 });
 
-for (const type of ["text", "thinking"] as const) {
+{
+	const type = "text";
 	for (const outcome of ["refusal", "lost-ack"] as const) {
 		test(`${type}: ${outcome} refreshes canonical truth without clearing drafts or notifying acceptance`, async () => {
 			let reject!: (error: unknown) => void; const ack = new Promise<Response>((_resolve, no) => { reject = no; }); const response = deferred<Response>();
-			const canonical = { ...(type === "text" ? newUserMessage("learner draft", [processed]) : newThinkingMessage("problem", "learner draft", [processed])), id: "canonical" } as LhMessage;
+			const canonical = { ...newUserMessage("learner draft", [processed]), id: "canonical" } as LhMessage;
 			let posts = 0, reads = 0, callbacks = 0, draft = "learner draft", pending = true;
 			const model = new SessionModel({ chatId: "chat", initialMessages: [], fetch: async url => {
 				if (String(url) === "/api/chat") { posts++; return outcome === "refusal" ? response.promise : ack; }
 				reads++; return Response.json({ messages: outcome === "lost-ack" ? [canonical] : [] });
 			} });
-			const input: ChatInput = type === "text" ? { type, text: draft, images: [original] } : { type, problemCallId: "problem", text: draft, images: [original] };
-			const sending = model.send(input, () => { callbacks++; draft = ""; pending = false; });
+			const sending = model.send({ type, text: draft, images: [original] }, () => { callbacks++; draft = ""; pending = false; });
 			model.adoptRecord([canonical]); assert.equal(model.getState().canonicalMessages.length, 0);
 			if (outcome === "refusal") response.resolve(new Response("refused", { status: 412 })); else reject(new Error("acknowledgment connection lost"));
 			assert.equal(await sending, false);
@@ -81,9 +81,9 @@ test("failed refusal refresh retires only its own preview so a later normalized 
 		throw new Error("canonical refresh also unavailable");
 	} });
 	let callbacks = 0;
-	assert.equal(await model.send({ type: "thinking", problemCallId: "problem", text: "retained", images: [original] }, () => { callbacks++; }), false);
+	assert.equal(await model.send({ type: "text", text: "retained", images: [original] }, () => { callbacks++; }), false);
 	assert.deepEqual(model.getState().nativeMessages.map(message => message.id), ["earlier"]);
-	const canonical = { ...newThinkingMessage("problem", "retained", [processed]), id: "normalized" } as LhMessage;
+	const canonical = { ...newUserMessage("retained", [processed]), id: "normalized" } as LhMessage;
 	model.adoptRecord([preserved, canonical]);
 	assert.deepEqual(model.getState().nativeMessages.map(message => message.id), ["earlier", "normalized"]);
 	assert.equal(callbacks, 0);

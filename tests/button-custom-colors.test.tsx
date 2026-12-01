@@ -6,8 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { compile } from "tailwindcss";
-import { Button, buttonVariants } from "../components/ui/button.tsx";
-import type { PluginButtonColors } from "../src/core/plugin-ui.ts";
+import { Button, buttonVariants, type ButtonColors } from "../components/ui/button.tsx";
 
 type Props = React.ComponentProps<typeof Button>;
 function render(props: Props = {}) {
@@ -44,7 +43,7 @@ it("empty optional state objects are identical to omitted colors and do not crea
 });
 
 it("only supplied per-property slots create private variables and conditional state classes", () => {
-	const colors: PluginButtonColors = { background: "#123456", text: "white", border: "rgb(1 2 3)", hover: { text: "pink" }, active: { border: "blue" }, focusVisible: { ring: "cyan" }, disabled: { background: "gray" } };
+	const colors: ButtonColors = { background: "#123456", text: "white", border: "rgb(1 2 3)", hover: { text: "pink" }, active: { border: "blue" }, focusVisible: { ring: "cyan" }, disabled: { background: "gray" } };
 	const { button } = render({ variant: "custom", colors }); const tokens = classes(button);
 	assert.deepEqual(variables(button), {
 		"--button-custom-background": "#123456", "--button-custom-text": "white", "--button-custom-border": "rgb(1 2 3)",
@@ -66,7 +65,7 @@ it("focus border overrides neither native ring color nor width when ring is omit
 	assert.deepEqual(variables(button), { "--button-custom-focus-visible-border": "gold" });
 });
 
-const fullColors: PluginButtonColors = {
+const fullColors: ButtonColors = {
 	background: "#101010", text: "#eeeeee", border: "#202020",
 	hover: { background: "#303030", text: "#dddddd", border: "#404040" },
 	focusVisible: { background: "#505050", text: "#cccccc", border: "#606060", ring: "#abcdef" },
@@ -142,7 +141,7 @@ it("color updates preserve the actual button and native click, key, disabled and
 	const values = { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true };
 	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])); Object.assign(globalThis, values);
 	const root = createRoot(document.querySelector("main")!); let clicks = 0; const keys: string[] = [];
-	const draw = (colors: PluginButtonColors, disabled = false) => <Button variant="custom" colors={colors} disabled={disabled} type="button" onClick={() => { clicks++; }} onKeyDown={event => keys.push(event.key)}>Action</Button>;
+	const draw = (colors: ButtonColors, disabled = false) => <Button variant="custom" colors={colors} disabled={disabled} type="button" onClick={() => { clicks++; }} onKeyDown={event => keys.push(event.key)}>Action</Button>;
 	try {
 		await act(async () => root.render(draw({ background: "navy" })));
 		const button = document.querySelector("button")!;

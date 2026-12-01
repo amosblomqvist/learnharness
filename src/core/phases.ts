@@ -6,14 +6,10 @@
  * - plan: after probe completion, until a node-tagged teaching question call.
  * - teach: from that first call onward, without waiting for its answer.
  *
- * Native quiz/explain calls and supported plugin teaching-question annotations
- * supply the teaching boundary. Native-record summaries and projected-view
- * dividers use the same event boundaries; presenting a plan alone does not
- * advance the displayed phase to teach.
+ * Native quiz/explain calls supply the teaching boundary. Native-record
+ * summaries and projected-view dividers use the same event boundaries;
+ * presenting a plan alone does not advance the displayed phase to teach.
  */
-
-import { posedPluginQuestionOfPart } from "./tool-parts.ts";
-import { readPluginQuestionMessageAnnotation } from "./plugin-questions.ts";
 
 /** The three phases of a session, as the picker / header / dividers see them. */
 export type Phase3 = "probe" | "plan" | "teach";
@@ -24,7 +20,7 @@ export type Phase3 = "probe" | "plan" | "teach";
  * calls) an output.
  */
 export interface PhaseMessage {
-	parts: ReadonlyArray<{ type: string; state?: string; input?: unknown; output?: unknown; pluginQuestion?: unknown }>;
+	parts: ReadonlyArray<{ type: string; state?: string; input?: unknown; output?: unknown }>;
 }
 
 /** A quiz call's part input carries `nodeId` iff it is tagged (teach-only —
@@ -39,10 +35,6 @@ function taggedNodeId(input: unknown): boolean {
 }
 
 function isTeachQuestionPart(part: PhaseMessage["parts"][number]): boolean {
-	if (part.pluginQuestion !== undefined) {
-		const snapshot = posedPluginQuestionOfPart(part);
-		return snapshot?.variant === "teach" && taggedNodeId(snapshot.input);
-	}
 	return (part.type === "tool-quiz" || part.type === "tool-explain") && taggedNodeId(part.input);
 }
 
@@ -157,12 +149,7 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 		} else if (role === "assistant") {
 			const content = (m as { content?: ReadonlyArray<{ type?: string; name?: string; arguments?: unknown }> }).content ?? [];
 			if (phase === "plan") {
-				for (const [contentIndex, block] of content.entries()) {
-					const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
-					if (annotation.status !== "absent") {
-						if (annotation.status === "posed" && annotation.snapshot.variant === "teach" && taggedNodeId(annotation.snapshot.input)) { phase = "teach"; break; }
-						continue;
-					}
+				for (const block of content) {
 					if (
 						block.type === "toolCall" &&
 						(block.name === "quiz" || block.name === "explain") &&

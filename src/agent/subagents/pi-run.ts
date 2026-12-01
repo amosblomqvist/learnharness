@@ -22,7 +22,7 @@ import type { ModelRole } from "../../../config.ts";
 
 export interface SubagentRunOptions {
 	/** Named core role for engine resolution and opt-in captures. Optional when
-	 * an explicit engine is supplied; plugin runs do not invent core roles. */
+	 * an explicit engine is supplied. */
 	role?: ModelRole;
 	/** Explicit engine (also the off-network test seam); required without a role. */
 	engine?: PiEngine;
@@ -79,8 +79,8 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// Debug recorder (owner, 2026-10-04): raw provider events per job run.
 	const providerEvents = opts.chatId && opts.role ? providerEventObserver(opts.chatId, `job:${opts.role}`) : undefined;
 	const sessionId = randomUUID();
-	// Captures have a core-role identity. Explicit plugin engines have no such
-	// role; do not misattribute them or invent a new capture product surface.
+	// Captures have a core-role identity. A run with only an explicit engine
+	// has no such role; do not misattribute it.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
 	const agent = new Agent({

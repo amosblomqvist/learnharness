@@ -1,7 +1,7 @@
 import { Format } from "typebox/format";
 import { Settings } from "typebox/system";
 
-// Only copies created here carry this proof. An arbitrary plugin object, even
+// Only copies created here carry this proof. An arbitrary object, even
 // a frozen one, is not evidence of ownership or stable reads (e.g. proxies).
 const immutable = new WeakSet<object>();
 const container = (value: object) => Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;

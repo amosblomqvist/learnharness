@@ -5,8 +5,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { createPluginHost } from "../src/server/plugin-host.ts";
-import { createPluginSmokeFixture } from "../scripts/smoke-plugin-runtime.mjs";
 import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixture.ts";
 
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
@@ -38,8 +36,8 @@ function withPayload(test: (fixture: {
 		write("package.json", JSON.stringify({ version: "0.4.1" }));
 		write("LICENSE", "AGPL-3.0-only fixture");
 		write("core-plugins.json", fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8"));
-		write("scripts/build-core-plugins.mjs", fs.readFileSync(new URL("../scripts/build-core-plugins.mjs", import.meta.url), "utf8"));
-		write("src/core/plugins.ts", fs.readFileSync(new URL("../src/core/plugins.ts", import.meta.url), "utf8"));
+		// The Core plugin validator's source module is gone (plugin system removed).
+		write("scripts/build-core-plugins.mjs", "export function validateCorePackages() {}\n");
 		for (const id of JSON.parse(fs.readFileSync(new URL("../core-plugins.json", import.meta.url), "utf8")) as string[]) {
 			write(`core-plugins/${id}/manifest.json`, JSON.stringify({ apiVersion: 1, id, name: id, version: "1.0.0", minAppVersion: "0.4.1", main: "main.js" }));
 			write(`core-plugins/${id}/main.js`, "export function activate() {};");
@@ -77,35 +75,6 @@ function withPayload(test: (fixture: {
 }
 
 describe("desktop standalone payload", () => {
-	it("ships no-build examples that the fixed-dist host discovers without evaluating code", async () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-example-layout-"));
-		const directory = path.join(root, "plugins");
-		fs.cpSync(path.resolve("examples/plugins"), directory, { recursive: true });
-		const host = createPluginHost({ directory, appVersion: "0.4.1", createServices() { throw Error("disabled examples must not create services"); } });
-		try {
-			await host.initialize();
-			assert.deepEqual(host.list().map(plugin => [plugin.id, plugin.status]), [["hello-plugin", "disabled"], ["managed-agent", "disabled"], ["teaching-extension", "disabled"]]);
-			for (const plugin of host.list()) {
-				assert.ok(fs.existsSync(path.join(directory, plugin.id, "dist", "manifest.json")));
-				assert.equal(fs.existsSync(path.join(directory, plugin.id, "manifest.json")), false);
-			}
-		} finally { await host.dispose(); fs.rmSync(root, { recursive: true, force: true }); }
-	});
-
-	it("seeds packaged smoke fixtures with code in dist and persistent data beside it", async () => {
-		const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-smoke-layout-"));
-		const pluginRoot = createPluginSmokeFixture(home);
-		const directory = path.join(home, "data", "plugins");
-		const host = createPluginHost({ directory, appVersion: "0.4.1", createServices() { throw Error("disabled smoke fixtures must not activate"); } });
-		try {
-			await host.initialize();
-			assert.deepEqual(host.list().map(plugin => [plugin.id, plugin.status]), [["native-smoke", "disabled"], ["native-smoke-picker-settings", "disabled"]]);
-			assert.equal(fs.readFileSync(path.join(pluginRoot, "data", "private.json"), "utf8"), '{"private":true}\n');
-			assert.equal(fs.existsSync(path.join(pluginRoot, "dist", "data")), false);
-			assert.equal(fs.existsSync(path.join(pluginRoot, "data", "activated.txt")), false);
-		} finally { await host.dispose(); fs.rmSync(home, { recursive: true, force: true }); }
-	});
-
 	it("removes traced authoring sources/installers/dev Electron, preserving runtime modules and native binaries", () => {
 		withPayload(({ root, write, run }) => {
 			for (const extra of [path.join("dist", "old.app", "nested.dmg"), path.join("node_modules", "electron", "dist", "electron.exe"), path.join("plugins", "rich-code-blocks", "tests", "browser.mjs")]) {
@@ -203,23 +172,6 @@ describe("desktop standalone payload", () => {
 				assert.match(String(result.stderr), /REFUSING.*\.git/);
 			});
 		}
-	});
-
-	it("refuses user data accidentally placed inside a Core plugin", () => {
-		withPayload(({ write, run }) => {
-			write(path.join("core-plugins", "flashcards", "data", "private.json"));
-			const result = run();
-			assert.equal(result.status, 1);
-			assert.match(String(result.stderr), /REFUSING.*Core plugin/);
-		});
-	});
-
-	it("refuses missing or extra Core packages instead of shipping an incomplete/stale set", () => {
-		for (const mode of ["missing", "extra"]) withPayload(({ root, write, run }) => {
-			if (mode === "missing") fs.rmSync(path.join(root, "core-plugins", "flashcards"), { recursive: true });
-			else write("core-plugins/ui-showcase/main.js");
-			assert.equal(run().status, 1);
-		});
 	});
 
 	it("still refuses missing runtime prompt assets, including the side brevity fragment", () => {
