@@ -109,7 +109,7 @@ test("Download tools posts the videos request once; Use my own tools… opens Se
 	await withFetch((async (url: string, init?: RequestInit) => { posts.push([url, init?.body as string]); return gate.promise; }) as never, async () => {
 		const m = await mount(
 			<SettingsDialogContext.Provider value={{ open: (section) => opened.push(section) }}>
-				<VideoCreateAction runtime={status()} hasSources busy={false} label="Make video" hint="h" />
+				<VideoCreateAction runtime={status()} hasSources busy={false} label="Make video" />
 			</SettingsDialogContext.Provider>,
 		);
 		assert.equal(m.host.querySelector("[data-testid=video-go]")!.hasAttribute("disabled"), true);

@@ -10,7 +10,7 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
 import { FileDrop, FileRow } from "@/components/practice/file-drop";
 import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/components/practice/topic-suggestions";
-import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocation, cloneVoiceId, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
+import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, cloneVoiceId, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
 import type { RuntimeStatus } from "@/src/server/runtime/setup";
@@ -111,12 +111,11 @@ export function VoicePicker({ value, onChange, voices, runtime }: { value: Video
 }
 
 /** The setup note and the Create button: Create waits for sources and for Videos' setup. */
-export function VideoCreateAction({ runtime, hasSources, busy, label, hint }: { runtime: RuntimeStatus | null; hasSources: boolean; busy: boolean; label: string; hint: string }) {
+export function VideoCreateAction({ runtime, hasSources, busy, label }: { runtime: RuntimeStatus | null; hasSources: boolean; busy: boolean; label: string }) {
 	return (
 		<>
 			<VideoSetupNote status={runtime} />
 			<div className="mt-8 flex items-center justify-end gap-3">
-				<span className="font-ui text-xs text-jlt-faint">{hint}</span>
 				<button type="submit" data-testid="video-go" disabled={!hasSources || videosBlocked(runtime) || busy}
 					className="h-9 rounded-sm bg-foreground px-4 font-ui text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint">
 					{label}
@@ -134,7 +133,6 @@ export function VideoCreate() {
 	const runtime = useRuntimeStatus();
 	const voices = useVoices();
 	const [s, setS] = useState<VideoSettings>({ kind: "full", sources: [], minutes: 12, voice: "am_puck", review: true, concept: "" });
-	const [from, setFrom] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const seeded = useRef(false);
@@ -144,7 +142,6 @@ export function VideoCreate() {
 		const seed = takeVideoSeed();
 		if (!seed) return;
 		setS((c) => ({ ...c, ...(seed.kind ? { kind: seed.kind } : {}), sources: seed.sources }));
-		if (seed.from) setFrom(seed.from);
 	}, []);
 	const set = <K extends keyof VideoSettings>(k: K, v: VideoSettings[K]) => setS((c) => ({ ...c, [k]: v }));
 	// A picked cloned voice that was deleted, or whose tools aren't ready, falls back to Kokoro.
@@ -152,7 +149,6 @@ export function VideoCreate() {
 	const voice: VideoVoice = clone && (runtime?.stage.voice !== "ready" || !voices?.some((v) => v.id === clone)) ? "am_puck" : s.voice;
 	const settings: VideoSettings = { ...s, voice };
 	const files = s.sources.filter((x) => x.kind === "file");
-	const a = allocation(s.minutes);
 	const blocked = s.sources.length === 0 || videosBlocked(runtime);
 	const go = async () => {
 		if (blocked || busy) return;
@@ -177,9 +173,8 @@ export function VideoCreate() {
 						))}
 					</div>
 
-					<div className={label}><span>From</span><span className="text-xs text-jlt-faint">A lesson, fields or claims, or your notes</span></div>
+					<div className={label}><span>From</span></div>
 					<SourceInput sources={s.sources} onChange={(x) => set("sources", x)} suggestions={suggestions} />
-					{from && <p className="mt-1.5 font-ui text-xs text-jlt-faint">{`Started from ${from}, so it's filled in.`}</p>}
 					<div className="mt-2 flex flex-col gap-1.5">
 						{files.map((f) => <FileRow key={f.file!.id} file={f.file!} onRemove={() => set("sources", s.sources.filter((x) => x !== f))} />)}
 						<FileDrop<VideoFile> accept={NOTES_ACCEPT} upload={uploadVideoFile} onAdded={(file) => setS((c) => ({ ...c, sources: [...c.sources, { kind: "file", label: file.name, file }] }))}
@@ -192,13 +187,10 @@ export function VideoCreate() {
 							<div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Length">
 								{LENGTH_PRESETS.map((m) => <button key={m} type="button" role="radio" aria-checked={s.minutes === m} onClick={() => set("minutes", m)} className={pick(s.minutes === m)}>{`${m} min`}</button>)}
 							</div>
-							<p className="mt-2 font-ui text-[12.5px] text-jlt-mute"><b className="font-medium text-jlt-strong">{`~${s.minutes} min:`}</b>{` ${a.motivation} motivation → ${a.concepts} concepts → ${a.example} worked example → ${a.wrap} wrap. About ${wordTarget(settings).toLocaleString()} words.`}</p>
-							<p className="mt-1 font-ui text-xs text-jlt-faint">1080p at 30 fps, captions burned in, .srt alongside.</p>
 						</>
 					) : (
 						<>
-							<p className="mt-5 rounded-md border border-border bg-jlt-sunk px-3 py-2.5 font-ui text-[13px] text-jlt-strong">About a minute, vertical (1080×1920 at 30 fps), captions burned in, ending in a rewind loop. One idea, built up with its math.</p>
-							<div className={label}><span>Concept</span><span className="text-xs text-jlt-faint">Optional: otherwise the most exam-relevant one</span></div>
+							<div className={label}><span>Concept</span></div>
 							<input value={s.concept} onChange={(e) => set("concept", e.target.value)} aria-label="Concept"
 								className="h-9 w-full rounded-sm border border-border bg-jlt-sunk px-2.5 font-ui text-sm text-foreground outline-none placeholder:text-jlt-faint focus:border-jlt-faint" placeholder="Why the step size decides whether gradient descent converges" />
 						</>
@@ -211,10 +203,9 @@ export function VideoCreate() {
 						<Toggle label="Let me review the script before it renders" checked={s.review} onChange={(v) => set("review", v)} />
 						Let me review the script before it renders
 					</label>
-					<p className="mt-1.5 font-ui text-xs text-jlt-faint">{s.review ? "You'll see the outline and every line of narration, and can edit them before anything renders." : "It writes, checks and renders on its own. You can still read the script on the video page."}</p>
 
 					{error && <p role="alert" className="mt-4 font-ui text-sm text-error">{error}</p>}
-					<VideoCreateAction runtime={runtime} hasSources={s.sources.length > 0} busy={busy} label={createButtonLabel(s.review, s.kind)} hint={s.kind === "short" ? "About 8 minutes in all" : `Writing ~3 min, then rendering ~${Math.round(s.minutes * 3.3)} min`} />
+					<VideoCreateAction runtime={runtime} hasSources={s.sources.length > 0} busy={busy} label={createButtonLabel(s.review, s.kind)} />
 				</form>
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />
