@@ -33,10 +33,14 @@ export interface SourceDirectory {
 	organization: SourceOrganization;
 	sources: SourceEntry[];
 }
+/** Practice and intake sessions teach no lesson prose, so they contribute no
+ * chains and stay out of chains browsing. */
+export const isHiddenChainSource = (source: SourceEntry): boolean =>
+	source.chatKind === "practice" || source.chatKind === "intake";
 /** Chains browsing and practice picking share this presentation inventory.
  * Keep the full organization: hidden sessions still own their placements. */
 export function chainSourceDirectory(directory: SourceDirectory): SourceDirectory {
-	return { ...directory, sources: directory.sources.filter((s) => s.chatKind !== "practice") };
+	return { ...directory, sources: directory.sources.filter((s) => !isHiddenChainSource(s)) };
 }
 export type OrganizationAction =
 	| { action: "create-folder"; name: string; parentId: string | null }

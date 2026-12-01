@@ -6,6 +6,7 @@ import { VisualCard } from "@/components/artifacts/visual-card";
 import { ImageCard } from "@/components/artifacts/image-card";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
+import { MemoryCommitCard } from "@/components/artifacts/memory-commit-card";
 import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
 
 /**
@@ -56,4 +57,7 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// The learner-memory reader: the same quiet expandable card, the tool's
 	// own index or topic text verbatim on expand.
 	memory_read: ToolCallCard,
+	// What an intake session wrote to memory: the applied and rejected
+	// operations, collapsed to a count.
+	memory_commit: MemoryCommitCard,
 };

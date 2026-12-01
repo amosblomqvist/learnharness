@@ -1,6 +1,17 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import { memoryReadInputSchema, readMemory } from "../../core/memory.ts";
+import {
+	applyMemoryOps,
+	describeMemoryResults,
+	memoryOpsInputSchema,
+	memoryReadInputSchema,
+	readMemory,
+	type MemoryActor,
+	type MemoryCommitDetails,
+	type MemoryLimits,
+	type MemoryOp,
+	type MemoryOpResult,
+} from "../../core/memory.ts";
 import type { MemoryStore } from "../../core/ports.ts";
 
 /**
@@ -39,5 +50,60 @@ export function memoryReadTool(ctx: MemoryToolContext, options: { ids?: boolean 
 		parameters: memoryReadInputSchema,
 		execute: serverExecute("memory_read", memoryReadInputSchema, async ({ topic }): Promise<string> =>
 			readMemory(ctx.memoryStore.read(), topic, { ids })),
+	};
+}
+
+/** What a memory WRITER closes over, beyond the store. */
+export interface MemoryWriteContext extends MemoryToolContext {
+	/** Who is writing: recorded on new entries, and decides what may be changed. */
+	actor: MemoryActor;
+	/** The session the writer works in, recorded on new entries. */
+	chatId?: string;
+	/** The size limits, read fresh per call (capacity is a live setting). */
+	limits: () => MemoryLimits;
+	/** A reason to refuse the whole call right now, or null. */
+	refuse?: () => string | null;
+	/** Test seam. */
+	now?: () => string;
+}
+
+/** Read, apply and write in one synchronous step, so two writers in one
+ *  server process never lose each other's changes. Shared by memory_commit
+ *  and the worker's structured submission. */
+export function commitMemoryOps(ctx: MemoryWriteContext, operations: readonly MemoryOp[]): { text: string; results: MemoryOpResult[]; changed: boolean } {
+	const outcome = applyMemoryOps(ctx.memoryStore.read(), operations, {
+		actor: ctx.actor,
+		limits: ctx.limits(),
+		now: (ctx.now ?? (() => new Date().toISOString()))(),
+		...(ctx.chatId ? { chatId: ctx.chatId } : {}),
+	});
+	if (outcome.changed) ctx.memoryStore.write(outcome.state);
+	return { text: describeMemoryResults(outcome.results), results: outcome.results, changed: outcome.changed };
+}
+
+/**
+ * memory_commit: apply a batch of operations. Each one is applied or
+ * rejected on its own; the result lists both, so the model can fix the
+ * rejected ones and commit again.
+ */
+export function memoryCommitTool(ctx: MemoryWriteContext): AgentTool<any> {
+	return {
+		name: "memory_commit",
+		label: "memory_commit",
+		description:
+			"Write to the learner's memory. `operations` are applied in order: create_topic, update_topic, delete_topic, " +
+			"add_entry, update_entry (new text and/or a topic to move it to), delete_entry. " +
+			"Refer to existing topics and entries by the ids memory_read reports; a topic may also be named, including one " +
+			"created earlier in the same call. The Profile topic is `profile`. " +
+			"Each operation is applied or rejected on its own, and the result says which and why: fix the rejected ones and call again. " +
+			"Memory has size limits (per entry, per topic, for the Profile and overall); a rejection for size tells you which one.",
+		parameters: memoryOpsInputSchema,
+		executionMode: "sequential",
+		execute: serverExecute("memory_commit", memoryOpsInputSchema, async ({ operations }) => {
+			const refusal = ctx.refuse?.() ?? null;
+			if (refusal) return { text: refusal, details: { ok: false, results: [], error: refusal } satisfies MemoryCommitDetails };
+			const { text, results } = commitMemoryOps(ctx, operations);
+			return { text, details: { ok: true, results } satisfies MemoryCommitDetails };
+		}),
 	};
 }

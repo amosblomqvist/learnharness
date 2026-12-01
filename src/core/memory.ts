@@ -365,6 +365,14 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 	return { state, results, changed: results.some((result) => result.ok) };
 }
 
+/** The record-facing result of a memory_commit call: what the transcript card renders. */
+export interface MemoryCommitDetails {
+	ok: boolean;
+	results: MemoryOpResult[];
+	/** Present when the whole call was refused. */
+	error?: string;
+}
+
 /** The model-facing report of a batch: one line per operation. */
 export function describeMemoryResults(results: readonly MemoryOpResult[]): string {
 	if (results.length === 0) return "No operations submitted; memory is unchanged.";
@@ -472,6 +480,27 @@ export function memoryOverview(state: MemoryState, limits: MemoryLimits): Memory
 		tokens: totalMemoryTokens(state),
 		limits,
 	};
+}
+
+/** What the memory agents that run outside a session transcript have spent. */
+export interface MemorySpend {
+	/** Model runs recorded (worker batches and manager instructions). */
+	runs: number;
+	/** Dollars over the runs whose model has a known price. */
+	dollars: number;
+	/** Runs whose model has no known price, so they are missing from `dollars`. */
+	unpricedRuns: number;
+}
+
+/** GET /api/memory: the overview plus the spend. */
+export interface MemoryView extends MemoryOverview {
+	spend: MemorySpend;
+}
+
+/** POST /api/memory/instruct: the manager's reply and what it did. */
+export interface MemoryInstructionResult {
+	reply: string;
+	results: MemoryOpResult[];
 }
 
 /** One model call's usage by a memory agent that has no session transcript to attach to. */

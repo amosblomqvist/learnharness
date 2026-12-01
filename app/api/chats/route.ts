@@ -24,7 +24,9 @@ export async function POST(req: Request) {
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
-	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
+	// Intake sessions (personal memory): kind "intake" marks the record —
+	// the intake agent from turn 1, no extraction, no memory snapshot.
+	const kind = body.kind === "practice" || body.kind === "intake" ? body.kind : undefined;
 	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
@@ -44,8 +46,9 @@ export async function POST(req: Request) {
 	// now (the Profile and one line per topic) and keeps that exact text for
 	// life, so its system prompt never shifts under the prompt cache. Later
 	// memory changes reach the NEXT session. Nothing is stamped while memory
-	// is off or empty. A failed read must not block starting a session.
-	if (effectiveSettings().memory.enabled) {
+	// is off or empty, or on an intake session, which reads memory live. A
+	// failed read must not block starting a session.
+	if (kind !== "intake" && effectiveSettings().memory.enabled) {
 		try {
 			const snapshot = buildMemorySnapshot(stores.memoryStore.read(), new Date().toISOString());
 			if (snapshot) stores.chatStore.saveMemorySnapshot(chat.id, snapshot);

@@ -16,8 +16,10 @@ import type { MemorySnapshot } from "../memory.ts";
 
 /** Session kind: teach is the default when a saved record omits kind.
  * Practice uses the adaptive-practice agent without teaching extraction or
- * graph writes. Reading an absent kind does not require a record migration. */
-export type ChatKind = "teach" | "practice";
+ * graph writes. Intake is the personal-memory interview: its own agent, no
+ * extraction, no memory snapshot (it reads memory live and writes it).
+ * Reading an absent kind does not require a record migration. */
+export type ChatKind = "teach" | "practice" | "intake";
 
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.

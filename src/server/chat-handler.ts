@@ -1,6 +1,7 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	createPracticeAgent,
+	createIntakeAgent,
 	createProberAgent,
 	createTeacherAgent,
 	type AgentBuildOptions,
@@ -40,6 +41,8 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import { memoryLimits } from "../core/memory.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
@@ -163,6 +166,12 @@ setTurnRunner(async (chatId, input) => {
  *  the chain (role override → slot → NOTHING) may end empty, and undefined
  *  flows through to the per-need refusal gates (runner/extraction), read
  *  FRESH so a settings PUT between dispatch and spawn lands. */
+/** Which composed prompt a session kind runs on, for token estimates. A
+ *  teaching session counts the teacher's prompt in both of its phases. */
+function promptKindOf(kind: ChatRecord["kind"]): "practice" | "intake" | "teacher" {
+	return kind === "practice" ? "practice" : kind === "intake" ? "intake" : "teacher";
+}
+
 function resolveEngine(role: ModelRole): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
@@ -370,7 +379,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil((composeInstructions(record.kind === "practice" ? "practice" : "teacher").length + (memoryContext?.length ?? 0)) / 4);
+	const systemPromptTokens = Math.ceil((composeInstructions(promptKindOf(record.kind)).length + (memoryContext?.length ?? 0)) / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -740,6 +749,28 @@ export async function handleChatInput(
 	// uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
+		: record.kind === "intake"
+			// INTAKE BRANCH (personal memory): the intake agent from turn 1 —
+			// the learner's files, earlier sessions through the map readers
+			// (same settings gate as the prober's), and the memory writer.
+			? createIntakeAgent(
+					{
+						chatId,
+						chatStore: stores.chatStore,
+						memory: {
+							memoryStore: stores.memoryStore,
+							limits: () => memoryLimits(effectiveSettings().memory.capacityTokens),
+						},
+						jobs: {
+							chatId,
+							jobStore: stores.jobStore,
+							spawn: (job, input) => void jobRunner.runJob(job.id, input),
+							searchAvailable,
+						},
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+					},
+					agentOpts,
+				)
 		: record.kind === "practice"
 			? createPracticeAgent(
 					{
@@ -894,7 +925,9 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				// Teaching sessions only: practice outcomes and intake interviews
+				// are not lesson prose for the graph.
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && record.kind !== "intake" && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
@@ -953,7 +986,7 @@ export async function handleChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil((composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length
+							systemPromptTokens: Math.ceil((composeInstructions(promptKindOf(freshRecord.kind)).length
 								+ (fresh.memory.enabled ? freshRecord.memorySnapshot?.text.length ?? 0 : 0)) / 4),
 						};
 					}, chatId);
