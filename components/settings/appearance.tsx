@@ -57,6 +57,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
 		sessionNameSerif: delta?.sessionNameSerif ?? f.sessionNameSerif,
+		uiStyle: delta?.uiStyle ?? f.uiStyle,
 		compactSessionList: delta?.compactSessionList ?? f.compactSessionList,
 		transcriptMaxWidth: delta?.transcriptMaxWidth ?? f.transcriptMaxWidth,
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
@@ -86,7 +87,10 @@ export function appearanceVars(
 	theme: Theme,
 ): Record<string, string> {
 	const vars: Record<string, string> = themeVars(effectiveColors(theme, a), theme.mode);
-	if (a.fontFamily !== null) {
+	// Claude style owns the reading and title fonts (app/claude-style.css):
+	// an inline --font-prose/--font-title would beat its stylesheet values.
+	const claude = a.uiStyle === "claude";
+	if (a.fontFamily !== null && !claude) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
 		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}var(--font-sans3), ui-sans-serif, system-ui, sans-serif`;
 	}
@@ -99,7 +103,7 @@ export function appearanceVars(
 	// Session names: CMU Serif by default; the toggle swaps the title font
 	// to the prose family — covers chat.tsx + new-session.tsx titles with
 	// zero component edits (they use the .font-title utility).
-	if (!a.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
+	if (!a.sessionNameSerif && !claude) vars["--font-title"] = "var(--font-prose)";
 	// The session transcript's maximum width (rem). Absent = Full: the
 	// stylesheet's `none` returns, exactly today's full-width column.
 	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
@@ -189,6 +193,13 @@ export function AppearanceProvider({
 		root.classList.toggle("dark", mode === "dark");
 		root.classList.toggle("light", mode === "light");
 	}, [mode, initialTheme.mode]);
+
+	// The interface style (app/claude-style.css keys off this class). The
+	// layout server-renders it for first paint; this owns live switches.
+	const uiStyle = appearance.uiStyle;
+	useLayoutEffect(() => {
+		document.documentElement.classList.toggle("lh-style-claude", uiStyle === "claude");
+	}, [uiStyle]);
 
 	// The vars apply on every change — stringified as the change signal.
 	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);

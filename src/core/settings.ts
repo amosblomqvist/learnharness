@@ -410,6 +410,14 @@ export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
 
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
+/** The interface styles (appearance.uiStyle). */
+export const UI_STYLES = ["classic", "claude"] as const;
+export type UiStyle = (typeof UI_STYLES)[number];
+/** A valid stored interface style. */
+export function isUiStyle(value: unknown): value is UiStyle {
+	return typeof value === "string" && (UI_STYLES as readonly string[]).includes(value);
+}
+
 export interface AppearanceSettings {
 	/** The active theme id (core/themes.ts presets or a custom file under
 	 *  THEMES_DIR). Absent or gone = "default". The theme declares the
@@ -430,8 +438,14 @@ export interface AppearanceSettings {
 	proseFontSize?: number;
 	/** Permit normal font ligatures in code (including inline code and code editors). Default false; prose is unaffected. */
 	codeLigatures?: boolean;
-	/** Session names in CMU Serif (default true — today's look). */
+	/** Session names in CMU Serif (default true — today's look). Inert
+	 *  while uiStyle is "claude" (that style sets title fonts itself). */
 	sessionNameSerif?: boolean;
+	/** Interface style: "classic" (default — mono chrome, uppercase labels)
+	 *  or "claude" (sans chrome, sentence case, rounded cards; the
+	 *  html.lh-style-claude layer in app/claude-style.css). Independent of
+	 *  the theme, which only sets colors. */
+	uiStyle?: UiStyle;
 	/** Single-line monospace rows in the session sidebar. Default false. */
 	compactSessionList?: boolean;
 	/** Session transcript maximum width in rem (TRANSCRIPT_WIDTH_MIN_REM–
@@ -582,6 +596,7 @@ export interface FactorySettings {
 		proseFontSize: number;
 		codeLigatures: boolean;
 		sessionNameSerif: boolean;
+		uiStyle: UiStyle;
 		compactSessionList: boolean;
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
@@ -610,6 +625,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		proseFontSize: 16,
 		codeLigatures: false,
 		sessionNameSerif: true,
+		uiStyle: "classic",
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
@@ -871,6 +887,7 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;
 	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);
 	if (sessionNameSerif !== undefined) out.sessionNameSerif = sessionNameSerif;
+	if (isUiStyle(raw.uiStyle)) out.uiStyle = raw.uiStyle;
 	const compactSessionList = boolOrDrop(raw.compactSessionList);
 	if (compactSessionList !== undefined) out.compactSessionList = compactSessionList;
 	// Invalid widths drop on read (= Full); the PUT parser rejects them.
