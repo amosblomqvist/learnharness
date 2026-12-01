@@ -1,0 +1,350 @@
+"""Narration in a cloned voice: ZONOS3-Mini (MLX, Apple silicon) speaking with a voice's fingerprint.
+
+Same interface and durations.json schema as tts_kokoro; the app runs it with the Voice clone Python:
+    from video_utils.tts_zonos import generate_and_save
+    timing = generate_and_save(SCENES, AUDIO_DIR, short=False, model_dir=..., embedding=[...], whisper_model=...)
+
+Each sentence (split as Kokoro splits) is generated with a fixed seed per sentence, then read back with
+Whisper. Its word timestamps time the script's words (Kokoro's cue helpers turn them into cue times).
+A take whose words match the script below 0.8 is generated again with the next seed, up to 3 tries;
+then the closest take is kept. Gaps between sentences and segments, and the lead kept before each
+sentence's first word, are Kokoro's for the same `short` flag.
+
+Self-check, no model needed:  python -I tts_zonos.py --self-test
+"""
+from __future__ import annotations
+
+import difflib
+import json
+import re
+import subprocess
+import sys
+import wave
+import zlib
+from pathlib import Path
+
+import numpy as np
+
+if not __package__:  # run as a file (the self-test): import video_utils from the folder above
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from video_utils.tts_kokoro import GAP_MS, LEAD_MS, SCENE_GAP_MS, _cue_time, _extract_cues, _split_sentences, _word_char_starts
+
+SR = 44100            # zonos3.generation.SAMPLE_RATE
+MATCH = 0.8           # a take this close to the script (difflib ratio over normalized words) is kept
+TRIES = 3
+SHORT_GAP_MS, SHORT_SCENE_GAP_MS = 250, 400   # Kokoro's short pacing (tts.py)
+
+
+# ─── The model and the ear ───────────────────────────────────────────────
+
+def _load(model_dir, embedding, whisper_model):
+    """ZONOS3's engine, loaded once per run, speaking with `embedding`, and Whisper to read takes back.
+    Returns (synth(text, seed) -> float pcm at SR, hear(wav_path) -> [{"word", "start", "end"}], close())."""
+    import mlx_whisper
+    import torch
+    from zonos3.generation import SAMPLE_RATE
+    from zonos3.tts.plan import Speaker
+    from zonos3_mlx.engine import Engine
+    from zonos3_mlx.scheduler import Scheduler
+
+    assert SAMPLE_RATE == SR, SAMPLE_RATE
+    print("  Loading ZONOS3-Mini...")
+    engine = Engine.load(str(Path(model_dir) / "backbone-ptq.gguf"), zac=None)  # zac-keep2.gguf beside it
+    scheduler = Scheduler(engine, batch=2)
+    scheduler.start(warmup=False)
+    # Not `python -m zonos3_mlx.tools generate`: it ignores the speaker fields.
+    speaker = Speaker("embedding", embedding=torch.tensor(embedding, dtype=torch.float32))
+
+    def synth(text: str, seed: int) -> np.ndarray:
+        r = scheduler.synthesize({"text": text, "stream": False, "seed": seed, "speaker_mode": "embedding"}, speaker=speaker)
+        return np.asarray(r.pcm, dtype=np.float32).reshape(-1)
+
+    def hear(wav_path) -> list[dict]:
+        out = mlx_whisper.transcribe(str(wav_path), path_or_hf_repo=str(whisper_model), language="en",
+                                     word_timestamps=True, condition_on_previous_text=False, verbose=None)
+        return [{"word": w["word"].strip(), "start": float(w["start"]), "end": float(w["end"])}
+                for seg in out.get("segments", []) for w in seg.get("words", [])]
+
+    return synth, hear, scheduler.stop
+
+
+# ─── Matching a take to the script ───────────────────────────────────────
+
+_ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+         "sixteen seventeen eighteen nineteen").split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+_SCALES = ((10**9, "billion"), (10**6, "million"), (1000, "thousand"), (100, "hundred"))
+
+
+def _number_words(n: int) -> list[str]:
+    if n < 20:
+        return [_ONES[n]]
+    if n < 100:
+        return [_TENS[n // 10]] + ([_ONES[n % 10]] if n % 10 else [])
+    for size, name in _SCALES:
+        if n >= size:
+            q, r = divmod(n, size)
+            return _number_words(q) + [name] + (_number_words(r) if r else [])
+    return []
+
+
+def _normalize(text: str) -> list[str]:
+    """Lowercase words without punctuation; digits as number words ("21" and "twenty-one" match)."""
+    out = []
+    for t in re.findall(r"[^\W\d_]+|\d+", re.sub(r"(?<=\d),(?=\d{3})", "", text.lower())):
+        if not t.isdigit():
+            out.append(t)
+        elif len(t) <= 12:
+            out += _number_words(int(t))
+        else:
+            out += [_ONES[int(c)] for c in t]
+    return out
+
+
+def _script_words(sentence: str) -> list[str]:
+    """The sentence's words as captions show them: split on spaces, outer punctuation stripped."""
+    words = (t.strip(".,;:!?\"'()[]“”‘’…—–-") for t in sentence.split())
+    return [w for w in words if re.search(r"\w", w)]
+
+
+def _align(words: list[str], heard: list[dict], duration: float) -> tuple[float, list[dict]]:
+    """How closely `heard` matches the script's `words` (0–1), and each script word timed from what was heard.
+    Words Whisper missed share the time between their timed neighbours."""
+    a, a_word, b, b_word = [], [], [], []
+    for i, w in enumerate(words):
+        for t in _normalize(w):
+            a.append(t)
+            a_word.append(i)
+    for j, h in enumerate(heard):
+        for t in _normalize(h["word"]):
+            b.append(t)
+            b_word.append(j)
+    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    spans: list[tuple[float, float] | None] = [None] * len(words)
+
+    def link(ai: int, bj: int) -> None:
+        h, i = heard[b_word[bj]], a_word[ai]
+        s, e = spans[i] or (h["start"], h["end"])
+        spans[i] = (min(s, h["start"]), max(e, h["end"]))
+
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                link(i1 + k, j1 + k)
+        elif tag == "replace":
+            for k in range(i1, i2):
+                link(k, j1 + (k - i1) * (j2 - j1) // (i2 - i1))
+
+    i = 0
+    while i < len(spans):
+        if spans[i] is not None:
+            i += 1
+            continue
+        j = i
+        while j < len(spans) and spans[j] is None:
+            j += 1
+        lo = spans[i - 1][1] if i else 0.0
+        hi = max(lo, spans[j][0] if j < len(spans) else duration)
+        step = (hi - lo) / (j - i)
+        for k in range(i, j):
+            spans[k] = (lo + step * (k - i), lo + step * (k - i + 1))
+        i = j
+    timed = [{"text": w, "start": float(s), "end": float(e)} for w, (s, e) in zip(words, spans)]
+    return matcher.ratio(), timed
+
+
+# ─── Audio ───────────────────────────────────────────────────────────────
+
+def _write_wav(pcm: np.ndarray, path) -> None:
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(SR)
+        f.writeframes((np.clip(pcm, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+
+
+def _write_mp3(pcm: np.ndarray, path) -> None:
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0", str(path)],
+                   input=pcm.astype("<f4").tobytes(), check=True, capture_output=True)
+
+
+def _onset(pcm: np.ndarray) -> float:
+    """Seconds before the take first reaches 1 % of its peak."""
+    loud = np.abs(pcm)
+    peak = float(loud.max()) if loud.size else 0.0
+    return float(np.argmax(loud >= peak * 0.01)) / SR if peak > 0 else 0.0
+
+
+def _silence(ms: int) -> np.ndarray:
+    return np.zeros(int(SR * ms / 1000), dtype=np.float32)
+
+
+# ─── Narration ───────────────────────────────────────────────────────────
+
+def _sentence(text: str, tmp_wav: Path, synth, hear) -> tuple[np.ndarray, list[dict]]:
+    """The first take that matches the script, else the closest of TRIES; lead trimmed as Kokoro's."""
+    words = _script_words(text)
+    seed = zlib.crc32(text.encode()) & 0x7FFFFFFF
+    best = None
+    for attempt in range(TRIES):
+        pcm = synth(text, seed + attempt)
+        _write_wav(pcm, tmp_wav)
+        ratio, timed = _align(words, hear(tmp_wav), len(pcm) / SR)
+        if best is None or ratio > best[0]:
+            best = (ratio, pcm, timed, attempt)
+        if ratio >= MATCH:
+            break
+    tmp_wav.unlink(missing_ok=True)
+    ratio, pcm, timed, attempt = best
+    if ratio < MATCH:
+        print(f"    kept the closest of {TRIES} takes (match {ratio:.2f}): {text[:65]}")
+    # ZONOS3 starts a take with about half a second of silence, which Whisper often gives to the first
+    # word (it says 0.0), so the cut goes by the audio itself.
+    cut = max(0.0, _onset(pcm) - LEAD_MS / 1000.0)
+    pcm = pcm[int(cut * SR):]
+    for w in timed:
+        w["start"] = round(max(0.0, w["start"] - cut), 3)
+        w["end"] = round(max(0.0, w["end"] - cut), 3)
+    return pcm, timed
+
+
+def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, hear) -> tuple[dict, np.ndarray]:
+    """One segment, as tts_kokoro.generate_segment returns it, plus its audio."""
+    clean_text, cues = _extract_cues(narration)
+    sentence_data, parts = [], []
+    cumulative = 0.0
+    char_cursor = 0
+    for i, sent in enumerate(_split_sentences(clean_text)):
+        pcm, words = _sentence(sent, audio_dir / f"{seg_key}_s{i}.take.wav", synth, hear)
+        _write_wav(pcm, audio_dir / f"{seg_key}_s{i}.wav")
+        if i > 0:
+            parts.append(_silence(gap_ms))
+            cumulative += gap_ms / 1000.0
+        start = cumulative
+        parts.append(pcm)
+        cumulative += len(pcm) / SR
+        sent_start = clean_text.find(sent, char_cursor)
+        if sent_start == -1:
+            sent_start = char_cursor
+        sentence_data.append({
+            "text": sent,
+            "start": round(start, 3),
+            "end": round(cumulative, 3),
+            "duration": round(len(pcm) / SR, 3),
+            "words": words,
+            "_char_start": sent_start,
+            "_words": words,
+            "_word_pos": _word_char_starts(sent, words),
+        })
+        char_cursor = sent_start + len(sent)
+        print(f"    [{start:5.1f}s-{cumulative:5.1f}s] {sent[:65]}")
+
+    cue_times = {}
+    for cue in cues:
+        for sd in sentence_data:
+            lo, hi = sd["_char_start"], sd["_char_start"] + len(sd["text"])
+            if lo <= cue["char_pos"] < hi:
+                cue_times[cue["name"]] = _cue_time(cue["char_pos"] - lo, sd)
+                break
+        else:
+            # Cue between sentences (or at the very end): start of the next sentence
+            nxt = [sd for sd in sentence_data if sd["_char_start"] >= cue["char_pos"]]
+            cue_times[cue["name"]] = nxt[0]["start"] if nxt else round(cumulative, 3)
+
+    audio = np.concatenate(parts) if parts else _silence(0)
+    seg_file = audio_dir / f"{seg_key}.mp3"
+    _write_mp3(audio, seg_file)
+    for sd in sentence_data:
+        for k in ("_char_start", "_words", "_word_pos"):
+            del sd[k]
+    return {"duration": round(len(audio) / SR, 3), "sentences": sentence_data, "cues": cue_times, "file": str(seg_file)}, audio
+
+
+def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir, embedding, whisper_model) -> dict:
+    """Generate every scene in the cloned voice and save durations.json (tts_kokoro's schema)."""
+    audio_dir = Path(audio_dir)
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    gap_ms, segment_gap_ms = (SHORT_GAP_MS, SHORT_SCENE_GAP_MS) if short else (GAP_MS, SCENE_GAP_MS)
+    synth, hear, close = _load(model_dir, embedding, whisper_model)
+    all_timing, flat_seg = {}, {}
+    try:
+        for scene_name, scene_data in scenes.items():
+            print(f"\n=== {scene_name} ===")
+            parts, seg_results = [], {}
+            for i, (seg_key, narration) in enumerate(scene_data["segments"].items()):
+                print(f"  {seg_key}:")
+                result, audio = _segment(seg_key, narration, audio_dir, gap_ms, synth, hear)
+                if i > 0:
+                    parts.append(_silence(segment_gap_ms))
+                parts.append(audio)
+                seg_results[seg_key] = result
+                flat_seg[seg_key] = result["duration"]
+            scene_audio = np.concatenate(parts) if parts else _silence(0)
+            scene_file = audio_dir / f"{scene_name}.mp3"
+            _write_mp3(scene_audio, scene_file)
+            all_timing[scene_name] = {"scene_duration": round(len(scene_audio) / SR, 3), "scene_file": str(scene_file), "segments": seg_results}
+    finally:
+        close()
+    all_timing["segments"] = flat_seg
+    all_timing["meta"] = {"sentence_gap": gap_ms / 1000.0, "segment_gap": segment_gap_ms / 1000.0, "speed": 1.0, "voice": "zonos3"}
+    with open(audio_dir / "durations.json", "w") as f:
+        json.dump(all_timing, f, indent=2)
+    return all_timing
+
+
+# ─── Self-test ───────────────────────────────────────────────────────────
+
+def _self_test() -> None:
+    import tempfile
+
+    scenes = {"Scene1_A": {"segments": {"s1_seg1": "{START} The first sentence is right here. The second {MID} one comes out garbled."}}}
+    second = "The second one comes out garbled."
+
+    def run(garble):
+        """garble(attempt) -> how many of the second sentence's words Whisper mishears on that take."""
+        global _load, _write_mp3
+        takes = []
+
+        def fake_load(model_dir, embedding, whisper_model):
+            def synth(text, seed):
+                attempt = sum(1 for t, _ in takes if t == text)
+                takes.append((text, seed))
+                return np.full(int(SR * (1.0 + 0.1 * attempt)), 0.5, dtype=np.float32)  # each take's length tells it apart
+
+            def hear(wav_path):
+                text, _ = takes[-1]
+                words = text.rstrip(".").split()
+                bad = garble(len([t for t, _ in takes if t == text]) - 1) if text == second else 0
+                words = ["banana"] * bad + words[bad:]
+                return [{"word": w, "start": 0.2 * i, "end": 0.2 * i + 0.15} for i, w in enumerate(words)]
+
+            return synth, hear, lambda: None
+
+        _load, _write_mp3 = fake_load, lambda pcm, path: Path(path).write_bytes(b"mp3")
+        with tempfile.TemporaryDirectory() as d:
+            timing = generate_and_save(scenes, d, model_dir="m", embedding=[0.0] * 192, whisper_model="w")
+            saved = json.loads((Path(d) / "durations.json").read_text())
+        assert saved == json.loads(json.dumps(timing)), "durations.json holds what was returned"
+        seg = saved["Scene1_A"]["segments"]["s1_seg1"]
+        tries = [seed for t, seed in takes if t == second]
+        assert len(tries) == 3 and len(set(tries)) == 3, tries
+        for s in seg["sentences"]:
+            assert [w["text"] for w in s["words"]] == s["text"].rstrip(".").split(), s
+            assert all(isinstance(w["start"], float) and w["end"] >= w["start"] for w in s["words"]), s
+        assert set(seg["cues"]) == {"START", "MID"}, seg["cues"]
+        assert saved["segments"] == {"s1_seg1": seg["duration"]}
+        return seg["sentences"][1]["duration"]
+
+    # Garbled twice, then right: 3 tries, the third (matching) take is used.
+    assert run(lambda attempt: 5 if attempt < 2 else 0) == 1.2
+    # Always garbled: 3 tries, the closest (the second, 2 words misheard) is kept.
+    assert run(lambda attempt: [5, 2, 4][attempt]) == 1.1
+    print("tts_zonos self-test: ok")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        _self_test()
+    else:
+        print("usage: python -I tts_zonos.py --self-test", file=sys.stderr)
+        sys.exit(2)

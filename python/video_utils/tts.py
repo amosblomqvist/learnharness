@@ -10,6 +10,9 @@ Backends:
             or a Fish Speech API server when FISH_TTS_URL is set. Needs its own venv (see SKILL.md).
 
 Override per run with the environment variable NOTES_TO_VIDEO_TTS=kokoro|fish.
+
+A cloned voice (ZONOS3-Mini, tts_zonos) runs only when the caller passes it, never from these settings:
+    timing = generate_and_save(SCENES, AUDIO_DIR, zonos={"model_dir": ..., "embedding": [...], "whisper_model": ...})
 """
 import json
 import os
@@ -33,6 +36,9 @@ def backend() -> str:
 
 
 def generate_and_save(scenes: dict, audio_dir, short: bool = False, **kw) -> dict:
+    if "zonos" in kw:
+        from video_utils import tts_zonos
+        return tts_zonos.generate_and_save(scenes, audio_dir, short, **kw["zonos"])
     s = settings()
     if s["tts"] == "fish":
         from video_utils import tts_fish

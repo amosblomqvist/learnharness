@@ -106,6 +106,18 @@ test("settings parsing", () => {
 	assert.equal(short.settings.review, false);
 });
 
+test("clone voices: parsing keeps clone:<id> (a valid id only); 160 words a minute", () => {
+	const src = [{ kind: "lesson", label: "GD", chatId: "chat_1" }];
+	const ok = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:noah-a1b2c3" });
+	assert.ok(ok.ok);
+	assert.equal(ok.settings.voice, "clone:noah-a1b2c3");
+	const bad = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:../x" });
+	assert.ok(bad.ok);
+	assert.equal(bad.settings.voice, "am_puck");
+	assert.equal(wordTarget({ kind: "full", minutes: 5, voice: "clone:noah-a1b2c3" }), 800);
+	assert.equal(estimateSeconds(160, "clone:noah-a1b2c3"), 60);
+});
+
 test("slugs", () => {
 	assert.equal(slugify("Gradient descent, explained!"), "gradient_descent_explain");
 	assert.equal(slugify("!!!"), "video");
