@@ -33,8 +33,8 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 	const launch = usePracticeLaunch(initialConfigured);
 	const topicFor = (ids: string[], label: string) => [{ label, claimIds: ids }];
 	const router = useRouter();
-	const makeVideo = (ids: string[], label: string, from: string) => {
-		seedVideo({ sources: [{ kind: "claims", label, claimIds: ids }], from });
+	const makeVideo = (ids: string[], label: string) => {
+		seedVideo({ sources: [{ kind: "claims", label, claimIds: ids }] });
 		router.push("/videos/new");
 	};
 
@@ -117,7 +117,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 						<GroupPanel model={model} group={group} title={fields.view ? "Fields" : "Sources"} branches={branches} onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
 							onPractice={(ids) => launch.openForm(topicFor(ids, group?.name ?? "These claims"), group ? `${group.name} in the Fields panel` : undefined)}
 							onQuiz={(ids) => void launch.quickQuiz(topicFor(ids, group?.name ?? "These claims"))}
-							onVideo={(ids) => makeVideo(ids, group?.name ?? "These claims", group ? `${group.name} in the Fields panel` : "the graph")} />
+							onVideo={(ids) => makeVideo(ids, group?.name ?? "These claims")} />
 					</div>
 				)}
 				<main data-testid="graph-main" className="relative min-w-0 flex-1">
@@ -147,7 +147,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 							}}
 							onVideo={(ids) => {
 								const name = texPlain(model.byId.get(ids[0]!)?.name ?? "This claim");
-								makeVideo(ids, name, `the claim "${name}"`);
+								makeVideo(ids, name);
 							}} />
 					</div>
 				)}

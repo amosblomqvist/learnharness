@@ -4,7 +4,7 @@ import type { VideoKind, VideoSource } from "@/src/core";
  *  palette) to the create form. sessionStorage keeps long claim lists out
  *  of the URL. */
 
-export type VideoSeed = { kind?: VideoKind; sources: VideoSource[]; from?: string };
+export type VideoSeed = { kind?: VideoKind; sources: VideoSource[] };
 const KEY = "jlt:video-seed";
 
 export function seedVideo(seed: VideoSeed): void {
@@ -18,7 +18,7 @@ export function takeVideoSeed(): VideoSeed | null {
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as VideoSeed;
 		if (!Array.isArray(parsed.sources)) return null;
-		return { ...(parsed.kind === "short" || parsed.kind === "full" ? { kind: parsed.kind } : {}), sources: parsed.sources.filter((s) => s && typeof s.label === "string"), ...(typeof parsed.from === "string" ? { from: parsed.from } : {}) };
+		return { ...(parsed.kind === "short" || parsed.kind === "full" ? { kind: parsed.kind } : {}), sources: parsed.sources.filter((s) => s && typeof s.label === "string") };
 	} catch {
 		return null;
 	}
