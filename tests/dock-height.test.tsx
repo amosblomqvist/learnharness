@@ -35,7 +35,7 @@ Object.assign(globalThis, {
 // dock import would select the hook's SSR effect before this setup ever runs.
 const { QuestionDock } = await import("../components/question-dock.tsx");
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel } = await import("../components/dock-height.ts");
+const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel, scrollSheet } = await import("../components/dock-height.ts");
 
 const normal = {
 	columnHeight: 700, outsideHeight: 60, beforeShellHeight: 0,
@@ -382,5 +382,57 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		question.style.overflowY = "hidden";
 		assert.equal(wheel(-20), true, "hidden and visible boxes are not scroll containers");
 		assert.equal(wheel(0), false);
+	});
+});
+
+describe("scrollSheet — the sheet owns the wheel wherever the pointer is", () => {
+	// One question area inside the whole-sheet viewport, both real scrollers.
+	const sheet = (area: { top: number; height: number; from: number }, viewport: { top: number; height: number; from: number }) => {
+		const root = dom.document.createElement("div");
+		const view = dom.document.createElement("div");
+		view.setAttribute("data-dock-viewport", "");
+		const box = dom.document.createElement("div");
+		box.setAttribute("data-dock-scroll-area", "");
+		view.appendChild(box);
+		root.appendChild(view);
+		const size = (el: HTMLElement, s: { top: number; height: number; from: number }) => {
+			Object.defineProperty(el, "clientHeight", { configurable: true, get: () => s.height });
+			Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => s.from });
+			let top = s.top;
+			Object.defineProperty(el, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+		};
+		size(box, area);
+		size(view, viewport);
+		return { root, box, view };
+	};
+
+	it("moves the question area first while it has room", () => {
+		const { root, box, view } = sheet({ top: 0, height: 300, from: 900 }, { top: 0, height: 600, from: 600 });
+		assert.equal(scrollSheet(root, 120), true);
+		assert.equal(box.scrollTop, 120);
+		assert.equal(view.scrollTop, 0);
+	});
+	it("hands the rest to the whole-sheet viewport at the question's end", () => {
+		const { root, box, view } = sheet({ top: 600, height: 300, from: 900 }, { top: 0, height: 600, from: 900 });
+		assert.equal(scrollSheet(root, 120), true);
+		assert.equal(box.scrollTop, 600);
+		assert.equal(view.scrollTop, 120);
+	});
+	it("refuses at the bottom, so the caller folds the sheet", () => {
+		const { root } = sheet({ top: 600, height: 300, from: 900 }, { top: 300, height: 600, from: 900 });
+		assert.equal(scrollSheet(root, 120), false);
+	});
+	it("refuses at the top on the way up", () => {
+		const { root } = sheet({ top: 0, height: 300, from: 900 }, { top: 0, height: 600, from: 900 });
+		assert.equal(scrollSheet(root, -120), false);
+	});
+	it("moves up when the question has room above", () => {
+		const { root, box } = sheet({ top: 240, height: 300, from: 900 }, { top: 0, height: 600, from: 600 });
+		assert.equal(scrollSheet(root, -120), true);
+		assert.equal(box.scrollTop, 120);
+	});
+	it("folds a question that fits: nothing to scroll at all", () => {
+		const { root } = sheet({ top: 0, height: 300, from: 300 }, { top: 0, height: 600, from: 600 });
+		assert.equal(scrollSheet(root, 120), false);
 	});
 });

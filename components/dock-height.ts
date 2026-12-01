@@ -63,6 +63,8 @@ interface DockHeightElements {
 const pixels = (value: string) => Number.parseFloat(value) || 0;
 
 const SCROLL_AREA = "[data-dock-scroll-area]";
+/** Every surface a whole-sheet gesture may move, innermost first. */
+const SHEET_SCROLLERS = "[data-dock-scroll-area], [data-dock-viewport]";
 
 function edges(el: Element): number {
 	const cs = getComputedStyle(el);
@@ -217,6 +219,32 @@ export function useDockHeight({
 /** Overlay and transcript are siblings. Keep native scrolling in an actual
  * scroll container (including the short-window viewport), then forward only
  * at its edge. overflow:hidden/visible boxes cannot consume the wheel. */
+/** The question sheet's own scroller that can still move by `delta`, innermost
+ *  first. While the sheet is up a wheel gesture belongs to the question
+ *  wherever the pointer is (owner, 2026-12-01: "same behaviour as current just
+ *  propagated when cursor isnt directly on expanded question card but
+ *  anywhere"), so this picks the next surface to move. `null` means nothing
+ *  left to scroll: the gesture folds the sheet back to the bar. */
+export function dockSheetScroller(root: HTMLElement, delta: number): HTMLElement | null {
+	if (delta === 0) return null;
+	for (const el of root.querySelectorAll<HTMLElement>(SHEET_SCROLLERS)) {
+		if (el.clientHeight <= 0) continue;
+		const max = el.scrollHeight - el.clientHeight;
+		if (max < 2) continue;
+		if (delta > 0 ? el.scrollTop < max - 0.5 : el.scrollTop > 0.5) return el;
+	}
+	return null;
+}
+
+/** Move the sheet by `delta`; `false` when it has nothing left to give, which
+ *  is the caller's cue to fold it back to the bar. */
+export function scrollSheet(root: HTMLElement, delta: number): boolean {
+	const el = dockSheetScroller(root, delta);
+	if (!el) return false;
+	el.scrollTop += delta;
+	return true;
+}
+
 export function forwardDockWheel(event: WheelEvent, root: HTMLElement, transcript: HTMLElement) {
 	if (event.deltaY === 0) return;
 	for (let n = event.target as HTMLElement | null; n && n !== root; n = n.parentElement) {

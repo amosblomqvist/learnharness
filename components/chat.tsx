@@ -40,7 +40,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
+import { forwardDockWheel, scrollSheet, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -2177,6 +2177,7 @@ export function Chat({
 			   across the whole window width. */
 			overBoard
 			onExpandedChange={setQuestionOpen}
+			atBoardEnd={boardAtEnd}
 			hideWhenAway={columnsMode}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
@@ -2807,6 +2808,7 @@ export function DockOverlay({
 	onSaveQuestionDraft,
 	onExpandedChange,
 	hideWhenAway,
+	atBoardEnd,
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
@@ -2873,6 +2875,10 @@ export function DockOverlay({
 	     *  or focus (owner, 2026-11-29: "can you dynamically hide it like macos dock").
 	     *  Disabled in vertical mode where the composer anchors the bottom of the page. */
 	hideWhenAway?: boolean;
+	/** The board is sitting at its right end (jump-to-latest target). Arriving
+	     *  there pulls a collapsed question back up (owner, 2026-12-01: it should
+	     *  be position based, so the arrow opens the sheet too, not only a wheel). */
+	atBoardEnd?: boolean;
 	/** Reports whether an active question/problem is currently expanded so board
 	     *  mode can lock horizontal panning and hide jump-to-latest (owner, 2026-11-29:
 	     *  "scrolling horizontally shouldnt be a thing when viewing question (expanded
@@ -3210,7 +3216,21 @@ export function DockOverlay({
 		};
 	}, [hideWhenAway]);
 
-	const dockAway = !!hideWhenAway && !expanded && !nearEdge && !focusInside;
+	// A fold asked for from OUTSIDE the dock (a click on the board, a wheel past
+	// the question's end) must animate like the collapse button does. The morph
+	// is 120ms; holding the dock in place keeps the away-slide from starting on
+	// top of it, which is what made those folds look like a cut.
+	const [folding, setFolding] = useState(false);
+	const foldTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const foldSheet = () => {
+		setFolding(true);
+		clearTimeout(foldTimerRef.current);
+		foldTimerRef.current = setTimeout(() => setFolding(false), 260);
+		setExpanded(false);
+	};
+	useEffect(() => () => clearTimeout(foldTimerRef.current), []);
+
+	const dockAway = !!hideWhenAway && !expanded && !nearEdge && !focusInside && !folding;
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
 
@@ -3298,6 +3318,50 @@ export function DockOverlay({
 		return () => root.removeEventListener("wheel", onWheel);
 	}, [scrollRef, hideWhenAway, ownsDock, expanded]);
 
+	// The sheet owns the whole gesture while it is up (owner, 2026-12-01): the
+	// pointer on the board, in the empty space beside it or on the plan flank
+	// scrolls the question exactly as it would over the card, because that is
+	// where the learner's attention is. Captured on the window so the board's
+	// own wheel handler never sees the event; the dock's inner handler keeps
+	// plain in-card gestures (it owns everything inside `blockRef`).
+	useEffect(() => {
+		const root = blockRef.current;
+		if (!root || !ownsDock) return;
+		// A popup over the sheet (plan, side thread, a dialog) keeps its own wheel
+		// and clicks; the sheet only claims what is behind it.
+		const onPopup = (target: EventTarget | null) =>
+			target instanceof Element && !!target.closest('[role="dialog"], [data-testid="plan-marginalia"]');
+		const onWheel = (event: WheelEvent) => {
+			if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+			const target = event.target as Node | null;
+			if (target && root.contains(target)) return;
+			if (onPopup(target)) return;
+			// Horizontal gestures stay with the board (e.g. a trackpad swipe).
+			if (event.deltaY === 0) return;
+			if (!expanded) return;
+			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1);
+			event.preventDefault();
+			event.stopPropagation();
+			// Nothing left to scroll: the gesture folds the sheet to its bar, the
+			// same way scrolling up past its top already does.
+			if (!scrollSheet(root, delta)) foldSheet();
+		};
+		// A pointer-down on the board folds the sheet too (owner, 2026-12-01:
+		// "if clicking the board whern question is expanded should collapse").
+		const onPointerDown = (event: PointerEvent) => {
+			if (!expanded || event.button !== 0) return;
+			const target = event.target as Node | null;
+			if (!target || root.contains(target) || onPopup(target)) return;
+			foldSheet();
+		};
+		window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+		window.addEventListener("pointerdown", onPointerDown, { capture: true });
+		return () => {
+			window.removeEventListener("wheel", onWheel, { capture: true });
+			window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+		};
+	}, [ownsDock, expanded]);
+
 	// Esc leaves an expanded sheet too (board round): the same way out as the
 	// collapse button. A field keeps its own Esc (dictation cancel), so only
 	// presses outside a typing surface collapse.
@@ -3343,6 +3407,19 @@ export function DockOverlay({
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
+	// Reaching the end of the board pulls the question up from the dock (owner,
+	// 2026-12-01: "it should be position based, currently pressing the arrow
+	// which takes user to end of chat doesnt pull the question up"). Position,
+	// not gesture: the jump-to-latest arrow opens the sheet exactly like panning
+	// there by hand. Only the ARRIVAL counts, so a sheet folded at the end stays
+	// folded until the learner leaves the end and comes back.
+	const wasAtBoardEndRef = useRef(atBoardEnd);
+	useEffect(() => {
+		const arrived = !!atBoardEnd && !wasAtBoardEndRef.current;
+		wasAtBoardEndRef.current = atBoardEnd;
+		if (!arrived || !ownsDock || expanded || revealPending) return;
+		expandAndRevealRef.current();
+	}, [atBoardEnd, ownsDock, expanded, revealPending]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
