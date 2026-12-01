@@ -154,6 +154,34 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /correctAnswer|"dq"/);
 	});
 
+	it("pairs a reused call ID's answer with its preceding call, not the last reuse", () => {
+		const id = "call_0";
+		const posed = (when: string) => assistant([call(id, "ask_user_question", {
+			question: `${when} question`, details: `${when} details`,
+			options: [{ label: `${when} one` }, { label: `${when} two` }],
+		})]);
+		const answered = (when: string) => result(id, "ask_user_question", {
+			kind: "ask", questionText: `${when} question`, dontKnow: false, answers: [],
+			options: [{ index: 1, label: `${when} one` }, { index: 2, label: `${when} two` }],
+		});
+		const older = answered("Older");
+		const history = [posed("Older"), older, posed("Later"), answered("Later")];
+		const cut = newCompactionMarker("PRIVATE SUMMARY", { firstKeptMessageId: older.id, tokensBefore: 1, at: "2026-01-01" });
+		for (const record of [history, [...history, cut]]) {
+			const doc = sideChatLessonDocument(record);
+			assert.match(doc, /Older details/);
+			assert.match(doc, /Later details/);
+		}
+	});
+
+	it("does not take details from a call that only appears after the answer", () => {
+		const answer = result("call_0", "ask_user_question", {
+			kind: "ask", questionText: "Q?", dontKnow: false, answers: [], options: [{ index: 1, label: "x" }],
+		});
+		const doc = sideChatLessonDocument([answer, assistant([call("call_0", "ask_user_question", { question: "Q?", details: "LATE-DETAILS", options: [{ label: "x" }] })])]);
+		assert.doesNotMatch(doc, /LATE-DETAILS/);
+	});
+
 	it("hides the ACTIVE problem's solution, reveals concluded ones", () => {
 		const active = sideChatLessonDocument([
 			assistant([text("Try this."), call("p1", "problem", { statement: "Integrate x dx.", modelSolution: "SECRET-SOLUTION x^2/2" })]),
