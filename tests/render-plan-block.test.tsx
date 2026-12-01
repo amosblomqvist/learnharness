@@ -173,8 +173,7 @@ describe("plan block layout (pure)", () => {
 
 // #671: the box must fit its text in WHATEVER the label renders in — the
 // measure is the font. These run the same layout with fonts the chart was
-// never tuned on. (Where lines break is the browser's job, proven in real
-// Chrome by scripts/smoke-plan-labels.mjs.)
+// never tuned on. (Where lines break is the browser's job.)
 describe("plan block layout fits any font (#671)", () => {
 	const TITLES = [
 		"Fitting is unidentifiable",
