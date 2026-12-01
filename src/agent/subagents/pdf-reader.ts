@@ -74,6 +74,7 @@ export interface PdfReaderOptions {
 	maxIterations?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	resolvePath?: (path: string) => string;
 }
 
 export interface PdfReaderInput extends PdfToolInput {}
@@ -174,7 +175,7 @@ export async function runPdfReaderAgent(
 	// Source denial is an ordinary upfront PDF failure, before parsing,
 	// rendering or any model request (including direct reader invocations).
 	try {
-		pdfPath = resolveSourcePath(input.path);
+		pdfPath = (opts.resolvePath ?? resolveSourcePath)(input.path);
 		openError = await probeReadable(pdfPath);
 	} catch (err) {
 		openError = err instanceof Error ? err.message : String(err);

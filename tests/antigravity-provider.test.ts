@@ -73,7 +73,7 @@ test("Antigravity provider registers the six requested models, capabilities, thi
 	});
 	assert.equal(credential.access, "access-fixture");
 	assert.equal(credential.refresh, "refresh-fixture|project-fixture");
-	assert.deepEqual(credential.availableModelIds, EXPECTED_MODELS.map((id) => id.replace(/^antigravity-/, "")));
+	assert.deepEqual(credential.availableModelIds, EXPECTED_MODELS.map((id) => id.replace(/^antigravity-/, "").replace(/-medium$/, "")));
 	assert.deepEqual(await provider.auth.oauth.refresh(credential, new AbortController().signal), { ...credential, access: "rotated-access", refresh: "rotated-refresh|project-fixture", expires: 20_000 });
 	let exchangeCalls = 0;
 	core.exchangeAntigravity = async () => { exchangeCalls++; return { type: "success" }; };

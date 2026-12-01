@@ -103,8 +103,8 @@ function findCredentialsPath(): string | null {
 export async function checkAntigravityAvailable(): Promise<boolean> {
 	try {
 		const credPath = findCredentialsPath();
-		if (!credPath || !fsSync.existsSync(credPath)) return false;
-		const raw = await fs.readFile(credPath, "utf8");
+		if (!credPath || !fsSync.existsSync(/*turbopackIgnore: true*/ credPath)) return false;
+		const raw = await fs.readFile(/*turbopackIgnore: true*/ credPath, "utf8");
 		const data = JSON.parse(raw) as StoredAntigravityFile;
 		const accounts = data.accounts ?? [];
 		const activeId = data.activeAccountId ?? data.activeId ?? null;
@@ -139,11 +139,11 @@ export async function checkCodexAvailable(): Promise<boolean> {
 export async function antigravityDictationAuth(signal?: AbortSignal): Promise<{ accessToken: string; projectId: string }> {
 	signal?.throwIfAborted();
 	const credPath = findCredentialsPath();
-	if (!credPath || !fsSync.existsSync(credPath)) {
+	if (!credPath || !fsSync.existsSync(/*turbopackIgnore: true*/ credPath)) {
 		throw new Error(LOGIN_ERROR);
 	}
 
-	const raw = await fs.readFile(credPath, "utf8");
+	const raw = await fs.readFile(/*turbopackIgnore: true*/ credPath, "utf8");
 	const data = JSON.parse(raw) as StoredAntigravityFile;
 	const accounts = data.accounts ?? [];
 	const activeId = data.activeAccountId ?? data.activeId ?? null;

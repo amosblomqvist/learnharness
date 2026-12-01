@@ -8,7 +8,8 @@ import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.t
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
-import { providerKeyMissing } from "../core/settings.ts";
+import { providerKeyMissing, type ModelSlotName, type UserSettings } from "../core/settings.ts";
+import { resolveSlot } from "../core/settings-resolution.ts";
 import { isRestoreSwapping } from "../core/restore-gate.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 
@@ -18,6 +19,7 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	readSettings?: () => UserSettings | null | Promise<UserSettings | null>;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
@@ -83,13 +85,28 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
+		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts"), import("./stores.ts")]).then(([catalog, models, keys, stores]) => ({
 			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+			readSettings: () => stores.stores.settingsStore.readSettings(),
 		}));
 	};
 	const catalog = async (caller = signal) => {
 		const deps = await bounded(dependencies(), caller);
 		return structuredClone(await bounded(deps.catalog(), caller));
+	};
+	const slots = async (caller = signal): Promise<Record<ModelSlotName, PluginModelSpec | null>> => {
+		const deps = await bounded(dependencies(), caller);
+		const settings = deps.readSettings ? await bounded(deps.readSettings(), caller) : null;
+		const project = (name: ModelSlotName): PluginModelSpec | null => {
+			const resolved = resolveSlot(settings?.models?.[name]);
+			if (!resolved) return null;
+			return {
+				provider: resolved.provider,
+				id: resolved.id,
+				...(resolved.thinkingLevel ? { thinkingLevel: resolved.thinkingLevel } : {}),
+			};
+		};
+		return { strong: project("strong"), cheap: project("cheap"), vision: project("vision") };
 	};
 	const available = async (spec: PluginModelSpec, caller: AbortSignal) => {
 		const deps = await bounded(dependencies(), caller);
@@ -208,7 +225,7 @@ export function createPluginInference(
 		}
 	};
 	return {
-		inference: { catalog: () => catalog(), stream, async complete(request) {
+		inference: { catalog: () => catalog(), slots: () => slots(), stream, async complete(request) {
 			let final: AssistantMessage | undefined;
 			for await (const event of stream(request)) {
 				if (event.type === "done") final = event.message;

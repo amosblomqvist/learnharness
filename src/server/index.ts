@@ -64,6 +64,18 @@ export * from "./model-catalog.ts";
 export { subscriptionControlsResponse, subscriptionBrowserResponse, subscriptionRequestOrigin } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
+export {
+	PluginStoreError,
+	isPluginStoreError,
+	getStoreCatalog,
+	getStorePluginReadme,
+	installStorePlugin,
+	pluginStoreErrorStatus,
+	type StoreCatalogPlugin,
+	type StoreCatalogRepository,
+	type StoreCatalogResult,
+	type StoreInstallResult,
+} from "./plugin-store.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";

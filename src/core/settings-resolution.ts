@@ -42,6 +42,7 @@ import {
 	type GraphSettings,
 	type ModelSlot,
 	type ModelSlotName,
+	type PluginSourceRepo,
 	type RoleModelOverride,
 	type SyncSettings,
 	type UserSettings,
@@ -105,6 +106,7 @@ export interface EffectiveSettings {
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
+	pluginSources: { repositories: PluginSourceRepo[] };
 }
 
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own
@@ -270,6 +272,9 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			models: record?.customProvider?.models ?? [],
 			overrides: record?.customProvider?.overrides ?? {},
 			manualModels: record?.customProvider?.manualModels ?? [],
+		},
+		pluginSources: {
+			repositories: record?.pluginSources?.repositories ?? FACTORY_SETTINGS.pluginSources.repositories,
 		},
 	};
 }

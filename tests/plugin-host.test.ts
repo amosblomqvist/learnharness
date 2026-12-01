@@ -755,3 +755,17 @@ test("readme reads markdown file from plugin root or dist", async t => {
 	assert.equal(f.host.readme("readme-test"), "# Hello from Plugin");
 	assert.throws(() => f.host.readme("non-existent"), status(404));
 });
+
+test("omitted web, subagents, and documents services default to safe unavailable stubs", async t => {
+	const f = fixture(t);
+	f.plugin();
+	await f.host.initialize();
+	await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	assert.deepEqual(ctx.web.status(), { available: false, engine: null, reason: "Web service is unavailable" });
+	await assert.rejects(ctx.web.search("query"), /unavailable/);
+	await assert.rejects(ctx.web.fetch("https://example.com"), /unavailable/);
+	await assert.rejects(ctx.subagents.readPdf({ path: "notes.pdf", question: "summary" }), /unavailable/);
+	await assert.rejects(ctx.subagents.research({ question: "topic" }), /unavailable/);
+	await assert.rejects(ctx.documents.extractPdfText("notes.pdf"), /unavailable/);
+});

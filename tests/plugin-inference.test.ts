@@ -480,3 +480,31 @@ test("Claude Code explicit pins retain host availability gating without forwardi
 	await assert.rejects(f.adapter.inference.complete(request(pin)), /Claude Code is unavailable.*Settings/);
 	assert.equal(f.calls.length, 1, "unavailable CLI never dispatches or falls back to an API provider");
 });
+
+test("slots() projects configured model slots without cacheRetention and respects activation abort", async t => {
+	const directory = mkdtempSync(join(tmpdir(), "lh-plugin-inference-slots-test-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const signal = new AbortController();
+	const adapter = createPluginInference({ signal: signal.signal, dataDirectory: directory }, {
+		catalog: () => listing(),
+		providerKeyPresent: () => true,
+		engineForSpec: () => { throw new Error("not used"); },
+		readSettings: () => ({
+			version: 1,
+			models: {
+				strong: { model: { provider: "anthropic", id: "claude-opus-4-6" }, thinkingLevel: "high", cacheRetention: "long" },
+				cheap: { model: { provider: "openai", id: "gpt-4o-mini" } },
+				vision: { thinkingLevel: "medium" },
+			},
+		}),
+	});
+	const slots = await adapter.inference.slots();
+	assert.deepEqual(slots, {
+		strong: { provider: "anthropic", id: "claude-opus-4-6", thinkingLevel: "high" },
+		cheap: { provider: "openai", id: "gpt-4o-mini" },
+		vision: null,
+	});
+	assert.equal("cacheRetention" in slots.strong!, false);
+	signal.abort();
+	await assert.rejects(adapter.inference.slots(), { name: "AbortError" });
+});
