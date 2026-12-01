@@ -891,11 +891,13 @@ export async function handleChatInput(
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
 				// THE GRAPH FOLLOWS THE PLAN (owner, 2026-11-30): a turn carrying a
-				// check answer adds each passed step's prose (and the goal's pass
-				// ends the lesson). Skipped under tests: scripted chats are
-				// fixtures, not knowledge (the triggers are tested directly).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph) && input.type === "answer" && process.env.NODE_ENV !== "test") {
-					triggerCheckExtraction(stores, extraction, chatId);
+				// check answer (or the teacher's pass_step) adds each passed step's prose (and the turn that
+				// first passes the goal ends the lesson — this turn's answers sit
+				// after the pre-turn record's last assistant message, siblings
+				// saved without a turn included). Skipped under tests: scripted
+				// chats are fixtures, not knowledge (the triggers are tested directly).
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph) && (input.type === "answer" || stamped.some((m) => m.role === "toolResult" && m.toolName === "pass_step")) && process.env.NODE_ENV !== "test") {
+					triggerCheckExtraction(stores, extraction, chatId, record.messages.findLastIndex((m) => m.role === "assistant") + 1);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that

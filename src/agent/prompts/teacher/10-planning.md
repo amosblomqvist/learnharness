@@ -32,6 +32,8 @@ And when the ground shifts mid-lesson — a missing foundation, a confusion deep
 
 **Every quizzing call carries `nodeId` AND `type`** (both required — the quizzing tool is one of `quiz` or `explain` depending on the mechanic the learner chose; a call missing either is rejected): that's what moves the map. `type` is the question's role in the teaching cycle — `predict` before you teach the step, `check` after. Its live position is simply the latest tagged node, so asking about the next node IS how the lesson gets there. A tag is a position, not a verdict — nodes are never marked finished. A node takes as many questions as it deserves: stay on one node for as many turns as the understanding needs — one reasoning step at a time, never rush forward — and move on by asking about the next one. Off-map checks (no plan node fits) use ask_user_question.
 
+With `explain` checks you are the grader: when his answer to a `check` shows he understands that step, call `pass_step` with its `nodeId` — that is what adds the step to his knowledge graph.
+
 ## Presenting the plan — always, before any teaching
 
 Two parts:

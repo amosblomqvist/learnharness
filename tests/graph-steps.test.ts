@@ -85,6 +85,41 @@ describe("the graph follows plan steps", () => {
 		assert.deepEqual(w.calls.flatMap((c) => c.ids).sort(), ["m-a", "m-b", "m-plan", "m-probe"]);
 	});
 
+	it("an explain check counts only once the teacher passes it", async () => {
+		const explained = (): LhMessage[] => [
+			...planned(),
+			prose("m-a", "Teach A", { id: "e1", name: "explain", arguments: { type: "check", nodeId: "a" } }),
+			{ id: "r1", role: "toolResult", toolCallId: "e1", toolName: "explain", content: [], details: { kind: "explain", text: "because" }, isError: false } as unknown as LhMessage,
+		];
+		const unjudged = world([chat("c", explained())]);
+		triggerCheckExtraction(unjudged.deps, unjudged.extraction, "c");
+		const judged = world([chat("c", [
+			...explained(),
+			prose("m-yes", "Exactly right.", { id: "s1", name: "pass_step", arguments: { nodeId: "a" } }),
+			{ id: "r-s1", role: "toolResult", toolCallId: "s1", toolName: "pass_step", content: [], details: { ok: true, nodeId: "a" }, isError: false } as unknown as LhMessage,
+		])]);
+		triggerCheckExtraction(judged.deps, judged.extraction, "c");
+		await settle();
+		assert.deepEqual(unjudged.calls, []);
+		assert.deepEqual(judged.calls, [{ chatId: "c", ids: ["m-a"] }]);
+	});
+
+	it("a wrong answer after the goal adds nothing", async () => {
+		const record = chat("c", [
+			...planned(),
+			check("m-a", "Teach A", "q1", "a"), answer("r1", "q1", true),
+			check("m-b", "Teach B", "q2", "b"), answer("r2", "q2", true),
+		]);
+		const w = world([record]);
+		triggerCheckExtraction(w.deps, w.extraction, "c");
+		await settle();
+		const before = w.calls.length;
+		record.messages.push(check("m-more", "One more on B", "q3", "b"), answer("r3", "q3", false));
+		triggerCheckExtraction(w.deps, w.extraction, "c", record.messages.length - 1);
+		await settle();
+		assert.equal(w.calls.length, before);
+	});
+
 	it("starting another lesson extracts the previous lesson's leftovers once", async () => {
 		const w = world([
 			chat("old", [...planned(), prose("m-left", "Unchecked teaching")], "2026-11-30T01:00:00Z"),

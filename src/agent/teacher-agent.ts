@@ -60,7 +60,7 @@ export type AgentKind = "prober" | "teacher" | "practice";
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "pass_step", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -203,7 +203,7 @@ function makeQuestionStopper(kind: AgentKind) {
 
 /** The tools that teach the learner — refused until the lesson's plan map
  *  exists (the plan is mandatory; plan_init, ask, fs/read tools stay open). */
-const PLAN_GATED_TOOLS: ReadonlySet<string> = new Set([sendToUserTool.name, "quiz", "explain", "demo", "visual"]);
+const PLAN_GATED_TOOLS: ReadonlySet<string> = new Set([sendToUserTool.name, "quiz", "explain", "pass_step", "demo", "visual"]);
 export const PLAN_REQUIRED_TEXT = "Create the lesson plan with plan_init before teaching.";
 
 /** Wrap the teaching tools so they return an error result while `hasPlan()`

@@ -22,7 +22,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
-import { coveredSet, coverageOf, goalPassed, passedChecks, stepSlots, type CoverageSlot } from "../core/coverage.ts";
+import { coveredSet, coverageOf, goalPassedAt, passedChecks, stepSlots, type CoverageSlot } from "../core/coverage.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
@@ -165,15 +165,18 @@ export function triggerLessonEndExtraction(deps: ExtractionDeps, extraction: Ext
 /** After a turn that carried check answers: every passed step adds its
  *  prose (already-covered steps are no-ops — a step passed twice is added
  *  once; sibling answers saved without a turn are caught here too), and
- *  passing the plan's goal ends the lesson. */
-export function triggerCheckExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string): void {
+ *  the turn that FIRST reaches the plan's goal ends the lesson — the goal
+ *  pass sits at or after `turnStart` (the first message index this turn's
+ *  answers can occupy). Later turns, e.g. a wrong answer after the goal,
+ *  never re-fire the lesson end. */
+export function triggerCheckExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string, turnStart = 0): void {
 	try {
 		const record = deps.chatStore.getChat(chatId);
 		if (!record || record.kind === "practice") return;
 		for (const nodeId of new Set(passedChecks(record.messages).map((check) => check.nodeId))) {
 			triggerStepExtraction(deps, extraction, chatId, nodeId);
 		}
-		if (goalPassed(record.tree, record.messages)) triggerLessonEndExtraction(deps, extraction, chatId);
+		if (goalPassedAt(record.tree, record.messages) >= turnStart) triggerLessonEndExtraction(deps, extraction, chatId);
 	} catch (err) {
 		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
 	}
