@@ -2547,7 +2547,6 @@ export function Chat({
 						{/* The floating dock layer: inert everywhere except on the dock
 						    itself (DockOverlay is pointer-events-none at its root), so
 						    the board still pans and its cards still take clicks. */}
-						// Pointer-transparent overlay layer hosting the floating dock over the board.
 						<div data-testid="column-dock-layer" className="pointer-events-none absolute inset-0 z-10">
 							{columnDock}
 						</div>
@@ -2570,8 +2569,6 @@ export function Chat({
 						    the overlay — the flow-space replacement for the old
 						    sticky dock. Zero only pre-measurement (the first layout
 						    effect reports before paint). */}
-						// Flow-space spacer matching `DockOverlay`'s measured height so at-rest
-						// vertical transcript content scrolls clear of the floating dock.
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
 				{dockOverlay}
