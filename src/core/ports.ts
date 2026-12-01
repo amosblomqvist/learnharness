@@ -53,10 +53,10 @@ export interface PluginTaskRecordStore {
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
 export interface ChatStore {
-	/** Create a session record (persisted immediately). */
-	/** Create a session record; kind "practice" marks a practice session
-	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice"): ChatRecord;
+	/** Create a session record (persisted immediately).
+	 *  Kind "practice" marks a practice session; "notes" marks a quick
+	 *  revision notes session (absent = teach, the default). */
+	createChat(title: string, kind?: "practice" | "notes"): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */

@@ -46,7 +46,7 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 export async function startDraftSession(
 	text: string,
 	fetchLike: typeof fetch,
-	mode?: "practice",
+	mode?: "practice" | "notes",
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
@@ -60,7 +60,7 @@ export async function startDraftSession(
 	return starter.start(
 		mode === "practice"
 			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t },
+			: { title: t, ...(mode === "notes" ? { kind: "notes" as const } : {}) },
 		fetchLike,
 		settingsIdentity,
 	);
@@ -89,10 +89,8 @@ export function DraftShell({
 	onChange: (v: string) => void;
 	onSend: () => void;
 	startError?: boolean;
-	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
-	 *  created session carries kind:"practice" and the copy changes
-	 *  (the practice agent opens; no probing). */
-	mode?: "teach" | "practice";
+	/** The practice or notes draft (?mode=practice or ?mode=notes). */
+	mode?: "teach" | "practice" | "notes";
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -178,9 +176,11 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title={mode === "notes" ? "Quick revision notes" : mode === "practice" ? "New practice session" : "New session"}
 									description={
-										mode === "practice"
+										mode === "notes"
+											? "Get a concise study sheet immediately. Attach or reference sources for grounded revision."
+											: mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
 											: "The teacher will open by probing what you already know."
 									}
@@ -212,7 +212,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "notes" ? "What topic should the revision sheet cover?" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
 									/>
 								</div>
 								<StatsBar
@@ -239,8 +239,55 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSessionModeBar({
+	mode,
+	density,
+	onModeChange,
+	onDensityChange,
+}: {
+	mode: "teach" | "practice" | "notes";
+	density: string;
+	onModeChange: (mode: "teach" | "practice" | "notes") => void;
+	onDensityChange: (density: string) => void;
+}) {
+	return (
+		<div className="lh-no-drag fixed left-1/2 top-16 z-20 flex -translate-x-1/2 flex-wrap gap-2 rounded-xl bg-background/95 p-2 shadow-sm">
+			<label className="text-sm">
+				Session{" "}
+				<select
+					aria-label="Session mode"
+					value={mode}
+					onChange={(e) => onModeChange(e.target.value as "teach" | "practice" | "notes")}
+					className="rounded-md border bg-background p-1"
+				>
+					<option value="teach">Teach</option>
+					<option value="practice">Practice</option>
+					<option value="notes">Quick Notes</option>
+				</select>
+			</label>
+			{mode === "notes" && (
+				<select
+					aria-label="Notes density"
+					value={density}
+					onChange={(e) => onDensityChange(e.target.value)}
+					className="rounded-md border bg-background p-1 text-sm"
+				>
+					<option>Cheat Sheet</option>
+					<option>Structured Summary</option>
+					<option>Exam Cram</option>
+				</select>
+			)}
+		</div>
+	);
+}
+
+export function NewSession({ initialConfigured, mode: initialMode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" | "notes" }) {
 	const router = useRouter();
+	const [mode, setMode] = useState(initialMode);
+	const [density, setDensity] = useState("Structured Summary");
+	useEffect(() => {
+		setMode(initialMode);
+	}, [initialMode]);
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
 	 * finish-first send calls THIS send after the dictation flush — which
@@ -315,8 +362,14 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		startingRef.current = true;
 		setBusy(true);
 		setStartError(false);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong))
+		void startDraftSession(
+			mode === "notes" ? `${draft}\n\nRevision density: ${density}` : draft,
+			fetch,
+			mode === "practice" || mode === "notes" ? mode : undefined,
+			mode === "practice" ? picksRef.current : undefined,
+			starterRef.current,
+			JSON.stringify(catalog?.slots.strong),
+		)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -326,10 +379,16 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, mode, density]);
 
 	return (
 		<>
+			<NewSessionModeBar
+				mode={mode}
+				density={density}
+				onModeChange={setMode}
+				onDensityChange={setDensity}
+			/>
 			<DraftShell
 				busy={busy}
 				startError={startError}

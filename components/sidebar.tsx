@@ -1059,7 +1059,10 @@ function SessionsSidebar() {
 				    coverage block above, then exactly two management actions
 				    (owner ruling — no more). MenuShell owns placement/focus/arrow
 				    cycling; the dismissal effect above owns the contract. */}
-				{ctxChatId !== null && (
+				{ctxChatId !== null && (() => {
+					const ctxChat = chats?.find((c) => c.id === ctxChatId);
+					const showCoverage = ctxChat?.kind !== "practice" && ctxChat?.kind !== "notes";
+					return (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
 						anchorRef={ctxAnchorRef}
 						testid="session-context-menu"
@@ -1109,18 +1112,22 @@ function SessionsSidebar() {
 							type="button"
 							data-testid="ctx-delete"
 							onClick={() => {
-								const target = chats?.find((c) => c.id === ctxChatId);
-								if (target) setDeleting(target);
+								if (ctxChat) setDeleting(ctxChat);
 								setCtxChatId(null);
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 						>
 							Delete…
 						</button>
-						<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
-						<CoverageMenuBlock chatId={ctxChatId} />
+						{showCoverage && (
+							<>
+								<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
+								<CoverageMenuBlock chatId={ctxChatId} />
+							</>
+						)}
 					</MenuShell>
-				)}
+					);
+				})()}
 
 				{/* The folder menu (approved plan): Rename, New subfolder, Delete.
 				    Delete only removes folders that are empty everywhere and

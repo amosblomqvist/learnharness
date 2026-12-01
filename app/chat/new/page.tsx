@@ -24,7 +24,7 @@ export default async function NewSessionPage({
 	return (
 		<NewSession
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
-			mode={mode === "practice" ? "practice" : "teach"}
+			mode={mode === "notes" ? "notes" : mode === "practice" ? "practice" : "teach"}
 		/>
 	);
 }

@@ -132,3 +132,16 @@ export function allSegmentPaths(): string[] {
 	}
 	return [...paths].sort();
 }
+
+/** Notes intentionally omit the Socratic base and question mechanics. */
+export function notesInstructions(): string {
+	return [
+		fs.readFileSync(path.join(PROMPTS_DIR, "notes", "00-revision.md"), "utf-8"),
+		...["15-accuracy.md", "40-formatting.md"].map((file) =>
+			fs.readFileSync(path.join(PROMPTS_DIR, "shared", file), "utf-8"),
+		),
+	]
+		.map((text) => text.trim())
+		.filter(Boolean)
+		.join("\n\n---\n\n");
+}
