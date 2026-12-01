@@ -5,7 +5,7 @@ import { pluginDisplayName } from "../components/settings/plugins-section.tsx";
 
 it("settings pages are one level deep, in the design's order", () => {
 	assert.deepEqual(SETTINGS_SECTIONS.map((s) => s.label), [
-		"Models", "Providers and keys", "Dictation", "Tools", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts",
+		"Models", "Providers and keys", "Dictation", "Tools", "Voice", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts",
 	]);
 });
 

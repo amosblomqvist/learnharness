@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { VideoFile, VideoRecord, VideoSettings, VideoSummary } from "@/src/core";
+import type { VideoFile, VideoRecord, VideoSettings, VideoSummary, VoiceSummary } from "@/src/core";
 
 /** The video routes, from the browser. */
 
@@ -31,6 +31,48 @@ export async function uploadVideoFile(file: File): Promise<VideoFile> {
 	const form = new FormData();
 	form.append("file", file, file.name);
 	return (await json<{ file: VideoFile }>(await fetch("/api/videos/uploads", { method: "POST", body: form }))).file;
+}
+
+// ── cloned voices ──
+
+export const VOICES_CHANGED = "jlt:voices-changed";
+const notifyVoicesChanged = () => window.dispatchEvent(new Event(VOICES_CHANGED));
+/** The server refuses bigger uploads with the same words. */
+export const MAX_VOICE_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+export async function listVoices(): Promise<VoiceSummary[]> {
+	return (await json<{ voices: VoiceSummary[] }>(await fetch("/api/voices", { cache: "no-store" }))).voices;
+}
+
+export async function addVoice(name: string, file: File): Promise<VoiceSummary> {
+	const form = new FormData();
+	form.append("name", name);
+	form.append("file", file, file.name);
+	const { voice } = await json<{ voice: VoiceSummary }>(await fetch("/api/voices", { method: "POST", body: form }));
+	notifyVoicesChanged();
+	return voice;
+}
+
+export async function deleteVoice(id: string): Promise<void> {
+	await json<unknown>(await fetch(`/api/voices/${encodeURIComponent(id)}`, { method: "DELETE" }));
+	notifyVoicesChanged();
+}
+
+/** The saved voices (null until loaded), refetched whenever one is added or deleted. */
+export function useVoices(): VoiceSummary[] | null {
+	const [voices, setVoices] = useState<VoiceSummary[] | null>(null);
+	useEffect(() => {
+		let latest = 0;
+		let live = true;
+		const load = () => {
+			const mine = ++latest;
+			listVoices().then((v) => { if (live && mine === latest) setVoices(v); }, () => { /* keep the last list */ });
+		};
+		load();
+		window.addEventListener(VOICES_CHANGED, load);
+		return () => { live = false; window.removeEventListener(VOICES_CHANGED, load); };
+	}, []);
+	return voices;
 }
 
 export const videoActions = {

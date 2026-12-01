@@ -55,6 +55,7 @@ import { GraphSourcesGroups } from "./graph-sources";
 import { FieldListGroup } from "./field-list";
 import { DictationPage } from "./dictation-page";
 import { ToolsPage } from "./tools-page";
+import { VoicePage } from "./voice-page";
 import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
@@ -69,6 +70,7 @@ export const SETTINGS_SECTIONS = [
 	{ id: "keys", label: "Providers and keys" },
 	{ id: "dictation", label: "Dictation" },
 	{ id: "tools", label: "Tools" },
+	{ id: "voice", label: "Voice" },
 	{ id: "usage", label: "Usage" },
 	{ id: "graph", label: "Knowledge graph" },
 	{ id: "plugins", label: "Plugins" },
@@ -521,6 +523,11 @@ export function SettingsDialogBody({
 							{active === "tools" && (
 								<SettingsSection title="Tools" testid="section-tools">
 									<ToolsPage />
+								</SettingsSection>
+							)}
+							{active === "voice" && (
+								<SettingsSection title="Voice" testid="section-voice">
+									<VoicePage />
 								</SettingsSection>
 							)}
 							{active === "usage" && (

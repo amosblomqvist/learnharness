@@ -62,7 +62,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await act(async () => { root.render(shell(<SettingsDialogBody initialSection="plugin:schema" onClose={() => {}} />)); });
 		assert.ok(page()?.textContent?.includes("Feature enabled"), "deep link renders while core settings are pending");
 		const nav = document.querySelector('[data-testid="settings-nav"]')!;
-		assert.deepEqual([...nav.querySelectorAll("button")].map(button => button.textContent), ["Models", "Providers and keys", "Dictation", "Tools", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts", "Plugin schema", "Plugin custom", "Plugin backend", "Plugin loading", "Plugin broken"]);
+		assert.deepEqual([...nav.querySelectorAll("button")].map(button => button.textContent), ["Models", "Providers and keys", "Dictation", "Tools", "Voice", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts", "Plugin schema", "Plugin custom", "Plugin backend", "Plugin loading", "Plugin broken"]);
 		assert.equal(nav.querySelectorAll("svg").length, 0, "plain labels");
 		assert.equal(nav.querySelectorAll("hr").length, 1, "one rule before the plugin pages");
 		assert.ok(nav.className.includes("overflow-y-auto"));

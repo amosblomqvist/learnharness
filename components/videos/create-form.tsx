@@ -10,12 +10,13 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
 import { FileDrop, FileRow } from "@/components/practice/file-drop";
 import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/components/practice/topic-suggestions";
-import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocation, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource } from "@/src/core";
+import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocation, cloneVoiceId, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
 import type { RuntimeStatus } from "@/src/server/runtime/setup";
 import { VideoSetupNote, useRuntimeStatus, videosBlocked } from "@/components/runtime-status";
-import { createVideo, uploadVideoFile } from "./video-api";
+import { useSettingsDialog } from "@/components/settings/settings-dialog";
+import { createVideo, uploadVideoFile, useVoices } from "./video-api";
 
 const label = "mt-6 mb-2 flex items-baseline justify-between font-ui text-[13px] text-jlt-strong";
 const NOTES_ACCEPT = ".pdf,.pptx,.tex,.md,.markdown,.txt,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -87,6 +88,28 @@ function SourceInput({ sources, onChange, suggestions }: { sources: VideoSource[
 
 const pick = (on: boolean) => `rounded-md border px-3 py-1.5 font-ui text-[13px] transition-colors ${on ? "border-jlt-mute bg-background text-foreground" : "border-border bg-jlt-sunk text-jlt-strong hover:border-jlt-faint"}`;
 
+/** The Voice row: Kokoro's two voices, then each saved voice by name (usable once the voice tools
+ *  are ready; until then `Set up…` opens Settings → Voice), or a muted `Your voice` that opens it
+ *  when there are none. Cloned voices only show where they can run. */
+export function VoicePicker({ value, onChange, voices, runtime }: { value: VideoVoice; onChange: (v: VideoVoice) => void; voices: VoiceSummary[] | null; runtime: RuntimeStatus | null }) {
+	const { open } = useSettingsDialog();
+	const clones = runtime && runtime.stage.voice !== "unavailable" ? voices : null;
+	const ready = runtime?.stage.voice === "ready";
+	return (
+		<div className="flex flex-wrap items-center gap-1.5">
+			<div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Voice">
+				{VIDEO_VOICES.map((v) => <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)} className={pick(value === v)}>{VOICE_LABEL[v]}</button>)}
+				{clones?.map((v) => {
+					const id: VideoVoice = `clone:${v.id}`;
+					return <button key={id} type="button" role="radio" aria-checked={value === id} disabled={!ready} onClick={() => onChange(id)} className={`${pick(value === id)} disabled:opacity-50`}>{v.name}</button>;
+				})}
+			</div>
+			{clones && clones.length > 0 && !ready && <button type="button" onClick={() => open("voice")} className="px-1 font-ui text-[13px] text-jlt-mute underline underline-offset-2 hover:text-foreground">Set up…</button>}
+			{clones && clones.length === 0 && <button type="button" onClick={() => open("voice")} className="rounded-md border border-border bg-jlt-sunk px-3 py-1.5 font-ui text-[13px] text-jlt-faint transition-colors hover:border-jlt-faint hover:text-jlt-mute">Your voice</button>}
+		</div>
+	);
+}
+
 /** The setup note and the Create button: Create waits for sources and for Videos' setup. */
 export function VideoCreateAction({ runtime, hasSources, busy, label, hint }: { runtime: RuntimeStatus | null; hasSources: boolean; busy: boolean; label: string; hint: string }) {
 	return (
@@ -109,6 +132,7 @@ export function VideoCreate() {
 	const { configured, zeroKeys } = useModelSetup(true);
 	const [setupOpen, setSetupOpen] = useState(false);
 	const runtime = useRuntimeStatus();
+	const voices = useVoices();
 	const [s, setS] = useState<VideoSettings>({ kind: "full", sources: [], minutes: 12, voice: "am_puck", review: true, concept: "" });
 	const [from, setFrom] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -123,6 +147,10 @@ export function VideoCreate() {
 		if (seed.from) setFrom(seed.from);
 	}, []);
 	const set = <K extends keyof VideoSettings>(k: K, v: VideoSettings[K]) => setS((c) => ({ ...c, [k]: v }));
+	// A picked cloned voice that was deleted, or whose tools aren't ready, falls back to Kokoro.
+	const clone = cloneVoiceId(s.voice);
+	const voice: VideoVoice = clone && (runtime?.stage.voice !== "ready" || !voices?.some((v) => v.id === clone)) ? "am_puck" : s.voice;
+	const settings: VideoSettings = { ...s, voice };
 	const files = s.sources.filter((x) => x.kind === "file");
 	const a = allocation(s.minutes);
 	const blocked = s.sources.length === 0 || videosBlocked(runtime);
@@ -131,7 +159,7 @@ export function VideoCreate() {
 		if (!configured || zeroKeys) { setSetupOpen(true); return; }
 		setBusy(true);
 		setError(null);
-		try { router.push(`/videos/${(await createVideo(s)).id}`); } catch (e) { setBusy(false); setError(e instanceof Error ? e.message : "Couldn't start it."); }
+		try { router.push(`/videos/${(await createVideo(settings)).id}`); } catch (e) { setBusy(false); setError(e instanceof Error ? e.message : "Couldn't start it."); }
 	};
 	const kind = (k: VideoKind) => set("kind", k);
 	return (
@@ -164,7 +192,7 @@ export function VideoCreate() {
 							<div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Length">
 								{LENGTH_PRESETS.map((m) => <button key={m} type="button" role="radio" aria-checked={s.minutes === m} onClick={() => set("minutes", m)} className={pick(s.minutes === m)}>{`${m} min`}</button>)}
 							</div>
-							<p className="mt-2 font-ui text-[12.5px] text-jlt-mute"><b className="font-medium text-jlt-strong">{`~${s.minutes} min:`}</b>{` ${a.motivation} motivation → ${a.concepts} concepts → ${a.example} worked example → ${a.wrap} wrap. About ${wordTarget(s).toLocaleString()} words.`}</p>
+							<p className="mt-2 font-ui text-[12.5px] text-jlt-mute"><b className="font-medium text-jlt-strong">{`~${s.minutes} min:`}</b>{` ${a.motivation} motivation → ${a.concepts} concepts → ${a.example} worked example → ${a.wrap} wrap. About ${wordTarget(settings).toLocaleString()} words.`}</p>
 							<p className="mt-1 font-ui text-xs text-jlt-faint">1080p at 30 fps, captions burned in, .srt alongside.</p>
 						</>
 					) : (
@@ -177,9 +205,7 @@ export function VideoCreate() {
 					)}
 
 					<div className={label}><span>Voice</span></div>
-					<div className="flex gap-1.5" role="radiogroup" aria-label="Voice">
-						{VIDEO_VOICES.map((v) => <button key={v} type="button" role="radio" aria-checked={s.voice === v} onClick={() => set("voice", v)} className={pick(s.voice === v)}>{VOICE_LABEL[v]}</button>)}
-					</div>
+					<VoicePicker value={voice} onChange={(v) => set("voice", v)} voices={voices} runtime={runtime} />
 
 					<label className="mt-5 flex cursor-pointer items-center gap-2.5 font-ui text-[13px] text-jlt-strong">
 						<Toggle label="Let me review the script before it renders" checked={s.review} onChange={(v) => set("review", v)} />

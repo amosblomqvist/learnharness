@@ -27,6 +27,12 @@ export function cloneVoiceId(voice: string): string | null {
 	return CLONE_VOICE.exec(voice)?.[1] ?? null;
 }
 const voiceWpm = (voice: VideoVoice): number => VOICE_WPM[voice as KokoroVoice] ?? CLONE_WPM;
+/** A saved cloned voice as the browser sees it (the fingerprint stays on the server). */
+export type VoiceSummary = { id: string; name: string; createdAt: string };
+/** What a video's voice is called: Kokoro's label, or a cloned voice's name (null if it has none stored). */
+export function voiceLabel(s: { voice: VideoVoice; voiceName?: string }): string | null {
+	return VOICE_LABEL[s.voice as KokoroVoice] ?? s.voiceName ?? null;
+}
 
 /** Every video (owner): 1080p at 30 fps, captions burned in plus an .srt. No choices. */
 export const VIDEO_FPS = 30;

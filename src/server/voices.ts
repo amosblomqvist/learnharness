@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
+import type { VoiceSummary } from "../core/videos.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "../store/atomic-write.ts";
 import { toolPaths } from "./own-tools.ts";
 import { runtimePaths } from "./runtime/paths.ts";
@@ -16,8 +17,8 @@ import { mediaDeps, serverEnv } from "./video-media.ts";
  * folder under `<data>/tmp` while the fingerprint is made, and are deleted whatever happens.
  */
 
-export type SavedVoice = { id: string; name: string; embedding: number[]; createdAt: string };
-export type VoiceSummary = Omit<SavedVoice, "embedding">;
+export type { VoiceSummary };
+export type SavedVoice = VoiceSummary & { embedding: number[] };
 
 export class VoiceInputError extends Error {}
 /** The fingerprint couldn't be made (a tool problem, not the clip's length or format): the route answers 500. */

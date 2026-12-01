@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { TopBar } from "@/components/top-bar";
-import { formatClock } from "@/src/core";
+import { formatClock, voiceLabel } from "@/src/core";
 import { costLabel } from "@/components/practice/practice-screen";
 import { useVideo, type VideoResponse } from "./video-api";
 import { ScriptReview } from "./script-review";
@@ -36,7 +36,7 @@ export function VideoScreen({ id, initial }: { id: string; initial?: VideoRespon
 			<footer className="flex h-[26px] shrink-0 items-center justify-end gap-[18px] border-t border-border px-3.5 font-mono text-[11px] text-jlt-faint">
 				{made !== null && made > 0 && <span>{`Made in ${formatClock(made)}`}</span>}
 				{shortModel(v?.models?.coder ?? v?.models?.writer) && <span>{shortModel(v?.models?.coder ?? v?.models?.writer)}</span>}
-				{v && <span>{v.settings.voice === "am_puck" ? "Kokoro, male" : "Kokoro, female"}</span>}
+				{v && voiceLabel(v.settings) && <span>{voiceLabel(v.settings)}</span>}
 				{costLabel(data?.cost ?? null) && <span>{costLabel(data?.cost ?? null)}</span>}
 			</footer>
 		</div>
