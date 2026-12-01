@@ -37,7 +37,7 @@ try {
     /* The session page's inline math rule from app/globals.css, and its prose font split into unicode-range subsets as next/font serves it. */
     [data-session-surface] :not(.katex-display) > .katex { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; white-space: nowrap; vertical-align: baseline; baseline-source: first; }
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
-    @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0100-024F; }
+    @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
     </style></head><body><div id="bar"><button id="draw">Loading</button><button id="settings-open">Settings</button></div><aside id="sidebar">Fixture sidebar</aside><div id="settings" hidden><label>Dark mode ink color <input id="dark-ink"></label><label>Light mode ink color <input id="light-ink"></label><label>Image scale (%) <input id="image-scale" type="number"></label><p id="setting-error"></p><button id="blur-target">Done editing</button></div><script type="module" src="/fixture.js"></script></body></html>`;
   server = http.createServer((request, response) => {
@@ -1046,6 +1046,7 @@ try {
   await open(); await close(); await open(); const cachedReference = await bg(); await close();
   await run(() => { window.fixture.coldFonts = true; }); await open(); const coldReference = await bg(); await close();
   await run(() => { window.fixture.coldFonts = false; });
+  assert.ok(await run(() => window.fixture.coldFontFetches) > 0, "the uncached-font reference fetched its font under a fresh URL");
   assert.equal(await rasterDiff(coldReference, cachedReference), 0, "pixels differing between the uncached-font and cached-font references");
   group("reference fonts the renderer has never loaded draw the same reference as cached ones, so option labels keep their lines");
 
@@ -1069,6 +1070,41 @@ try {
   assert.ok(textBottom > 0, "the text beside the formula is in the reference");
   assert.ok(Math.abs(formulaBottom - textBottom) <= 1, `inline math ends at row ${formulaBottom}, the text beside it at row ${textBottom}`);
   group("inline math in the reference sits on the text baseline under the host's baseline-source rule");
+
+  await call("navigate", "grown-reference", "teaching", question);
+  await run(() => { window.fixture.holdDecode = true; }); await page.click("#draw");
+  await page.waitForFunction(() => window.fixture.pendingDecodes() > 0);
+  const serializedHeight = await run(() => {
+    const reference = document.querySelector(".drawing-pad-reference"), height = reference.scrollHeight;
+    reference.append(Object.assign(document.createElement("div"), { style: "height:120px" }));
+    return height;
+  });
+  await run(() => { window.fixture.holdDecode = false; window.fixture.releaseDecodes(); }); await waitForSheet();
+  assert.equal((await raster(await bg())).height, serializedHeight, "reference height after it grew past its serialized size");
+  await close();
+  group("a reference that grows after it was serialized keeps the serialized size instead of stretching");
+
+  await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
+  const longFormula = { ...question, question: { ...question.question, id: "recolor-scope", question: "Does the formula keep its line?",
+    options: [{ value: "a", label: `$${"x = ".repeat(40)}x$` }, { value: "b", label: "Plain text." }] } };
+  await call("navigate", "recolor-scope", "teaching", longFormula); await open(); await stroke();
+  const darkReference = await bg(); await call("setTheme", "light");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background")?.src !== previous, { timeout: 30000 }, darkReference); await waitForSheet();
+  const inkRows = ({ width, height, data }) => {
+    const counts = new Map();
+    for (let i = 0; i < data.length; i += 4) { const key = `${data[i]},${data[i + 1]},${data[i + 2]}`; counts.set(key, (counts.get(key) ?? 0) + 1); }
+    const paper = [...counts].sort((a, b) => b[1] - a[1])[0][0].split(",").map(Number), rows = new Set();
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (Math.abs(data[i] - paper[0]) + Math.abs(data[i + 1] - paper[1]) + Math.abs(data[i + 2] - paper[2]) > 160) { rows.add(y); break; }
+    }
+    return rows;
+  };
+  const [darkRows, lightRows] = [inkRows(await raster(darkReference)), inkRows(await raster(await bg()))];
+  const unmatchedRows = [...darkRows].filter(y => !lightRows.has(y)).length + [...lightRows].filter(y => !darkRows.has(y)).length;
+  await close(); await run(() => document.querySelector("[data-session-surface-region]").removeAttribute("data-session-surface"));
+  assert.ok(unmatchedRows <= 2, `${unmatchedRows} rows hold ink in only one of the dark (${darkRows.size} rows) and light (${lightRows.size} rows) references`);
+  group("a theme change re-renders the reference under the session page's reading rules, so the recolored reference keeps the original layout");
   assert.deepEqual(await run(() => window.fixture.errors), []); assert.deepEqual(denied, []); assert.deepEqual(errors, []);
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);

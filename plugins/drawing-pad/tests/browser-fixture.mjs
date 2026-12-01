@@ -20,6 +20,11 @@ window.fetch = (input, init) => {
     const abort = () => { window.fixture.pendingFontFetches--; window.fixture.abortedFontFetches++; reject(init.signal.reason); };
     if (init.signal.aborted) abort(); else init.signal.addEventListener("abort", abort, { once: true });
   });
+  // Fonts are cached by URL, so a fresh media-type tag gives the same bytes a URL nothing has loaded yet.
+  if (url.pathname === "/fonts/cmunbx.ttf" && window.fixture?.coldFonts) return nativeFetch(input, init).then(async response => {
+    const tag = ++window.fixture.coldFontFetches;
+    return new Response(await response.blob(), { headers: { "content-type": `${response.headers.get("content-type")};cold=${tag}` } });
+  });
   return nativeFetch(input, init);
 };
 
@@ -48,14 +53,6 @@ HTMLImageElement.prototype.decode = function () {
   const decode = nativeDecode.call(this);
   return window.fixture?.holdDecode ? decode.then(() => new Promise(resolve => heldDecodes.push(resolve))) : decode;
 };
-// The renderer caches fonts by URL, so a fresh tag per font gives the same bytes with nothing cached.
-const nativeSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
-let coldFont = 0;
-Object.defineProperty(HTMLImageElement.prototype, "src", { ...nativeSrc, set(value) {
-  if (window.fixture?.coldFonts && typeof value === "string" && value.startsWith("data:image/svg+xml"))
-    value = value.replace(/data%3Afont%2F([\w.+-]+)%3B/g, (_match, type) => `data%3Afont%2F${type}%3Bcold%3D${++coldFont}%3B`);
-  nativeSrc.set.call(this, value);
-} });
 const topButton = document.querySelector("#draw");
 const clone = value => structuredClone(value);
 const layers = createInteractionLayers();
@@ -220,7 +217,7 @@ window.fixture = {
   },
   replayOnOpen: false, contentMounts: 0,
   replayContent() { surface?.replay(); },
-  holdDecode: false, coldFonts: false,
+  holdDecode: false, coldFonts: false, coldFontFetches: 0,
   pendingDecodes() { return heldDecodes.length; },
   releaseDecodes() { for (const finish of heldDecodes.splice(0)) finish(); },
   async ready() {
