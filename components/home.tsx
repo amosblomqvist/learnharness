@@ -8,6 +8,8 @@ import { SESSION_MODES, SESSION_MODE_LABEL, SESSION_MODE_PLACEHOLDER, type Sessi
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
+import { MemoryInvite } from "@/components/memory-invite";
+import { notifySettingsSaved } from "@/components/settings-signal";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
@@ -31,12 +33,16 @@ import type { TurnUsage } from "@/src/core";
 export function Home({
 	initialConfigured,
 	rendering = true,
+	memoryInvite = false,
 }: {
 	initialConfigured: boolean;
 	/** GRAPH RENDERING off (owner, 2026-10-06): the home's main view is
 	 * the chains view, not the canvas. Read server-side per navigation —
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
+	/** Offer a memory intake above the composer (server-decided: memory on
+	 * and empty, models ready, not dismissed). */
+	memoryInvite?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
@@ -69,6 +75,20 @@ export function Home({
 			setTopic(v);
 		},
 	});
+	const [invite, setInvite] = useState(memoryInvite);
+	/* "Not now" is durable: it lands in the settings record (the packaged
+	 * app's origin changes per launch, so browser storage would forget).
+	 * The section PUT is replace-whole, so compose over the stored one. */
+	const dismissInvite = async () => {
+		setInvite(false);
+		const stored = (await fetch("/api/settings").then((r) => r.json()).catch(() => null)) as { settings?: { memory?: object } | null } | null;
+		const res = await fetch("/api/settings/memory", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ...stored?.settings?.memory, intakeDismissed: true }),
+		}).catch(() => null);
+		if (res?.ok) notifySettingsSaved("memory");
+	};
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
@@ -223,6 +243,15 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
+					{invite && configured && !zeroKeys && mode !== "intake" && (
+						<MemoryInvite
+							onStart={() => {
+								setMode("intake");
+								topicInputRef.current?.focus();
+							}}
+							onDismiss={() => void dismissInvite()}
+						/>
+					)}
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl
