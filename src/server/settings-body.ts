@@ -22,7 +22,6 @@ import type {
 	CompactionSettings,
 	CustomModelOverride,
 	DisclosureKind,
-	GeneralSettings,
 	DictationSettings,
 	GraphSettings,
 	ModelsSettings,
@@ -82,20 +81,6 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 function asRecord(body: unknown): Record<string, unknown> | null {
 	if (!body || typeof body !== "object" || Array.isArray(body)) return null;
 	return body as Record<string, unknown>;
-}
-
-/** general: { autoUpdate?: boolean } */
-export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
-	const raw = asRecord(body);
-	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: GeneralSettings = {};
-	if (raw.autoUpdate !== undefined) {
-		if (typeof raw.autoUpdate !== "boolean") {
-			return { ok: false, error: "autoUpdate must be a boolean" };
-		}
-		settings.autoUpdate = raw.autoUpdate;
-	}
-	return { ok: true, settings };
 }
 
 /** claudeCode: explicit app-wide opt-in. Empty section resets to off. */
@@ -508,7 +493,6 @@ export function parseCustomModelOverridesBody(
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
-	general: parseGeneralSettingsBody,
 	chat: parseSettingsBody,
 	agent: parseAgentSettingsBody,
 	appearance: parseAppearanceSettingsBody,

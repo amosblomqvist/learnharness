@@ -37,7 +37,6 @@ import {
 	type BackgroundModelRole,
 	type DisclosureKind,
 	type FactorySettings,
-	type GeneralSettings,
 	type DictationSettings,
 	type CompactionSettings,
 	type CustomModel,
@@ -80,7 +79,6 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
-	general: Required<GeneralSettings>;
 	dictation: Required<DictationSettings>;
 	agent: {
 		workerRequestConcurrency: number;
@@ -203,9 +201,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		models[role] = resolveModelSpec(role, agent.models?.[role], modelsSection);
 	}
 	return {
-		general: {
-			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
-		},
 		dictation: {
 			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
 		},

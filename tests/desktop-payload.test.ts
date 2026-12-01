@@ -118,7 +118,6 @@ describe("desktop standalone payload", () => {
 				"node_modules/@earendil-works/pi-agent-core/dist/index.js",
 				"node_modules/@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node",
 				"node_modules/@resvg/resvg-js-win32-x64-msvc/resvgjs.win32-x64-msvc.node",
-				"node_modules/electron-updater/out/main.js",
 			];
 			for (const file of runtime) write(path.join(STANDALONE, file));
 			const result = run();
