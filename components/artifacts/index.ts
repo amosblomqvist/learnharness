@@ -53,4 +53,7 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	// discipline (their results are pre-formatted strings too).
 	list_sessions: ToolCallCard,
 	list_propositions: ToolCallCard,
+	// The learner-memory reader: the same quiet expandable card, the tool's
+	// own index or topic text verbatim on expand.
+	memory_read: ToolCallCard,
 };

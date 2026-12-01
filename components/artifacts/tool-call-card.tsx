@@ -39,6 +39,10 @@ function headlineArg(tool: string, input: unknown): string {
 	if (tool === "list_propositions" && typeof inp.session === "string" && inp.session.length > 0) {
 		return inp.session;
 	}
+	// memory_read: the topic it opened; a bare call reads the index.
+	if (tool === "memory_read") {
+		return typeof inp.topic === "string" && inp.topic.trim().length > 0 ? inp.topic : "index";
+	}
 	return "";
 }
 

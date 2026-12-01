@@ -147,7 +147,12 @@ export type MemoryOpName = (typeof MEMORY_OP_NAMES)[number];
  * per-operation rejection it can fix than refused wholesale at the boundary.
  */
 export const memoryOpSchema = Type.Object({
-	op: Type.Union(MEMORY_OP_NAMES.map((name) => Type.Literal(name)), {
+	// Spelled out, not mapped from MEMORY_OP_NAMES: a mapped array loses the
+	// literal types and the static `op` collapses to never.
+	op: Type.Union([
+		Type.Literal("create_topic"), Type.Literal("update_topic"), Type.Literal("delete_topic"),
+		Type.Literal("add_entry"), Type.Literal("update_entry"), Type.Literal("delete_entry"),
+	], {
 		description:
 			"create_topic (name, description) · update_topic (topic, name and/or description) · delete_topic (topic) · " +
 			"add_entry (topic, text) · update_entry (entry, text and/or topic to move it) · delete_entry (entry)",

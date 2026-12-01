@@ -10,6 +10,7 @@ import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { MemorySnapshot } from "../memory.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -43,6 +44,12 @@ export interface ChatRecord {
 	extractions?: ExtractionRunUsage[];
 	/** Per-chat model/thinking overrides for the conversation agents. */
 	settings?: ChatSettings;
+	/** The learner-memory index this session was born with (the Profile and
+	 * the topic index, core/memory.ts). Stamped once at creation and never
+	 * rewritten, so the system prompt it composes into stays byte-stable for
+	 * the session's life. Absent on sessions created with memory off or
+	 * empty, and on intake sessions, which read memory live. */
+	memorySnapshot?: MemorySnapshot;
 	/** Durable clarification threads. Each explanation and associated check
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */

@@ -66,7 +66,7 @@ describe("the memory store", () => {
 		assert.deepEqual(memoryStore.readUsage(), []);
 		const entry = {
 			at: "2026-12-01T00:00:00.000Z", role: "memoryWorker" as const, model: "openai:gpt", chatId: "chat_1",
-			steps: [{ inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 }],
+			steps: [{ inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }],
 		};
 		memoryStore.appendUsage(entry);
 		fs.appendFileSync(MEMORY_USAGE_FILE, "{torn\n\n");

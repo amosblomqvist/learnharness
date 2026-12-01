@@ -1,6 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
-import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
+import { buildMemorySnapshot, newGraphContextMessage, type GraphContextPick } from "@/src/core";
+import { compactionInFlight, createChat, effectiveSettings, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -39,6 +39,19 @@ export async function POST(req: Request) {
 			model: { provider: strong.model.provider, id: strong.model.id },
 			thinkingLevel: strong.thinkingLevel,
 		});
+	}
+	// LEARNER MEMORY: a session is born with the memory index as it stands
+	// now (the Profile and one line per topic) and keeps that exact text for
+	// life, so its system prompt never shifts under the prompt cache. Later
+	// memory changes reach the NEXT session. Nothing is stamped while memory
+	// is off or empty. A failed read must not block starting a session.
+	if (effectiveSettings().memory.enabled) {
+		try {
+			const snapshot = buildMemorySnapshot(stores.memoryStore.read(), new Date().toISOString());
+			if (snapshot) stores.chatStore.saveMemorySnapshot(chat.id, snapshot);
+		} catch (err) {
+			console.error(`[chat ${chat.id}] memory snapshot skipped:`, err);
+		}
 	}
 	// The session's map context (owner, 2026-10-04): the picked
 	// propositions ride the CREATION — message[0] is a graph-context
