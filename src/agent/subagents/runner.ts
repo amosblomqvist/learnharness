@@ -467,7 +467,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			let image: LearnerImage | undefined;
 			if (imagePath !== undefined) {
 				jobStore.updateJob(jobId, { activity: "loading image" });
-				image = await loadLearnerImage(imagePath, loop.abortSignal);
+				image = await loadLearnerImage(imagePath, loop.abortSignal, job.chatId);
 			}
 			// A PDF page: the maker crops the figure itself, so the stored
 			// image is whichever page or crop it finally annotated.

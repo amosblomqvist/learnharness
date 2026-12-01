@@ -8,6 +8,11 @@ import * as path from "node:path";
 export interface FileAccessPolicy {
 	restricted: boolean;
 	folders: readonly string[];
+	/** Single-file grants (course "this session only" attachments): CANONICAL
+	 * paths recorded at attach time. Each stays a file root: a grant whose
+	 * path now resolves elsewhere (e.g. swapped for a symlink) or to a
+	 * non-file is unavailable, never promoted to a directory root. */
+	files?: readonly string[];
 	error?: string;
 }
 export interface ResolvedFileAccessPolicy {
@@ -16,17 +21,21 @@ export interface ResolvedFileAccessPolicy {
 	unavailable: readonly string[];
 }
 
+export type FileAccessPolicyProvider = (chatId?: string) => FileAccessPolicy;
+
 const OPEN_POLICY: FileAccessPolicy = { restricted: false, folders: [] };
-let currentPolicy: () => FileAccessPolicy = () => OPEN_POLICY;
+let currentPolicy: FileAccessPolicyProvider = () => OPEN_POLICY;
 
-export function setFileAccessPolicy(provider: () => FileAccessPolicy): void { currentPolicy = provider; }
+export function setFileAccessPolicy(provider: FileAccessPolicyProvider): void { currentPolicy = provider; }
 
-export function fileAccessPolicy(): FileAccessPolicy {
+export function fileAccessPolicy(chatId?: string): FileAccessPolicy {
 	let policy: FileAccessPolicy;
-	try { policy = currentPolicy(); }
+	try { policy = currentPolicy(chatId); }
 	catch { throw new Error("File-access configuration error: preferences cannot be read. Repair File access in Settings → Agent → Tools."); }
 	if (policy?.error) throw new Error(policy.error);
-	if (!policy || typeof policy.restricted !== "boolean" || !Array.isArray(policy.folders) || policy.folders.some((folder) => typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0"))) {
+	const badPath = (entry: unknown) => typeof entry !== "string" || !path.isAbsolute(entry) || entry.includes("\0");
+	if (!policy || typeof policy.restricted !== "boolean" || !Array.isArray(policy.folders) || policy.folders.some(badPath)
+		|| (policy.files !== undefined && (!Array.isArray(policy.files) || policy.files.some(badPath)))) {
 		throw new Error("File-access configuration error: invalid policy. Repair File access in Settings → Agent → Tools.");
 	}
 	return policy;
@@ -68,6 +77,8 @@ export function realSourcePath(absolute: string): string {
 	}
 }
 
+const policyFileRoots = new WeakMap<ResolvedFileAccessPolicy, ReadonlySet<string>>();
+
 /** One snapshot per tool call, shared by every root in a multi-root search.
  * Unmounted/unreadable roots never become a default-home fallback. */
 export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): ResolvedFileAccessPolicy {
@@ -75,6 +86,7 @@ export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): Re
 	if (!policy.restricted) return { restricted: false, folders: [], unavailable: [] };
 	const folders: string[] = [];
 	const unavailable: string[] = [];
+	const fileRoots = new Set<string>();
 	for (const folder of policy.folders) {
 		try {
 			const real = fs.realpathSync.native(/* turbopackIgnore: true */ folder);
@@ -85,7 +97,30 @@ export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): Re
 			folders.push(real);
 		} catch { unavailable.push(`Unavailable allowed folder: ${folder}`); }
 	}
-	return { restricted: true, folders, unavailable };
+	for (const file of policy.files ?? []) {
+		try {
+			const real = fs.realpathSync.native(/* turbopackIgnore: true */ file);
+			// Identity: the grant was recorded canonical; any redirection since
+			// (a symlink swapped in) makes it unavailable rather than re-aimed.
+			if (comparisonPath(real) !== comparisonPath(file)) throw new Error("grant moved");
+			if (!fs.statSync(/* turbopackIgnore: true */ real).isFile()) throw new Error("not a file");
+			fs.accessSync(/* turbopackIgnore: true */ real, fs.constants.R_OK);
+			if (folders.some((root) => isWithin(real, root))) continue;
+			fileRoots.add(real);
+			folders.push(real);
+		} catch { unavailable.push(`Unavailable attached file: ${file}`); }
+	}
+	const resolved: ResolvedFileAccessPolicy = { restricted: true, folders, unavailable };
+	if (fileRoots.size > 0) {
+		// Retain only surviving file roots (nested files collapsed under a dir root are covered by the dir).
+		const surviving = new Set(folders.filter((f) => fileRoots.has(f)));
+		if (surviving.size > 0) policyFileRoots.set(resolved, surviving);
+	}
+	return resolved;
+}
+
+export function resolvePolicyForChat(chatId?: string): ResolvedFileAccessPolicy {
+	return resolvePolicy(fileAccessPolicy(chatId));
 }
 
 /** Accept only canonical source locations contained by the snapshot. Source
@@ -93,7 +128,10 @@ export function resolvePolicy(policy: FileAccessPolicy = fileAccessPolicy()): Re
  * fs-shared runs its mandatory named AND canonical denials before this gate. */
 export function guardSourcePath(absolute: string, policy: ResolvedFileAccessPolicy = resolvePolicy()): string {
 	const real = realSourcePath(absolute);
-	if (policy.restricted && !policy.folders.some((folder) => isWithin(real, folder))) {
+	const fileRoots = policyFileRoots.get(policy);
+	const allowed = (folder: string) =>
+		fileRoots?.has(folder) ? comparisonPath(real) === comparisonPath(folder) : isWithin(real, folder);
+	if (policy.restricted && !policy.folders.some(allowed)) {
 		throw new Error(
 			`Access denied: ${absolute} is outside the allowed folders, or no allowed folders are available. ` +
 			"Use ls without a path to list allowed folders, or ask the learner to adjust File access in Settings → Agent → Tools.",
