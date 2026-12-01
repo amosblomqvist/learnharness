@@ -4,7 +4,7 @@ import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseSt
 import type { PiEngine } from "../src/agent/models.ts";
 import { clarityFeedback, claritySystem, reviewClarity } from "../src/agent/video/clarity.ts";
 import { writerSystem } from "../src/agent/video/writer.ts";
-import type { VideoScript } from "../src/core/videos.ts";
+import { SHORT_WORD_TARGET, type VideoScript } from "../src/core/videos.ts";
 
 function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
@@ -62,6 +62,7 @@ test("shorts: clarity wins over math in the narration (owner), for the writer an
 	const ruling = writer.indexOf("Clarity wins in shorts");
 	assert.ok(ruling > writer.indexOf("The user's short format"), "the ruling comes after the skill's short format, so it overrides it");
 	assert.match(writer, /never reads a symbol, a variable name or a formula aloud/);
+	assert.match(writer, new RegExp(`A short has about ${SHORT_WORD_TARGET} words`), "the ruling states the current short target");
 	assert.doesNotMatch(writerSystem("full"), /Clarity wins in shorts/);
 	assert.match(claritySystem("short"), /any symbol, variable name or formula read aloud/);
 });
