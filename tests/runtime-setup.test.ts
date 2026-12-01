@@ -270,6 +270,15 @@ test("an own copy is never installed or counted and counts as ready", async () =
 
 const own = (entries: [PieceId, string | null][]) => () => new Map(entries);
 
+test("your own Voice clone Python still brings uv and Python for the Dictation Python voice needs", async () => {
+	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({})), ownCopies: own([["zonos-env", null]]) });
+	assert.equal(runtimeStatus().needBytes.voice, 600, "uv, Python, ffmpeg, the Dictation Python and both models");
+	requestFeature("voice");
+	await runtimeSetupIdle();
+	assert.deepEqual(installs, ["tex", "uv", "python", "ffmpeg", "whisper-env", "whisper-model", "zonos-model"]);
+	assert.equal(runtimeStatus().stage.voice, "ready");
+});
+
 test("pointed items are never installed, and uv and Python aren't wanted when both envs are your own", async () => {
 	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({})), ownCopies: own([["video-env", null], ["whisper-env", null]]) });
 	requestFeature("videos");

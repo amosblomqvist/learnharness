@@ -65,8 +65,8 @@ const IMPLIED_BY: Record<Feature, PieceId[]> = {
 };
 const REQUESTABLE = ["videos", "dictation", "voice"] as const;
 export type RequestableFeature = (typeof REQUESTABLE)[number];
-/** The env uv and Python build for a feature. */
-const ENV_OF: Partial<Record<Feature, PieceId>> = { videos: "video-env", dictation: "whisper-env", voice: "zonos-env" };
+/** The envs uv and Python build for a feature. */
+const ENVS_OF: Partial<Record<Feature, PieceId[]>> = { videos: ["video-env"], dictation: ["whisper-env"], voice: ["whisper-env", "zonos-env"] };
 const BUILDERS: PieceId[] = ["uv", "python"];
 
 /** Pieces own copies stand in for, each with why its copy failed its check (null: it works). */
@@ -82,10 +82,10 @@ function blockedBy(p: Piece, own: OwnPieces): string | null {
 	return null;
 }
 
-/** What a feature needs: uv and Python only while its env is built for the user rather than their own copy. */
+/** What a feature needs: uv and Python only while one of its envs is built for the user rather than their own copy. */
 function featurePieces(feature: Feature, own: OwnPieces): PieceId[] {
-	const env = ENV_OF[feature];
-	return FEATURES[feature].filter((id) => !BUILDERS.includes(id) || (env !== undefined && !own.has(env)));
+	const built = (ENVS_OF[feature] ?? []).some((env) => !own.has(env));
+	return FEATURES[feature].filter((id) => !BUILDERS.includes(id) || built);
 }
 
 export type SetupOptions = {

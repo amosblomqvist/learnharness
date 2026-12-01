@@ -28,7 +28,8 @@ export function zonosEnvPiece(pin: ZonosPin): Piece {
 			moveIntoPlace(target, ctx.paths.zonosEnv);
 		},
 		async verify(p) {
-			return (await output(p.zonosPython, ["-I", "-c", "import zonos3_mlx, mlx_whisper"], p)) !== null;
+			// What narration uses: the MLX engine and scheduler, the speaker plan, and Whisper for word times.
+			return (await output(p.zonosPython, ["-I", "-c", "import zonos3_mlx.engine, zonos3_mlx.scheduler, zonos3.tts.plan, mlx_whisper"], p)) !== null;
 		},
 	};
 }
