@@ -141,6 +141,12 @@ html.lh-style-claude [data-testid="stats-bar"] [data-lh-pill]:hover {
 	background-color: var(--accent);
 }
 
+/* The microphone sits right after token · cost (far left when there is
+   none) instead of centered in the row; the model control stays right. */
+html.lh-style-claude [data-lh-dictation-slot] {
+	justify-content: flex-start;
+}
+
 /* Dictate: a small microphone. An error keeps its text. */
 html.lh-style-claude [data-testid="dictation-toggle"] {
 	border-color: transparent;
