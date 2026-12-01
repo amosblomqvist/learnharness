@@ -143,8 +143,24 @@ it("only the store's own plain messages take part: anything else comes out exact
 	assert.equal(serializeChat(Object.defineProperty({}, "messages", { get: () => [own], enumerable: true }), [own], LOW), undefined, "a messages getter");
 	assert.equal(serializeChat({ messages: [own], toJSON: () => ({}) }, [own], LOW), undefined, "a record with toJSON");
 	assert.equal(serializeChat(new (class Record { messages = [own]; })(), [own], LOW), undefined, "a class instance");
+	// A caller's message whose serialiser rewrites the list while the record is being written.
+	const replacement = { role: "toolResult", toolCallId: "new", content: [] };
+	const rewriting: unknown[] = [];
+	rewriting.push({ role: "user", toJSON() { rewriting[1] = replacement; return { first: true }; } }, own);
+	for (const limits of [LOW, CHAT_JSON_LIMITS]) {
+		rewriting[1] = own;
+		assert.equal(serializeChat({ messages: rewriting }, [own], limits), undefined, "the list changed underneath: left to the plain serialiser");
+	}
+	// One of the store's own messages that someone changed against the rules (they are frozen only under test).
+	const tampered = M() as Record<string, unknown>;
+	tampered.toJSON = (key: string) => ({ key });
+	check("a toJSON attached to a stored message", { messages: [own, tampered] }, [own, tampered]);
+	const booby = stored({ role: "toolResult", content: [{ data: "x" }, {}, image("QUJD", 70000)] }) as { content: object[] };
+	Object.defineProperty(booby.content[1]!, "data", { get() { throw new Error("never read by JSON"); } });
+	check("a hidden throwing getter attached to a stored message", { messages: [booby] }, [booby]);
+	assert.doesNotThrow(() => serializeChat({ messages: [booby] }, [booby], CHAT_JSON_LIMITS));
 	// Sparse lists and odd elements keep JSON's own treatment.
-	const sparse = [own, , undefined, () => 1, Symbol("s"), own]; // eslint-disable-line no-sparse-arrays
+	const sparse = [own, , undefined, () => 1, Symbol("s"), own];
 	check("holes, undefined, functions and symbols", { messages: sparse }, [own]);
 	// Text that looks like a stand-in is only text.
 	check("look-alike text", { messages: [own, "\u0000lh-big-message-0", { "\u0000lh-big-message-1": 1 }], tree: ["\u0000lh-big-message-0"] }, [own]);

@@ -17,7 +17,10 @@
  * (a file read, or the store's copy of what it wrote), so they are plain data with no getters, no
  * toJSON and ordinary arrays. A message handed in from outside is serialised the plain way with the
  * rest of the record, whatever it is; so is everything when the record or its message list is
- * anything but an ordinary object and array.
+ * anything but an ordinary object and array, when one of the store's messages has had a toJSON
+ * attached, when the list changes while the record is being serialised, or when anything in here
+ * throws. Not covered, because no data can do it: an accessor that answers differently each time it
+ * is read (the plain serialiser would read it once, this reads it twice).
  *
  * Reuse is exact, not trusted: a message's kept bytes are used only when everything about it still
  * matches, its long strings by value (`===`, immediate for the same string) and the rest through a
@@ -98,6 +101,16 @@ function ordinaryArray(value: unknown): value is unknown[] {
  * these take part.
  */
 export function serializeChat(record: object, owned: readonly unknown[], limits: ChatJsonLimits = CHECK_PARITY ? TEST_LIMITS : CHAT_JSON_LIMITS): Buffer | undefined {
+	let bytes: Buffer | undefined;
+	// Anything unexpected in here (it reads fields JSON.stringify might not) hands the record to the plain serialiser.
+	try { bytes = reuseBytes(record, owned, limits); } catch { return undefined; }
+	if (bytes && CHECK_PARITY && !bytes.equals(Buffer.from(JSON.stringify(record, null, INDENT), "utf-8"))) {
+		throw new Error("serializeChat: the bytes differ from JSON.stringify(record, null, \"\\t\")");
+	}
+	return bytes;
+}
+
+function reuseBytes(record: object, owned: readonly unknown[], limits: ChatJsonLimits): Buffer | undefined {
 	if (Object.getPrototypeOf(record) !== Object.prototype || typeof (record as { toJSON?: unknown }).toJSON === "function") return undefined;
 	const slot = Object.getOwnPropertyDescriptor(record, "messages");
 	// An own, enumerable, plain `messages` value: what JSON.stringify would read, read once.
@@ -111,7 +124,8 @@ export function serializeChat(record: object, owned: readonly unknown[], limits:
 	for (let index = 0; index < messages.length; index++) {
 		const message: unknown = messages[index];
 		standIns[index] = message;
-		if (!ownedBig.has(message)) continue;
+		// A serialiser someone attached to it would be told its place in the list: the plain way handles that.
+		if (!ownedBig.has(message) || typeof (message as { toJSON?: unknown }).toJSON === "function") continue;
 		const now = outlineOf(message as object, limits);
 		if (!now) continue;
 		let entry = kept.get(message as object);
@@ -127,6 +141,11 @@ export function serializeChat(record: object, owned: readonly unknown[], limits:
 	if (big.size === 0) return undefined;
 	// Everything else is serialised the plain way, with a short string standing in for each big message.
 	const rest = JSON.stringify({ ...record, messages: standIns }, null, INDENT);
+	// A serialiser inside the record that changed the list meanwhile: what was captured is not what JSON.stringify would write.
+	if (messages.length !== standIns.length) return undefined;
+	for (let index = 0; index < messages.length; index++) {
+		if (big.has(index) ? !ownedBig.has(messages[index]) || kept.get(messages[index] as object) !== big.get(index) : messages[index] !== standIns[index]) return undefined;
+	}
 	const parts: Buffer[] = [];
 	const mark = `"${PLACEHOLDER_IN_JSON}`;
 	let from = 0;
@@ -144,9 +163,5 @@ export function serializeChat(record: object, owned: readonly unknown[], limits:
 	}
 	if (found !== big.size) return undefined;
 	parts.push(Buffer.from(rest.slice(from), "utf-8"));
-	const bytes = Buffer.concat(parts);
-	if (CHECK_PARITY && !bytes.equals(Buffer.from(JSON.stringify(record, null, INDENT), "utf-8"))) {
-		throw new Error("serializeChat: the bytes differ from JSON.stringify(record, null, \"\\t\")");
-	}
-	return bytes;
+	return Buffer.concat(parts);
 }
