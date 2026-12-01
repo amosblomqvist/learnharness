@@ -38,6 +38,7 @@ import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -396,6 +397,18 @@ export interface MdRenderingSettings {
 	italicColor?: string | null;
 }
 
+/** The collapsible blocks whose starting state Appearance → Start expanded
+ *  sets (`expandByDefault` is the factory value) and whose chat shortcut
+ *  flips every block of the kind for the page load. */
+export const DISCLOSURES = {
+	userThinking: { expandByDefault: true, action: "toggle-user-thinking", label: "Your thinking" },
+	why: { expandByDefault: false, action: "toggle-why", label: "Why explanations" },
+	agentThinking: { expandByDefault: false, action: "toggle-agent-thinking", label: "Agent thinking" },
+} as const satisfies Record<string, { expandByDefault: boolean; action: KeyAction; label: string }>;
+
+export type DisclosureKind = keyof typeof DISCLOSURES;
+export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
+
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
 export interface AppearanceSettings {
 	/** The active theme id (core/themes.ts presets or a custom file under
@@ -419,7 +432,37 @@ export interface AppearanceSettings {
 	codeLigatures?: boolean;
 	/** Session names in CMU Serif (default true — today's look). */
 	sessionNameSerif?: boolean;
+	/** Single-line monospace rows in the session sidebar. Default false. */
+	compactSessionList?: boolean;
+	/** Session transcript maximum width in rem (TRANSCRIPT_WIDTH_MIN_REM–
+	 *  TRANSCRIPT_WIDTH_MAX_REM, even steps). Absent = Full (no cap). Caps
+	 *  everything in the transcript, centered; narrow windows keep the
+	 *  column's own margins. It is also the adapted question card's limit. */
+	transcriptMaxWidth?: number;
+	/** Native questions adapt the bottom region's width/layout while
+	 *  expanded (wide content; question/answers side by side). Default true. */
+	adaptiveQuestions?: boolean;
 	mdRendering?: MdRenderingSettings;
+	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
+	 *  factory value. */
+	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
+}
+
+/** Transcript width bounds (rem). The minimum is the default composer
+ *  width; the slider's top step before Full is the maximum. */
+export const TRANSCRIPT_WIDTH_MIN_REM = 46;
+export const TRANSCRIPT_WIDTH_MAX_REM = 120;
+export const TRANSCRIPT_WIDTH_STEP_REM = 2;
+
+/** A valid stored transcript width: an even integer rem inside the bounds. */
+export function isTranscriptMaxWidth(value: unknown): value is number {
+	return (
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= TRANSCRIPT_WIDTH_MIN_REM &&
+		value <= TRANSCRIPT_WIDTH_MAX_REM &&
+		(value - TRANSCRIPT_WIDTH_MIN_REM) % TRANSCRIPT_WIDTH_STEP_REM === 0
+	);
 }
 
 /** Knowledge-graph settings — a strict dependency ladder (owner decision
@@ -525,11 +568,16 @@ export interface FactorySettings {
 		proseFontSize: number;
 		codeLigatures: boolean;
 		sessionNameSerif: boolean;
+		compactSessionList: boolean;
+		/** null = Full (no transcript cap). */
+		transcriptMaxWidth: number | null;
+		adaptiveQuestions: boolean;
 		mdRendering: {
 			headingWeight: number;
 			boldColor: string | null;
 			italicColor: string | null;
 		};
+		expandByDefault: Record<DisclosureKind, boolean>;
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
@@ -548,7 +596,13 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		proseFontSize: 16,
 		codeLigatures: false,
 		sessionNameSerif: true,
+		compactSessionList: false,
+		transcriptMaxWidth: null, // Full
+		adaptiveQuestions: true,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
+		expandByDefault: Object.fromEntries(
+			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
+		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
@@ -803,7 +857,22 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;
 	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);
 	if (sessionNameSerif !== undefined) out.sessionNameSerif = sessionNameSerif;
+	const compactSessionList = boolOrDrop(raw.compactSessionList);
+	if (compactSessionList !== undefined) out.compactSessionList = compactSessionList;
+	// Invalid widths drop on read (= Full); the PUT parser rejects them.
+	if (isTranscriptMaxWidth(raw.transcriptMaxWidth)) out.transcriptMaxWidth = raw.transcriptMaxWidth;
+	const adaptiveQuestions = boolOrDrop(raw.adaptiveQuestions);
+	if (adaptiveQuestions !== undefined) out.adaptiveQuestions = adaptiveQuestions;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
+	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
+		const stored = raw.expandByDefault as Record<string, unknown>;
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const kind of DISCLOSURE_KINDS) {
+			const open = boolOrDrop(stored[kind]);
+			if (open !== undefined) expandByDefault[kind] = open;
+		}
+		out.expandByDefault = expandByDefault;
+	}
 	return out;
 }
 

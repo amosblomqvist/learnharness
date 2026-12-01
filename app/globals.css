@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* The bare .container utility is unused. Its viewport breakpoints still
+   trigger document-wide style/layout work on long transcripts. */
+@source not inline("container");
 
 @custom-variant dark (&:is(.dark *));
 
@@ -80,6 +83,19 @@
 	--lh-prose-leading: 1.5;
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
+	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
+	   themes cascade into SVGs without re-rendering. */
+	--pele-bg: var(--background);
+	--pele-fg: var(--foreground);
+	--pele-muted: var(--muted-foreground);
+	--pele-line: var(--lh-line-strong);
+	--pele-surface: var(--card);
+	--pele-surface-alt: var(--accent);
+	--pele-border: var(--border);
+	--pele-accent: var(--lh-accent);
+	--pele-font: var(--font-prose);
+	--pele-font-mono: var(--font-mono);
+	--pele-radius: var(--radius);
 }
 
 /* The light variant: the colors come from the active light theme (inline
@@ -178,6 +194,16 @@ body {
 	font-family: var(--font-prose);
 	font-size: var(--lh-prose-size);
 	line-height: var(--lh-prose-leading);
+}
+
+/* Transcript width (Appearance → Transcript width; session pages). The
+   setting X (rem, on <html> as --lh-transcript-max) is a DOCK-container
+   width: at X the transcript's text column lines up with the edges of a
+   bottom-region card X wide (its px-4 + borders), so the column box is
+   X - 2rem of content plus its own px-6 (3rem). Unset = Full: the calc is
+   invalid at computed-value time and max-width falls back to none. */
+.lh-transcript-column {
+	max-width: calc(var(--lh-transcript-max) + 1rem);
 }
 
 /* Session-name weight (owner, fix wave round 3): with the serif toggle
@@ -292,17 +318,187 @@ body {
 	--color-sidebar: var(--card);
 }
 
-/* Mermaid diagrams: keep wide charts inside the content column. Mermaid
- * inlines a px max-width on the svg, so !important is required to win. */
+/* Chat diagrams (Pele): fill the em-capped holder so Reading sizes above 16px
+ * scale diagrams proportionally while narrow columns still shrink via max-width.
+ * Re-declare --pele-font locally so nested .lh-prose scopes cascade accurately. */
+[data-streamdown="mermaid"],
+[data-lh-overlay-chart] {
+	--pele-font: var(--font-prose);
+}
 [data-streamdown="mermaid"] svg {
 	max-width: 100% !important;
 	height: auto !important;
+}
+[data-streamdown="mermaid"] svg.pele {
+	width: 100% !important;
+}
+
+/* TeX math inside Pele diagrams (Temml MathML Core): scoped strictly under
+ * .pele-math so nothing leaks to global <math> elements. Uses OS OpenType
+ * MATH fonts and inherits --pele-fg via currentColor. */
+.pele-math math {
+	font-family: "Cambria Math", "STIXTwoMath-Regular", "STIX Two Math", "NotoSansMath-Regular", math;
+	font-style: normal;
+	font-weight: normal;
+	line-height: normal;
+	font-size-adjust: none;
+	color: inherit;
+	text-indent: 0;
+	text-transform: none;
+	letter-spacing: normal;
+	word-wrap: normal;
+	direction: ltr;
+	font-feature-settings: "dtls" off;
+}
+.pele-math math * {
+	border-color: currentColor;
+}
+.pele-math mfrac > :nth-child(2),
+.pele-math msqrt,
+.pele-math mover > :first-child {
+	math-shift: compact;
+}
+.pele-math .menclose {
+	display: inline-block;
+	position: relative;
+	padding: 0.5ex 0;
+}
+.pele-math .tml-right {
+	text-align: right;
+}
+.pele-math .tml-left {
+	text-align: left;
+}
+.pele-math mtable.tml-jot > mtr > mtd {
+	padding-top: 0.7ex;
+	padding-bottom: 0.7ex;
+}
+.pele-math mtable.tml-small mtd {
+	padding-top: 0.35ex;
+	padding-bottom: 0.35ex;
+}
+@supports (not (-moz-appearance: none)) {
+	.pele-math .tml-sml-pad { padding-left: 0.05em; }
+	.pele-math .tml-med-pad { padding-left: 0.1em; }
+	.pele-math .tml-lrg-pad { padding-left: 0.15em; }
+}
+@supports (-moz-appearance: none) {
+	.pele-math .tml-vec { transform: scale(0.75); }
+}
+@supports (-webkit-backdrop-filter: blur(1px)) {
+	.pele-math .wbk-acc { transform: translate(0, 0.431em); }
+	.pele-math .wbk-sml { transform: translate(0.07em, 0); }
+	.pele-math .wbk-sml-acc { transform: translate(0.07em, 0.431em); }
+	.pele-math .wbk-sml-vec { transform: scale(0.75) translate(0.07em, 0); }
+	.pele-math .wbk-med { transform: translate(0.14em, 0); }
+	.pele-math .wbk-med-acc { transform: translate(0.14em, 0.431em); }
+	.pele-math .wbk-med-vec { transform: scale(0.75) translate(0.14em, 0); }
+	.pele-math .wbk-lrg { transform: translate(0.21em, 0); }
+	.pele-math .wbk-lrg-acc { transform: translate(0.21em, 0.431em); }
+	.pele-math .wbk-lrg-vec { transform: scale(0.75) translate(0.21em, 0); }
+}
+/* Chromium-only Temml fallbacks (MathML Core dropped <menclose> and accent sizing;
+ * gating avoids double-drawn borders/lines in Safari and Firefox). */
+@supports (not (-webkit-backdrop-filter: blur(1px))) and (not (-moz-appearance: none)) {
+	.pele-math .chr-sml { transform: translate(0.07em, 0); }
+	.pele-math .chr-sml-vec { transform: scale(0.75) translate(0.07em, 0); }
+	.pele-math .chr-med { transform: translate(0.14em, 0); }
+	.pele-math .chr-med-vec { transform: scale(0.75) translate(0.14em, 0); }
+	.pele-math .chr-lrg { transform: translate(0.21em, 0); }
+	.pele-math .chr-lrg-vec { transform: scale(0.75) translate(0.21em, 0); }
+	.pele-math menclose { position: relative; padding: 0.5ex 0; }
+	.pele-math .tml-fbox { padding: 3pt; border: 1px solid; }
+	.pele-math .tml-overline { padding-top: 0.1em; border-top: 0.065em solid; }
+	.pele-math .tml-underline { padding-bottom: 0.1em; border-bottom: 0.065em solid; }
+	.pele-math .tml-cancel {
+		display: inline-block;
+		position: absolute;
+		left: 0.5px;
+		bottom: 0;
+		width: 100%;
+		height: 100%;
+		background-color: currentColor;
+	}
+	.pele-math .upstrike { clip-path: polygon(0.05em 100%, 0 calc(100% - 0.05em), calc(100% - 0.05em) 0, 100% 0.05em); }
+	.pele-math .downstrike { clip-path: polygon(0 0.05em, 0.05em 0, 100% calc(100% - 0.05em), calc(100% - 0.05em) 100%); }
+	.pele-math .sout { clip-path: polygon(0 calc(55% + 0.0333em), 0 calc(55% - 0.0333em), 100% calc(55% - 0.0333em), 100% calc(55% + 0.0333em)); }
+	.pele-math .tml-xcancel { clip-path: polygon(0.05em 0, 0 0.05em, calc(50% - 0.05em) 50%, 0 calc(100% - 0.05em), 0.05em 100%, 50% calc(50% + 0.05em), calc(100% - 0.05em) 100%, 100% calc(100% - 0.05em), calc(50% + 0.05em) 50%, 100% 0.05em, calc(100% - 0.05em) 0, 50% calc(50% - 0.05em)); }
+	.pele-math .tml-tilde-2 { transform: scale(2.0, 1.1); }
+	.pele-math .tml-tilde-3 { transform: scale(3.0, 1.1); }
+	.pele-math .tml-tilde-4 { transform: scale(4.0, 1.1); }
+	.pele-math .tml-hat-1 { transform: scale(1.9, 1.0); }
+	.pele-math .tml-hat-2 { transform: scale(3.9, 1.0); }
+	.pele-math .tml-hat-3 { transform: scale(5.8, 1.0); }
+	.pele-math .tml-hat-4 { transform: scale(7.8, 1.0); }
+	.pele-math .tml-right { text-align: -webkit-right; }
+	.pele-math .tml-left { text-align: -webkit-left; }
 }
 
 /* Display math: long equations scroll instead of overflowing the column. */
 .katex-display {
 	overflow-x: auto;
 	overflow-y: hidden;
+}
+
+/* Inline code and inline math never wrap on the session page (owner,
+ * session-appearance-layout): a split box or formula reads badly. A span
+ * moves to the next line whole; one wider than its column scrolls sideways
+ * as the last resort (the adaptive question layout widens the card first).
+ * inline-block + baseline-source:first keeps the text on the line's
+ * baseline; a scroller's baseline would otherwise drop to its bottom edge.
+ * (KaTeX's glyph room: below.) */
+[data-session-surface] [data-streamdown="inline-code"],
+[data-session-surface] :not(.katex-display) > .katex {
+	display: inline-block;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	white-space: nowrap;
+	vertical-align: baseline;
+	baseline-source: first;
+}
+/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
+ * (the padding above) may reach past the last row by a fraction of a pixel,
+ * which would otherwise make the wrapper scroll vertically. */
+[data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
+	overflow-y: hidden;
+}
+
+/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
+ * a line may otherwise break between an inline-block and a comma. The glued
+ * GROUP is then the unit that moves and, when wider than its column,
+ * scrolls — the punctuation included, never clipped outside it. Inside a
+ * group the spans themselves neither scroll nor cap their width. */
+[data-session-surface] .lh-nobreak {
+	display: inline-block;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	white-space: nowrap;
+	vertical-align: baseline;
+	baseline-source: first;
+}
+[data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
+[data-session-surface] .lh-nobreak .katex {
+	max-width: none;
+	overflow: visible;
+}
+/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
+ * margin, so lines keep their height) keeps the clip and the scroller off
+ * them — on the formula's own scroller, or on its group's. */
+[data-session-surface] :not(.katex-display) > .katex,
+[data-session-surface] .lh-nobreak:has(.katex) {
+	padding: 0.5em 0.2em;
+	margin: -0.5em -0.2em;
+	/* The side margins shrink a shrink-to-fit parent (an option label) by
+	   0.4em; the cap gives that back so a formula never scrolls in its own
+	   label. The margin box still never exceeds the column. */
+	max-width: calc(100% + 0.4em);
+}
+/* (Display math is a block, never glued: every formula in a group is inline.) */
+[data-session-surface] .lh-nobreak .katex {
+	padding: 0;
+	margin: 0;
 }
 
 /* ============================================================
@@ -400,6 +596,13 @@ body {
 	max-width: none !important;
 	width: 100% !important;
 	height: auto !important;
+}
+
+/* Keep glyph advances (including fallback emoji) consistent between the
+   scaled plan and its unscaled label probe. Leave the HTML line breaker
+   and other SVGs alone. */
+:is(svg[aria-label="Plan diagram"], svg[data-plan-probe]) text {
+	text-rendering: geometricPrecision;
 }
 
 /* ============================================================
@@ -591,6 +794,15 @@ body {
 	display: none;
 }
 
+/* Overlay scroller (components/overlay-scroll.tsx): the native bar is hidden
+   so rows, rules and highlights run to the edge; a thin bar draws on top. */
+.lh-overlay-scroll {
+	scrollbar-width: none;
+}
+.lh-overlay-scroll::-webkit-scrollbar {
+	display: none;
+}
+
 /* Runtime font contracts: Appearance overrides the reading family and,
    independently, whether titles use serif or the reading family. Non-inline
    utilities read these vars; Source Sans 3 remains the default/loading face. */
@@ -623,6 +835,13 @@ body {
 	.lh-card-enter {
 		animation: none;
 	}
+}
+
+/* Preview estimate: Chromium remembers the measured height once a row is
+   shown. Don't contain the newest turn or the question dock. */
+[data-older-transcript-row] {
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto 800px;
 }
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */
