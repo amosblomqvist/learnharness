@@ -35,9 +35,11 @@ import {
 	kbdEventForAction,
 	KEYBOARD_ACTIONS,
 } from "@/src/core";
-import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
+import { pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { composingQuestionKey } from "./ime";
 import { isDictationActive } from "@/components/dictation";
-import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
+import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
+import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/interaction-scope";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";

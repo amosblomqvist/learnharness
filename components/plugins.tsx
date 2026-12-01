@@ -6,7 +6,8 @@ import { SERVER_EVENT_TYPES, type PluginFrontendModule, type ServerEvent } from 
 import { useNotifyHub } from "@/components/server-events";
 import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSnapshot } from "@/components/plugin-manager";
 import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
-import { BUILTIN_MERMAID_LANGUAGE, reservedToolRendererNames } from "@/components/plugin-renderers";
+import { reservedToolRendererNames } from "@/components/plugin-renderers";
+import { BUILTIN_MERMAID_LANGUAGE } from "@/components/tool-renderers";
 
 const EMPTY: PluginSnapshot = { plugins: [], codeBlocks: [], toolRenderers: [], directory: "", conflicts: [], loading: true, refreshing: false };
 const emptySubscribe = () => () => {};

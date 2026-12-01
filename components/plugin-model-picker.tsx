@@ -8,7 +8,7 @@ import { ModelPickerPill } from "@/components/model-picker-pill";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
+import { isInputShortcutScopeEligible } from "@/components/interaction-scope";
 import { prettyModel } from "@/components/usage-format";
 import { THINKING_LABEL } from "@/components/thinking-default";
 import { claimPluginInputFocus } from "@/components/plugin-dictation";

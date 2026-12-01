@@ -9,10 +9,8 @@ import { parseHTML } from "linkedom";
 import {
 	InteractionLayersProvider, useInteractionLayers, type InteractionLayersController,
 } from "../components/interaction-layers.tsx";
-import {
-	claimPluginInputFocus, dispatchFocusedPluginShortcut,
-	isInteractionScopeEligible, isInputShortcutScopeEligible,
-} from "../components/plugin-input-focus.ts";
+import { claimPluginInputFocus, dispatchFocusedPluginShortcut } from "../components/plugin-input-focus.ts";
+import { isInteractionScopeEligible, isInputShortcutScopeEligible } from "../components/interaction-scope.ts";
 import { useFieldCycle } from "../components/field-cycle.ts";
 import { useEnterSubmits } from "../components/enter-submits.ts";
 import { useChainNavigation, chainRow } from "../components/chain-navigation.ts";

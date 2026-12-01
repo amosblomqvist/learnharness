@@ -9,7 +9,7 @@ import type { ProblemRendererRegistration } from "./plugin-manager";
 import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-question-editor";
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible } from "./interaction-scope";
 import { usePlugins } from "./plugins";
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible } from "./interaction-scope";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -41,7 +41,6 @@ import {
 	type SelectMode,
 	type Phase3,
 } from "@/src/core";
-import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { CONFIDENCE_CHOICES, CONFIDENCE_LABEL, DEFAULT_CONFIDENCE_CHOICE, confidenceValue } from "@/components/confidence-choice";
 import {
 	ANSWER_COLUMN_FRAME,
@@ -54,6 +53,14 @@ import {
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
+
+export interface BuiltinSubmissionCapture {
+	question: QuestionData;
+	capture(): AnswerRequest;
+	isCurrent(): boolean;
+}
+export type PrepareBuiltinSubmission = (capture: BuiltinSubmissionCapture) => void;
+export type PrepareThinkingSubmission = (capture: () => string, onAccepted: (captured: string) => void) => void;
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 

@@ -5,7 +5,7 @@ import type { PluginTreeContent, PluginTreeProps, PluginTreeRow, PluginUiCallbac
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeHeader, TreeRow, TreeSelectionSpacer, TreeSeparator, treeBranchLayout } from "./tree-presentation";
 import { navigateTreeRows } from "./tree-navigation";
 import { useOptionalInteractionLayers, isInteractionElementVisible } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible } from "./interaction-scope";
 
 /** Private widget validation: validate the full controlled update before mounting. */
 export function validatePluginTree(tree: PluginTreeProps): void {

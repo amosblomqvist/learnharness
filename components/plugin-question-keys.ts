@@ -1,4 +1,5 @@
 import type { PluginQuestionEditorKey } from "../src/core/index.ts";
+import { composingQuestionKey } from "./ime";
 
 // Private host seam, deliberately not a public keyboard/field-scope SDK.
 const claimed = new WeakSet<object>();
@@ -18,10 +19,6 @@ export function ownPluginQuestionKeys(next: EditorKeyOwner): () => void {
 export function pluginQuestionKeySuppressed(event: { nativeEvent?: object } | object): boolean {
 	const native = (event as { nativeEvent?: object }).nativeEvent ?? event;
 	return claimed.has(native) || composing.has(native);
-}
-export function composingQuestionKey(event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
-	const native = event.nativeEvent ?? event;
-	return native.isComposing === true || native.keyCode === 229;
 }
 /** Called after Escape ownership is snapshotted, before native Tab prevention. */
 export function capturePluginQuestionKey(event: KeyboardEvent): void {

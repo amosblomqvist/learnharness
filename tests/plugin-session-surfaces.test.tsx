@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { InteractionLayersProvider, useInteractionLayer, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "../components/plugin-surfaces.tsx";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "../components/plugin-surface-targets.ts";
-import { isInteractionScopeEligible } from "../components/plugin-input-focus.ts";
+import { isInteractionScopeEligible } from "../components/interaction-scope.ts";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { SideThreadPopover } from "../components/side-thread.tsx";
 import { installModalDom } from "./modal-dom.ts";

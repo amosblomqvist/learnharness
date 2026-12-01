@@ -5,6 +5,7 @@ import { KEYBOARD_ACTIONS, KEYMAP_CHANGED_EVENT, loadOverrides, pluginShortcutId
 import { usePlugins } from "./plugins";
 import type { FrontendPlugin, PluginFrontendManager } from "./plugin-manager";
 import type { InteractionLayersController } from "./interaction-layers";
+import { coreShortcutBindings, useKeymapRevision } from "./shortcut-bindings";
 import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 
 export function pluginShortcutCandidates(plugins: readonly FrontendPlugin[]): PluginShortcutCandidate[] {
@@ -12,22 +13,6 @@ export function pluginShortcutCandidates(plugins: readonly FrontendPlugin[]): Pl
 		const action = plugin.actions.find(action => action.id === actionId);
 		return action ? [{ id: pluginShortcutId(plugin.info.id, actionId), pluginId: plugin.info.id, actionId, pluginName: plugin.info.manifest?.name ?? plugin.info.id, name: action.name, shortcut }] : [];
 	}));
-}
-export function coreShortcutBindings(overrides: KeymapOverrides = loadOverrides()): Map<string, string> {
-	return new Map(KEYBOARD_ACTIONS.filter(action => !action.displayOnly).flatMap(action => {
-		const binding = overrides[action.id] ?? action.binding;
-		return binding ? [[binding, action.label] as const] : [];
-	}));
-}
-export function useKeymapRevision() {
-	const [revision, setRevision] = useState(0);
-	useEffect(() => {
-		const changed = () => setRevision(value => value + 1);
-		window.addEventListener(KEYMAP_CHANGED_EVENT, changed);
-		window.addEventListener("storage", changed);
-		return () => { window.removeEventListener(KEYMAP_CHANGED_EVENT, changed); window.removeEventListener("storage", changed); };
-	}, []);
-	return revision;
 }
 export function usePluginShortcutRows() {
 	const { snapshot } = usePlugins();

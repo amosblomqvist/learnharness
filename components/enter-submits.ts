@@ -36,8 +36,9 @@
 
 import { useEffect, useRef, type RefObject } from "react";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
-import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
+import { isInteractionScopeEligible } from "./interaction-scope";
+import { pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { composingQuestionKey } from "./ime";
 import { isTypingSurface } from "@/src/core";
 
 /** Overlay roots whose buttons keep native Enter (hand-rolled menus mark

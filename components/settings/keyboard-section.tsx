@@ -18,7 +18,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
-import { isInteractionScopeEligible } from "../plugin-input-focus";
+import { isInteractionScopeEligible } from "../interaction-scope";
 import {
 	KEYBOARD_ACTIONS,
 	eventBinding,
@@ -33,7 +33,8 @@ import {
 	resolvePluginShortcuts,
 } from "@/src/core";
 import { SettingsRow } from "./controls.tsx";
-import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
+import { pluginShortcutScopeLabel, usePluginShortcutRows } from "../plugin-shortcuts";
+import { coreShortcutBindings, useKeymapRevision } from "../shortcut-bindings";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "global", label: "Global" },

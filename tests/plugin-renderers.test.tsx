@@ -9,7 +9,8 @@ import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.share
 import { parseHTML } from "linkedom";
 import { PluginsProvider, createPluginWindowOwner } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
-import { PluginCodeBlock, ToolPartRenderer, reservedToolRendererNames } from "../components/plugin-renderers.tsx";
+import { PluginCodeBlock, reservedToolRendererNames } from "../components/plugin-renderers.tsx";
+import { ToolPartRenderer } from "../components/tool-renderers.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { PluginWorkerCard } from "../components/artifacts/plugin-worker-card.tsx";
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
