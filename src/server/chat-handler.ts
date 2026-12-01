@@ -1,4 +1,7 @@
+import fs from "node:fs";
 import type { Usage } from "@earendil-works/pi-ai";
+import { tryEnterAdmittedWrite } from "../core/restore-gate.ts";
+import { materialPathFor } from "./session-documents.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
@@ -217,6 +220,11 @@ export async function handleChatInput(
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 ): Promise<Response> {
+	const releaseWrite = tryEnterAdmittedWrite();
+	if (!releaseWrite) {
+		return Response.json({ error: "Restore in progress" }, { status: 409 });
+	}
+	try {
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
@@ -679,7 +687,10 @@ export async function handleChatInput(
 		requestCycle,
 		messages: asAgentMessages(agentMessages),
 		references: record.references ?? [],
-		sourceDocuments: record.sourceDocuments ?? [],
+		sourceDocuments: (record.sourceDocuments ?? []).map((doc) => {
+			const candidate = materialPathFor(doc.sourceId);
+			return fs.existsSync(candidate) ? { ...doc, path: candidate } : doc;
+		}),
 		validateContext: (messages) => {
 			// This is the SDK's ACTUAL request, after both prepared references
 			// and already-drained steering have joined it. A pre-queue estimate
@@ -1005,5 +1016,8 @@ export async function handleChatInput(
 				releaseOwnership();
 			}
 		}
+	}
+	} finally {
+		releaseWrite();
 	}
 }

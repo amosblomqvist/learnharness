@@ -1,7 +1,7 @@
-import { chainsForSelection, formatChainLine } from "@/src/core";
+import { chainsForSelection, formatChainLine, tryEnterAdmittedWrite } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
 import { MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES } from "@/lib/notes-import-limits";
-import { compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, stageSessionDocuments, startDocumentExtraction, stores, titleFromPrompt, type StagedDocument } from "@/src/server";
+import { assertNotRestoring, compactionInFlight, createChat, FormBodyLimitError, isTurnRunning, listChats, readBoundedForm, readSettingsRecord, stageSessionDocuments, startDocumentExtraction, stores, titleFromPrompt, type StagedDocument } from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -31,6 +31,9 @@ import type { ChatListItem } from "@/src/core";
 }
 
 export async function POST(req: Request) {
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
 	let body: { title?: unknown; kind?: unknown; graphContext?: unknown; folderId?: unknown };
 	let files: File[] = [];
 	if ((req.headers.get("content-type") ?? "").includes("multipart/form-data")) {
@@ -130,4 +133,7 @@ export async function POST(req: Request) {
 	}
 	if (documents.length) startDocumentExtraction(documents);
 	return Response.json({ id: chat.id, title: chat.title });
+	} finally {
+		release();
+	}
 }

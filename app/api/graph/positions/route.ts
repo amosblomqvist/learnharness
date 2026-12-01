@@ -9,16 +9,23 @@
  *   PUT → 200 {positions: {...}} with whatever survived sanitizing
  *         (empty object = nothing written).
  */
-import { commitPositions } from "@/src/server";
+import { tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, commitPositions } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function PUT(request: Request) {
-	let body: unknown;
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
 	try {
-		body = await request.json();
-	} catch {
-		return Response.json({ error: "invalid JSON body" }, { status: 400 });
+		let body: unknown;
+		try {
+			body = await request.json();
+		} catch {
+			return Response.json({ error: "invalid JSON body" }, { status: 400 });
+		}
+		return Response.json({ positions: commitPositions(body) });
+	} finally {
+		release();
 	}
-	return Response.json({ positions: commitPositions(body) });
 }

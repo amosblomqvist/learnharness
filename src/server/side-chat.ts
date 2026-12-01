@@ -3,6 +3,7 @@
  * Every main request captures new raw activity across all threads. Delivery
  * is append-only; a live helper never delays the teacher. */
 import { emit } from "../core/events.ts";
+import { registerActiveWorkProbe, tryEnterAdmittedWrite } from "../core/restore-gate.ts";
 import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { failedOutputCallIds, newMessageId, userFacingTextOf } from "../core/native-messages.ts";
@@ -56,6 +57,7 @@ export interface SideChatService {
 	stop(chatId: string, threadId: string): boolean;
 	stopAll(chatId: string): void;
 	settled(chatId: string, threadId: string): Promise<void>;
+	hasActive(): boolean;
 }
 const runKey = (chatId: string, threadId: string) => `${chatId}\u0000${threadId}`;
 const encoder = new TextEncoder();
@@ -118,6 +120,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
+		const releaseWrite = tryEnterAdmittedWrite();
+		if (!releaseWrite) return Response.json({ error: "Restore in progress" }, { status: 409 });
+		try {
 		await deps.beforeAsk?.(chatId);
 		const initial = deps.chatStore.getChat(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -189,6 +194,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			listeners: new Set(), settled: Promise.resolve(),
 		};
 		runs.set(key, run);
+		releaseWrite();
 		const broadcast = (event: SideStreamEvent) => {
 			for (const listener of [...run.listeners]) { try { listener(event); } catch { /* detached view */ } }
 		};
@@ -231,6 +237,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			}
 		})();
 		return responseFor(chatId, thread, run);
+		} finally {
+			releaseWrite();
+		}
 	}
 
 	function snapshot(chatId: string): SideChatThread[] {
@@ -261,7 +270,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		for (const [key, run] of runs) if (key.startsWith(`${chatId}\u0000`)) run.controller.abort();
 	}
 	return { list, ask, watch, snapshot, setOpen, stop, stopAll,
-		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve() };
+		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve(),
+		hasActive: () => runs.size > 0 };
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
@@ -281,3 +291,8 @@ export const sideChats: SideChatService = ((globalThis as typeof globalThis & Si
 	chatStore: stores.chatStore, engineFor: productionEngineFor, beforeAsk: awaitCompaction,
 	instructions: () => composeSideChatInstructions(effectiveSettings().agent.prompts),
 }));
+
+export function hasActiveSideChats(): boolean {
+	return sideChats.hasActive();
+}
+registerActiveWorkProbe("side-chat", hasActiveSideChats);

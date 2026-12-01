@@ -18,6 +18,8 @@
  * (status error "Aborted by learner" + the abort steer); the runner only unwinds.
  */
 
+import { registerActiveWorkProbe } from "../../core/restore-gate.ts";
+
 interface LhAbortGlobal {
 	__lhJobAborts?: Map<string, AbortController>;
 }
@@ -47,6 +49,11 @@ export function unregisterJobAbort(jobId: string): void {
 export function isJobLive(jobId: string): boolean {
 	return registry().has(jobId);
 }
+
+export function hasLiveJobs(): boolean {
+	return registry().size > 0;
+}
+registerActiveWorkProbe("live-jobs", hasLiveJobs);
 
 /** Abort a running job's loop. Returns false when no controller is live —
  * the job's loop is not executing. The endpoint separately refuses abort

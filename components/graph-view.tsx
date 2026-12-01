@@ -1150,6 +1150,12 @@ export function GraphView({
 	useServerEvent("topics-changed", () => {
 		setRefreshTick((t) => t + 1);
 	});
+	useServerEvent("sources-changed", () => {
+		setRefreshTick((t) => t + 1);
+	});
+	useServerEvent("chats-changed", () => {
+		setRefreshTick((t) => t + 1);
+	});
 	useEffect(() => {
 		readPipelineStatus();
 		return () => {

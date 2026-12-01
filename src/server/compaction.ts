@@ -29,6 +29,7 @@
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
+import { isRestoreBlocked, registerActiveWorkProbe } from "../core/restore-gate.ts";
 import {
 	activeCompactionOf,
 	buildCompactionPrompt,
@@ -141,6 +142,11 @@ export function compactionInFlight(chatId: string): boolean {
 	return state().inFlight.has(chatId);
 }
 
+export function hasActiveCompactions(): boolean {
+	return state().inFlight.size > 0;
+}
+registerActiveWorkProbe("compaction", hasActiveCompactions);
+
 /** Await any in-flight compaction for the chat — the structural gate
  *  every model interaction for the chat passes through. */
 export async function awaitCompaction(chatId: string): Promise<void> {
@@ -189,6 +195,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 	// may claim ownership while ensureCompacted awaits the structural gate.
 	// There is no await between this check and starting the summary; an
 	// already-running compaction is still awaited by every preflight.
+	if (isRestoreBlocked()) return;
 	if (isTurnRunning(chatId)) return;
 	const record = deps.chatStore.getChat(chatId);
 	if (!record) return;
@@ -301,6 +308,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
  * under concurrency through the registry mutex.
  */
 export async function ensureCompacted(deps: CompactionDeps, chatId: string): Promise<void> {
+	if (isRestoreBlocked()) return;
 	// Skipped under tests, the extraction-trigger precedent: scripted
 	// chats are fixtures — the service itself is tested directly with an
 	// injected summarizer.
@@ -342,6 +350,7 @@ export async function ensureCompacted(deps: CompactionDeps, chatId: string): Pro
  * whatever this leaves running.
  */
 export function kickCompaction(buildDeps: () => CompactionDeps | null, chatId: string): void {
+	if (isRestoreBlocked()) return;
 	if (state().inFlight.has(chatId)) return;
 	const deps = buildDeps();
 	if (!deps || deps.canStart?.() === false) return;

@@ -37,7 +37,7 @@ function writeJob(record: JobRecord): void {
 		...(strict ? { mode: 0o600 } : {}),
 	});
 	if (strict && process.platform !== "win32") {
-		const directory = fs.openSync(JOBS_DIR, "r");
+		const directory = fs.openSync(/* turbopackIgnore: true */ JOBS_DIR, "r");
 		try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
 	}
 }
@@ -132,7 +132,7 @@ function deleteJobsForChat(chatId: string): number {
 	let removed = 0;
 	for (const job of listJobs(chatId)) {
 		try {
-			fs.unlinkSync(jobFile(job.id));
+			fs.unlinkSync(/* turbopackIgnore: true */ jobFile(job.id));
 			removeLeftoverTemps(jobFile(job.id));
 			removed++;
 		} catch {

@@ -17,6 +17,7 @@
 
 import path from "node:path";
 import type { GraphNode } from "../../core/contracts.ts";
+import { incrementTopicAssignInFlight, decrementTopicAssignInFlight } from "../../core/restore-gate.ts";
 import type {
 	TopicOrganizationStore,
 	ChatStore,
@@ -154,6 +155,8 @@ export async function runTopicAssign(
 	nodes: readonly GraphNode[],
 	deps: TopicAssignDeps,
 ): Promise<number | null> {
+	incrementTopicAssignInFlight();
+	try {
 	if (!deps.engine) {
 		console.info("[topic-assign] skipped — no engine configured");
 		return null;
@@ -341,6 +344,9 @@ export async function runTopicAssign(
 		`${Object.keys(allAssignments).length}/${toClassify.length} nodes assigned`,
 	);
 	return nextOrg.topics.length;
+	} finally {
+		decrementTopicAssignInFlight();
+	}
 }
 
 /** Parse the LLM's JSON response, supporting both direct { "n_...": "Topic" }

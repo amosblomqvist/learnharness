@@ -20,7 +20,8 @@
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
+import { tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -82,6 +83,9 @@ async function readNotesFile(file: File): Promise<NotesFile> {
 }
 
 export async function POST(request: Request) {
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
 	let form: FormData;
 	try {
 		form = await readBoundedFormData(request, MAX_IMPORT_BODY_BYTES);
@@ -143,4 +147,7 @@ export async function POST(request: Request) {
 	});
 	await Promise.all(workers);
 	return Response.json({ results });
+	} finally {
+		release();
+	}
 }

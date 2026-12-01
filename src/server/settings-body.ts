@@ -26,6 +26,7 @@ import type {
 	GraphSettings,
 	ModelsSettings,
 	StudyTimeSettings,
+	SyncSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
@@ -550,6 +551,26 @@ export function parseCustomModelOverridesBody(
 	return { ok: true, settings: out };
 }
 
+/** sync: { enabled?: boolean; provider?: "google-drive"; autoSync?: boolean } */
+export function parseSyncSettingsBody(body: unknown): SettingsBodyResult<SyncSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: SyncSettings = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.provider !== undefined) {
+		if (raw.provider !== "google-drive") return { ok: false, error: 'provider must be "google-drive"' };
+		settings.provider = raw.provider;
+	}
+	if (raw.autoSync !== undefined) {
+		if (typeof raw.autoSync !== "boolean") return { ok: false, error: "autoSync must be a boolean" };
+		settings.autoSync = raw.autoSync;
+	}
+	return { ok: true, settings };
+}
+
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
@@ -563,6 +584,7 @@ export const SETTINGS_SECTIONS = {
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 	studyTime: parseStudyTimeSettingsBody,
+	sync: parseSyncSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

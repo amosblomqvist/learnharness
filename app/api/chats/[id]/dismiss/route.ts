@@ -21,10 +21,13 @@
  * the current saved occurrence, then park and abort the owner here.
  */
 import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
-import { abortTurn, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility } from "@/src/server";
-import { isChatArchived } from "@/src/core";
+import { abortTurn, assertNotRestoring, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility } from "@/src/server";
+import { isChatArchived, tryEnterAdmittedWrite } from "@/src/core";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
 	const { id } = await ctx.params;
 	if (isChatArchived(stores.chatOrganizationStore.read(), id)) return Response.json({ error: "Archived conversations are read-only" }, { status: 400 });
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
@@ -81,4 +84,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	stores.chatStore.saveMessages(id, [...chat.messages, ...appends]);
 	emit("record-changed", { chatId: id });
 	return Response.json({ ok: true });
+	} finally {
+		release();
+	}
 }

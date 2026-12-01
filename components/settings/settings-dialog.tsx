@@ -33,9 +33,10 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon, type LucideIcon } from "lucide-react";
+import { BotIcon, CloudIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, Clock3Icon, type LucideIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
+import { useOptionalServerEvent } from "@/components/server-events";
 import {
 	CURRENT_SETTINGS_VERSION,
 	resolveSettings,
@@ -43,6 +44,7 @@ import {
 	type AppearanceSettings,
 	type CompactionSettings,
 	type GraphSettings,
+	type SyncSettings,
 	type UserSettings,
 	type StudyTimeSettings,
 } from "@/src/core";
@@ -63,6 +65,7 @@ import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 import { StudyTimeSection } from "./study-time-section.tsx";
+import { SyncSection } from "./sync-section.tsx";
 
 /** Owner (2026-09-20): hints earn their place — mechanics-explaining
  *  prose is out; only the keyboard note stays (storage location is a
@@ -74,6 +77,7 @@ const SECTIONS = [
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
 	{ id: "studyTime", label: "Study time", icon: Clock3Icon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
+	{ id: "sync", label: "Sync", icon: CloudIcon },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"] | "plugins" | "core-plugins" | `plugin:${string}`;
@@ -273,7 +277,7 @@ export function SettingsDialogBody({
 
 	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT.
 	// A GET started before a newer acknowledged save cannot roll it back.
-	useEffect(() => {
+	const fetchSettings = useCallback(() => {
 		const authority = writeOrder.current;
 		const acknowledgedAtRead = authority.acknowledged;
 		let alive = true;
@@ -294,12 +298,18 @@ export function SettingsDialogBody({
 		return () => { alive = false; };
 	}, [writeOrder]);
 
+	useEffect(() => fetchSettings(), [fetchSettings]);
+
+	useOptionalServerEvent("settings-changed", () => {
+		fetchSettings();
+	});
+
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
 	 *  schema mistake caught by the validation surface). */
 	const write = useCallback(
 		async (
-			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime",
+			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime" | "sync",
 			body: object,
 		): Promise<boolean> => {
 			const ticket = ++writeOrder.current.issued;
@@ -552,6 +562,11 @@ export function SettingsDialogBody({
 			{active === "studyTime" && (
 				<SettingsSection title="Study time" testid="section-study-time">
 					<StudyTimeSection studyTime={record.studyTime} resolved={resolveSettings(record).studyTime} onSectionChange={(next: StudyTimeSettings) => write("studyTime", next)} />
+				</SettingsSection>
+			)}
+			{active === "sync" && (
+				<SettingsSection title="Sync" testid="section-sync">
+					<SyncSection sync={record.sync} resolved={resolveSettings(record).sync} onSectionChange={(next: SyncSettings) => write("sync", next)} />
 				</SettingsSection>
 			)}
 						</div>

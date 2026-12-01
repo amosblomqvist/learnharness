@@ -30,6 +30,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { useOptionalServerEvent } from "@/components/server-events";
 import {
 	BUILTIN_THEMES,
 	effectiveColors,
@@ -234,6 +235,20 @@ export function AppearanceProvider({
 		// seeds the record synchronously into the provider's initial state.
 		setDelta(next);
 	}, []);
+
+	useOptionalServerEvent("settings-changed", () => {
+		void refreshThemes();
+		void fetch("/api/settings")
+			.then((res) => (res.ok ? res.json() : null))
+			.then((body: { settings?: { appearance?: AppearanceSettings } | null } | null) => {
+				if (body && "settings" in body) {
+					onAppearanceChange(body.settings?.appearance);
+				}
+			})
+			.catch(() => {
+				/* keep current appearance when refetch fails */
+			});
+	});
 
 	const value = useMemo(
 		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),

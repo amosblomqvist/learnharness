@@ -18,6 +18,8 @@
  * have shapes worth checking and docs worth showing).
  */
 
+import { CUSTOM_AUTH_BINDING } from "./custom-provider-auth.ts";
+
 /** One curated key entry. `id` is the env-var/file key name. */
 export interface AuthKeyInfo {
 	id: string;
@@ -152,6 +154,16 @@ export const CUSTOM_PROVIDER = {
 	envVar: "CUSTOM_OPENAI_API_KEY",
 	label: "Custom endpoint",
 } as const;
+
+/** System-managed auth keys hidden from process.env and GET /api/keys. */
+export function isHiddenSystemAuthKey(id: string): boolean {
+	return id === CUSTOM_AUTH_BINDING || id.startsWith("SYNC_");
+}
+
+/** Reserved auth keys that cannot be modified or deleted via generic /api/keys/:id. */
+export function isReservedAuthWriteKey(id: string): boolean {
+	return isHiddenSystemAuthKey(id) || id === CUSTOM_PROVIDER.envVar;
+}
 
 /** Every distinct env var a model-provider key rides in (the write side's
  *  writability check — see isProviderEnvVar below; also drives which

@@ -43,6 +43,7 @@ import {
 	type ModelSlot,
 	type ModelSlotName,
 	type RoleModelOverride,
+	type SyncSettings,
 	type UserSettings,
 } from "./settings.ts";
 
@@ -100,6 +101,7 @@ export interface EffectiveSettings {
 	 *  section resolves to the factory 150k. */
 	compaction: Required<CompactionSettings>;
 	studyTime: Required<import("./settings.ts").StudyTimeSettings>;
+	sync: Required<SyncSettings>;
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
@@ -257,6 +259,11 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		studyTime: {
 			idleMinutes: record?.studyTime?.idleMinutes ?? FACTORY_SETTINGS.studyTime.idleMinutes,
 			weekStart: record?.studyTime?.weekStart ?? FACTORY_SETTINGS.studyTime.weekStart,
+		},
+		sync: {
+			enabled: record?.sync?.enabled ?? FACTORY_SETTINGS.sync.enabled,
+			provider: record?.sync?.provider ?? FACTORY_SETTINGS.sync.provider,
+			autoSync: record?.sync?.autoSync ?? FACTORY_SETTINGS.sync.autoSync,
 		},
 		customProvider: {
 			baseUrl: record?.customProvider?.baseUrl ?? "",

@@ -11,6 +11,7 @@ import { accumulateJobUsage, piUsageToStep } from "../core/contracts/jobs.ts";
 import type { PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { runSubagent } from "./subagents/pi-run.ts";
+import { isRestoreSwapping } from "../core/restore-gate.ts";
 
 /** Host observability only: never project prompts, inputs, transcripts or results. */
 export type PluginWorkerActivityMetadata = Pick<PluginTaskRecord,
@@ -106,6 +107,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 	};
 	const commit = (t: Task, record: PluginTaskRecord) => {
 		if (disposed || t.closed) throw new Error("Task writer is closed");
+		if (isRestoreSwapping()) throw new Error("Restore swap in progress");
 		if (t.poisoned) throw t.poisoned;
 		const next = clone({ ...record, updatedAt: new Date().toISOString() });
 		try { deps.store.save(next); }
@@ -256,7 +258,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			return () => { if (definitions.get(d.id) !== d) return; definitions.delete(d.id); for (const t of tasks.values()) if (t.record.definitionId === d.id && !terminal(t.record)) finish(t, "interrupted", { code: "interrupted", message: "Worker definition unregistered" }); };
 		},
 		start(definitionId, input) {
-			open(); id(definitionId, "worker id");
+			open(); if (isRestoreSwapping()) throw new Error("Restore swap in progress"); id(definitionId, "worker id");
 			const options = acceptedOptions(input);
 			const existing = [...tasks.values()].find(t => t.record.requestId === options.requestId);
 			if (existing) {

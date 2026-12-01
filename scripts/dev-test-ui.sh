@@ -90,6 +90,26 @@ cat << 'EOF' > "$DATA_DIR/plugins-state.json"
 }
 EOF
 
+# Seed trusted-plugins.json for the 4 mock community plugins
+DATA_DIR="$DATA_DIR" ROOT="$ROOT" node --input-type=module -e '
+import fs from "node:fs";
+import path from "node:path";
+import { computeCommunityPluginRevision, recordTrustedCommunityPlugin, trustedPluginsPathFor } from "./src/server/plugin-host.ts";
+
+const dataDir = process.env.DATA_DIR;
+const rootDir = process.env.ROOT;
+const pluginsDir = path.join(dataDir, "plugins");
+const trustFile = trustedPluginsPathFor(pluginsDir);
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
+for (const id of ["concurrency-lab", "multi-mode", "algo-visualizer", "quantum-sim"]) {
+	const pluginRoot = path.join(pluginsDir, id);
+	if (fs.existsSync(pluginRoot)) {
+		const rev = computeCommunityPluginRevision(pluginRoot, id, pkg.version);
+		recordTrustedCommunityPlugin(trustFile, id, rev);
+	}
+}
+'
+
 export LH_DATA_DIR="$DATA_DIR"
 export PORT
 

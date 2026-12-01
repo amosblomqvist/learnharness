@@ -27,6 +27,7 @@
 import { spawn } from "node:child_process";
 import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
+import { verifySyncRuntime } from "./smoke-sync-runtime.mjs";
 import { createPluginSmokeFixture, verifyPluginServer } from "./smoke-plugin-runtime.mjs";
 import { verifyCorePlugins } from "./smoke-core-plugins.mjs";
 import { verifyCompressionRuntime } from "./smoke-compression-runtime.mjs";
@@ -48,7 +49,7 @@ const RUNTIME = ELECTRON_MODE ? createRequire(import.meta.url)("electron") : pro
 const POLL_MS = 500;
 const BOOT_TIMEOUT_MS = 30_000;
 /** GET-only probes — the routes that exercised today's failure class. */
-const PROBES = ["/api/graph", "/api/models", "/api/settings", "/api/plugins"];
+const PROBES = ["/api/graph", "/api/models", "/api/settings", "/api/plugins", "/api/sync"];
 
 if (!fs.existsSync(path.join(SOURCE_STANDALONE, "server.js"))) {
 	console.error("[smoke-server] .next/standalone/server.js missing — run next build first.");
@@ -98,6 +99,8 @@ async function main() {
 	verifyDemoRuntime(standalone, RUNTIME);
 	// /api/models only reads catalogs; initialize the real lazy SDK offline too.
 	verifyProviderRuntime(standalone, RUNTIME);
+	// /api/sync status alone never loads Google Drive, chokidar, p-queue, or p-retry.
+	verifySyncRuntime(standalone, RUNTIME);
 	// A plain GET without Accept-Encoding never exercises gzip backpressure.
 	verifyCompressionRuntime(standalone, RUNTIME);
 	const port = await freePort();
