@@ -27,8 +27,6 @@
 import { spawn } from "node:child_process";
 import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
-import { createPluginSmokeFixture, verifyPluginServer } from "./smoke-plugin-runtime.mjs";
-import { verifyCorePlugins } from "./smoke-core-plugins.mjs";
 import { verifyCompressionRuntime } from "./smoke-compression-runtime.mjs";
 import { createRequire } from "node:module";
 import * as fs from "node:fs";
@@ -40,7 +38,6 @@ import * as path from "node:path";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCE_STANDALONE = path.join(ROOT, ".next", "standalone");
 const ISOLATED_MODE = process.argv.includes("--isolated");
-const BROWSER_MODE = process.argv.includes("--browser");
 let isolatedRoot;
 const ELECTRON_MODE = process.argv.includes("--electron");
 const RUNTIME = ELECTRON_MODE ? createRequire(import.meta.url)("electron") : process.execPath;
@@ -48,7 +45,7 @@ const RUNTIME = ELECTRON_MODE ? createRequire(import.meta.url)("electron") : pro
 const POLL_MS = 500;
 const BOOT_TIMEOUT_MS = 30_000;
 /** GET-only probes — the routes that exercised today's failure class. */
-const PROBES = ["/api/graph", "/api/models", "/api/settings", "/api/plugins"];
+const PROBES = ["/api/graph", "/api/models", "/api/settings"];
 
 if (!fs.existsSync(path.join(SOURCE_STANDALONE, "server.js"))) {
 	console.error("[smoke-server] .next/standalone/server.js missing — run next build first.");
@@ -106,14 +103,13 @@ async function main() {
 	const dataDir = path.join(home, "data");
 	const authFile = path.join(home, "auth.json");
 	fs.writeFileSync(authFile, "{}\n", "utf-8");
-	createPluginSmokeFixture(home);
 	const imports = [];
 	if (ISOLATED_MODE) {
 		// Reject absolute import escapes as well as incidental upward resolution.
 		const guard = path.join(home, "payload-import-guard.mjs");
 		fs.writeFileSync(guard, `import {registerHooks} from 'node:module'; import {realpathSync} from 'node:fs'; import path from 'node:path'; import {fileURLToPath} from 'node:url';
-const roots = ${JSON.stringify([standalone, path.join(home, "data", "plugins")])}.map(p=>realpathSync(p));
-registerHooks({resolve(specifier,context,next){ const result=next(specifier,context); if(result.url.startsWith('file:')) { const file=realpathSync(fileURLToPath(result.url)); if(!roots.some(root=>file===root || file.startsWith(root+path.sep))) throw new Error('Import escaped standalone/plugin payload: '+file); } return result; }});`);
+const roots = ${JSON.stringify([standalone])}.map(p=>realpathSync(p));
+registerHooks({resolve(specifier,context,next){ const result=next(specifier,context); if(result.url.startsWith('file:')) { const file=realpathSync(fileURLToPath(result.url)); if(!roots.some(root=>file===root || file.startsWith(root+path.sep))) throw new Error('Import escaped standalone payload: '+file); } return result; }});`);
 		imports.push("--import", guard);
 	}
 
@@ -195,14 +191,6 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 			if (status !== 200) throw new Error(`GET ${route} → ${status} (expected 200)`);
 			console.log(`[smoke-server] GET ${route} → 200`);
 		}
-		await verifyCorePlugins({ root: ROOT, standalone, dataDirectory: dataDir, url });
-		await verifyPluginServer(url, home);
-		if (BROWSER_MODE) {
-			const { verifyPluginBrowser } = await import("./smoke-plugin-browser.mjs");
-			const evidenceDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-plugin-browser-evidence-"));
-			console.log("[smoke-server] browser evidence:", evidenceDirectory);
-			await verifyPluginBrowser(url, { scratchDirectory: evidenceDirectory });
-		}
 	} catch (err) {
 		failed = err;
 	} finally {
@@ -219,7 +207,7 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		dumpTail();
 		throw failed;
 	}
-	console.log(`[smoke-server] smoke passed — the packaged server boots and serves${ISOLATED_MODE ? " outside the source checkout" : ""}${BROWSER_MODE ? ", including live plugin UI" : ""}.`);
+	console.log(`[smoke-server] smoke passed — the packaged server boots and serves${ISOLATED_MODE ? " outside the source checkout" : ""}.`);
 }
 
 main().catch((err) => {

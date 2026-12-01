@@ -38,8 +38,9 @@ const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContext
 const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
 const artifactUiRoute = await import("../app/api/chats/[id]/artifact-ui/route.ts");
 import type { LhMessage } from "../src/core/index.ts";
-const { claimPreparingTurn } = await import("../src/server/turn-preparation.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
+/** Claims the per-session turn gate the way a live teacher turn does. */
+const claimPreparingTurn = (chatId: string) => beginTurn(chatId) ? { finish: () => endTurn(chatId) } : null;
 
 after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });

@@ -279,15 +279,9 @@ export type Dictation = {
 
 /**
  * Shared capture engine with one synchronous window-wide recording owner.
- * Each primary run captures its main/question or explicit side destination.
+ * Each run captures its main/question or explicit side destination.
  */
-export function useDictation({ append, destination = "primary", disabled = false }: {
-	append: (text: string) => void;
-	/** Explicit destinations never register or consult the core primary target. */
-	destination?: "primary" | "explicit";
-	disabled?: boolean;
-}): Dictation {
-	const primary = destination === "primary";
+export function useDictation({ append }: { append: (text: string) => void }): Dictation {
 	const owner = useRef(Symbol("dictation")).current;
 	const { getLanguage } = useDictationLanguage();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
@@ -298,8 +292,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 	const [destinationId, setDestinationId] = useState("main");
 	const destinationRef = useRef<DictationDestination | null>(null);
-	const disabledRef = useRef(disabled);
-	disabledRef.current = disabled;
 	const [error, setError] = useState<string | null>(null);
 	/** Latest RMS from the worklet — the meter samples this (dictate pattern). */
 	const levelRef = useRef(0);
@@ -307,13 +299,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const appendRef = useRef(append);
 	appendRef.current = append;
 	useEffect(() => {
-		if (!primary) return;
 		const target = (text: string) => appendRef.current(text);
 		composerTarget = target;
 		return () => {
 			if (composerTarget === target) composerTarget = null;
 		};
-	}, [primary]);
+	}, []);
 
 	// Live machinery (non-render values). The MediaStream tracks stop and
 	// the per-run nodes disconnect on teardown; the socket is recreated per
@@ -417,12 +408,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 
 	const start = useCallback(async (destination?: DictationDestination) => {
-		if (disabledRef.current || phaseRef.current !== "idle") return;
+		if (phaseRef.current !== "idle") return;
 		if (recordingOwner !== null && recordingOwner !== owner) {
 			setError(DICTATION_ACTIVE_ELSEWHERE);
 			return;
 		}
-		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
+		const target = destination ?? { id: "main", append: questionTarget ?? appendRef.current };
 		destinationRef.current = target;
 		setDestinationId(target.id);
 		recordingOwner = owner;
@@ -514,7 +505,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 		if (gen !== genRef.current) return;
 		setPhase("recording");
-	}, [enqueue, cleanup, getLanguage, owner, primary, setPhase]);
+	}, [enqueue, cleanup, getLanguage, owner, setPhase]);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -574,12 +565,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 	// Publish finish() for the sibling subtrees (the pending question's
 	// dock) — registered for as long as this page owns the hook.
 	useEffect(() => {
-		if (!primary) return;
 		dictationFinisher = finish;
 		return () => {
 			if (dictationFinisher === finish) dictationFinisher = null;
 		};
-	}, [finish, primary]);
+	}, [finish]);
 
 	const toggleFor = useCallback((destination?: DictationDestination) => {
 		if (phaseRef.current === "idle") void start(destination);
@@ -600,7 +590,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			cleanup(false);
 		};
 	}, [cleanup]);
-	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
+	useEffect(() => registerController(owner, { primary: true, toggle, cancel }), [owner, toggle, cancel]);
 
 	return {
 		phase,
@@ -630,7 +620,7 @@ export function useDictation({ append, destination = "primary", disabled = false
  *   error     the wide button again, label swapped for the failure reason
  *             (full text in the tooltip), cleared on the next click.
  */
-export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
+export function DictationBar({ dictation }: { dictation: Dictation }) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const runtime = useRuntimeStatus();
@@ -705,7 +695,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 							toggle();
 						}
 					}}
-					disabled={disabled || blocked || setup?.kind === "progress" || retrying || requesting}
+					disabled={blocked || setup?.kind === "progress" || retrying || requesting}
 					aria-label={setupLabel ?? (error ? `Dictation failed: ${error}` : "Start dictation")}
 					data-testid="dictation-toggle"
 					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-sm border border-border font-ui text-xs text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground"

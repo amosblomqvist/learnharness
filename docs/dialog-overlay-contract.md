@@ -1,16 +1,6 @@
 # Dialog, popup, and interaction contract
 
-Core UI and plugin UI share interaction ownership, keyboard routing, focus and dismissal
-rules. Plugins use public `ctx.ui` helpers; the implementation modules described below
-are private host infrastructure, not plugin imports.
-
-## Plugin presentation
-
-Public plugin dialogs and page-body surfaces have no visible host title/header row.
-Their required title supplies the accessible name. A muted corner X floats above
-edge-aligned scrolling content; plugins own visible headings and bottom actions.
-Surfaces fill their page-body bounds. `background?: "dimmed" | "opaque"` controls the
-surface background; the default `"dimmed"` uses the Chains-like translucent/blurred paint.
+The UI shares interaction ownership, keyboard routing, focus and dismissal rules.
 
 ## Interaction ownership
 
@@ -111,58 +101,21 @@ closure top-down through normal callbacks:
   until a layer disappears or queue deferred navigation.
 - Retarget Settings only after return-to succeeds, preserving section/deep-link state.
 
-Paint order is not lifetime ownership: unloading a plugin dialog below global Settings
-does not destroy Settings.
-
 ## Surface families
 
 | Family | Examples | Behavior |
 | --- | --- | --- |
-| Modal dialogs | Settings, setup, confirmations, provider connections, plugin dialogs, keyboard cheat sheet | Modal focus/accessibility/scroll isolation and domain-specific close guards. |
-| Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, plugin menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
+| Modal dialogs | Settings, setup, confirmations, provider connections, keyboard cheat sheet | Modal focus/accessibility/scroll isolation and domain-specific close guards. |
+| Anchored menus/popups | Model/thinking/provider/font/language menus, context menus, graph/statistics panels | Owner-scoped interaction with each popup's geometry, search/arrows, outside-pointer, scroll-close and focus-return rules. |
 | Content-area views | Chains browser, expanded diagrams/figures, expanded full plan | Main-content bounds with sidebar interaction, not viewport-modal isolation. |
 | Inline/noninteractive UI | Activity disclosures, notifications/update banners, drag previews | No modal interaction layer. |
-
-### Plugin menu repeated-anchor toggle
-
-Within one plugin UI owner, repeated `openMenu` calls for the exact same anchor element
-toggle the existing menu closed, synchronously even before React mounts it. Closing calls
-the existing menu's latest `onClose` once and returns an inert handle for the repeated call.
-The incoming props/callback do not create another menu. Different owners and anchors
-retain independent behavior.
-
-Outside clicks (including another button), action dismissal, Escape-only anchor focus
-return and error/async behavior retain their normal semantics. Caller/plugin/surface
-expiry or explicit disposal clears the anchor registration without synthesizing `onClose`;
-stale handles cannot affect a later menu.
-
-### Plugin knowledge picker
-
-The controlled `mountKnowledgePicker` uses the real Chains interface and selection/source
-organization operations. Presentation depends on the invocation owner:
-
-- A plugin/native page or page-body surface opens a main-content-pane `view`, excluding
-  the sidebar and leaving it interactive.
-- A dialog, Settings or another modal ancestor opens a full-window modal, with its parent
-  painted and the background/sidebar inactive.
-
-The host captures owner and bounds; plugins do not supply an origin option. Navigation
-away from the source page or expiry of the exact owner/widget closes pending/open pickers.
-Covering a live origin retains mounted state. A global-modal origin follows its actual
-modal/widget lifetime, not an unrelated background route.
-
-Both presentations reserve native-window control clearance without adding a sidebar-reopen
-control or changing the background sidebar preference. The selection action is **Done**.
-Local view paint follows interaction order, including surfaces and owned popups; global
-modal dialogs remain above this main-local stratum. Deck/library ownership stays with the
-plugin, not the picker.
 
 ## Host implementation
 
 Private implementation modules are `components/interaction-layers.tsx`,
 `components/host-dialog.tsx`, `components/menu-shell.tsx` and
 `components/popover-dismiss.ts`. They coordinate ownership and paint without owning domain
-validation, authentication cancellation, source mutations or plugin business logic.
+validation, authentication cancellation, source mutations or business logic.
 
 Modal composition uses non-looping Radix FocusScope containment, outside-content
 accessibility isolation, nested scroll isolation and host-owned portals/backdrops.

@@ -1,6 +1,3 @@
-import { Format } from "typebox/format";
-import { Settings } from "typebox/system";
-
 // Only copies created here carry this proof. An arbitrary object, even
 // a frozen one, is not evidence of ownership or stable reads (e.g. proxies).
 const immutable = new WeakSet<object>();
@@ -37,37 +34,4 @@ export function copyImmutableData<T>(value: T): T {
 	}
 	try { return copy(value) as T; }
 	catch { return value; } // Unsupported runtime data must still reach the fail-closed readers.
-}
-
-// A compiled/parsed result must not outlive a change to TypeBox's validation
-// policy or format functions. Keep one current environment, not a registry of
-// epochs. Reading entries also notices changes made outside the host's API.
-let formats = Format.Entries();
-let settings = Object.entries(Settings.Get());
-let epoch = {};
-function validationEpoch(): object {
-	const nextFormats = Format.Entries(), nextSettings = Object.entries(Settings.Get());
-	if (formats.length !== nextFormats.length || formats.some(([key, value], i) => key !== nextFormats[i]![0] || value !== nextFormats[i]![1]) ||
-		settings.length !== nextSettings.length || settings.some(([key, value], i) => key !== nextSettings[i]![0] || value !== nextSettings[i]![1])) {
-		formats = nextFormats; settings = nextSettings; epoch = {};
-	}
-	return epoch;
-}
-
-/** Internal identity cache for reads of host-owned immutable data. One context
- * per weak key, with no strong history retention, global content keys or capacity
- * policy. Unowned inputs/contexts always take the original validation path. */
-export class ImmutableReadCache<T> {
-	private entries = new WeakMap<object, { context: unknown; epoch: object; value: T }>();
-	read(input: unknown, context: unknown, compute: () => T): T {
-		if (input === null || typeof input !== "object" || !immutable.has(input) || !immutableValue(context)) return compute();
-		const currentEpoch = validationEpoch(), previous = this.entries.get(input);
-		if (previous && previous.context === context && previous.epoch === currentEpoch) return previous.value;
-		const value = copyImmutableData(compute());
-		this.entries.set(input, { context, epoch: currentEpoch, value });
-		return value;
-	}
-	seed(input: object, context: unknown, value: T): void {
-		if (immutable.has(input) && immutableValue(context)) this.entries.set(input, { context, epoch: validationEpoch(), value: copyImmutableData(value) });
-	}
 }

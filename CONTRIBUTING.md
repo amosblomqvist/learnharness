@@ -8,8 +8,6 @@ Discuss meaningful changes to the project’s vision, teaching methodology, agen
 
 A fix restores intended behavior; changing what the intended behavior should be is a design proposal. If that behavior is unclear, discuss it first. A fix that requires major architectural or storage changes still needs agreement on the approach.
 
-Plugins are the intended home for optional capabilities that do not belong in core. The plugin infrastructure is still under development, so discuss the use case rather than assuming a stable extension point exists.
-
 ## Before starting
 
 Check existing issues and PRs for related work, and coordinate before starting a parallel implementation. An open issue is not, by itself, agreement to implement a proposal.
