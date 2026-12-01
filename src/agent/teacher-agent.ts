@@ -201,8 +201,26 @@ function makeQuestionStopper(kind: AgentKind) {
 	};
 }
 
+/** The tools that teach the learner — refused until the lesson's plan map
+ *  exists (the plan is mandatory; plan_init, ask, fs/read tools stay open). */
+const PLAN_GATED_TOOLS: ReadonlySet<string> = new Set([sendToUserTool.name, "quiz", "explain", "demo", "visual"]);
+export const PLAN_REQUIRED_TEXT = "Create the lesson plan with plan_init before teaching.";
+
+/** Wrap the teaching tools so they return an error result while `hasPlan()`
+ *  is false (read live per call, so a plan_init earlier in the same turn counts). */
+export function requirePlanBeforeTeaching(tools: AgentTool<any, any>[], hasPlan: () => boolean): AgentTool<any, any>[] {
+	return tools.map((tool) => PLAN_GATED_TOOLS.has(tool.name)
+		? {
+			...tool,
+			execute: async (...args: Parameters<AgentTool<any, any>["execute"]>) => hasPlan()
+				? tool.execute(...args)
+				: { content: [{ type: "text" as const, text: PLAN_REQUIRED_TEXT }], details: { tool: tool.name, planRequired: true }, isError: true },
+		}
+		: tool);
+}
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
+	hasPlan?: () => boolean, practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
@@ -217,7 +235,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
-	const builtinTools = [
+	const sessionTools = [
 		...tools.map((tool) => tool.name === "read" && tool.execute === readTool.execute
 			? { ...tool, execute: createReadTool(engine.model).execute as AgentTool<any>["execute"] }
 			: tool),
@@ -225,6 +243,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
 	];
+	const builtinTools = kind === "teacher" && hasPlan ? requirePlanBeforeTeaching(sessionTools, hasPlan) : sessionTools;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;
@@ -355,7 +374,7 @@ export function createTeacherAgent(
 	const tools = opts.tools ?? (ctx ? createTeacherTools(ctx, opts.toolToggles) : bareQuestionTools());
 	return baseAgentOptions("teacher", opts, Object.values(tools), ctx
 		? nodeId => ctx.chatStore.getChat(ctx.chatId)?.tree?.nodes.some(node => node.id === nodeId) ?? false
-		: undefined);
+		: undefined, ctx ? () => !!ctx.chatStore.getChat(ctx.chatId)?.tree : undefined);
 }
 
 /** The bare teach question set (tests, bare agents): quiz with the shared
@@ -402,7 +421,7 @@ export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOp
 	// Explicit test registries bypass all builtin construction and contributions.
 	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
 	const gate = createPracticeGate(ctx);
-	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
+	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, undefined, { gate, graphNodes: ctx.graphNodes });
 }
 
 export type ProberAgent = ReturnType<typeof createProberAgent>;
