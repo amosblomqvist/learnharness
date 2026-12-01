@@ -49,17 +49,12 @@ it("the appearance mapping changes ONLY the shared code token, normal permits ra
   assert.deepEqual(appearanceVars(resolveAppearance({ codeLigatures: false }), DEFAULT_THEME), off);
 });
 
-it("native inline/fenced code and both CodeMirror modes opt in without changing prose or diagrams", () => {
+it("native inline/fenced code opts in without changing prose or diagrams", () => {
   const native = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-  const plugin = readFileSync(new URL("../plugins/coding-questions/src/styles.css", import.meta.url), "utf8");
   const rule = /([^{}]+)\{[^{}]*font-variant-ligatures:\s*var\(--lh-code-ligatures, none\);[^{}]*\}/g;
   const selectors = [...native.matchAll(rule)].map(match => match[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim());
   assert.deepEqual(selectors, ['[data-streamdown="inline-code"],\n[data-streamdown="code-block"] :is(pre, code)']);
-  const pluginSelectors = [...plugin.matchAll(rule)].map(match => match[1]!.trim());
-  assert.deepEqual(pluginSelectors, [".lh-coding-question .cm-scroller"]);
   assert.equal((native.match(/font-variant-ligatures:/g) ?? []).length, 1);
-  assert.equal((plugin.match(/font-variant-ligatures:/g) ?? []).length, 1);
-  assert.ok(!pluginSelectors[0]!.includes("contenteditable"), "the same rule covers editable and read-only editors");
 });
 
 it("the Appearance switch preserves siblings, applies immediately through the provider, and toggles back OFF", async () => {

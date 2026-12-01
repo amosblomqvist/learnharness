@@ -51,31 +51,6 @@ describe("activity dock pure layer", () => {
 		assert.equal(blobs[1]!.id, "new");
 	});
 
-	it("standalone plugin workers share native row accounting without inventing a session identity", () => {
-		const feed: ActivityFeed = { jobs: [], extractions: [], pluginWorkers: [{
-			id: "my-plugin:task-1", taskId: "task-1", pluginId: "my-plugin", definitionId: "analyzer",
-			status: "running", title: "My plugin · analyzer", model: { provider: "offline", id: "fixture" },
-			createdAt: new Date(NOW - 10_000).toISOString(), updatedAt: new Date(NOW).toISOString(),
-			activity: "tool: inspect", costUsd: 0.004, contextLimit: 10_000,
-			usage: { model: "offline:fixture", inputTokens: 8000, outputTokens: 500, cacheReadTokens: 4000,
-				cacheWriteTokens: 0, reasoningTokens: undefined, steps: 3,
-				lastStep: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 200, cacheWriteTokens: 20, reasoningTokens: undefined } },
-		}] };
-		const blob = toBlobs(feed)[0]!;
-		assert.equal(blob.process, "plugin-worker");
-		assert.equal(blob.chatId, undefined);
-		assert.equal(blob.cost, 0.004);
-		assert.equal(blob.model, "offline:fixture");
-		assert.equal(blob.steps, 3);
-		assert.deepEqual(blob.context, { used: 330, limit: 10_000 }, "last step, including cache buckets, not cumulative usage");
-		const html = renderToStaticMarkup(<ActivitySection feed={feed} />);
-		assert.match(html, /data-testid="activity-blob-plugin-worker"/);
-		assert.match(html, /data-activity-id="my-plugin:task-1"/);
-		assert.match(html, /My plugin · analyzer/);
-		assert.match(html, /tool: inspect/);
-		assert.match(html, /data-testid="activity-abort"/);
-	});
-
 	it("per-chunk jobs (owner, 2026-09-28): one source, N rows — unique ids (React keys), one chatId, part-suffixed titles", () => {
 		const rows = [
 			{ id: "src_a#1", chatId: "src_a", part: { i: 1, n: 2 }, title: "notes.md · 1/2", phase: "extracting", startedAt: NOW - 1000 },
@@ -312,11 +287,6 @@ describe("activity section render", () => {
 
 	const stopCases: { label: string; feed: ActivityFeed; request: { kind: string; id: string } }[] = [
 		{ label: "job", feed: { jobs: [job({ id: "pdf-job", kind: "pdf" })], extractions: [] }, request: { kind: "job", id: "pdf-job" } },
-		{ label: "plugin worker", feed: { jobs: [], extractions: [], pluginWorkers: [{
-			id: "fixture-plugin:task-1", taskId: "task-1", pluginId: "fixture-plugin", definitionId: "worker",
-			status: "running", title: "Fixture worker", createdAt: new Date(NOW).toISOString(), updatedAt: new Date(NOW).toISOString(),
-			model: { provider: "offline", id: "fixture" }, costUsd: null, contextLimit: null,
-		}] }, request: { kind: "plugin-worker", id: "fixture-plugin:task-1" } },
 		{ label: "extraction chunk", feed: { jobs: [], extractions: [{
 			id: "source-1#2", chatId: "source-1", part: { i: 2, n: 3 }, title: "Notes · 2/3", phase: "extracting", startedAt: NOW,
 		}] }, request: { kind: "extraction", id: "source-1" } },

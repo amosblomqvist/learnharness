@@ -3,7 +3,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { FieldListGroup } from "../components/settings/field-list.tsx";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { mountApp } from "./helpers/mount-app.tsx";
 
 it("edits the list, shows the error line, and resets an edited list", async () => {
 	const calls: { method: string; body?: string }[] = [];
@@ -23,7 +23,7 @@ it("edits the list, shows the error line, and resets an edited list", async () =
 		}
 		return Response.json({});
 	}) as typeof globalThis.fetch;
-	const f = await mountPluginChrome({ activate() {} }, <FieldListGroup />, { pathname: "/", fetch, prepareDom: (dom) => {
+	const f = await mountApp(<FieldListGroup />, { pathname: "/", fetch, prepareDom: (dom) => {
 		Object.assign(dom.document, { oninput: null }); // React's native input path in LinkeDOM
 		const proto = dom.window.HTMLTextAreaElement.prototype;
 		Object.defineProperty(proto, "defaultValue", { configurable: true, get() { return this.textContent; }, set(text) { this.textContent = text; } });

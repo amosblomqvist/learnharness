@@ -24,10 +24,8 @@ describe("workLabel — background work in plain words", () => {
 		assert.equal(workLabel({ kind: "demo" }), "Building a demo");
 		assert.equal(workLabel({ kind: "visual" }), "Making a diagram");
 		assert.equal(workLabel({ kind: "extraction" }), "Updating the graph");
-		assert.equal(workLabel({ kind: "plugin" }), "Running a plugin");
 	});
 	it("adds what it is for", () => {
 		assert.equal(workLabel({ kind: "visual", title: "step 4" }), "Making a diagram for step 4");
-		assert.equal(workLabel({ kind: "plugin", title: "Flashcards" }), "Flashcards");
 	});
 });

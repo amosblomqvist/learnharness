@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible } from "./interaction-scope";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 
 import { navigateTreeRows as navigateChainRows } from "./tree-navigation";

@@ -38,8 +38,9 @@ const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContext
 const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
 const artifactUiRoute = await import("../app/api/chats/[id]/artifact-ui/route.ts");
 import type { LhMessage } from "../src/core/index.ts";
-const { claimPreparingTurn } = await import("../src/server/turn-preparation.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
+/** Claims the per-session turn gate the way a live teacher turn does. */
+const claimPreparingTurn = (chatId: string) => beginTurn(chatId) ? { finish: () => endTurn(chatId) } : null;
 
 after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
@@ -192,22 +193,19 @@ describe("the compaction service", () => {
 		}
 	});
 
-	it("all compaction entrypoints refuse to start while a preparation or teacher owns the session", async () => {
-		for (const ownerKind of ["preparation", "teacher"] as const) {
-			const chatId = overThresholdChat(`compact: live ${ownerKind}`);
-			const prep = ownerKind === "preparation" ? claimPreparingTurn(chatId)! : null;
-			if (!prep) assert.equal(beginTurn(chatId), true);
-			const before = summarizeCalls;
-			const original = chatStore.getChat(chatId)!.messages;
-			try {
-				await ensureCompacted(depsOf(chatId, 40_000), chatId);
-				kickCompaction(() => depsOf(chatId, 40_000), chatId);
-				await awaitCompaction(chatId);
-				assert.equal(summarizeCalls, before);
-				assert.deepEqual(chatStore.getChat(chatId)!.messages, original);
-				assert.equal(compactionInFlight(chatId), false);
-			} finally { if (prep) prep.finish(); else endTurn(chatId); }
-		}
+	it("all compaction entrypoints refuse to start while a teacher owns the session", async () => {
+		const chatId = overThresholdChat("compact: live teacher");
+		assert.equal(beginTurn(chatId), true);
+		const before = summarizeCalls;
+		const original = chatStore.getChat(chatId)!.messages;
+		try {
+			await ensureCompacted(depsOf(chatId, 40_000), chatId);
+			kickCompaction(() => depsOf(chatId, 40_000), chatId);
+			await awaitCompaction(chatId);
+			assert.equal(summarizeCalls, before);
+			assert.deepEqual(chatStore.getChat(chatId)!.messages, original);
+			assert.equal(compactionInFlight(chatId), false);
+		} finally { endTurn(chatId); }
 	});
 
 	it("a stalled competing preflight rechecks ownership at actual compaction start after its await", async () => {

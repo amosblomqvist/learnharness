@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isSubagentSteer, newestLearnerTurnFrom } from "../components/transcript-rows.ts";
-import { newGraphContextMessage, newUserMessage, type LhMarkerMessage } from "../src/core/native-messages.ts";
+import { newGraphContextMessage, newUserMessage, type LhMarkerMessage, type LhMessage } from "../src/core/native-messages.ts";
 import { projectView, type LhViewMessage } from "../src/core/view.ts";
 
 const learner = newUserMessage("Explain this step.");
@@ -27,7 +27,7 @@ for (const customType of ["subagent-steer", "subagent-abort"] as const) {
 }
 
 test("learner text and image-only rows start turns; projected data-only rows do not", () => {
-	const photo = newUserMessage("", [{ type: "image", mimeType: "image/png", data: "AA==" }]);
+	const photo = { ...newUserMessage(""), content: [{ type: "image", mimeType: "image/png", data: "AA==" }] } as LhMessage;
 	const rows = projectView([learner, photo, context]);
 	assert.equal(rows[0]?.id, learner.id);
 	assert.equal(rows[1]?.id, photo.id);

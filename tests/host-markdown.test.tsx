@@ -6,31 +6,22 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { code, type HighlightResult } from "@streamdown/code";
-import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
-import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { HostMarkdown } from "../components/host-markdown.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { MermaidError } from "../components/mermaid-error.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
-import { PluginsProvider, createPluginWindowOwner } from "../components/plugins.tsx";
-import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { SessionMermaidContext } from "../components/session-overlay.tsx";
-import type { PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { installModalDom } from "./modal-dom.ts";
 
 const source = "## Heading **ink**\n\nFirst line\nsecond line with `inline` and *emphasis*.\n\n> [!IMPORTANT]\n> Preserve this idea.\n\n| A | B |\n| --- | --- |\n| one | two |\n\n$x^2$ and \\(y^2\\).\n\n$$\n\\int_0^1 x^2\\,dx = \\tfrac13\n$$\n\n```js startLine=4\nconst answer = 42;\n```\n\n![Alt text](https://example.invalid/image.png \"Image title\")\n\n[Ordinary link](https://example.invalid/page)";
 const noControls = (container: ParentNode) => {
 	assert.equal(container.querySelector("button, details, summary, input, select, textarea, [role='button'], [data-streamdown='link-safety-modal']"), null, "display-only means controls never mount, not CSS-hidden controls");
-	assert.equal(container.querySelector("[data-testid='md-copy'], [data-testid='md-mermaid-expand'], [data-plugin-renderer], [data-streamdown='code-block-actions']"), null);
+	assert.equal(container.querySelector("[data-testid='md-copy'], [data-testid='md-mermaid-expand'], [data-streamdown='code-block-actions']"), null);
 };
 function highlighted(content: string): HighlightResult {
 	return { tokens: [[{ content, offset: 0, color: "#aabbcc" }]], fg: "#eeeeee", bg: "#111111" };
 }
-const plugin: PluginInfo = { id: "static-markdown-proof", origin: "community", enabled: true, status: "active", revision: "fixture-1", manifest: {
-	apiVersion: 1, id: "static-markdown-proof", name: "Static Markdown proof", version: "1.0.0", minAppVersion: "0.3.7", main: "main.js",
-} };
-
-async function fixture(frontend?: PluginFrontendModule) {
+async function fixture() {
 	const dom = parseHTML("<!doctype html><html><head></head><body><div id='root'></div></body></html>");
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
@@ -44,21 +35,12 @@ async function fixture(frontend?: PluginFrontendModule) {
 	const errors: string[] = [], originalError = console.error;
 	console.error = (...args) => { errors.push(args.map(String).join(" ")); };
 	const root = createRoot(document.querySelector("#root")!);
-	const owner = frontend ? createPluginWindowOwner({
-		fetch: async () => Response.json({ plugins: [plugin], directory: "/fixture/plugins" }),
-		importModule: async () => frontend, pathname: () => "/", navigate() {},
-	}) : null;
-	if (owner) window.__lhPluginWindow = owner;
-	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
-	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	return {
 		async render(children: ReactNode) {
-			await act(async () => root.render(<InteractionLayersProvider>{owner
-				? <AppRouterContext.Provider value={router}><PathnameContext.Provider value="/"><ServerEventsProvider connect={connect}><PluginsProvider>{children}</PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider>
-				: children}</InteractionLayersProvider>));
+			await act(async () => root.render(<InteractionLayersProvider>{children}</InteractionLayersProvider>));
 		},
 		async close() {
-			try { await act(async () => root.unmount()); await owner?.manager.dispose(); }
+			try { await act(async () => root.unmount()); }
 			finally {
 				restoreModal();
 				for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
@@ -144,22 +126,6 @@ it("ordinary links keep native click behavior without mounting confirmation UI",
 		assert.equal(click.defaultPrevented, false, "the static renderer does not take over link navigation");
 		assert.equal(document.querySelector("[role='dialog'], [data-streamdown='link-safety-modal']"), null);
 		noControls(document);
-	} finally { await f.close(); }
-});
-
-it("static and interactive instances isolate registered code renderers, controls, updates and plugin cleanup", async () => {
-	let mounted = 0, cleaned = 0;
-	const f = await fixture({ activate(ctx) { ctx.registerCodeBlock({ language: "lesson", mount(container) { mounted++; container.textContent = "Interactive custom lesson"; return () => { cleaned++; }; } }); } });
-	const tree = (text: string) => <><section id="host"><HostMarkdown text={text} /></section><section id="chat"><MessageResponse mode="static">{"```lesson\nchat source\n```"}</MessageResponse></section></>;
-	try {
-		await f.render(tree("```lesson\nhost raw source\n```"));
-		assert.equal(mounted, 1); assert.ok(document.querySelector("#chat [data-plugin-renderer]"));
-		assert.ok(document.querySelector("#host [data-streamdown='code-block-body']")?.textContent?.includes("host raw source")); noControls(document.querySelector("#host")!);
-		await f.render(tree("```lesson\nreplacement raw source\n```"));
-		assert.equal(mounted, 1); assert.equal(cleaned, 0, "a static snapshot update does not remount or revoke its interactive sibling");
-		assert.ok(document.querySelector("#host")?.textContent?.includes("replacement raw source")); noControls(document.querySelector("#host")!);
-		await f.render(<MessageResponse mode="static">{"```js\nordinary transcript code\n```"}</MessageResponse>);
-		assert.equal(cleaned, 1); assert.ok(document.querySelector("button[aria-label='Copy code']"));
 	} finally { await f.close(); }
 });
 

@@ -1,5 +1,5 @@
-/** Private height-only WAAPI owner for DockOverlay. Content fades and plugin
- * animations are deliberately outside this controller's ownership. */
+/** Private height-only WAAPI owner for DockOverlay. Content fades are
+ * deliberately outside this controller's ownership. */
 const DURATION = 120;
 const EASING = "cubic-bezier(0.2, 0.8, 0.2, 1)";
 const EPSILON = 1;

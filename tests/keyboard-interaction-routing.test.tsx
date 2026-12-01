@@ -9,10 +9,7 @@ import { parseHTML } from "linkedom";
 import {
 	InteractionLayersProvider, useInteractionLayers, type InteractionLayersController,
 } from "../components/interaction-layers.tsx";
-import {
-	claimPluginInputFocus, dispatchFocusedPluginShortcut,
-	isInteractionScopeEligible, isInputShortcutScopeEligible,
-} from "../components/plugin-input-focus.ts";
+import { isInteractionScopeEligible } from "../components/interaction-scope.ts";
 import { useFieldCycle } from "../components/field-cycle.ts";
 import { useEnterSubmits } from "../components/enter-submits.ts";
 import { useChainNavigation, chainRow } from "../components/chain-navigation.ts";
@@ -106,21 +103,18 @@ it("the cheat sheet lists Toggle all Why on its key and an unbound core action a
 	assert.equal(keyFor("Toggle all agent thinking"), "Unbound");
 });
 
-it("Shift+Tab resolves a portaled plugin origin, while rebinding still receives and claims prevented Tab", async () => {
-	const f = fixture(); let thinking = 0, candidates = 0, fields = 0;
-	await f.render(<><Shortcuts /><div data-testid="plugin"><button data-testid="anchor" /></div><div data-testid="popup"><input data-testid="search" onKeyDown={event => {
+it("rebinding still receives and claims prevented Tab", async () => {
+	const f = fixture(); let candidates = 0, fields = 0;
+	await f.render(<><Shortcuts /><div data-testid="owner"><button data-testid="anchor" /></div><div data-testid="popup"><input data-testid="search" onKeyDown={event => {
 		if (event.key === "Tab" && !event.shiftKey) { candidates++; event.stopPropagation(); }
 	}} /></div></>);
-	const off = claimPluginInputFocus(get("plugin"), { cycleThinking: () => { thinking++; } });
 	const remove = f.addLayer("popup", "popup", get("popup"), get("anchor"));
 	const onFields = () => { fields++; }; window.addEventListener("lh:kbd-cycle-fields", onFields);
 	try {
 		get("search").focus();
-		const shiftTab = await f.key(get("search"), "Tab", { shiftKey: true });
-		assert.equal(shiftTab.defaultPrevented, true); assert.equal(thinking, 1); assert.equal(f.focus(), get("search"));
 		const tab = await f.key(get("search"), "Tab");
 		assert.equal(tab.defaultPrevented, true); assert.equal(candidates, 1); assert.equal(fields, 0);
-	} finally { window.removeEventListener("lh:kbd-cycle-fields", onFields); off(); remove(); }
+	} finally { window.removeEventListener("lh:kbd-cycle-fields", onFields); remove(); }
 });
 
 it("field cycling skips hidden, disabled and modal/popup/view-covered fields, while eligible explicit cycling wraps", async () => {
@@ -155,27 +149,6 @@ it("global Enter submits only its eligible owner and never repeats an already-ha
 	const event = new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }); Object.assign(event, { key: "Enter" }); event.preventDefault();
 	await act(async () => { document.body.dispatchEvent(event); }); assert.equal(foreground, 1);
 	remove();
-});
-
-it("portaled plugin popup retains only its own model/thinking input profile, never background fields or dictation", async () => {
-	const f = fixture();
-	await f.render(<><div data-testid="core" tabIndex={-1} /><div data-testid="plugin"><button data-testid="anchor" /></div><div data-testid="popup"><input data-testid="search" /></div></>);
-	let core = 0, plugin = 0, dictation = 0;
-	const offCore = claimPluginInputFocus(get("core"), { cycleThinking: () => { core++; } });
-	const offPlugin = claimPluginInputFocus(get("plugin"), { cycleThinking: () => { plugin++; }, cycleModel: () => { plugin++; }, toggleDictation: () => { dictation++; } });
-	const remove = f.addLayer("popup", "popup", get("popup"), get("anchor"));
-	try {
-		get("search").focus();
-		assert.equal(isInteractionScopeEligible(get("plugin"), f.controller()), false);
-		assert.equal(isInputShortcutScopeEligible(get("plugin"), f.controller()), true);
-		assert.equal(isInputShortcutScopeEligible(get("core"), f.controller()), false);
-		assert.equal(dispatchFocusedPluginShortcut("cycle-thinking", f.controller()), true);
-		assert.equal(dispatchFocusedPluginShortcut("open-model-picker", f.controller()), true);
-		assert.equal(dispatchFocusedPluginShortcut("toggle-dictation", f.controller()), false);
-		assert.deepEqual([core, plugin, dictation], [0, 2, 0]);
-		get("core").focus(); assert.equal(dispatchFocusedPluginShortcut("cycle-thinking", f.controller()), true);
-		assert.deepEqual([core, plugin], [0, 3], "covered DOM focus cannot select a background profile");
-	} finally { offCore(); offPlugin(); remove(); }
 });
 
 it("question's visible plain-Tab row/thinking cycle survives native Tab prevention, but does nothing behind a modal", async () => {

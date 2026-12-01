@@ -37,7 +37,7 @@ function StaticMarkdownImage({ className, src, alt, node, onLoad, onError, ...pr
 	);
 }
 
-// Resolve lazily: the existing message/plugin-host module graph is cyclic.
+// Resolve lazily: the existing message module graph is cyclic.
 // Once initialized, the module-scoped identity stays stable across snapshots.
 let components: typeof mdComponents & { img: typeof StaticMarkdownImage };
 function getComponents() {
@@ -47,7 +47,7 @@ const linkSafety = { enabled: false };
 
 /** Complete, display-only Markdown snapshots through the actual host message
  * pipeline, including its presentation-only tool-math recovery. The local
- * profile never changes transcript controls or plugin renderers. A new snapshot
+ * profile never changes transcript controls. A new snapshot
  * retires the old async code/diagram subtree. */
 export function HostMarkdown({ text }: { text: string }) {
 	return (

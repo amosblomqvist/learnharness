@@ -10,7 +10,6 @@ import { DeleteSessionDialog } from "../components/delete-session-dialog.tsx";
 import { DeleteNodeDialog } from "../components/delete-node-dialog.tsx";
 import { AbortTurnDialog } from "../components/abort-turn-dialog.tsx";
 import { SetupDialog } from "../components/setup-dialog.tsx";
-import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { ChatGPTConnection, ChatGPTUIProvider } from "../components/settings/chatgpt-connection.tsx";
 import { NativeSubscriptionConnection, NativeSubscriptionUIProvider, emptySubscriptionStatus } from "../components/settings/subscription-connections.tsx";
 import type { ChatGPTStatus } from "../src/core/index.ts";
@@ -101,57 +100,6 @@ it("setup remains dismissible while saving without cancelling its accepted setti
 	await f.escape(); assert.equal(closed, 1); assert.equal(document.querySelector("[data-testid='setup-dialog']"), null);
 	await act(async () => write.resolve(Response.json({ ok: true })));
 	assert.equal(completed, 1); assert.equal(writes, 1);
-});
-
-it("public plugin dialog updates and child coverage preserve content mount/signal/scroll, and leaf Escape wins", async () => {
-	const f = fixture(), store = createPluginUiStore(), lifetime = new AbortController();
-	const ui = store.createUi({ signal: lifetime.signal });
-	let mounted = 0, cleaned = 0, closed = 0, signal!: AbortSignal;
-	await f.render(<PluginUiHost store={store} />);
-	let parent!: ReturnType<typeof ui.openDialog>, child!: ReturnType<typeof ui.openDialog>;
-	await act(async () => {
-		parent = ui.openDialog({ title: "Parent", content: (target, nextSignal) => {
-			mounted++; signal = nextSignal;
-			const input = document.createElement("input"); input.setAttribute("data-testid", "plugin-leaf"); input.value = "retained";
-			input.addEventListener("keydown", event => { if (event.key === "Escape") event.preventDefault(); });
-			target.append(input); return () => { cleaned++; };
-		}, onClose: () => { closed++; } }, { signal: lifetime.signal });
-	});
-	const frame = document.querySelector<HTMLElement>("[data-plugin-ui-dialog]")!; frame.scrollTop = 37;
-	const field = byTest("plugin-leaf");
-	await f.escape(field); assert.equal(closed, 0); assert.equal(mounted, 1);
-	await act(async () => { parent.update({ title: "Updated parent" }); child = ui.openDialog({ title: "Child", content: document.createElement("div") }, { signal: lifetime.signal }); });
-	assert.equal(mounted, 1); assert.equal(cleaned, 0); assert.equal(signal.aborted, false);
-	assert.equal(frame.isConnected, true); assert.notEqual(frame.style.display, "none"); assert.equal(frame.hidden, false);
-	assert.equal(frame.scrollTop, 37); assert.equal(frame.closest("[data-interaction-layer]")?.hasAttribute("inert"), true);
-	assert.equal(f.controller().isElementEligible(field), false);
-	await f.escape(); assert.equal(closed, 0); assert.equal(mounted, 1); assert.equal(cleaned, 0);
-	assert.equal(frame.closest("[data-interaction-layer]")?.hasAttribute("inert"), false);
-	await act(async () => { child.dispose(); parent.dispose(); });
-	assert.equal(cleaned, 1); assert.equal(signal.aborted, true); assert.equal(closed, 0, "external disposal does not synthesize close");
-});
-
-it("public plugin menu belongs to its portaled modal anchor, reports errors, and waits for selection success", async () => {
-	const f = fixture(), store = createPluginUiStore(), lifetime = new AbortController(), selected = deferred<void>();
-	const errors: unknown[] = [], failure = new Error("fixture failure");
-	const ui = store.createUi({ signal: lifetime.signal, onError: error => errors.push(error) });
-	await f.render(<PluginUiHost store={store} />);
-	const anchor = document.createElement("button"); anchor.textContent = "Anchor";
-	let menuClosed = 0, dialogClosed = 0;
-	await act(async () => { ui.openDialog({ title: "Parent", content: anchor, onClose: () => { dialogClosed++; } }, { signal: lifetime.signal }); });
-	const modal = f.controller().getActiveModal()!;
-	await act(async () => { ui.openMenu(anchor, { items: [{ key: "fail", label: "Fail", onSelect: async () => { throw failure; } }, { key: "wait", label: "Wait", onSelect: () => selected.promise }], onClose: () => { menuClosed++; } }, { signal: lifetime.signal }); });
-	const menu = byTest("plugin-menu");
-	assert.equal(f.controller().getTopLayer()?.ownerId, modal.id);
-	assert.equal(menu.closest("[data-interaction-layer]"), modal.rootRef.current);
-	await click(menu.querySelectorAll<HTMLButtonElement>("button")[0]!);
-	assert.deepEqual(errors, [failure]); assert.equal(menu.isConnected, true); assert.equal(menuClosed, 0);
-	await click(menu.querySelectorAll<HTMLButtonElement>("button")[1]!);
-	assert.equal(menu.isConnected, true); assert.equal(menuClosed, 0);
-	await act(async () => selected.resolve()); assert.equal(menuClosed, 1); assert.equal(menu.isConnected, false);
-	await act(async () => { ui.openMenu(anchor, { items: [], onClose: () => { menuClosed++; } }, { signal: lifetime.signal }); });
-	await f.escape(); assert.equal(menuClosed, 2); assert.equal(dialogClosed, 0); assert.equal(document.activeElement, anchor);
-	await f.escape(); assert.equal(dialogClosed, 1);
 });
 
 for (const provider of ["chatgpt", "native"] as const) it(`${provider} return-to stops at confirmation-back, pending cancellation, and busy refusal`, async () => {

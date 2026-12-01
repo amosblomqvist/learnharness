@@ -23,8 +23,6 @@ import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { PluginWidgets } from "@/components/plugins";
-import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
 import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { RuntimeSetupLine } from "@/components/runtime-status";
@@ -523,9 +521,8 @@ function SessionsSidebar() {
 					</Hint>
 				</div>
 
-				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<div className="px-2 pt-1">
-					<PluginSidebarActions>
+					<div data-testid="sidebar-actions" className="flex shrink-0 flex-col gap-0.5">
 						<button type="button" data-testid="new-session" onClick={() => router.push("/chat/new")} className={navClass}>
 							<PlusIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">New lesson</span>
@@ -543,7 +540,7 @@ function SessionsSidebar() {
 							<ClapperboardIcon className="size-4 shrink-0 text-jlt-mute" />
 							<span className="min-w-0 truncate">Videos</span>
 						</Link>
-					</PluginSidebarActions>
+					</div>
 				</div>
 
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-1 flex-col px-2">
@@ -645,7 +642,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
 				<CommandPalette />
-				<PluginWidgets />
 			</SettingsDialogProvider></InteractionLayersProvider>
 		</HostContentRootContext.Provider>
 		</HostRouteLifetimeProvider>

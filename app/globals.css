@@ -848,15 +848,6 @@ body {
 	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
 }
 
-/* Plugin action lists scroll without adding visible chrome to the graph rail. */
-.lh-plugin-scroll {
-	scrollbar-width: none;
-	overscroll-behavior: contain;
-}
-.lh-plugin-scroll::-webkit-scrollbar {
-	display: none;
-}
-
 /* Overlay scroller (components/overlay-scroll.tsx): the native bar is hidden
    so rows, rules and highlights run to the edge; a thin bar draws on top. */
 .lh-overlay-scroll {

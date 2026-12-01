@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible } from "./interaction-scope";
 import { captureSelection, type CapturedSelection } from "./selection-text";
 import {
 	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,

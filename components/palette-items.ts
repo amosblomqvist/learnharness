@@ -1,6 +1,6 @@
 import { formatClock, formatScore, fuzzyScore, type ChatListItem, type PracticeSummary, type VideoSummary } from "@/src/core";
 
-export type PaletteGroup = "Actions" | "Go to" | "Lessons" | "Practice" | "Videos" | "Plugins";
+export type PaletteGroup = "Actions" | "Go to" | "Lessons" | "Practice" | "Videos";
 
 /** What choosing an item does; the palette component performs it. */
 export type PaletteEffect =
@@ -20,7 +20,7 @@ export type PaletteItem = {
 	effect: PaletteEffect;
 };
 
-export const PALETTE_GROUPS: readonly PaletteGroup[] = ["Actions", "Go to", "Lessons", "Practice", "Videos", "Plugins"];
+export const PALETTE_GROUPS: readonly PaletteGroup[] = ["Actions", "Go to", "Lessons", "Practice", "Videos"];
 
 /** Every command and place, for the current page. */
 export function paletteItems(input: {
@@ -28,7 +28,6 @@ export function paletteItems(input: {
 	pathname: string;
 	keys?: Partial<Record<"new" | "sidebar" | "settings" | "graph", string>>;
 	when?: (iso: string) => string;
-	plugins?: readonly PaletteItem[];
 	/** Quizzes and exams (project 2), shown with their scores. */
 	practice?: readonly PracticeSummary[];
 	/** Videos (project 3), with their length once made. */
@@ -77,7 +76,7 @@ export function paletteItems(input: {
 			effect: { kind: "navigate", href: `/chat/${c.id}` },
 		});
 	}
-	return [...items, ...(input.plugins ?? [])];
+	return items;
 }
 
 /** The items a query shows: everything when empty (sessions capped to the

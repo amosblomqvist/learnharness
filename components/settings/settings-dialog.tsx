@@ -58,9 +58,6 @@ import { ToolsPage } from "./tools-page";
 import { VoicePage } from "./voice-page";
 import { GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
-import { PluginsSection, pluginDisplayName } from "./plugins-section.tsx";
-import { PluginSettingsPage } from "./plugin-settings-page.tsx";
-import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
@@ -73,18 +70,15 @@ export const SETTINGS_SECTIONS = [
 	{ id: "voice", label: "Voice" },
 	{ id: "usage", label: "Usage" },
 	{ id: "graph", label: "Knowledge graph" },
-	{ id: "plugins", label: "Plugins" },
 	{ id: "prompts", label: "Prompts and tools" },
 	{ id: "keyboard", label: "Shortcuts" },
 ] as const;
-type SectionId = (typeof SETTINGS_SECTIONS)[number]["id"] | `plugin:${string}`;
+type SectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 /** Where a deep link lands: retired section ids keep resolving, and the
  *  dictation key's row lives on the Dictation page now. */
 export function resolveSettingsSection(section?: string | null, row?: string | null): SectionId {
-	if (section?.startsWith("plugin:")) return section as SectionId;
 	if (section === "keys" && row === "DEEPGRAM_API_KEY") return "dictation";
-	if (section === "core-plugins") return "plugins";
 	if (section === "agent" || section === "appearance" || section === "general") return "models";
 	return SETTINGS_SECTIONS.some((s) => s.id === section) ? section as SectionId : "models";
 }
@@ -145,14 +139,6 @@ export function SettingsDialogProvider({
 	}, [interactions, layerId]);
 	const close = useCallback((): CloseOutcome => { setShow(false); return "closed"; }, []);
 	useEffect(() => window.lh?.onOpenSettings?.((section) => open(section)), [open]);
-	useEffect(() => {
-		const onPluginSettings = (event: Event) => {
-			const pluginId: unknown = (event as CustomEvent<unknown>).detail;
-			if (typeof pluginId === "string") open(`plugin:${pluginId}`);
-		};
-		window.addEventListener("lh:open-plugin-settings", onPluginSettings);
-		return () => window.removeEventListener("lh:open-plugin-settings", onPluginSettings);
-	}, [open]);
 	return (
 		<ChatGPTUIProvider><NativeSubscriptionUIProvider><WriteOrderContext.Provider value={writeOrder}><DialogContext.Provider value={{ open }}>
 			{children}
@@ -216,7 +202,6 @@ export function SettingsDialogBody({
 	const inheritedWriteOrder = useContext(WriteOrderContext);
 	const standaloneWriteOrder = useRef(newWriteOrder());
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
-	const { snapshot } = usePlugins();
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
 		undefined,
 	);
@@ -265,22 +250,7 @@ export function SettingsDialogBody({
 		setActive(initialSection);
 	}, [initialSection, navigationRequest]);
 
-	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled);
-	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
-	const activePlugin = enabledPlugins.find(plugin => plugin.info.id === activePluginId);
-	// Keep a deep link pending while discovery loads. Once discovery settles,
-	// disabled/uninstalled destinations return to management, never stale DOM.
-	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = "plugins";
-	useEffect(() => {
-		if (missingPlugin) setActive(management);
-	}, [missingPlugin, management]);
-	const selected = missingPlugin ? management : active;
-	const navSections: { id: SectionId; label: string }[] = [
-		...SETTINGS_SECTIONS,
-		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: pluginDisplayName(plugin.info.id, plugin.info.manifest?.name) })),
-	];
-	const activeLabel = navSections.find((s) => s.id === selected)?.label ?? "";
+	const activeLabel = SETTINGS_SECTIONS.find((s) => s.id === active)?.label ?? "";
 
 	// A save may finish after its original dialog closes. Publish its
 	// acknowledged snapshot to whichever Settings instance is mounted now.
@@ -448,15 +418,14 @@ export function SettingsDialogBody({
 					data-testid="settings-nav"
 					className="flex min-h-0 w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2"
 				>
-					{navSections.map((s, index) => (
+					{SETTINGS_SECTIONS.map((s) => (
 						<div key={s.id} className="shrink-0">
-							{index === SETTINGS_SECTIONS.length && <hr className="my-2 border-border" />}
 							<button
 								type="button"
 								data-testid={`settings-nav-${s.id}`}
-								aria-current={selected === s.id}
+								aria-current={active === s.id}
 								className={`flex w-full items-center gap-2 break-words rounded-sm px-2.5 py-1.5 text-left font-ui text-[13px] transition-colors duration-100 ${
-									selected === s.id
+									active === s.id
 										? "bg-jlt-active text-foreground"
 										: "text-jlt-strong hover:bg-jlt-hover hover:text-foreground"
 								}`}
@@ -479,7 +448,7 @@ export function SettingsDialogBody({
 					className="min-w-0 flex-1 overflow-y-auto"
 					data-testid="settings-content"
 				>
-					{error && !activePluginId && selected !== "plugins" && (
+					{error && (
 						<p
 							role="alert"
 							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
@@ -488,10 +457,7 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" ? <><PluginsSection origin="core" onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} /><PluginsSection origin="community" onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} /></>
-						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
-								: record === undefined ? (
+					{record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
 							Loading settings…
 						</p>

@@ -48,9 +48,9 @@
  *     pending notices independently. Registry entries survive in-flight
  *     wakes, so duplicates share one promise. Failed starts remain pending
  *     without worker errors. Recovery restores known pending deliveries and
- *     re-spawns unfinished BUILTIN workers only. Plugin recovery reads
- *     canonical task records through an injected seam, never replaying
- *     plugin code. Legacy terminal jobs without delivery metadata are not replayed.
+ *     re-spawns unfinished BUILTIN workers only; records of any other kind
+ *     (old "plugin" jobs) are skipped untouched. Legacy terminal jobs without
+ *     delivery metadata are not replayed.
  *
  * All mutable state lives on globalThis (the turn-liveness lesson: Next dev
  * gives each route entry its own module instances — a module-level Map would
@@ -61,6 +61,7 @@ import {
 	buildAbortSteer,
 	buildJobFailureSteer,
 	buildSubagentSteer,
+	isBuiltinJobKind,
 	isSubagentFailure,
 	steerDelivered,
 	type JobRecord,
@@ -68,7 +69,6 @@ import {
 } from "../core/contracts.ts";
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, type LhMessage } from "../core/native-messages.ts";
-import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
@@ -84,10 +84,6 @@ export type TurnRunner = (chatId: string, input: TurnInput) => Promise<number>;
 
 /** Re-runs a job's sub-agent loop (crash recovery for orphaned jobs). */
 export type JobRespawn = (jobId: string) => void;
-export type PluginJobRecovery = (job: JobRecord) => Promise<void>;
-export function setPluginJobRecovery(recover: PluginJobRecovery): void {
-	state().recoverPlugin = recover;
-}
 
 interface QueuedSteer {
 	steer: SteerMessage;
@@ -111,7 +107,6 @@ interface QueuedSteer {
 interface WakeState {
 	turnRunner?: TurnRunner;
 	respawn?: JobRespawn;
-	recoverPlugin?: PluginJobRecovery;
 	/** chatId → steers awaiting delivery, in arrival order. The single
 	 *  delivery registry (Wave C: the agent's own follow-up queue is a
 	 *  per-run VEHICLE, not the registry — settlement reconciles here). */
@@ -314,25 +309,14 @@ export interface UserSteerEntry {
 	handedTo?: Agent;
 }
 
-/** Async composer admission keeps the live agent private. Future chat settings
+/** Composer admission keeps the live agent private. Future chat settings
  * are deliberately irrelevant: this steer belongs to the captured live run.
  * Settling keeps the existing send fallback; replacements must never retarget. */
 export async function prepareAndSteerChat(chatId: string, input: UserSteerInput): Promise<"accepted" | "settled" | "stale"> {
 	const agent = state().liveAgents.get(chatId);
 	if (!agent) return "settled";
-	const model = agent.state.model;
-	const session = stores.chatStore.getChat(chatId);
-	if (!model || !session) return "stale";
-	const policy = submissionImagePolicyKey({ model });
-	const { text, id } = input;
-	const images = await prepareSubmissionImages(input.images, { model });
-	const currentSession = stores.chatStore.getChat(chatId);
-	if (!currentSession || currentSession.createdAt !== session.createdAt || currentSession.kind !== session.kind) return "stale";
-	const current = state().liveAgents.get(chatId);
-	if (!current) return "settled";
-	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
-	// No await may separate the identity/policy check from this registry handoff.
-	return steerLiveChat(chatId, newUserSteer(text, id, images)) ? "accepted" : "settled";
+	if (!agent.state.model || !stores.chatStore.getChat(chatId)) return "stale";
+	return steerLiveChat(chatId, newUserSteer(input.text, input.id)) ? "accepted" : "settled";
 }
 
 /** Synchronous live handoff. The registry copy preserves the existing
@@ -445,7 +429,7 @@ export interface AbortOutcome {
  */
 export function abortJob(jobId: string): AbortOutcome {
 	const job = stores.jobStore.getJob(jobId);
-	if (!job) return { ok: false, reason: "not_found" };
+	if (!job || !isBuiltinJobKind(job.kind)) return { ok: false, reason: "not_found" }; // old plugin-kind records are hidden
 	if (job.status !== "running") return { ok: false, reason: "not_running" };
 	if (job.result) {
 		normalizeLegacyResult(job);
@@ -692,12 +676,9 @@ function restorePendingDeliveries(chatId: string): void {
 	if (!record) return;
 	noteSteersDurable(chatId, record.messages);
 	for (const stored of stores.jobStore.listJobs(chatId)) {
+		// Old plugin-kind records never deliver or change.
+		if (!isBuiltinJobKind(stored.kind)) continue;
 		const live = isJobLive(stored.id);
-		// Plugin result preparation persists an honest generic fallback before
-		// awaiting the author formatter. Do not deliver that fallback early
-		// while the live formatter still owns preparation; a restart has no
-		// registration and can restore it without replaying author code.
-		if (stored.kind === "plugin" && live && !(state().queues.get(chatId) ?? []).some((entry) => jobIdOf(entry.steer) === stored.id)) continue;
 		const job = live ? stored : normalizeLegacyResult(stored);
 		if (job.delivery?.status !== "pending") continue;
 		const steer = job.delivery.kind === "abort" ? buildAbortSteer(job)
@@ -763,6 +744,7 @@ export function recoverStaleJobs(): void {
 	try {
 		for (const chat of stores.chatStore.listChats()) {
 			for (const job of stores.jobStore.listJobs(chat.id)) {
+				if (!isBuiltinJobKind(job.kind)) continue; // old plugin-kind records: never respawned, never changed
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
 				if (!stores.chatStore.getChat(job.chatId)) continue;
 				if (isTurnRunning(job.chatId)) continue;
@@ -771,16 +753,6 @@ export function recoverStaleJobs(): void {
 					restorePendingDeliveries(job.chatId);
 					void pump(job.chatId);
 				} else if (job.status === "running" && !job.result) {
-					if (job.kind === "plugin") {
-						// Canonical task reads only; never respawn plugin tools/code.
-						if (s.recoverPlugin) void s.recoverPlugin(job).catch((error: unknown) => {
-							if (stores.jobStore.getJob(job.id)?.status !== "running") return;
-							const failure = `Plugin job recovery failed: ${String(error)}`;
-							stores.jobStore.updateJob(job.id, { status: "error", error: failure, activity: "recovery failed", delivery: { kind: "failure", status: "pending" } });
-							void deliverJobResult(buildJobFailureSteer(job, failure));
-						});
-						continue;
-					}
 					// The sub-agent loop itself died with the process: re-spawn.
 					if (!s.respawn) continue;
 					stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
