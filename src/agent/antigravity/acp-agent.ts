@@ -103,6 +103,18 @@ export function createAcpFrontendAgent(
 				};
 			}
 
+			if (prop === "prompt") {
+				return async (input: string | AgentMessage | AgentMessage[]) => {
+					const toAdd: AgentMessage[] = typeof input === "string"
+						? [{ role: "user", content: input, timestamp: Date.now() } as AgentMessage]
+						: Array.isArray(input)
+							? input
+							: [input];
+					target.state.messages.push(...toAdd);
+					await (proxy as Agent).continue();
+				};
+			}
+
 			if (prop === "continue") {
 				return async () => {
 					aborted = false;
