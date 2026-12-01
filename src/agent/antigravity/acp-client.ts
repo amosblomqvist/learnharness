@@ -41,6 +41,8 @@ type PendingRequest = {
 	reject: (error: Error) => void;
 };
 
+export type AcpPermissionHandler = (params: Record<string, unknown>) => boolean;
+
 export class AcpClient {
 	private nextId = 1;
 	private readonly pending = new Map<number, PendingRequest>();
@@ -49,7 +51,10 @@ export class AcpClient {
 	private closed = false;
 	private stderrTail = "";
 
-	constructor(private readonly child: ChildProcessWithoutNullStreams) {
+	constructor(
+		private readonly child: ChildProcessWithoutNullStreams,
+		private readonly allowPermission?: AcpPermissionHandler,
+	) {
 		const rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
 		rl.on("line", (line) => this.handleLine(line));
 
@@ -65,6 +70,10 @@ export class AcpClient {
 				: new Error(detail || `agy acp exited (${signal ?? `code ${code ?? "unknown"}`})`);
 			this.handleClose(reason);
 		});
+	}
+
+	get isClosed(): boolean {
+		return this.closed;
 	}
 
 	onUpdate(listener: (update: AcpSessionUpdate) => void): () => void {
@@ -151,12 +160,22 @@ export class AcpClient {
 			return;
 		}
 
-		// Server-initiated permission request (if not using --dangerously-skip-permissions)
+		// Server-initiated permission request (scoped to LearnHarness MCP tools)
 		if (typeof msg.id === "number" && msg.method === "session/request_permission") {
-			const options = (msg.params?.options as Array<{ optionId?: string; kind?: string }> | undefined) ?? [];
-			const allow = options.find((opt) => opt.kind === "allow_once" || opt.kind === "allow_always") ?? options[0];
-			const response = allow?.optionId
-				? { outcome: { outcome: "selected", optionId: allow.optionId } }
+			const params = msg.params ?? {};
+			const allowed = this.allowPermission ? this.allowPermission(params) : true;
+			const options = (params.options as Array<{ optionId?: string; kind?: string }> | undefined) ?? [];
+			let chosen: { optionId?: string } | undefined;
+			if (allowed) {
+				chosen = options.find((opt) => opt.kind === "allow_always")
+					?? options.find((opt) => opt.kind === "allow_once")
+					?? options[0];
+			} else {
+				chosen = options.find((opt) => opt.kind === "reject_once")
+					?? options.find((opt) => opt.kind === "reject_always");
+			}
+			const response = chosen?.optionId
+				? { outcome: { outcome: "selected", optionId: chosen.optionId } }
 				: { outcome: { outcome: "cancelled" } };
 			this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: response })}\n`);
 		}

@@ -13,12 +13,14 @@ import { QUESTION_TOOLS } from "../../core/pending.ts";
 import { AcpClient, type AcpPromptResult, type AcpSessionUpdate } from "./acp-client.ts";
 import { getAntigravityBinary } from "./binary.ts";
 import { AntigravityError } from "./constants.ts";
-import { createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
+import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
 import { toAcpModelId } from "./provider.ts";
 import { toAcpPromptBlocks } from "./transcript.ts";
 
 export type RunAcpBinaryOptions = { cwd: string; env: NodeJS.ProcessEnv };
 export type RunAcpBinary = (args: string[], options: RunAcpBinaryOptions) => ChildProcessWithoutNullStreams | null;
+
+const SESSION_IDLE_MS = 15 * 60_000;
 
 const STOP_REASONS: Record<string, StopReason> = {
 	end_turn: "stop",
@@ -61,20 +63,95 @@ function createAssistantSnapshot(model: Model<Api>): AssistantMessage & Pick<LhM
 }
 
 /**
+ * Scope ACP permission requests to LearnHarness's own MCP server tools so
+ * `agy acp` stays focused on tutoring tools and declines unintended built-in
+ * shell/filesystem actions.
+ */
+export function isLearnHarnessPermissionRequest(params: Record<string, unknown>): boolean {
+	const toolCall = params.toolCall as { name?: unknown; title?: unknown } | undefined;
+	const name = typeof toolCall?.name === "string" ? toolCall.name : "";
+	const title = typeof toolCall?.title === "string" ? toolCall.title : "";
+	const prefix = `mcp_${ACP_MCP_SERVER_NAME}_`;
+	return name.startsWith(prefix) || title.includes(prefix);
+}
+
+interface LiveAcpChatSession {
+	chatId: string;
+	client: AcpClient;
+	sessionId: string;
+	mcpServer: DirectMcpServer | null;
+	tempDir: string;
+	acpModelId: string;
+	systemPrompt: string;
+	toolSignature: string;
+	syncedMessageCount: number;
+	latestContextWindow: number | undefined;
+	idleTimer: ReturnType<typeof setTimeout> | null;
+	cleanup: () => Promise<void>;
+}
+
+const LIVE_SESSIONS_KEY = Symbol.for("lh.antigravity.live-acp-sessions");
+const globalSessions = globalThis as typeof globalThis & { [LIVE_SESSIONS_KEY]?: Map<string, LiveAcpChatSession> };
+const liveChatSessions: Map<string, LiveAcpChatSession> = globalSessions[LIVE_SESSIONS_KEY]
+	?? (globalSessions[LIVE_SESSIONS_KEY] = new Map<string, LiveAcpChatSession>());
+
+function clearSessionIdleTimer(session: LiveAcpChatSession): void {
+	if (session.idleTimer) {
+		clearTimeout(session.idleTimer);
+		session.idleTimer = null;
+	}
+}
+
+function scheduleSessionIdleExpiry(session: LiveAcpChatSession): void {
+	clearSessionIdleTimer(session);
+	session.idleTimer = setTimeout(() => {
+		if (liveChatSessions.get(session.chatId) === session) {
+			liveChatSessions.delete(session.chatId);
+		}
+		void session.cleanup();
+	}, SESSION_IDLE_MS);
+	session.idleTimer.unref?.();
+}
+
+export async function closeLiveAcpSession(chatId: string): Promise<void> {
+	const session = liveChatSessions.get(chatId);
+	if (!session) return;
+	liveChatSessions.delete(chatId);
+	await session.cleanup();
+}
+
+export interface AcpFrontendOptions {
+	/** When provided, keeps one persistent `agy acp` session alive across turns for this chat. */
+	chatId?: string;
+	onUsage?: (usage: AssistantMessage["usage"], model: string) => void;
+	runAcp?: RunAcpBinary;
+}
+
+/**
  * True ACP Frontend Adapter for LearnHarness.
  *
- * Unlike a `pi-ai` StreamFunction bridge that pauses `agy` on every tool call
- * to drive `pi-agent-core`'s loop, this adapter lets the unmodified `agy acp`
- * binary own the entire agent loop end-to-end. LearnHarness acts purely as:
+ * Lets the unmodified `agy acp` binary own the entire agent loop end-to-end.
+ * LearnHarness acts purely as:
  *   1. An ACP frontend rendering `session/update` events onto the UI stream
- *   2. A standard MCP server (`createDirectMcpServer`) that executes
- *      LearnHarness's domain tools directly and returns results to `agy`.
+ *   2. A standard MCP server (`createDirectMcpServer`) executing LearnHarness's
+ *      domain tools directly and returning results immediately to `agy`.
+ *
+ * When `chatId` is supplied, the ACP session stays warm across follow-up turns
+ * (15-minute idle expiry) so subsequent turns skip cold start and keep prompt
+ * caching hot.
  */
 export function createAcpFrontendAgent(
 	base: Agent,
-	onUsage?: (usage: AssistantMessage["usage"], model: string) => void,
-	runAcp: RunAcpBinary = defaultRunAcp,
+	onUsageOrOpts?: ((usage: AssistantMessage["usage"], model: string) => void) | AcpFrontendOptions,
+	runAcpArg?: RunAcpBinary,
 ): Agent {
+	const opts: AcpFrontendOptions = typeof onUsageOrOpts === "function"
+		? { onUsage: onUsageOrOpts, runAcp: runAcpArg }
+		: (onUsageOrOpts ?? {});
+	const onUsage = opts.onUsage;
+	const runAcp = opts.runAcp ?? defaultRunAcp;
+	const chatId = opts.chatId;
+
 	const listeners = new Set<(event: AgentEvent) => void>();
 	let aborted = false;
 	let activeClient: AcpClient | null = null;
@@ -122,28 +199,18 @@ export function createAcpFrontendAgent(
 					const model = state.model as Model<Api>;
 					const acpModelId = toAcpModelId(model.id, state.thinkingLevel === "off" ? undefined : state.thinkingLevel);
 					const tools = state.tools ?? [];
+					const toolSignature = tools.map((t) => t.name).sort().join(",");
 					const systemPrompt = state.systemPrompt ?? "";
 					const initialCount = state.messages.length;
 
-					const tempDir = await mkdtemp(join(tmpdir(), "lh-agy-acp-"));
-					let mcpServer: DirectMcpServer | null = null;
-					let client: AcpClient | null = null;
 					let currentAssistant: (AssistantMessage & Pick<LhMessage, "cliContextWindow">) | null = null;
 					let thinkingIndex: number | null = null;
 					let textIndex: number | null = null;
 					let latestContextWindow: number | undefined;
 					let stoppedForQuestion = false;
-					let cleaned = false;
-
-					const cleanup = async () => {
-						if (cleaned) return;
-						cleaned = true;
-						activeClient = null;
-						activeSessionId = null;
-						client?.close();
-						if (mcpServer) await mcpServer.close().catch(() => {});
-						await rm(tempDir, { recursive: true, force: true }).catch(() => {});
-					};
+					let unsubscribeUpdate: (() => void) | null = null;
+					let liveSession: LiveAcpChatSession | null = null;
+					let reusedSession = false;
 
 					const ensureAssistantMessage = (): AssistantMessage & Pick<LhMessage, "cliContextWindow"> => {
 						if (!currentAssistant) {
@@ -188,78 +255,181 @@ export function createAcpFrontendAgent(
 						emit({ type: "message_end", message: settled });
 					};
 
+					const mcpCallbacks = {
+						onToolStart: (toolCallId: string, toolName: string, args: JsonObject) => {
+							if (stoppedForQuestion) return;
+							const msg = ensureAssistantMessage();
+							const call: ToolCall = {
+								type: "toolCall",
+								id: toolCallId,
+								name: toolName,
+								arguments: args,
+							};
+							msg.content.push(call);
+							emit({ type: "message_update", message: msg, assistantMessageEvent: { type: "toolcall_end", contentIndex: msg.content.length - 1, toolCall: call, partial: msg } });
+							flushAssistantMessage("toolUse");
+							emit({ type: "tool_execution_start", toolCallId, toolName, args });
+						},
+						onToolEnd: (toolCallId: string, toolName: string, result: AgentToolResult<unknown>, isError: boolean) => {
+							if (stoppedForQuestion) return;
+							emit({ type: "tool_execution_end", toolCallId, toolName, result, isError });
+							const isQuestionPose = !isError && ((QUESTION_TOOLS as readonly string[]).includes(toolName) || toolName === "problem");
+							if (isQuestionPose) {
+								stoppedForQuestion = true;
+								if (activeClient && activeSessionId) {
+									activeClient.notify("session/cancel", { sessionId: activeSessionId });
+								}
+								return;
+							}
+							const toolResultMsg: ToolResultMessage = {
+								role: "toolResult",
+								toolCallId,
+								toolName,
+								content: result.content,
+								details: result.details as ToolResultMessage["details"],
+								isError,
+								timestamp: Date.now(),
+							};
+							state.messages.push(toolResultMsg as AgentMessage);
+							emit({ type: "message_start", message: toolResultMsg });
+							emit({ type: "message_end", message: toolResultMsg });
+						},
+					};
+
 					emit({ type: "agent_start" });
 					emit({ type: "turn_start" });
 
+					let shouldKeepAlive = false;
+
 					try {
-						if (tools.length > 0) {
-							mcpServer = await createDirectMcpServer(tools, {
-								onToolStart: (toolCallId: string, toolName: string, args: JsonObject) => {
-									if (stoppedForQuestion) return;
-									const msg = ensureAssistantMessage();
-									const call: ToolCall = {
-										type: "toolCall",
-										id: toolCallId,
-										name: toolName,
-										arguments: args,
+						// 1. Reuse a warm persistent ACP session for this chat if compatible.
+						if (chatId) {
+							const existing = liveChatSessions.get(chatId);
+							if (existing) {
+								const compatible = !existing.client.isClosed
+									&& existing.systemPrompt === systemPrompt
+									&& existing.toolSignature === toolSignature
+									&& initialCount > existing.syncedMessageCount;
+								if (compatible) {
+									clearSessionIdleTimer(existing);
+									liveSession = existing;
+									reusedSession = true;
+									latestContextWindow = existing.latestContextWindow;
+									existing.mcpServer?.updateHandlers(tools, mcpCallbacks);
+								} else {
+									liveChatSessions.delete(chatId);
+									await existing.cleanup();
+								}
+							}
+						}
+
+						// 2. Otherwise spin up a fresh `agy acp --stdio --sandbox` session.
+						if (!liveSession) {
+							const tempDir = await mkdtemp(join(tmpdir(), "lh-agy-acp-"));
+							let mcpServer: DirectMcpServer | null = null;
+							let client: AcpClient | null = null;
+							let cleaned = false;
+
+							const cleanup = async () => {
+								if (cleaned) return;
+								cleaned = true;
+								if (liveSession) clearSessionIdleTimer(liveSession);
+								if (chatId && liveChatSessions.get(chatId) === liveSession) {
+									liveChatSessions.delete(chatId);
+								}
+								client?.close();
+								if (mcpServer) await mcpServer.close().catch(() => {});
+								await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+							};
+
+							try {
+								if (tools.length > 0) {
+									mcpServer = await createDirectMcpServer(tools, mcpCallbacks);
+								}
+
+								const child = runAcp(
+									[
+										"acp",
+										"--stdio",
+										"--include-default-customizations=false",
+										"--sandbox",
+									],
+									{ cwd: tempDir, env: externalCliEnv() },
+								);
+								if (!child) {
+									throw new Error(AntigravityError.NotInstalled);
+								}
+
+								client = new AcpClient(child, isLearnHarnessPermissionRequest);
+
+								await client.request("initialize", {
+									protocolVersion: 1,
+									clientCapabilities: {},
+									clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
+								});
+
+								const sessionParams: Record<string, unknown> = {
+									cwd: tempDir,
+									mcpServers: mcpServer ? [mcpServer.mcpServer] : [],
+								};
+								if (systemPrompt) {
+									sessionParams._meta = {
+										antigravity: {
+											systemPrompt: { append: systemPrompt },
+										},
 									};
-									msg.content.push(call);
-									emit({ type: "message_update", message: msg, assistantMessageEvent: { type: "toolcall_end", contentIndex: msg.content.length - 1, toolCall: call, partial: msg } });
-									flushAssistantMessage("toolUse");
-									emit({ type: "tool_execution_start", toolCallId, toolName, args });
-								},
-								onToolEnd: (toolCallId: string, toolName: string, result: AgentToolResult<unknown>, isError: boolean) => {
-									if (stoppedForQuestion) return;
-									emit({ type: "tool_execution_end", toolCallId, toolName, result, isError });
-									const isQuestionPose = !isError && ((QUESTION_TOOLS as readonly string[]).includes(toolName) || toolName === "problem");
-									if (isQuestionPose) {
-										// Mirror LearnHarness's makeQuestionStopper: end the turn cleanly once
-										// a learner-facing question/problem is posed so the question card mounts
-										// immediately and `agy` does not continue with extra tool calls or prose.
-										stoppedForQuestion = true;
-										if (client && activeSessionId) {
-											client.notify("session/cancel", { sessionId: activeSessionId });
-										}
-										return;
-									}
-									const toolResultMsg: ToolResultMessage = {
-										role: "toolResult",
-										toolCallId,
-										toolName,
-										content: result.content,
-										details: result.details as ToolResultMessage["details"],
-										isError,
-										timestamp: Date.now(),
-									};
-									state.messages.push(toolResultMsg as AgentMessage);
-									emit({ type: "message_start", message: toolResultMsg });
-									emit({ type: "message_end", message: toolResultMsg });
-								},
+								}
+
+								const created = await client.request<{
+									sessionId: string;
+									models?: { currentModelId?: string };
+								}>("session/new", sessionParams);
+
+								// Skip redundant session/set_model if session/new already started on acpModelId.
+								if (created.models?.currentModelId !== acpModelId) {
+									await client.request("session/set_model", {
+										sessionId: created.sessionId,
+										modelId: acpModelId,
+									});
+								}
+
+								liveSession = {
+									chatId: chatId ?? "",
+									client,
+									sessionId: created.sessionId,
+									mcpServer,
+									tempDir,
+									acpModelId,
+									systemPrompt,
+									toolSignature,
+									syncedMessageCount: 0,
+									latestContextWindow: undefined,
+									idleTimer: null,
+									cleanup,
+								};
+							} catch (setupError) {
+								await cleanup();
+								throw setupError;
+							}
+						} else if (liveSession.acpModelId !== acpModelId) {
+							// Model or thinking tier changed on a warm session: switch in place.
+							await liveSession.client.request("session/set_model", {
+								sessionId: liveSession.sessionId,
+								modelId: acpModelId,
 							});
+							liveSession.acpModelId = acpModelId;
 						}
 
-						const child = runAcp(
-							[
-								"acp",
-								"--stdio",
-								"--include-default-customizations=false",
-								"--dangerously-skip-permissions",
-							],
-							{ cwd: tempDir, env: externalCliEnv() },
-						);
-						if (!child) {
-							throw new Error(AntigravityError.NotInstalled);
-						}
+						activeClient = liveSession.client;
+						activeSessionId = liveSession.sessionId;
 
-						client = new AcpClient(child);
-						activeClient = client;
-
-						client.onUpdate((update: AcpSessionUpdate) => {
+						unsubscribeUpdate = liveSession.client.onUpdate((update: AcpSessionUpdate) => {
 							if (stoppedForQuestion) return;
 							if (update.sessionUpdate === "usage_update") {
 								const size = typeof update.size === "number" && Number.isSafeInteger(update.size) && update.size > 0 ? update.size : undefined;
 								if (size !== undefined) {
 									latestContextWindow = size;
+									if (liveSession) liveSession.latestContextWindow = size;
 									if (currentAssistant) currentAssistant.cliContextWindow = size;
 								}
 								return;
@@ -301,35 +471,14 @@ export function createAcpFrontendAgent(
 							}
 						});
 
-						await client.request("initialize", {
-							protocolVersion: 1,
-							clientCapabilities: {},
-							clientInfo: { name: packageMetadata.name, version: packageMetadata.version },
-						});
+						// Send only new delta messages when reusing a warm session; full history on cold start.
+						const messagesToSend = reusedSession
+							? state.messages.slice(liveSession.syncedMessageCount)
+							: state.messages;
+						const promptBlocks = toAcpPromptBlocks(messagesToSend as unknown as readonly Message[]);
 
-						const sessionParams: Record<string, unknown> = {
-							cwd: tempDir,
-							mcpServers: mcpServer ? [mcpServer.mcpServer] : [],
-						};
-						if (systemPrompt) {
-							sessionParams._meta = {
-								antigravity: {
-									systemPrompt: { append: systemPrompt },
-								},
-							};
-						}
-
-						const created = await client.request<{ sessionId: string }>("session/new", sessionParams);
-						activeSessionId = created.sessionId;
-
-						await client.request("session/set_model", {
-							sessionId: created.sessionId,
-							modelId: acpModelId,
-						});
-
-						const promptBlocks = toAcpPromptBlocks(state.messages as unknown as readonly Message[]);
-						const result = await client.request<AcpPromptResult>("session/prompt", {
-							sessionId: created.sessionId,
+						const result = await liveSession.client.request<AcpPromptResult>("session/prompt", {
+							sessionId: liveSession.sessionId,
 							prompt: promptBlocks,
 						});
 
@@ -342,7 +491,6 @@ export function createAcpFrontendAgent(
 						if (currentAssistant && !stoppedForQuestion) {
 							flushAssistantMessage(reason, result?.usage);
 						} else if (result?.usage) {
-							// Attach final usage to the last assistant message if tools finished without trailing text.
 							const lastAssistant = [...state.messages]
 								.slice(initialCount)
 								.reverse()
@@ -364,12 +512,25 @@ export function createAcpFrontendAgent(
 							}
 						}
 
+						if (chatId && !aborted && !liveSession.client.isClosed) {
+							liveSession.syncedMessageCount = state.messages.length;
+							liveChatSessions.set(chatId, liveSession);
+							scheduleSessionIdleExpiry(liveSession);
+							shouldKeepAlive = true;
+						}
+
 						const newMessages = state.messages.slice(initialCount);
 						const lastMessage = newMessages[newMessages.length - 1] ?? createAssistantSnapshot(model);
 						emit({ type: "turn_end", message: lastMessage, toolResults: [] });
 						emit({ type: "agent_end", messages: newMessages });
 					} catch (error) {
 						if (stoppedForQuestion) {
+							if (chatId && liveSession && !liveSession.client.isClosed) {
+								liveSession.syncedMessageCount = state.messages.length;
+								liveChatSessions.set(chatId, liveSession);
+								scheduleSessionIdleExpiry(liveSession);
+								shouldKeepAlive = true;
+							}
 							const newMessages = state.messages.slice(initialCount);
 							const lastMessage = newMessages[newMessages.length - 1] ?? createAssistantSnapshot(model);
 							emit({ type: "turn_end", message: lastMessage, toolResults: [] });
@@ -383,7 +544,12 @@ export function createAcpFrontendAgent(
 							emit({ type: "agent_end", messages: newMessages });
 						}
 					} finally {
-						await cleanup();
+						unsubscribeUpdate?.();
+						activeClient = null;
+						activeSessionId = null;
+						if (liveSession && !shouldKeepAlive) {
+							await liveSession.cleanup();
+						}
 					}
 				};
 			}
