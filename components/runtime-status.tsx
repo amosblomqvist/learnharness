@@ -5,7 +5,7 @@ import { useNotifyHub } from "@/components/server-events";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { Button } from "@/components/ui/button";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
-import type { Feature, RuntimeStatus } from "@/src/server/runtime/setup";
+import type { Feature, RuntimeStatus } from "@/src/core";
 
 /** The runtime folder's setup, from the browser: everything renders from the server's
  *  `stage`, `percent` and `failure` per feature. */

@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { Type } from "typebox";
 import type { Usage } from "@earendil-works/pi-ai";
@@ -8,7 +7,6 @@ import { promptFor } from "./prompt-files.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { LAYOUT_ROUNDS, VIDEO_FPS, type ProjectPaths, type VideoKind, type VideoRecord } from "../../core/videos.ts";
-import { plainFileInside } from "../../store/videos.ts";
 
 /** The scene coder (videos, project 3): writes the Manim classes for an
  *  approved script against its real narration timing, then validates and
@@ -57,7 +55,7 @@ export function sceneHeader(o: { toolsRoot: string; durations: string; kind: Vid
 
 const STR = String.raw`"(?:[^"\\\n]|\\.)*"`;
 /** sceneHeader()'s block, with any tools folder, durations file and kind, plus the blank lines after it. */
-const HEADER_BLOCK = new RegExp([
+export const HEADER_BLOCK = new RegExp([
 	String.raw`^import sys, os\n`,
 	String.raw`sys\.path\.insert\(0, ${STR}\)\n`,
 	String.raw`from pathlib import Path\n`,
@@ -69,39 +67,6 @@ const HEADER_BLOCK = new RegExp([
 	String.raw`seg_dur, cue_t, until, sync, fill = make_sync_helpers\(DURATIONS_FILE\)\n`,
 	String.raw`(?:[ \t]*\n)*`,
 ].join(""));
-
-/** Give a scene file today's `header` when its fixed header block (the file's start) differs:
- *  old projects' headers point at a tools folder in the home folder that the app no longer uses.
- *  Only that exact block is replaced; a file without it, or that is no plain file inside `dir`,
- *  is left alone. The new text goes to a fresh file beside it that is renamed over the old one,
- *  so a crash never leaves the model's code half-written. */
-export function rewriteSceneHeader(file: string, header: string, dir = path.dirname(file)): void {
-	const real = plainFileInside(file, dir);
-	if (!real) return;
-	let text: string;
-	let mode: number;
-	let fd: number;
-	try { fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return; }
-	try {
-		const st = fs.fstatSync(fd);
-		if (!st.isFile()) return;
-		mode = st.mode & 0o777;
-		text = fs.readFileSync(fd, "utf8");
-	} finally {
-		fs.closeSync(fd);
-	}
-	const block = HEADER_BLOCK.exec(text)?.[0];
-	if (block === undefined || block === header) return;
-	const tmp = path.join(path.dirname(real), `.${path.basename(real)}.${process.pid}.${Date.now()}.tmp`);
-	try {
-		fs.writeFileSync(tmp, `${header}${text.slice(block.length)}`, { flag: "wx", mode });
-		// Still the same plain file inside `dir`: never rename over something swapped in meanwhile.
-		if (plainFileInside(real, dir) !== real) return;
-		fs.renameSync(tmp, real);
-	} finally {
-		fs.rmSync(tmp, { force: true });
-	}
-}
 
 type Timing = Record<string, { scene_duration?: number; segments?: Record<string, { duration?: number; cues?: Record<string, number> }> }>;
 

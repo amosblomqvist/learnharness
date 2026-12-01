@@ -13,7 +13,7 @@ import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/c
 import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, cloneVoiceId, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
-import type { RuntimeStatus } from "@/src/server/runtime/setup";
+import type { RuntimeStatus } from "@/src/core";
 import { VideoSetupNote, useRuntimeStatus, videosBlocked } from "@/components/runtime-status";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { createVideo, uploadVideoFile, useVoices } from "./video-api";

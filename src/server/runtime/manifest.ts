@@ -1,3 +1,5 @@
+import type { PieceId, PieceStatus } from "../../core/runtime-status.ts";
+export type { PieceId, PieceStatus } from "../../core/runtime-status.ts";
 import type { RuntimePaths } from "./paths.ts";
 import { PINS, TEX_PACKAGES } from "./pins.ts";
 import { ffmpegPiece } from "./pieces/ffmpeg.ts";
@@ -10,8 +12,6 @@ import { whisperEnvPiece, whisperModelPiece } from "./pieces/whisper.ts";
 import { zonosEnvPiece, zonosModelPiece } from "./pieces/zonos.ts";
 
 /** What the runtime folder holds: each piece is one tool, pinned and verified. */
-
-export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper-env" | "whisper-model" | "zonos-env" | "zonos-model";
 
 /** What a piece's `install` gets from the engine. */
 export type InstallCtx = {
@@ -39,19 +39,6 @@ export type Piece = {
 	legacy?(state: Record<string, unknown>): boolean;
 	install(ctx: InstallCtx): Promise<void>;
 	verify(p: RuntimePaths): Promise<boolean>;
-};
-
-export type PieceStatus = {
-	id: PieceId;
-	label: string;
-	state: "missing" | "waiting" | "installing" | "ready" | "failed" | "skipped";
-	doneBytes: number;
-	totalBytes: number;
-	error?: string;
-	/** Why it failed, in the words the UI shows under `Setup failed · Retry`. */
-	reason?: string;
-	/** The user's own copy stands in for this piece: never installed, never counted. */
-	own?: true;
 };
 
 /** How a failure reason names each piece: `Couldn't install {label}.` */

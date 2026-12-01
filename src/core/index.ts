@@ -25,6 +25,8 @@ export * from "./session-folders.ts";
 export * from "./source-label.ts";
 export * from "./render-settings.ts";
 export * from "./fields.ts";
+// The runtime setup's status types: the shell renders them, the server produces them.
+export * from "./runtime-status.ts";
 
 export * from "./question-core.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe

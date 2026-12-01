@@ -18,7 +18,7 @@ import { createPractice } from "./practice-api";
 import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
 import { PracticeSetupNote, practiceBlocked, useRuntimeStatus } from "@/components/runtime-status";
-import type { RuntimeStatus } from "@/src/server/runtime/setup";
+import type { RuntimeStatus } from "@/src/core";
 
 const label = "mt-6 mb-2 flex items-baseline justify-between font-ui text-[13px] text-jlt-strong";
 const optional = <span className="text-xs text-jlt-faint">Optional</span>;

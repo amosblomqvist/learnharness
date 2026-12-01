@@ -5,12 +5,45 @@ import * as path from "node:path";
 import { VIDEO_FPS, cloneVoiceId, deletedVoiceMessage, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
-import { rewriteSceneHeader, sceneHeader } from "../agent/video/coder.ts";
+import { HEADER_BLOCK, sceneHeader } from "../agent/video/coder.ts";
 import { runtimePaths } from "./runtime/paths.ts";
 import { ownEspeakData, ownSandbox, ownVoiceHome, toolEnv, toolPaths } from "./own-tools.ts";
 import { killTree, runSandboxed, toolsRoot, withoutSecrets, type SandboxResult } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
 import { getVoice, voiceDeps } from "./voices.ts";
+
+/** Give a scene file today's `header` when its fixed header block (the file's start) differs:
+ *  old projects' headers point at a tools folder in the home folder that the app no longer uses.
+ *  Only that exact block is replaced; a file without it, or that is no plain file inside `dir`,
+ *  is left alone. The new text goes to a fresh file beside it that is renamed over the old one,
+ *  so a crash never leaves the model's code half-written. */
+export function rewriteSceneHeader(file: string, header: string, dir = path.dirname(file)): void {
+	const real = plainFileInside(file, dir);
+	if (!real) return;
+	let text: string;
+	let mode: number;
+	let fd: number;
+	try { fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); } catch { return; }
+	try {
+		const st = fs.fstatSync(fd);
+		if (!st.isFile()) return;
+		mode = st.mode & 0o777;
+		text = fs.readFileSync(fd, "utf8");
+	} finally {
+		fs.closeSync(fd);
+	}
+	const block = HEADER_BLOCK.exec(text)?.[0];
+	if (block === undefined || block === header) return;
+	const tmp = path.join(path.dirname(real), `.${path.basename(real)}.${process.pid}.${Date.now()}.tmp`);
+	try {
+		fs.writeFileSync(tmp, `${header}${text.slice(block.length)}`, { flag: "wx", mode });
+		// Still the same plain file inside `dir`: never rename over something swapped in meanwhile.
+		if (plainFileInside(real, dir) !== real) return;
+		fs.renameSync(tmp, real);
+	} finally {
+		fs.rmSync(tmp, { force: true });
+	}
+}
 
 /**
  * The mechanical steps of a video (project 3), through the skill's own
