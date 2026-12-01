@@ -95,11 +95,12 @@ def apply_pace(timing: dict, audio_dir, wpm: float = WPM) -> dict:
     f = pace_factor(words, speech, total - speech, wpm)
     meta["pace"] = round(f, 3)
     if f != 1.0:
-        sentence_gap, segment_gap = meta.get("sentence_gap", 0.0), meta.get("segment_gap", 0.0)
+        segment_gap = meta.get("segment_gap", 0.0)
         for _, sc in scenes:
             scene_pcm, rate = b"", None
             for i, (seg_key, seg) in enumerate(sc["segments"].items()):
                 old = [{"start": s["start"], "end": s["end"]} for s in seg["sentences"]]
+                old_duration = seg["duration"]
                 seg_pcm, cursor = b"", 0.0
                 for j, s in enumerate(seg["sentences"]):
                     src = audio_dir / f"{seg_key}_s{j}.wav"
@@ -107,14 +108,20 @@ def apply_pace(timing: dict, audio_dir, wpm: float = WPM) -> dict:
                     dst = audio_dir / f"{seg_key}_s{j}.paced.wav"
                     _stretch(src, dst, f, rate)
                     pcm, _ = _read(dst)
-                    if j > 0:
-                        seg_pcm += _silence(sentence_gap, rate)
-                        cursor += sentence_gap
+                    # Each gap keeps its length: the sentence gap, plus any {PAUSE} silence (one can
+                    # also come before the first sentence or after the last).
+                    gap = old[j]["start"] - (old[j - 1]["end"] if j else 0.0)
+                    if gap > 0:
+                        seg_pcm += _silence(gap, rate)
+                        cursor += gap
                     dur = len(pcm) / 2 / rate
                     s["start"], s["end"], s["duration"] = round(cursor, 3), round(cursor + dur, 3), round(dur, 3)
                     s["words"] = [{**w, "start": round(w["start"] / f, 3), "end": round(w["end"] / f, 3)} for w in s["words"]]
                     seg_pcm += pcm
                     cursor += dur
+                tail = old_duration - old[-1]["end"] if old else 0.0
+                if rate and tail > 0.01:
+                    seg_pcm += _silence(tail, rate)
                 seg["cues"] = {name: round(map_time(t, old, f), 3) for name, t in seg["cues"].items()}
                 seg["duration"] = round(len(seg_pcm) / 2 / rate, 3)
                 timing.setdefault("segments", {})[seg_key] = seg["duration"]

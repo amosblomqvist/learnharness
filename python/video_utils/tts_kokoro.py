@@ -29,6 +29,8 @@ SR = 24000
 GAP_MS = 350        # silence between sentences
 SCENE_GAP_MS = 500  # silence between segments
 LEAD_MS = 60        # leading silence kept before the first word of each sentence
+PAUSE_CUE = "PAUSE" # reserved cue: a thinking pause after the sentence it follows
+PAUSE_MS = 2500     # its silence, on top of the normal gap
 
 _PIPELINES = {}
 
@@ -105,6 +107,35 @@ def _extract_cues(text: str) -> tuple[str, list[dict]]:
     return clean.strip(), cues
 
 
+def _split_at_pauses(clean_text: str, cues: list[dict]) -> tuple[list[str], list[int | None], int | None]:
+    """Sentences of clean_text with every {PAUSE} at a sentence end (sentence merging never
+    swallows one). Returns (sentences, the pause position after each sentence or None,
+    the position of a pause before the first sentence or None)."""
+    n = len(clean_text)
+    cuts = sorted({min(c["char_pos"], n) for c in cues if c["name"] == PAUSE_CUE})
+    if not cuts:
+        sentences = _split_sentences(clean_text)
+        return sentences, [None] * len(sentences), None
+    sentences, pause_after, lead, lo = [], [], None, 0
+    for cut in cuts:
+        chunk = clean_text[lo:cut].strip()
+        if chunk:
+            part = _split_sentences(chunk)
+            sentences += part
+            pause_after += [None] * len(part)
+        if sentences:
+            pause_after[-1] = cut
+        else:
+            lead = cut
+        lo = cut
+    rest = clean_text[lo:].strip()
+    if rest:
+        part = _split_sentences(rest)
+        sentences += part
+        pause_after += [None] * len(part)
+    return sentences, pause_after, lead
+
+
 def _word_char_starts(sentence: str, words: list[dict]) -> list[int | None]:
     """Locate each timestamped word in the sentence text (None if Kokoro normalized it away)."""
     starts, cursor = [], 0
@@ -134,19 +165,28 @@ def generate_segment(seg_key: str, narration: str, audio_dir: Path,
 
     Returns {"duration", "sentences": [{"text", "start", "end", "duration", "words"}],
              "cues": {name: s}, "file"}. "words" times are relative to the sentence start.
+    A {PAUSE} cue adds PAUSE_MS of silence after the sentence it follows (on top of the
+    sentence gap; appended at the segment's end); its time is where that silence starts.
     """
     from pydub import AudioSegment
     audio_dir = Path(audio_dir)
     audio_dir.mkdir(parents=True, exist_ok=True)
 
     clean_text, cues = _extract_cues(narration)
-    sentences = _split_sentences(clean_text)
+    sentences, pause_after, lead_pause = _split_at_pauses(clean_text, cues)
 
     sentence_data = []
     seg_audio = AudioSegment.empty()
     gap = AudioSegment.silent(duration=gap_ms, frame_rate=SR)
+    pause = AudioSegment.silent(duration=PAUSE_MS, frame_rate=SR)
     cumulative = 0.0
     char_cursor = 0
+    pause_times = {}  # pause position in clean_text -> where its silence starts
+
+    if lead_pause is not None:
+        pause_times[lead_pause] = 0.0
+        seg_audio += pause
+        cumulative += PAUSE_MS / 1000.0
 
     for i, sent in enumerate(sentences):
         sent_file = audio_dir / f"{seg_key}_s{i}.wav"
@@ -184,9 +224,17 @@ def generate_segment(seg_key: str, narration: str, audio_dir: Path,
         })
         char_cursor = sent_start + len(sent)
         print(f"    [{start:5.1f}s-{cumulative:5.1f}s] {sent[:65]}")
+        if pause_after[i] is not None:
+            pause_times[pause_after[i]] = round(cumulative, 3)
+            seg_audio += pause
+            cumulative += PAUSE_MS / 1000.0
+            print(f"    [{cumulative - PAUSE_MS / 1000.0:5.1f}s-{cumulative:5.1f}s] (pause)")
 
     cue_times = {}
     for cue in cues:
+        if cue["name"] == PAUSE_CUE:
+            cue_times[PAUSE_CUE] = pause_times.get(min(cue["char_pos"], len(clean_text)), round(cumulative, 3))
+            continue
         for sd in sentence_data:
             lo, hi = sd["_char_start"], sd["_char_start"] + len(sd["text"])
             if lo <= cue["char_pos"] < hi:

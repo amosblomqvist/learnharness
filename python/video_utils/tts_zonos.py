@@ -28,7 +28,7 @@ import numpy as np
 
 if not __package__:  # run as a file (the self-test): import video_utils from the folder above
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from video_utils.tts_kokoro import GAP_MS, LEAD_MS, SCENE_GAP_MS, _cue_time, _extract_cues, _split_sentences, _word_char_starts
+from video_utils.tts_kokoro import GAP_MS, LEAD_MS, PAUSE_CUE, PAUSE_MS, SCENE_GAP_MS, _cue_time, _extract_cues, _split_at_pauses, _word_char_starts
 
 SR = 44100            # zonos3.generation.SAMPLE_RATE
 MATCH = 0.8           # a take this close to the script (difflib ratio over normalized words) is kept
@@ -220,12 +220,19 @@ def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.
 
 
 def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, hear, respell: dict) -> tuple[dict, np.ndarray]:
-    """One segment, as tts_kokoro.generate_segment returns it, plus its audio."""
+    """One segment, as tts_kokoro.generate_segment returns it, plus its audio (a {PAUSE} adds
+    PAUSE_MS of silence after the sentence it follows, as there)."""
     clean_text, cues = _extract_cues(narration)
+    sentences, pause_after, lead_pause = _split_at_pauses(clean_text, cues)
     sentence_data, parts = [], []
     cumulative = 0.0
     char_cursor = 0
-    for i, sent in enumerate(_split_sentences(clean_text)):
+    pause_times = {}  # pause position in clean_text -> where its silence starts
+    if lead_pause is not None:
+        pause_times[lead_pause] = 0.0
+        parts.append(_silence(PAUSE_MS))
+        cumulative += PAUSE_MS / 1000.0
+    for i, sent in enumerate(sentences):
         pcm, words = _sentence(sent, audio_dir / f"{seg_key}_s{i}.take.wav", synth, hear, respell)
         _write_wav(pcm, audio_dir / f"{seg_key}_s{i}.wav")
         if i > 0:
@@ -249,9 +256,16 @@ def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, 
         })
         char_cursor = sent_start + len(sent)
         print(f"    [{start:5.1f}s-{cumulative:5.1f}s] {sent[:65]}")
+        if pause_after[i] is not None:
+            pause_times[pause_after[i]] = round(cumulative, 3)
+            parts.append(_silence(PAUSE_MS))
+            cumulative += PAUSE_MS / 1000.0
 
     cue_times = {}
     for cue in cues:
+        if cue["name"] == PAUSE_CUE:
+            cue_times[PAUSE_CUE] = pause_times.get(min(cue["char_pos"], len(clean_text)), round(cumulative, 3))
+            continue
         for sd in sentence_data:
             lo, hi = sd["_char_start"], sd["_char_start"] + len(sd["text"])
             if lo <= cue["char_pos"] < hi:
@@ -357,6 +371,24 @@ def _self_test() -> None:
     assert run(lambda attempt: 5 if attempt < 2 else 0) == 1.2
     # Always garbled: 3 tries, the closest (the second, 2 words misheard) is kept.
     assert run(lambda attempt: [5, 2, 4][attempt]) == 1.1
+
+    # A {PAUSE} after a question: PAUSE_MS of silence there (as in Kokoro), its cue where the silence starts.
+    said = []
+
+    def synth(text, seed):
+        said.append(text)
+        return np.full(SR, 0.5, dtype=np.float32)
+
+    def hear(wav_path):
+        return [{"word": w, "start": 0.2 * i, "end": 0.2 * i + 0.15} for i, w in enumerate(said[-1].rstrip(".?").split())]
+
+    with tempfile.TemporaryDirectory() as d:
+        seg, audio = _segment("s1_seg1", "Which way? {PAUSE} {NEXT} Down the slope.", Path(d), GAP_MS, synth, hear, {})
+    a, b = seg["sentences"]
+    assert seg["cues"]["PAUSE"] == a["end"], seg
+    assert abs(b["start"] - (a["end"] + PAUSE_MS / 1000 + GAP_MS / 1000)) < 1e-3, seg
+    assert seg["cues"]["NEXT"] >= b["start"], seg
+    assert abs(seg["duration"] - len(audio) / SR) < 1e-3, seg
     print("tts_zonos self-test: ok")
 
 

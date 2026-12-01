@@ -216,6 +216,49 @@ test("render: an old scene file whose header points at ~/tools gets today's head
 	}
 });
 
+/** The scene header before the beat API: no beats import, use_durations or LEGEND lines. */
+const headerBeforeBeats = (toolsRoot: string, durations: string, kind: "full" | "short") => [
+	"import sys, os",
+	`sys.path.insert(0, ${JSON.stringify(toolsRoot)})`,
+	"from pathlib import Path",
+	"from video_utils.manim_helpers import *",
+	"from video_utils.manim_helpers import make_sync_helpers",
+	...(kind === "short" ? ["vertical()"] : []),
+	"",
+	`DURATIONS_FILE = Path(${JSON.stringify(durations)})`,
+	"seg_dur, cue_t, until, sync, fill = make_sync_helpers(DURATIONS_FILE)",
+	"",
+	"",
+].join("\n");
+
+test("the header rewrite gives today's header to both forms: before the beat API and after it", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-header-"));
+	const file = path.join(dir, "scene.py");
+	for (const kind of ["full", "short"] as const) {
+		const header = sceneHeader({ toolsRoot: "/repo/python", durations: "/v/durations.json", kind });
+		assert.match(header, /from video_utils\.beats import \*/);
+		for (const old of [
+			headerBeforeBeats("/Users/x/tools", "/old/durations.json", kind),
+			headerBeforeBeats("/repo/python", "/v/durations.json", kind),
+			sceneHeader({ toolsRoot: "/Users/x/tools", durations: "/old/durations.json", kind }),
+		]) {
+			fs.writeFileSync(file, `${old}${MODEL_CODE}`);
+			rewriteSceneHeader(file, header);
+			assert.equal(fs.readFileSync(file, "utf8"), `${header}${MODEL_CODE}`, `${kind}: ${old.split("\n")[1]}`);
+		}
+	}
+});
+
+test("render: a scene file from before the beat API gets today's header (beats, legend) first", async () => {
+	const p = projectPaths("vid_abc123", "gd", root);
+	fs.mkdirSync(p.src, { recursive: true });
+	fs.writeFileSync(p.sceneFile, `${headerBeforeBeats(toolsRoot(), p.durations, "full")}${MODEL_CODE}`);
+	let atRender = "";
+	mediaDeps.sandboxed = async () => { atRender = fs.readFileSync(p.sceneFile, "utf8"); return ok; };
+	await renderScene("Scene1_A", p, settings("full"));
+	assert.equal(atRender, `${sceneHeader({ toolsRoot: toolsRoot(), durations: p.durations, kind: "full" })}${MODEL_CODE}`);
+});
+
 test("the header rewrite replaces only the exact fixed header block", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-header-"));
 	const file = path.join(dir, "scene.py");

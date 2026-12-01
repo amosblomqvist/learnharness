@@ -37,10 +37,9 @@ if _font_available("CMU Serif"):
     Text.set_default(font="CMU Serif")
 
 # ── Standard colors ──────────────────────────────────────
+# TEAL and GOLD are Manim's own (no override); the 3b1b palette lives in video_utils.beats.
 ACCENT  = "#e94560"
 ACCENT2 = "#0f3460"
-GOLD    = "#f5c518"
-TEAL    = "#16c79a"
 SOFT_WHITE = "#eaeaea"
 DIMMED  = "#555555"
 
@@ -159,12 +158,12 @@ def stagger(*anims, gap=STAGGER_GAP, item=None, max_total=DUR_SLOW + 0.3, lag_ra
     total = item + gap * (n - 1) if n else item
     return LaggedStart(*anims, lag_ratio=(gap / item) if item else 0, run_time=total, **kw)
 
-def header_to(old, new, run_time=DUR, **kw):
+def header_to(old, new, run_time=0.8, **kw):
     """Swap the header in place. MathTex → MathTex keeps shared terms still (TransformMatchingTex),
-    so an accumulating formula visibly grows; anything else cross-fades."""
+    so an accumulating formula visibly grows; anything else cross-fades. Manim's smooth easing."""
     if isinstance(old, MathTex) and isinstance(new, MathTex):
-        return TransformMatchingTex(old, new, run_time=run_time, rate_func=EASE_IN_OUT, **kw)
-    return FadeTransform(old, new, run_time=run_time, rate_func=EASE_IN_OUT, **kw)
+        return TransformMatchingTex(old, new, run_time=run_time, rate_func=smooth, **kw)
+    return FadeTransform(old, new, run_time=run_time, rate_func=smooth, **kw)
 
 # ── CText: fix Pango kerning ────────────────────────────
 _SF = 8  # scale factor

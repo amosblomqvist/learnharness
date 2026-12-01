@@ -5,11 +5,14 @@ import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { promptFor } from "./prompt-files.ts";
-import { SHORT_MAX_WORDS, allocation, slugify, validateScript, type GatheredSources, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
+import {
+	LEGEND_COLORS, SCENE_PARTS, SHORT_MAX_WORDS, allocationText, slugify, validateScript,
+	type GatheredSources, type LegendColor, type ScenePart, type VideoKind, type VideoScript, type VideoSegment, type VideoSettings,
+} from "../../core/videos.ts";
 
-/** The script writer (videos, project 3): the skill's narration rules,
- *  one submit with the plan, narration, on-screen notes and the Python
- *  check. */
+/** The script writer (videos, project 3): the narration rules, one submit
+ *  with the plan (parts, each scene's visual, the colour legend), narration,
+ *  the beats keyed to its cues, and the Python check. */
 
 
 export function writerSystem(kind: VideoKind): string {
@@ -39,9 +42,8 @@ export function writerPrompt(i: WriterInput): string {
 	if (s.kind === "short") {
 		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than ${SHORT_MAX_WORDS}, one idea, its math shown on screen, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most relevant concept and name it in the title."}`);
 	} else {
-		const a = allocation(s.minutes);
 		parts.push(`Write a full landscape explainer of about ${s.minutes} minutes: ${i.target} words in all (within 15 %).`);
-		parts.push(`Time split: ~${s.minutes} min: ${a.motivation} opening question → ${a.concepts} epitome and elaborations → ${a.example} fullest worked case → ${a.wrap} synthesis.`);
+		parts.push(`Time split: ~${s.minutes} min: ${allocationText(s.minutes)}.`);
 		parts.push("Captions will be burned in, so the picture must leave the bottom band free; mention nothing about captions.");
 	}
 	parts.push(`THE CLAIMS (from the learner's knowledge graph)\n${i.sources.claims.length ? i.sources.claims.map((c) => `[${c.id}] ${c.name}: ${c.statement}`).join("\n") : "(none: leave claims empty)"}`);
@@ -49,7 +51,7 @@ export function writerPrompt(i: WriterInput): string {
 	if (i.sources.assets.length) parts.push(`Slide pictures and renders from the sources are in: ${i.sources.assets.join(", ")} (the animation can show them, attributed).`);
 	if (i.previous) {
 		const kept = i.previous.scenes.flatMap((sc) => sc.segments.filter((sg) => sg.edited).map((sg) => sg.key));
-		parts.push(`THE CURRENT SCRIPT (revise it; keep scene names and segment keys where the content stays):\n${JSON.stringify({ title: i.previous.title, scenes: i.previous.scenes }, null, 1)}`);
+		parts.push(`THE CURRENT SCRIPT (revise it; keep scene names and segment keys where the content stays):\n${JSON.stringify({ title: i.previous.title, ...(i.previous.legend ? { legend: i.previous.legend } : {}), scenes: i.previous.scenes }, null, 1)}`);
 		if (kept.length) parts.push(`The learner edited these segments; keep them word for word: ${kept.join(", ")}.`);
 	}
 	if (i.feedback) parts.push(`THE LEARNER ASKS FOR THESE CHANGES\n${i.feedback}`);
@@ -57,28 +59,43 @@ export function writerPrompt(i: WriterInput): string {
 	return parts.join("\n\n");
 }
 
-/** Put the owner's edited segments back, word for word, wherever the rewrite left their keys. */
+/** Put the owner's edited segments back, word for word, wherever the rewrite left their keys:
+ *  the text with the beats it had (or an older script's on-screen note). */
 export function keepEdits(next: VideoScript, previous: VideoScript | undefined): VideoScript {
 	if (!previous) return next;
 	const edited = new Map(previous.scenes.flatMap((sc) => sc.segments.filter((sg) => sg.edited).map((sg) => [sg.key, sg] as const)));
 	if (edited.size === 0) return next;
+	const kept = (sg: VideoSegment, old: VideoSegment): VideoSegment => {
+		const { beats: _beats, onScreen: _onScreen, ...rest } = sg;
+		return { ...rest, text: old.text, ...(old.beats ? { beats: old.beats } : {}), ...(old.onScreen !== undefined ? { onScreen: old.onScreen } : {}), edited: true };
+	};
 	return {
 		...next,
-		scenes: next.scenes.map((sc) => ({ ...sc, segments: sc.segments.map((sg) => (edited.has(sg.key) ? { ...sg, text: edited.get(sg.key)!.text, edited: true } : sg)) })),
+		scenes: next.scenes.map((sc) => ({ ...sc, segments: sc.segments.map((sg) => (edited.has(sg.key) ? kept(sg, edited.get(sg.key)!) : sg)) })),
 	};
 }
 
+const beatSchema = Type.Object({
+	cue: Type.String({ description: "The cue's name as it appears in the text, without braces: SLOPE" }),
+	show: Type.String({ description: "What happens on screen at that cue: the objects, their legend colours, what moves and what leaves." }),
+});
 const segmentSchema = Type.Object({
 	key: Type.String({ description: "s<scene number>_seg<n>, e.g. s2_seg3" }),
 	text: Type.String({ description: "The narration, with {CUE} markers." }),
-	on_screen: Type.String({ description: "What the picture does during this segment, keyed to the cues." }),
+	beats: Type.Array(beatSchema, { description: "One beat per {CUE} in the text, in the same order." }),
 });
 const schema = Type.Object({
 	title: Type.String(),
+	legend: Type.Array(Type.Object({
+		name: Type.String({ description: "The symbol or concept, as it appears on screen: t, the error" }),
+		color: Type.Union(LEGEND_COLORS.map((c) => Type.Literal(c))),
+		meaning: Type.String({ description: "What it stands for, in a few words." }),
+	}), { description: "1–7 entries: each symbol or concept keeps its colour for the whole video; each colour is used once." }),
 	scenes: Type.Array(Type.Object({
 		name: Type.String({ description: "Python class name: Scene1_WhyDownhill" }),
 		title: Type.String({ description: "Chapter name, sentence case." }),
-		part: Type.Union([Type.Literal("concepts"), Type.Literal("example")]),
+		part: Type.Union(SCENE_PARTS.map((p) => Type.Literal(p))),
+		visual: Type.String({ description: "The core visual this scene builds and keeps." }),
 		segments: Type.Array(segmentSchema),
 	})),
 	check: Type.String({ description: "The output of the Python that checked the example's numbers." }),
@@ -88,12 +105,19 @@ const schema = Type.Object({
 		sounds_like: Type.String({ description: "How it sounds, as plain English syllables: \"nah kah moo rah\", \"lip shits\"." }),
 	}), { description: "Names and terms a text-to-speech voice is likely to misread." })),
 });
-type Raw = { title: string; check: string; claims: string[]; pronunciations?: { word: string; sounds_like: string }[]; scenes: { name: string; title: string; part: "concepts" | "example"; segments: { key: string; text: string; on_screen: string }[] }[] };
+type Raw = {
+	title: string; check: string; claims: string[]; pronunciations?: { word: string; sounds_like: string }[];
+	legend: { name: string; color: LegendColor; meaning: string }[];
+	scenes: { name: string; title: string; part: ScenePart; visual: string; segments: { key: string; text: string; beats: { cue: string; show: string }[] }[] }[];
+};
+
+/** "{SLOPE}" → "SLOPE": a beat names its cue without braces. */
+const cueName = (cue: string) => cue.trim().replace(/^\{\s*(.*?)\s*\}$/, "$1");
 
 const toScript = (raw: Raw, previous?: VideoScript): VideoScript => {
 	const scenes = raw.scenes.map((sc) => ({
-		name: sc.name.trim(), title: sc.title.trim(), part: sc.part,
-		segments: sc.segments.map((sg) => ({ key: sg.key.trim(), text: sg.text.trim(), onScreen: sg.on_screen.trim() })),
+		name: sc.name.trim(), title: sc.title.trim(), part: sc.part, visual: sc.visual.trim(),
+		segments: sc.segments.map((sg) => ({ key: sg.key.trim(), text: sg.text.trim(), beats: sg.beats.map((b) => ({ cue: cueName(b.cue), show: b.show.trim() })) })),
 	}));
 	const narration = scenes.flatMap((s) => s.segments.map((g) => g.text)).join(" ");
 	const pronunciations = (raw.pronunciations ?? [])
@@ -102,6 +126,7 @@ const toScript = (raw: Raw, previous?: VideoScript): VideoScript => {
 	return keepEdits({
 		title: raw.title.trim(),
 		slug: previous?.slug ?? slugify(raw.title),
+		legend: raw.legend.map((e) => ({ name: e.name.trim(), color: e.color, meaning: e.meaning.trim() })),
 		check: raw.check.trim(),
 		claims: [...new Set(raw.claims)],
 		...(pronunciations.length ? { pronunciations } : {}),
@@ -126,7 +151,7 @@ export async function writeScript(o: WriterInput & {
 	const raw = await runSubmitAgent<Raw>({
 		role: "teacher",
 		toolName: "submit_script",
-		toolDescription: "Submit the whole script: title, scenes with segments, the Python check and the claims covered.",
+		toolDescription: "Submit the whole script: title, colour legend, scenes with their visual and segments (narration and beats), the Python check and the claims covered.",
 		parameters: schema,
 		fill: (r: Raw) => r,
 		validate: (r) => validateScript(toScript(r, o.previous), o.settings, known),

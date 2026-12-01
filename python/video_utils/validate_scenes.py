@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Validate Manim CE scenes: overlapping text and out-of-bounds elements.
+"""Validate Manim CE scenes: overlapping text, out-of-bounds elements, and (beat scenes) sync.
 
-Two modes:
-  Fast (default)  — skip_animations, checks text-vs-text overlaps + all OOB. Seconds.
+Modes:
+  Fast (default)  — skip_animations: text-vs-text overlaps, overflow, line-cross, OOB; for scenes
+                    built on video_utils.beats also sync (late beats, overruns, missing cues) and
+                    mid-scene clears. Seconds.
+  --screenshots   — beat scenes: one frame per beat plus frames.json; other scenes: the frame
+                    before each full-screen FadeOut.
   Render (--render) — renders 480p15, extracts 8 frames per scene into contact sheets.
 """
 
 import argparse
+import importlib
 import importlib.util
+import json
 import subprocess
 import sys
 from itertools import combinations
@@ -15,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 from manim import *
+from manim.mobject.types.image_mobject import AbstractImageMobject
 
 # Share the profile (landscape / vertical) set by the scene file via vertical()
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -64,10 +71,44 @@ def box_area(bb):
     return max(0, bb[2] - bb[0]) * max(0, bb[3] - bb[1])
 
 
-def is_oob(bb):
+def _frame_box(scene):
+    """(centre x, centre y, width, height) of a moving camera's frame, frozen; None for a fixed camera."""
+    frame = getattr(getattr(scene, "camera", None), "frame", None)
+    if frame is None:
+        return None
+    c = frame.get_center()
+    return (float(c[0]), float(c[1]), float(frame.width), float(frame.height))
+
+
+def _scale(fb):
+    """How much bigger the camera frame is than the default frame (1, 1 for a fixed camera)."""
+    if fb is None:
+        return 1.0, 1.0
+    return fb[2] / config.frame_width, fb[3] / config.frame_height
+
+
+def safe_box(fb=None):
+    """The safe bounds (x0, x1, y0, y1), mapped onto the camera frame when it has moved or zoomed."""
     x0, x1, y0, y1 = safe_bounds()
-    return (bb[0] < x0 - OOB_TOL or bb[2] > x1 + OOB_TOL or
-            bb[1] < y0 - OOB_TOL or bb[3] > y1 + OOB_TOL)
+    if fb is None:
+        return x0, x1, y0, y1
+    sx, sy = _scale(fb)
+    return fb[0] + x0 * sx, fb[0] + x1 * sx, fb[1] + y0 * sy, fb[1] + y1 * sy
+
+
+def to_screen(point, fb=None):
+    """A scene point in default-frame coordinates as the camera shows it (for zone names)."""
+    if fb is None:
+        return np.asarray(point, dtype=float)
+    sx, sy = _scale(fb)
+    return np.array([(point[0] - fb[0]) / sx, (point[1] - fb[1]) / sy, 0.0])
+
+
+def is_oob(bb, fb=None):
+    x0, x1, y0, y1 = safe_box(fb)
+    tx, ty = (OOB_TOL * k for k in _scale(fb))
+    return (bb[0] < x0 - tx or bb[2] > x1 + tx or
+            bb[1] < y0 - ty or bb[3] > y1 + ty)
 
 
 def is_readable(mob):
@@ -77,7 +118,7 @@ def is_readable(mob):
 
 def mob_label(mob):
     if isinstance(mob, Text):
-        return f'Text("{mob.text[:40]}")'
+        return f'Text("{getattr(mob, "original_text", mob.text)[:40]}")'
     if isinstance(mob, MathTex):
         s = mob.tex_string[:40] if hasattr(mob, "tex_string") else str(mob.tex_strings[:1])
         return f'MathTex("{s}")'
@@ -165,6 +206,27 @@ def _collect_lines(mob, out):
         _collect_lines(sub, out)
 
 
+def _visible(mob):
+    """Whether any part of mob would show on screen."""
+    for sub in mob.family_members_with_points():
+        if isinstance(sub, VMobject):
+            if sub.get_fill_opacity() > 0.01 or (sub.get_stroke_opacity() > 0.01 and sub.get_stroke_width() > 0):
+                return True
+        elif isinstance(sub, (AbstractImageMobject, PMobject)):
+            return True
+    return False
+
+
+def _snapshot(scene, label):
+    # Freeze copies: checks run after render, and live references would report where each
+    # mobject ends up at the END of the scene (a later move would leak into this snapshot).
+    frozen = [m.copy() for m in _content(scene)]
+    readables = get_all_readable(frozen)
+    all_mobs = get_all_mobjects(frozen)
+    lines = get_all_lines(frozen)
+    return (label, readables, all_mobs, lines, _frame_box(scene)), frozen
+
+
 class ValidatingScene(Scene):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -181,49 +243,181 @@ class ValidatingScene(Scene):
         super().wait(*args, **kwargs)
 
     def _capture(self, label):
-        frozen = [m.copy() for m in _content(self)]       # see _Validator._capture
-        readables = get_all_readable(frozen)
-        all_mobs = get_all_mobjects(frozen)
-        lines = get_all_lines(frozen)
-        self._snapshots.append((label, readables, all_mobs, lines))
+        self._snapshots.append(_snapshot(self, label)[0])
+
+
+class _Validator:
+    """Snapshot capture, mixed in front of the scene class being checked: the scene keeps its own
+    helper methods, class constants and super() calls."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._snapshots = []
+        self._anim_count = 0
+        self._empties = []        # times the screen went from showing something to empty
+        self._was_empty = True
+
+    def play(self, *args, **kwargs):
+        super().play(*args, **kwargs)
+        self._anim_count += 1
+        if len(args) == 1 and isinstance(args[0], Wait):
+            return                # a hold: the wait() before it took this picture
+        self._capture(f"after_play_{self._anim_count}")
+
+    def wait(self, *args, **kwargs):
+        self._capture(f"at_wait_{self._anim_count}")
+        super().wait(*args, **kwargs)
+
+    def _capture(self, label):
+        snap, frozen = _snapshot(self, label)
+        self._snapshots.append(snap)
+        empty = not any(_visible(m) for m in frozen)
+        if empty and not self._was_empty:
+            self._empties.append(float(self.renderer.time))
+        self._was_empty = empty
 
 
 def _make_validating_cls(scene_cls):
-    """Create a ValidatingScene that inherits from the scene's actual base class."""
-    # Find the scene's base class (e.g. SyncedScene, Scene)
-    bases = [b for b in scene_cls.__mro__ if issubclass(b, Scene) and b is not scene_cls]
-    base = bases[0] if bases else Scene
+    """The scene class with snapshot capture in front (its name kept for beat timing)."""
+    return type(f"V_{scene_cls.__name__}", (_Validator, scene_cls), {"_beat_scene_name": scene_cls.__name__})
 
-    # Dynamically build a validating mixin that adds snapshot capture
-    class _Validator(base):
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            self._snapshots = []
-            self._anim_count = 0
 
-        def play(self, *args, **kwargs):
-            super().play(*args, **kwargs)
-            self._anim_count += 1
-            self._capture(f"after_play_{self._anim_count}")
+# ── beat scenes: sync ────────────────────────────────────────────────────────
+_LOADED = {"module": None}
 
-        def wait(self, *args, **kwargs):
-            self._capture(f"at_wait_{self._anim_count}")
-            super().wait(*args, **kwargs)
 
-        def _capture(self, label):
-            # Freeze copies: checks run after render, and live references would report where each
-            # mobject ends up at the END of the scene (a later move would leak into this snapshot).
-            frozen = [m.copy() for m in _content(self)]
-            readables = get_all_readable(frozen)
-            all_mobs = get_all_mobjects(frozen)
-            lines = get_all_lines(frozen)
-            self._snapshots.append((label, readables, all_mobs, lines))
+def _beats():
+    """video_utils.beats as the scene file imported it. Only call after load_scenes(): the scene
+    header put the tools folder on sys.path, and a bare `import beats` would be a second copy."""
+    try:
+        return importlib.import_module("video_utils.beats")
+    except ImportError:
+        return None
 
-    return type(f"V_{scene_cls.__name__}", (_Validator,), {"construct": scene_cls.construct})
+
+def _is_beat(bm, obj):
+    if bm is None:
+        return False
+    return isinstance(obj, bm.BeatMixin) if not isinstance(obj, type) else issubclass(obj, bm.BeatMixin)
+
+
+def _timing(bm):
+    """durations.json: the one use_durations() loaded, else the scene file's DURATIONS_FILE."""
+    if bm is not None and bm._STATE.get("T"):
+        return bm._STATE["T"]
+    f = getattr(_LOADED["module"], "DURATIONS_FILE", None)
+    if f:
+        try:
+            return json.loads(Path(f).read_text())
+        except (OSError, ValueError):
+            return {}
+    return {}
+
+
+def _late_msg(e):
+    tag = f"[SYNC-LATE] {e['seg']} {{{e['cue']}}}"
+    if e["kind"] == "flow":
+        return f"{tag}: the flow ends {e['delay']:.2f} s after its beat should start"
+    after = e["start"] - e["cue_t"]
+    if after > 0:
+        return f"{tag}: starts {after:.2f} s after its cue"
+    return f"{tag}: starts {e['delay']:.2f} s after its planned start ({e['lead']:.2f} s before its cue)"
+
+
+def sync_issues(name, scene, bm, timing):
+    """[SYNC-*] and [CLEAR] issues for one rendered scene."""
+    out = []
+    if not _is_beat(bm, scene):
+        segs = (timing.get(name) or {}).get("segments") if isinstance(timing.get(name), dict) else None
+        if isinstance(segs, dict) and any(isinstance(v, dict) and v.get("cues") for v in segs.values()):
+            out.append(f"[SYNC-NONE] {name}: not a BeatScene; fire every cue with self.beat()")
+        return out
+
+    log = list(getattr(scene, "_sync", []))
+    own = scene.beat_scene()
+    foreign = set()
+    for e in log:
+        if e.get("foreign"):
+            if e["seg"] not in foreign:
+                foreign.add(e["seg"])
+                out.append(f"[SYNC-SCENE] {name} fires {e['seg']}, which belongs to {e['scene']}")
+        elif e["kind"] in ("beat", "flow") and e.get("late"):
+            out.append(_late_msg(e))
+        elif e["kind"] == "end" and e.get("overrun"):
+            out.append(f"[SYNC-OVERRUN] {e['seg']}: runs {e['over']:.2f} s past its narration")
+    if not own:
+        return out
+
+    plan = bm.scene_plan(own)
+    fired = {(e["seg"], e["cue"]) for e in log if e["kind"] == "beat" and not e.get("foreign")}
+    for s in plan:
+        for cue in (s.data.get("cues") or {}):
+            if (s.key, cue) not in fired:
+                out.append(f"[SYNC-MISSING] {s.key} {{{cue}}}: no beat")
+    if plan:
+        # The picture must not outlast the scene's audio (the join cuts it): a last segment
+        # without end_segment(), or anything played after it.
+        last, end = plan[-1], plan[-1].hold_to
+        over = float(scene.renderer.time) - end
+        reported = any(e["kind"] == "end" and e["seg"] == last.key and e.get("overrun") for e in log)
+        if over > bm.OVERRUN_TOL + 1e-6 and not reported:
+            out.append(f"[SYNC-OVERRUN] {last.key}: runs {over:.2f} s past its narration")
+        for t in getattr(scene, "_empties", []):
+            if 0.5 < t < end - 1.0:
+                out.append(f"[CLEAR] {name} at {t:.1f} s: the screen was emptied mid-scene; keep the scene's visual")
+    return out
+
+
+# ── layout messages: zones and the smallest fix ─────────────────────────────
+def _zone(mob, fb):
+    bm = _beats()
+    z = bm.zone_of(to_screen(mob.get_center(), fb)) if bm is not None else None
+    return z or "no zone"
+
+
+def _separating_move(mover, other, fb, buff=0.1):
+    """The smallest one-axis move of `mover` that clears `other` (preferring moves that keep it
+    inside the safe bounds): (distance, direction)."""
+    opts = [(other[2] - mover[0] + buff, "right", (1, 0)), (mover[2] - other[0] + buff, "left", (-1, 0)),
+            (other[3] - mover[1] + buff, "up", (0, 1)), (mover[3] - other[1] + buff, "down", (0, -1))]
+    x0, x1, y0, y1 = safe_box(fb)
+
+    def stays(o):
+        d, _, (ux, uy) = o
+        return (x0 <= mover[0] + ux * d and mover[2] + ux * d <= x1 and
+                y0 <= mover[1] + uy * d and mover[3] + uy * d <= y1)
+
+    best = min([o for o in opts if stays(o)] or opts, key=lambda o: o[0])
+    return best[0], best[1]
+
+
+def _overflow_fix(tbb, cbb):
+    tw, th = tbb[2] - tbb[0], tbb[3] - tbb[1]
+    cw, ch = cbb[2] - cbb[0], cbb[3] - cbb[1]
+    if tw <= cw and th <= ch:
+        dx = max(cbb[0] - tbb[0], 0) - max(tbb[2] - cbb[2], 0)
+        dy = max(cbb[1] - tbb[1], 0) - max(tbb[3] - cbb[3], 0)
+        parts = []
+        if abs(dx) > 1e-3:
+            parts.append(f"{'right' if dx > 0 else 'left'} {abs(dx):.2f}")
+        if abs(dy) > 1e-3:
+            parts.append(f"{'up' if dy > 0 else 'down'} {abs(dy):.2f}")
+        if parts:
+            return "move it " + " and ".join(parts)
+    k = min(cw / tw if tw else 1, ch / th if th else 1) * 0.95
+    return f"shrink it to {k:.0%} or grow the container"
 
 
 def validate_scene_class(scene_cls, verbose=False):
     issues = []
+    seen = set()
+
+    def add(msg, key):
+        # One line per problem: the same problem in later snapshots is not repeated.
+        if key not in seen:
+            seen.add(key)
+            issues.append(msg)
+
     validating_cls = _make_validating_cls(scene_cls)
     print(f"\n{'='*60}\n  Checking: {scene_cls.__name__}\n{'='*60}")
     try:
@@ -234,15 +428,13 @@ def validate_scene_class(scene_cls, verbose=False):
         import traceback; traceback.print_exc()
         return [f"CRASH: {e}"]
 
-    for snap_label, readables, all_mobs, lines in scene._snapshots:
-        # OOB check on ALL mobjects
+    for snap_label, readables, all_mobs, lines, fb in scene._snapshots:
+        # OOB check on ALL mobjects (against the camera frame when it has moved or zoomed)
         for mob in all_mobs:
             bb = bbox(mob)
-            if is_oob(bb):
-                msg = (f"[OOB] {snap_label}: {mob_label(mob)}  "
-                       f"bbox=({bb[0]:.2f},{bb[1]:.2f})->({bb[2]:.2f},{bb[3]:.2f})")
-                if msg not in issues:
-                    issues.append(msg)
+            if is_oob(bb, fb):
+                body = f"{mob_label(mob)}  bbox=({bb[0]:.2f},{bb[1]:.2f})->({bb[2]:.2f},{bb[3]:.2f})"
+                add(f"[OOB] {snap_label}: {body}", ("OOB", body))
 
         # Text-exceeds-container check: text whose center is inside a shape
         # but whose bbox extends beyond the shape boundary.
@@ -288,10 +480,10 @@ def validate_scene_class(scene_cls, verbose=False):
                 if exceed_x > c_w * 0.05 or exceed_y > c_h * 0.05:
                     direction = "horizontally" if exceed_x > exceed_y else "vertically"
                     exceed = max(exceed_x, exceed_y)
-                    msg = (f"[TEXT-OVERFLOW] {snap_label}: {mob_label(txt)} "
-                           f"overflows container {direction} by {exceed:.2f} units")
-                    if msg not in issues:
-                        issues.append(msg)
+                    body = (f"{mob_label(txt)} ({_zone(txt, fb)}) overflows container "
+                            f"{mob_label(container)} ({_zone(container, fb)}) {direction} by {exceed:.2f} units; "
+                            f"{_overflow_fix(tbb, cbb)}")
+                    add(f"[TEXT-OVERFLOW] {snap_label}: {body}", ("OVERFLOW", body))
 
         # Overlap check only on READABLE pairs (Text vs Text)
         for m1, m2 in combinations(readables, 2):
@@ -304,10 +496,12 @@ def validate_scene_class(scene_cls, verbose=False):
                 continue
             pct = oa / smaller_area
             if pct >= OVERLAP_AREA_THRESHOLD:
-                msg = (f"[OVERLAP {pct:.0%}] {snap_label}: "
-                       f"{mob_label(m1)} <-> {mob_label(m2)}")
-                if msg not in issues:
-                    issues.append(msg)
+                # Move the smaller one: a label moves more easily than the formula it labels.
+                mover, other, mbb, obb = (m2, m1, bb2, bb1) if box_area(bb2) <= box_area(bb1) else (m1, m2, bb1, bb2)
+                dist, way = _separating_move(mbb, obb, fb)
+                body = (f"{mob_label(m1)} ({_zone(m1, fb)}) <-> {mob_label(m2)} ({_zone(m2, fb)}); "
+                        f"move {mob_label(mover)} {way} {dist:.2f}")
+                add(f"[OVERLAP {pct:.0%}] {snap_label}: {body}", ("OVERLAP", body))
 
         # Line-vs-text collision: arrows, lines, curves crossing through text.
         # Uses points sampled along the actual path, not the line's bounding box (a diagonal
@@ -326,17 +520,19 @@ def validate_scene_class(scene_cls, verbose=False):
                 pct = _path_fraction_inside(samples, tbb)
                 if pct > 0:
                     line_type = type(line_mob).__name__
-                    msg = (f"[LINE-CROSS {pct:.0%}] {snap_label}: "
-                           f"{line_type} crosses through {mob_label(txt)}")
-                    if msg not in issues:
-                        issues.append(msg)
+                    body = f"{line_type} crosses through {mob_label(txt)}"
+                    add(f"[LINE-CROSS {pct:.0%}] {snap_label}: {body}", ("LINE", body))
+
+    bm = _beats()
+    for msg in sync_issues(scene_cls.__name__, scene, bm, _timing(bm)):
+        add(msg, msg)
 
     if verbose and scene._snapshots:
-        _, readables, all_mobs, lines = scene._snapshots[-1]
+        _, readables, all_mobs, lines, fb = scene._snapshots[-1]
         print(f"\n  Final frame — {len(readables)} readable, {len(all_mobs)} total, {len(lines)} lines:")
         for mob in readables:
             bb = bbox(mob)
-            flag = " OOB!" if is_oob(bb) else ""
+            flag = " OOB!" if is_oob(bb, fb) else ""
             print(f"    {mob_label(mob):50s} ({bb[0]:+.2f},{bb[1]:+.2f})->({bb[2]:+.2f},{bb[3]:+.2f}){flag}")
 
     crashes = sum(1 for i in issues if "CRASH" in i)
@@ -344,8 +540,11 @@ def validate_scene_class(scene_cls, verbose=False):
     ovl_n = sum(1 for i in issues if "[OVERLAP" in i)
     overflow_n = sum(1 for i in issues if "[TEXT-OVERFLOW" in i)
     linecross_n = sum(1 for i in issues if "[LINE-CROSS" in i)
+    sync_n = sum(1 for i in issues if "[SYNC-" in i)
+    clear_n = sum(1 for i in issues if "[CLEAR]" in i)
     if issues:
-        print(f"\n  {oob_n} OOB, {ovl_n} overlaps, {overflow_n} overflows, {linecross_n} line-crosses, {crashes} crashes:")
+        print(f"\n  {oob_n} OOB, {ovl_n} overlaps, {overflow_n} overflows, {linecross_n} line-crosses, "
+              f"{sync_n} sync, {clear_n} clears, {crashes} crashes:")
         for i in issues:
             print(f"    {i}")
     else:
@@ -353,12 +552,28 @@ def validate_scene_class(scene_cls, verbose=False):
     return issues
 
 
-def capture_segment_screenshots(filepath, scene_name=None):
-    """Capture the final frame of each segment (right before FadeOut(Group(*))).
+def _grab(scene):
+    """The scene's current picture, redrawn from its mobjects (right under skip_animations,
+    and after self.add/remove too, unlike the last frame a play() left in camera.pixel_array)."""
+    r = scene.renderer
+    saved = getattr(r, "static_image", None)
+    try:
+        if hasattr(r, "static_image"):
+            r.static_image = None
+        r.update_frame(scene, ignore_skipping=True)
+        return r.get_frame()
+    finally:
+        if hasattr(r, "static_image"):
+            r.static_image = saved
 
-    Uses skip_animations=True so it's fast (<1s per scene, no video rendering).
-    Saves PNGs to videos/review/<video_stem>/<SceneName>_seg_NN.png.
-    Returns list of saved PNG paths for visual inspection.
+
+def capture_segment_screenshots(filepath, scene_name=None):
+    """Screenshots for the reviewer, fast (skip_animations, no video rendering).
+
+    Beat scenes: the resting frame of every beat, as <Scene>_<seg>_<NNN>.png, plus frames.json
+    ({"frames": [{file, scene, seg, cue, from, to}]}, from/to: the scene-relative seconds of
+    narration the frame is up for). Other scenes: the frame right before each FadeOut(Group(*)),
+    as <Scene>_seg_NN.png. Saved to review/<video_stem>/. Returns the saved PNG paths.
     """
     from PIL import Image
 
@@ -370,38 +585,38 @@ def capture_segment_screenshots(filepath, scene_name=None):
     review_dir = path.resolve().parents[1] / "review" / path.stem
     review_dir.mkdir(parents=True, exist_ok=True)
 
+    bm = _beats()
     all_pngs = []
+    frames = []
+    any_beat = False
 
     for name, cls in scenes.items():
-        # Find the scene's actual base class (e.g. SyncedScene)
-        bases = [b for b in cls.__mro__ if issubclass(b, Scene) and b is not cls]
-        base = bases[0] if bases else Scene
+        beat_scene = _is_beat(bm, cls)
 
-        class ScreenshotScene(base):
-            def __init__(self, **kwargs):
-                super().__init__(**kwargs)
+        class ScreenshotScene:
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
                 self._shot_count = 0
                 self._saved = []
 
             def play(self, *args, **kwargs):
                 # Capture BEFORE any FadeOut(Group(*)) call
                 is_fadeout_all = (
-                    len(args) == 1
+                    not beat_scene
+                    and len(args) == 1
                     and isinstance(args[0], FadeOut)
                     and isinstance(args[0].mobject, Group)
                 )
                 if is_fadeout_all and self.mobjects:
                     self._shot_count += 1
-                    frame = self.camera.pixel_array
-                    img = Image.fromarray(frame)
+                    img = Image.fromarray(_grab(self))
                     fname = f"{name}_seg_{self._shot_count:02d}.png"
                     out = review_dir / fname
                     img.save(str(out))
                     self._saved.append(out)
                 super().play(*args, **kwargs)
 
-        screenshot_cls = type(f"SS_{name}", (ScreenshotScene,),
-                              {"construct": cls.construct})
+        screenshot_cls = type(f"SS_{name}", (ScreenshotScene, cls), {"_beat_scene_name": name})
 
         config.quality = "low_quality"
         if PROFILE["name"] == "vertical":  # low_quality would reset to 854x480 landscape
@@ -409,14 +624,30 @@ def capture_segment_screenshots(filepath, scene_name=None):
         config.save_last_frame = False
         config.write_to_movie = False
 
+        shots = {"dir": review_dir, "frames": [], "paths": []}
+        if beat_scene:
+            any_beat = True
+            bm._STATE["shots"] = shots
+        scene = None
         try:
             scene = screenshot_cls(skip_animations=True)
             scene.render()
-            for p in scene._saved:
-                print(f"    ✓ {p.name}")
-                all_pngs.append(p)
         except Exception as e:
             print(f"    CRASH: {e}")
+        finally:
+            if beat_scene:
+                bm._STATE["shots"] = None
+                frames += shots["frames"]
+        saved = shots["paths"] if beat_scene else (scene._saved if scene is not None else [])
+        for p in saved:
+            print(f"    ✓ {p.name}")
+            all_pngs.append(p)
+
+    if any_beat:
+        order = {n: i for i, n in enumerate(_timing(bm))}
+        frames.sort(key=lambda f: (order.get(f["scene"], len(order)), f["from"]))
+        (review_dir / "frames.json").write_text(json.dumps({"frames": frames}, indent=1))
+        print(f"  frames.json: {len(frames)} frames")
 
     print(f"\n  {len(all_pngs)} screenshots saved to: {review_dir}")
     return all_pngs
@@ -490,6 +721,7 @@ def load_scenes(filepath):
     mod = importlib.util.module_from_spec(spec)
     sys.modules[path.stem] = mod
     spec.loader.exec_module(mod)
+    _LOADED["module"] = mod
     return {n: getattr(mod, n) for n in dir(mod)
             if isinstance(getattr(mod, n), type)
             and issubclass(getattr(mod, n), Scene)

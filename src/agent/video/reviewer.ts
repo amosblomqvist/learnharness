@@ -4,17 +4,33 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "../subagents/pi-run.ts";
-import type { VideoKind } from "../../core/videos.ts";
+import { LEGEND_HEX, type LegendEntry, type VideoKind } from "../../core/videos.ts";
 
-/** Reads the validator's segment-end screenshots (Vision slot) the way the
- *  skill asks the author to: every PNG, looking for layout problems. */
+/** Reads the validator's screenshots (Vision slot): layout, plus whether each
+ *  frame shows what its narration says. Advisory: its findings go back to the
+ *  scene coder, never block the video. */
 
 export const REVIEW_BATCH = 12;
 
-export function reviewerSystem(kind: VideoKind): string {
+/** A screenshot, with a note (the narration spoken while it is up, the planned beat) when there is one. */
+export type ReviewFrame = string | { png: string; note: string };
+
+export function reviewerSystem(kind: VideoKind, legend?: readonly LegendEntry[]): string {
 	return [
-		"You review frames from an animated math explainer (3Blue1Brown style, dark background). Each image is the last frame of one narration segment; its file name says which scene and segment.",
-		"Report only real layout problems, one line each, naming the file: overlapping or colliding text, text cut off or outside the frame, text too small to read, a frame that is blank or nearly empty, clutter with no single focal point, an equation shrunk to fit instead of stacked.",
+		"You review frames from an animated math explainer (3Blue1Brown style, dark background). Each image follows its file name, which says the scene and segment. Most also carry a note: the narration spoken while that frame is on screen, and what the script planned to show then. A frame without a note is the last frame of a segment or a moment before the screen changed.",
+		"Report only real problems, one line each, naming the file and saying what to change.",
+		"Layout: overlapping or colliding text, text cut off or outside the frame, text too small to read, a frame that is blank or nearly empty, clutter with no single focal point, an equation shrunk to fit instead of stacked.",
+		[
+			"Sync and clarity (frames with a note):",
+			"- The thing the narration names in that window is not visible, or is not the focus.",
+			"- A number, label or count on screen doesn't match the words.",
+			"- The narration is duplicated on screen as sentences (on-screen text should be short labels and formulas).",
+			`- The colour legend is not followed, or yellow is used for anything but a brief "look here" highlight.${legend?.length ? "" : " (This video has no legend: check only the yellow rule.)"}`,
+			"- Clutter: objects the narration doesn't refer to (anymore) are still on screen.",
+			...(kind === "full" ? ["- A slide-style header or title. Only labels, formulas and a posed question belong on screen."] : []),
+			"- The frame doesn't change from the previous beat's frame although the narration says something changed.",
+		].join("\n"),
+		...(legend?.length ? [`The colour legend (each keeps its colour for the whole video; everything unnamed is white or grey):\n${legend.map((e) => `${e.name}: ${e.color.toLowerCase()} ${LEGEND_HEX[e.color] ?? ""} (${e.meaning})`).join("\n")}`] : []),
 		kind === "short"
 			? "This is a vertical short: content must stay clear of the top 14 %, the bottom 25 % (captions and platform buttons) and the right 10 %."
 			: "Captions will be burned into the bottom band: anything below about the bottom 10 % of the frame collides with them.",
@@ -22,21 +38,21 @@ export function reviewerSystem(kind: VideoKind): string {
 	].join("\n\n");
 }
 
-export async function reviewScreenshots(pngs: string[], o: { engine: PiEngine; kind: VideoKind; signal?: AbortSignal; onStep?: (u: Usage, model: string) => void }): Promise<string> {
-	if (pngs.length === 0) return "No screenshots were captured.";
+export async function reviewScreenshots(frames: readonly ReviewFrame[], o: { engine: PiEngine; kind: VideoKind; legend?: readonly LegendEntry[]; signal?: AbortSignal; onStep?: (u: Usage, model: string) => void }): Promise<string> {
+	if (frames.length === 0) return "No screenshots were captured.";
 	const findings: string[] = [];
-	for (let i = 0; i < pngs.length; i += REVIEW_BATCH) {
-		const batch = pngs.slice(i, i + REVIEW_BATCH);
+	for (let i = 0; i < frames.length; i += REVIEW_BATCH) {
+		const batch = frames.slice(i, i + REVIEW_BATCH).map((f) => (typeof f === "string" ? { png: f, note: "" } : f));
 		const messages: AgentMessage[] = [{
 			role: "user",
-			content: batch.flatMap((p) => [
-				{ type: "text" as const, text: path.basename(p) },
-				{ type: "image" as const, data: fs.readFileSync(p).toString("base64"), mimeType: "image/png" },
+			content: batch.flatMap((f) => [
+				{ type: "text" as const, text: f.note ? `${path.basename(f.png)}\n${f.note}` : path.basename(f.png) },
+				{ type: "image" as const, data: fs.readFileSync(f.png).toString("base64"), mimeType: "image/png" },
 			]),
 			timestamp: Date.now(),
 		}];
 		const r = await runSubagent([], {
-			engine: o.engine, systemPrompt: reviewerSystem(o.kind), messages, abortSignal: o.signal, maxTurns: 1,
+			engine: o.engine, systemPrompt: reviewerSystem(o.kind, o.legend), messages, abortSignal: o.signal, maxTurns: 1,
 			onAssistantMessage: (m) => o.onStep?.(m.usage, `${m.provider}:${m.model}`),
 		});
 		const text = r.text.trim();

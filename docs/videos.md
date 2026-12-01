@@ -18,8 +18,9 @@ idea or a group in the knowledge graph.
 - **From:** lessons, fields or ideas from your graph, and your own notes, slides or papers (`.pdf`, `.pptx`, `.tex`,
   `.md`).
 - **Voice:** Kokoro male or female, or one of your cloned voices (below).
-- **Let me review the script before it renders:** on by default. You see the outline and every line of narration,
-  can edit lines or ask for changes, then press **Render**. Off, it writes, checks and renders on its own.
+- **Let me review the script before it renders:** on by default. You see the outline (each scene's core visual and
+  the video's colour legend) and every line of narration with its planned beats, can edit lines or ask for changes,
+  then press **Render**. Off, it writes, checks and renders on its own.
 
 Making a video runs these steps, each shown with its time: script, narration, animation code, layout check,
 rendering, joining audio and video, and captions. You can stop and try again from the progress screen. Most of the
@@ -32,9 +33,16 @@ or practice what it covers.
 ## How scripts are written
 
 The script writer teaches the way 3Blue1Brown does: a question first, intuition before notation, one small worked
-example, and each step as the natural next question. Full videos go from simple to complex: the simplest complete
-version first, then one layer at a time, ending on the fullest worked case and how it all connects. A clarity editor
-reads every script aloud before anything is recorded and sends back any sentence a newcomer couldn't follow.
+example, and each step as the natural next question. Full videos come in four parts: a concrete **question**, the
+**build** from the simplest complete version up one layer at a time, the fullest **worked example**, and an optional
+**wrap** that answers the question and connects it to the bigger picture. A core idea can get a prediction question
+followed by a short thinking pause. A clarity editor reads every script aloud before anything is recorded and sends
+back any sentence a newcomer couldn't follow.
+
+The writer also plans the picture: each scene has one core visual that stays on screen, every cue in the narration
+has a beat saying what changes on screen at that word (at most about 30 words apart, 20 in shorts), and a colour
+legend keeps each symbol or idea in one colour for the whole video. The animation code fires each beat on its cue
+word, and the layout check reports any beat that comes late.
 
 Narration is paced to **150 words a minute** for every voice, so a short has about 142 words and a full video about
 150 words per minute of length.
