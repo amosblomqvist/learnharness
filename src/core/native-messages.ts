@@ -208,16 +208,11 @@ export function newMessageId(): string {
 //     core/input-events.ts; steers in core/contracts/jobs.ts) ─────────────────
 
 /** A learner-authored user message (text input, verdict note). */
-/** Keep legacy text-only storage unchanged; explicit images become native blocks. */
-export function nativeInlineImageContent(text: string, images?: readonly ImageContent[]): string | (TextContent | ImageContent)[] {
-	return images?.length ? [...(text ? [{ type: "text" as const, text }] : []), ...images.map(image => ({ ...image }))] : text;
-}
-
-export function newUserMessage(text: string, images?: readonly ImageContent[]): LhMessage & UserMessage {
+export function newUserMessage(text: string): LhMessage & UserMessage {
 	return {
 		id: newMessageId(),
 		role: "user",
-		content: nativeInlineImageContent(text, images),
+		content: text,
 		timestamp: Date.now(),
 	};
 }
@@ -1076,6 +1071,13 @@ export function isOldPluginJobMarker(message: LhMessage): boolean {
 		isRecord(message.details) && message.details.kind === "plugin";
 }
 
+/** Cheap pre-check: does this message carry any old plugin data at all? */
+function carriesOldPluginData(m: LhMessage): boolean {
+	if (m.role === "assistant") return Object.hasOwn(m, "lhQuestions");
+	if (m.role === "toolResult") return isOldPluginResult(m);
+	return isOldPluginJobMarker(m);
+}
+
 /** Everything of the old plugin data that views hide: call blocks (keyed
  * `${messageId}:${contentIndex}`) and the result messages that belong to
  * them. Hidden calls are old plugin questions and problem poses, plugin
@@ -1084,6 +1086,7 @@ export function isOldPluginJobMarker(message: LhMessage): boolean {
  * call with its id before it (the view's own pairing). */
 export function oldPluginHistory(messages: readonly LhMessage[]): { calls: ReadonlySet<string>; results: ReadonlySet<LhMessage> } {
 	const calls = new Set<string>();
+	if (!messages.some(carriesOldPluginData)) return { calls, results: new Set<LhMessage>() };
 	const newest = new Map<string, { key: string; name: string }>();
 	for (const m of messages) {
 		if (m.role === "assistant") {

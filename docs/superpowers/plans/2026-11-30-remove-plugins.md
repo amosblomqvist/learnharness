@@ -1,6 +1,6 @@
 # Remove the plugin system — plan
 
-Status: draft, waiting for the owner's approval. Nothing is removed until approved.
+Status: approved by the owner (2026-11-30); implemented on branch remove-plugins.
 Owner: "remove plugins" → "Everything, incl. the plugin system"; old plugin items in history → "delete all";
 "tell me what you will remove first before you remove it".
 

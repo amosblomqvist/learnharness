@@ -193,22 +193,19 @@ describe("the compaction service", () => {
 		}
 	});
 
-	it("all compaction entrypoints refuse to start while a preparation or teacher owns the session", async () => {
-		for (const ownerKind of ["preparation", "teacher"] as const) {
-			const chatId = overThresholdChat(`compact: live ${ownerKind}`);
-			const prep = ownerKind === "preparation" ? claimPreparingTurn(chatId)! : null;
-			if (!prep) assert.equal(beginTurn(chatId), true);
-			const before = summarizeCalls;
-			const original = chatStore.getChat(chatId)!.messages;
-			try {
-				await ensureCompacted(depsOf(chatId, 40_000), chatId);
-				kickCompaction(() => depsOf(chatId, 40_000), chatId);
-				await awaitCompaction(chatId);
-				assert.equal(summarizeCalls, before);
-				assert.deepEqual(chatStore.getChat(chatId)!.messages, original);
-				assert.equal(compactionInFlight(chatId), false);
-			} finally { if (prep) prep.finish(); else endTurn(chatId); }
-		}
+	it("all compaction entrypoints refuse to start while a teacher owns the session", async () => {
+		const chatId = overThresholdChat("compact: live teacher");
+		assert.equal(beginTurn(chatId), true);
+		const before = summarizeCalls;
+		const original = chatStore.getChat(chatId)!.messages;
+		try {
+			await ensureCompacted(depsOf(chatId, 40_000), chatId);
+			kickCompaction(() => depsOf(chatId, 40_000), chatId);
+			await awaitCompaction(chatId);
+			assert.equal(summarizeCalls, before);
+			assert.deepEqual(chatStore.getChat(chatId)!.messages, original);
+			assert.equal(compactionInFlight(chatId), false);
+		} finally { endTurn(chatId); }
 	});
 
 	it("a stalled competing preflight rechecks ownership at actual compaction start after its await", async () => {

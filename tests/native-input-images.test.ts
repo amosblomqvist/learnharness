@@ -14,17 +14,10 @@ function activeProblem(): LhMessage[] {
 	return [pose("problem"), { id: "ack", role: "toolResult", toolCallId: "call", toolName: "problem", content: [{ type: "text", text: "Problem posed" }], isError: false, timestamp: 1 }];
 }
 
-test("native text inputs accept image-only explicit data but never infer image paths", () => {
+test("native text inputs never infer image paths", () => {
 	assert.deepEqual(parseChatInput({ type: "text", text: "diagram.png" }), { type: "text", text: "diagram.png" });
 	assert.equal(newUserMessage("diagram.png").content, "diagram.png");
-	const raw = { type: "text", text: "", images: [image] };
-	assert.deepEqual(parseChatInput(raw), raw);
-	assert.throws(() => parseChatInput({ ...raw, images: [] }));
-	for (const invalid of ["diagram.png", { ...image, data: "data:image/png;base64,AAAA" }, { ...image, data: "%%%" }, { ...image, mimeType: "image/svg+xml" }, { ...image, url: "blob:any" }]) {
-		assert.throws(() => parseChatInput({ ...raw, images: [invalid] }));
-	}
-	const parsed = parseChatInput({ type: "text", text: "", images: [image] });
-	assert.deepEqual(inputAppends({ messages: [] }, parsed)[0]!.content, [image]);
+	assert.throws(() => parseChatInput({ type: "text", text: "" }));
 });
 
 test("answers bind their exact occurrence while legacy answers without one remain compatible", () => {
@@ -63,7 +56,7 @@ test("active problem occurrence shares legacy clean activation and preserves the
 });
 
 test("model retry appends nothing and reuses accepted native image bytes", () => {
-	const accepted = newUserMessage("", [image]);
+	const accepted = { ...newUserMessage(""), content: [image] } as LhMessage;
 	const failed = { ...fauxAssistantMessage("", { stopReason: "error" }), id: "failure" } as LhMessage;
 	assert.deepEqual(inputAppends({ messages: [accepted, failed] }, { type: "retry" }), []);
 	assert.deepEqual(toLlmMessages([accepted])[0]!.content, [image]);

@@ -157,8 +157,7 @@ export function pendingCallTool(messages: readonly LhMessage[], toolCallId: stri
 /**
  * Has the record ABSORBED this optimistic tail entry? The write-ahead
  * normally persists content-identical copies with server-stamped ids — match
- * content, not the (local) id. Image normalization uses the separate temporary
- * POST adoption gate, never weaker byte matching. Only `c_` entries are ever
+ * content, not the (local) id. Only `c_` entries are ever
  * absorbed (live turn content is never dropped).
  */
 export function absorbed(m: LhMessage, record: readonly LhMessage[]): boolean {
@@ -282,10 +281,6 @@ export class SessionModel {
 	private canonicalIssued = 0;
 	private canonicalAcknowledged = 0;
 	private canonicalEpoch = 0;
-	/** Normalized bytes cannot identify an optimistic image entry before its
-	 * POST resolves. Defer transcript adoption only for this live HTTP owner. */
-	private imagePostOwner: AbortController | null = null;
-	private imagePreview: { owner: AbortController; ids: ReadonlySet<string> } | null = null;
 	/** Only learner answers submitted through send(), never silent dismissals. */
 	private unconfirmedAnswers = new Map<string, string>();
 	// The live turn's execution layer (view model mid-turn states):
@@ -400,29 +395,6 @@ export class SessionModel {
 
 	private invalidateCanonicalReads(): void { this.canonicalEpoch++; }
 
-	private releaseImagePost(owner: AbortController | null): void {
-		if (owner && this.imagePostOwner === owner) {
-			this.imagePostOwner = null;
-			// A GET issued during the deferred interval must not land later.
-			this.invalidateCanonicalReads();
-		}
-	}
-	private retireImagePreview(owner: AbortController | null): void {
-		if (!owner || this.imagePreview?.owner !== owner) return;
-		const ids = this.imagePreview.ids;
-		this.imagePreview = null;
-		this.mutate(() => {
-			this.tail = this.tail.filter(message => !ids.has(message.id));
-			for (const id of ids) this.unconfirmedAnswers.delete(id);
-		});
-	}
-	private imagePostPending(owner: AbortController, pending: boolean): void {
-		if (!pending) { this.releaseImagePost(owner); return; }
-		if (this.consumeAbort !== owner || this.latestRequest !== owner) return;
-		this.imagePostOwner = owner;
-		this.invalidateCanonicalReads();
-	}
-
 	/** Shared canonical read/adoption seam. A stale or locally canceled read
 	 * returns undefined, never a snapshot callers may adopt independently. */
 	async readRecord(options: SessionRecordReadOptions = {}): Promise<SessionRecordSnapshot | undefined> {
@@ -443,7 +415,6 @@ export class SessionModel {
 		const mode = options.adoption ?? "replace";
 		// Returning undefined also prevents callers from certifying a deferred
 		// append/replace as applied canonical authority. No stale snapshot is queued.
-		if (mode !== "none" && this.imagePostOwner) return undefined;
 		if (mode === "replace" && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
 			if (!this.appendMessages(record.messages)) return undefined;
@@ -514,7 +485,7 @@ export class SessionModel {
 	/** The 409 identity-retry fetch (the Wave B contract): the event was
 	 *  never persisted (write-ahead happens only on acceptance), so the
 	 *  retry waits out the running turn and re-POSTs the SAME body. */
-	async postInputEvent(input: ChatInput, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
+	async postInputEvent(input: ChatInput, signal?: AbortSignal): Promise<Response> {
 		const body = JSON.stringify({ chatId: this.chatId, input });
 		const init: RequestInit = {
 			method: "POST",
@@ -522,11 +493,7 @@ export class SessionModel {
 			body,
 			signal,
 		};
-		const post = async () => {
-			onPostPending?.(true);
-			try { return await this.fetch("/api/chat", init); }
-			finally { onPostPending?.(false); }
-		};
+		const post = () => this.fetch("/api/chat", init);
 		let response = await post();
 		let waited = 0;
 		while (response.status === 409) {
@@ -746,10 +713,6 @@ export class SessionModel {
 	 * through the SAME consume path.
 	 */
 	async resumeStream(refetchRecordFirst = true, allowRecovery = true): Promise<void> {
-		// External reattachment supersedes unresolved POST preview ownership.
-		// Normal post-ack reattach keeps its preview until the atomic record swap.
-		this.retireImagePreview(this.imagePostOwner);
-		this.releaseImagePost(this.imagePostOwner);
 		this.consumeAbort?.abort();
 		const controller = new AbortController();
 		this.consumeAbort = controller;
@@ -798,7 +761,6 @@ export class SessionModel {
 			await this.consumeStream(res, controller, allowRecovery);
 		} catch (err) {
 			if (this.consumeAbort !== controller || controller.signal.aborted) return; // intentionally cancelled
-			this.retireImagePreview(this.imagePreview?.owner ?? null);
 			// A failed record read can leave the optimistic answer in the tail.
 			// Restore its Submit affordance; the next attempt reconciles first.
 			this.mutate(() => {
@@ -828,9 +790,6 @@ export class SessionModel {
 		if (input.type === "answer" && questionKey !== undefined &&
 			(subject?.key !== questionKey || subject.toolCallId !== input.toolCallId)) return refused();
 		const expectedKey = questionKey ?? (input.type === "answer" && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
-		const imageBearing = input.type === "text" && !!input.images?.length;
-		this.retireImagePreview(this.imagePreview?.owner ?? null);
-		this.releaseImagePost(this.imagePostOwner);
 		this.consumeAbort?.abort();
 		const controller = new AbortController();
 		this.consumeAbort = controller;
@@ -868,7 +827,7 @@ export class SessionModel {
 		// write-ahead will persist (inputAppends), with LOCAL ids so
 		// adoption can tell them from the record's absorbed copies.
 		const optimistic: LhMessage[] = [];
-		if (input.type === "text") optimistic.push({ ...newUserMessage(input.text, input.images), id: localId() });
+		if (input.type === "text") optimistic.push({ ...newUserMessage(input.text), id: localId() });
 		else if (input.type === "thinking") {
 			// The practice submissions (2026-10-04): the marker lands
 			// optimistically — the card renders from its details the
@@ -887,7 +846,6 @@ export class SessionModel {
 		if (optimistic.length > 0) this.mutate(() => {
 			this.tail = [...this.tail, ...optimistic];
 		});
-		if (imageBearing) this.imagePreview = { owner: controller, ids: new Set(optimistic.map(message => message.id)) };
 		let accepted = false;
 		try {
 			// SUBMITS ARE NOT ABORTABLE BY VIEW TEARDOWN (owner, 2026-10-10 —
@@ -901,7 +859,7 @@ export class SessionModel {
 			// contained it. The POST is a short Diet B ack. The STREAM
 			// consume stays on the controller — releasing that held
 			// connection is Diet A's whole job.
-			const res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
+			const res = await this.postInputEvent(input);
 			if (res.status === 409) {
 				settleDelivery();
 				throw new Error("A turn is already running — try again in a moment.");
@@ -943,7 +901,6 @@ export class SessionModel {
 			return true;
 		} catch (err) {
 			settleDelivery();
-			if (imageBearing && !accepted) this.retireImagePreview(controller);
 			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
 			if (failedOpening) {
 				// The POST outlives stop(), including StrictMode's cleanup. Remove
@@ -967,11 +924,6 @@ export class SessionModel {
 			}
 			this.setError((err as Error).message);
 			this.setStatus("error");
-			if (imageBearing && !accepted && this.latestRequest === controller) {
-				// Refusal and lost acknowledgment both reconcile read-only. Canonical
-				// truth is not an acceptance notification and never clears drafts.
-				await this.readRecord({ allowInFlight: true, isCurrent: () => this.latestRequest === controller && (this.consumeAbort === controller || detachedOpening) }).catch(() => {});
-			}
 			// true means we observed this POST's acknowledgment. false does
 			// NOT prove non-delivery: a network failure may hide acceptance.
 			// Opening-message callers restore a draft, never automatically retry.
@@ -1087,8 +1039,6 @@ export class SessionModel {
 	 *  settle watch adopts the record when the server turn finishes. */
 	stop(): void {
 		this.connectionGeneration++;
-		this.retireImagePreview(this.imagePreview?.owner ?? null);
-		this.releaseImagePost(this.imagePostOwner);
 		this.invalidateCanonicalReads();
 		this.consumeAbort?.abort();
 		this.consumeAbort = null;
@@ -1124,7 +1074,6 @@ export class SessionModel {
 	}
 
 	private replaceMessages(record: LhMessage[], turnError?: string): void {
-		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
 		this.mutate(() => {
 			this.base = record;
@@ -1135,7 +1084,6 @@ export class SessionModel {
 			this.forgetResolvedDrafts(record);
 			this.incompleteUsageIds.clear();
 			this.tail = [];
-			this.imagePreview = null;
 			this.streamingMessageId = null; // the tail (and its slot) is gone
 		});
 	}
@@ -1153,7 +1101,6 @@ export class SessionModel {
 	}
 
 	private appendMessages(record: LhMessage[]): boolean {
-		if (this.imagePostOwner) return false;
 		record = copyImmutableData(record);
 		const recordIds = new Set(record.map((m) => (m as { id?: string }).id));
 		const baseAbsorbed = this.base.some((m) => !recordIds.has((m as { id?: string }).id));

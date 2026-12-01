@@ -29,7 +29,6 @@
  */
 
 import type { QuestionAnswerData } from "./question-core.ts";
-import type { ImageContent } from "@earendil-works/pi-ai";
 import type { LhMessage, SubmissionOccurrence } from "./native-messages.ts";
 import {
 	activeProblemOf,
@@ -50,7 +49,7 @@ import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 
 /** One client-originated input event (the POST body's `input`). */
 export type ChatInput =
-	| { type: "text"; text: string; images?: ImageContent[] }
+	| { type: "text"; text: string }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: SubmissionOccurrence }
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
@@ -169,46 +168,16 @@ function parseOccurrence(value: unknown): SubmissionOccurrence {
 	return { messageId: o.messageId, contentIndex: o.contentIndex, toolCallId: o.toolCallId, toolName: o.toolName };
 }
 
-const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/** Structural validation of explicit native image blocks, returned as
- * detached copies. Byte sniffing/normalization belongs to server admission. */
-export function validateSubmissionImageArray(value: unknown): ImageContent[] {
-	if (!Array.isArray(value)) throw new Error("Submission images must be an array");
-	return value.map((item: unknown): ImageContent => {
-		if (item === null || typeof item !== "object" || Array.isArray(item)) throw new Error("Submission must contain objects");
-		const image = item as Record<string, unknown>;
-		const keys = Object.keys(image);
-		if (keys.length !== 3 || !["type", "data", "mimeType"].every(key => Object.hasOwn(image, key))) throw new Error("Unexpected or missing submission fields");
-		const { data, mimeType } = image;
-		if (image.type !== "image" || typeof mimeType !== "string" || !IMAGE_MIME_TYPES.has(mimeType) || typeof data !== "string" || !data.length || !BASE64.test(data)) throw new Error("Submission images require PNG, JPEG, WebP or GIF native base64 image blocks");
-		// Padding bits must be zero; a permissive decoder's truncated input is not native base64.
-		if ((data.endsWith("==") && (BASE64_ALPHABET.indexOf(data.at(-3)!) & 15) !== 0) || (data.endsWith("=") && !data.endsWith("==") && (BASE64_ALPHABET.indexOf(data.at(-2)!) & 3) !== 0)) throw new Error("Submission image data must be canonical base64");
-		return { type: "image", data, mimeType };
-	});
-}
-
-function parseImages(value: unknown): ImageContent[] | undefined {
-	if (value === undefined) return undefined;
-	try {
-		const images = validateSubmissionImageArray(value);
-		return images.length ? images : undefined;
-	} catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submission images"); }
-}
-
 /** Parse and validate an input event off a request body. */
 export function parseChatInput(input: unknown): ChatInput {
 	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
 	const i = input as Record<string, unknown>;
 	switch (i.type) {
 		case "text": {
-			const images = parseImages(i.images);
-			if (typeof i.text !== "string" || (!i.text.trim() && !images)) {
-				throw new ChatInputError("text input requires non-empty text or images");
+			if (typeof i.text !== "string" || !i.text.trim()) {
+				throw new ChatInputError("text input requires non-empty text");
 			}
-			return { type: "text", text: i.text, ...(images ? { images } : {}) };
+			return { type: "text", text: i.text };
 		}
 		case "answer": {
 			if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) {
@@ -265,7 +234,7 @@ export function inputAppends(
 	assertNativeSubmissionTarget(record.messages, input);
 	switch (input.type) {
 		case "text":
-			return [...dismissalConclusion(record), newUserMessage(input.text, input.images)];
+			return [...dismissalConclusion(record), newUserMessage(input.text)];
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {

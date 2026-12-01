@@ -34,7 +34,6 @@ import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
-import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
@@ -310,14 +309,7 @@ export async function handleChatInput(
 		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
-	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedConversation = JSON.stringify(conversation);
-	try {
-		if (input.type === "text") input = { ...input, images: await prepareSubmissionImages(input.images, conversationEngine) };
-	} catch (err) {
-		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
-		throw err;
-	}
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
@@ -382,8 +374,8 @@ export async function handleChatInput(
 			const spec = resolveConversationSpec(record.settings, effectiveSettings().models.strong);
 			if (!spec || JSON.stringify(spec) !== capturedConversation) return false;
 			const checked = piEngineForSpec(spec, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
-			if (submissionImagePolicyKey(checked) !== capturedPolicy || checked.level !== conversationEngine.level) return false;
-			if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
+			if (checked.level !== conversationEngine.level) return false;
+			assertNativeSubmissionTarget(record.messages, input);
 		} catch { return false; }
 		return true;
 	};
