@@ -33,8 +33,8 @@ import { PathText } from "@/components/file-path-chip";
  *  was distracting); band padding 4px; pr-4 so the expanded text wraps
  *  EARLY. In-card rows (on the card's own background) take NO band —
  *  the accent step read too light (owner verdict); rail only, identical
- *  heights (`inCard`). Every row, in a card or not, starts at the
- *  Appearance "Your thinking" setting; ⌘T (toggle-user-thinking) sets
+ *  heights (`inCard`). Every row starts open when the Appearance "Your thinking" setting is on,
+ *  else at its own `defaultOpen` (transcript rows open, in-card rows closed); ⌘T (toggle-user-thinking) sets
  *  every row through the disclosure store. */
 
 export function ThinkingBlock({
@@ -44,6 +44,7 @@ export function ThinkingBlock({
 	testId,
 	dataCommit,
 	inCard = false,
+	defaultOpen = false,
 }: {
 	label?: string;
 	text: string;
@@ -53,8 +54,11 @@ export function ThinkingBlock({
 	dataCommit?: boolean;
 	/** On the card's own background: no band (the accent read too light). */
 	inCard?: boolean;
+	/** Transcript rows arrive expanded (owner, 2026-10-07); the Start
+	 *  expanded setting can only add expansion to the rest. */
+	defaultOpen?: boolean;
 }) {
-	const [open, setOpen] = useDisclosure("userThinking");
+	const [open, setOpen] = useDisclosure("userThinking", defaultOpen);
 	return (
 		/* The rail GROUPS and the rail IS THE MISSING CHARACTER (owner
 		   rounds, 2026-10-05): the heading sits INSIDE the rail, and the

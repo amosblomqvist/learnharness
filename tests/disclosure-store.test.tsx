@@ -67,11 +67,19 @@ const setExpandByDefault = (expandByDefault: ExpandByDefault) =>
 	act(async () => live.onAppearanceChange({ expandByDefault }));
 
 describe("blocks start at their Start expanded setting", () => {
-	it("your thinking: one rule for transcript and in-card rows; factory expanded", () => {
-		for (const [setting, open] of [[undefined, true], [{ userThinking: true }, true], [{ userThinking: false }, false]] as const) {
-			for (const inCard of [false, true]) {
-				const html = ssr(setting, <ThinkingBlock text="my thought" inCard={inCard} />);
-				assert.ok(html.includes(`aria-expanded="${open}"`), `${JSON.stringify(setting)} inCard=${inCard}`);
+	it("your thinking: the setting only adds expansion; off or unset leaves each surface at its own default", () => {
+		for (const [setting, expected] of [
+			[undefined, { transcript: true, inCard: false }],
+			[{ userThinking: false }, { transcript: true, inCard: false }],
+			[{ userThinking: true }, { transcript: true, inCard: true }],
+		] as const) {
+			for (const [surface, node] of [
+				["transcript", <ThinkingBlock text="my thought" defaultOpen />],
+				["inCard", <ThinkingBlock text="my thought" inCard />],
+			] as const) {
+				const html = ssr(setting, node);
+				const open = expected[surface];
+				assert.ok(html.includes(`aria-expanded="${open}"`), `${JSON.stringify(setting)} ${surface}`);
 				assert.equal(html.includes("my thought"), open);
 			}
 		}
@@ -97,32 +105,38 @@ describe("blocks start at their Start expanded setting", () => {
 describe("keyboard toggles and setting changes", () => {
 	it("a toggle sets every row for this page load; a setting change takes over again", async () => {
 		const rows = (count: number) => Array.from({ length: count }, (_, i) => (
-			<ThinkingBlock key={i} testId={`t${i}`} text={`thought ${i}`} inCard={i % 2 === 1} />
+			<ThinkingBlock key={i} testId={`t${i}`} text={`thought ${i}`} defaultOpen={i % 2 === 0} inCard={i % 2 === 1} />
 		));
 		const view = await mount({ userThinking: false }, rows(2));
 		const open = () => [...view.host.querySelectorAll('[data-testid$="-trigger"]')].map((b) => b.getAttribute("aria-expanded") === "true");
 		const click = (i: number) => act(async () => view.host.querySelector<HTMLButtonElement>(`[data-testid="t${i}-trigger"]`)!.click());
 		try {
-			assert.deepEqual(open(), [false, false], "both placements start at the setting");
-			await click(0);
-			assert.deepEqual(open(), [true, false], "a click toggles one row");
+			assert.deepEqual(open(), [true, false], "setting off: each surface keeps its own default");
+			await click(1);
+			assert.deepEqual(open(), [true, true], "a click toggles one row");
 			await keyboardToggle("userThinking");
-			assert.deepEqual(open(), [true, true], "the first press flips from the setting");
+			assert.deepEqual(open(), [false, false], "with surfaces open by default the first press collapses every row");
 			await view.render(rows(3));
-			assert.deepEqual(open(), [true, true, true], "a late mount honors the keyboard set over the setting");
-			assert.ok(ssr({ userThinking: false }, <ThinkingBlock text="late" />).includes('aria-expanded="true"'), "from its first render, before any effect");
+			assert.deepEqual(open(), [false, false, false], "a late mount honors the keyboard set over its surface default");
+			assert.ok(!ssr({ userThinking: false }, <ThinkingBlock text="late" defaultOpen />).includes("late</"), "closed from its first render, before any effect");
+			await keyboardToggle("userThinking");
+			assert.deepEqual(open(), [true, true, true], "the next press opens every row");
 			await click(1);
 			assert.deepEqual(open(), [true, false, true], "a click still toggles one row after a keyboard set");
 			await keyboardToggle("userThinking");
 			assert.deepEqual(open(), [false, false, false], "the next press flips from the last keyboard set");
 			await setExpandByDefault({ userThinking: true });
-			assert.deepEqual(open(), [true, true, true], "a setting change applies to every mounted row");
+			assert.deepEqual(open(), [true, true, true], "turning the setting on opens every mounted row");
 			await view.render(rows(4));
 			assert.deepEqual(open(), [true, true, true, true], "the setting change cleared the keyboard set for later mounts");
 			await keyboardToggle("userThinking");
-			assert.deepEqual(open(), [false, false, false, false], "the next press flips from the new setting");
+			assert.deepEqual(open(), [false, false, false, false], "the next press flips from the setting");
 			await setExpandByDefault({ userThinking: true, why: true });
 			assert.deepEqual(open(), [false, false, false, false], "another kind's setting change leaves these rows alone");
+			await setExpandByDefault({ userThinking: false, why: true });
+			assert.deepEqual(open(), [true, false, true, false], "turning the setting off returns each row to its surface default");
+			await view.render(rows(5));
+			assert.deepEqual(open(), [true, false, true, false, true], "later mounts start at their surface default");
 		} finally {
 			await view.unmount();
 		}

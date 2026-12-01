@@ -12,9 +12,9 @@ import { ThinkingBlock } from "../components/thinking-block.tsx";
 
 (globalThis as Record<string, unknown>).React = React;
 
-const FACTORY = { userThinking: true, why: false, agentThinking: false };
+const FACTORY = { userThinking: false, why: false, agentThinking: false };
 
-it("factory: your thinking expanded, Why and agent thinking collapsed, on both resolution paths", () => {
+it("factory: every kind off (surfaces keep their own defaults), on both resolution paths", () => {
 	assert.deepEqual(FACTORY_SETTINGS.appearance.expandByDefault, FACTORY);
 	for (const appearance of [undefined, {}, { proseFontSize: 20 }, { expandByDefault: {} }]) {
 		assert.deepEqual(resolveSettings({ version: 1, appearance }).appearance.expandByDefault, FACTORY);
@@ -25,10 +25,10 @@ it("factory: your thinking expanded, Why and agent thinking collapsed, on both r
 
 it("each stored kind overrides only itself", () => {
 	const appearance = { expandByDefault: { why: true } };
-	const expected = { userThinking: true, why: true, agentThinking: false };
+	const expected = { userThinking: false, why: true, agentThinking: false };
 	assert.deepEqual(resolveSettings({ version: 1, appearance }).appearance.expandByDefault, expected);
 	assert.deepEqual(resolveAppearance(appearance).expandByDefault, expected);
-	const all = { userThinking: false, why: true, agentThinking: true };
+	const all = { userThinking: true, why: true, agentThinking: true };
 	assert.deepEqual(resolveSettings({ version: 1, appearance: { expandByDefault: all } }).appearance.expandByDefault, all);
 });
 
@@ -38,7 +38,7 @@ it("the sanitizer keeps known kinds with boolean values and drops everything els
 		appearance: { proseFontSize: 20, expandByDefault: { why: true, agentThinking: "yes", userThinking: null, planThinking: true } },
 	});
 	assert.deepEqual(record?.appearance, { proseFontSize: 20, expandByDefault: { why: true } });
-	assert.deepEqual(resolveSettings(record).appearance.expandByDefault, { userThinking: true, why: true, agentThinking: false });
+	assert.deepEqual(resolveSettings(record).appearance.expandByDefault, { userThinking: false, why: true, agentThinking: false });
 	for (const expandByDefault of [null, true, "why", ["why"]]) {
 		const dropped = sanitizeUserSettings({ version: 1, appearance: { proseFontSize: 20, expandByDefault } });
 		assert.deepEqual(dropped?.appearance, { proseFontSize: 20 }, JSON.stringify(expandByDefault));
@@ -46,7 +46,7 @@ it("the sanitizer keeps known kinds with boolean values and drops everything els
 });
 
 it("the appearance PUT accepts per-kind booleans and rejects unknown kinds and non-booleans", () => {
-	const body = { fontFamily: "Georgia", expandByDefault: { userThinking: false, why: true, agentThinking: true } };
+	const body = { fontFamily: "Georgia", expandByDefault: { userThinking: true, why: true, agentThinking: true } };
 	const parsed = parseAppearanceSettingsBody(body);
 	assert.ok(parsed.ok);
 	assert.deepEqual(parsed.settings, body);
@@ -94,7 +94,7 @@ it("Start expanded: three switches that write the appearance section and apply l
 		));
 		assert.ok(document.body.textContent?.includes("Start expanded"));
 		assert.deepEqual(rowLabels(), ["Your thinking", "Why explanations", "Agent thinking"]);
-		assert.deepEqual(["Your thinking", "Why explanations", "Agent thinking"].map(label => toggle(label).getAttribute("aria-checked")), ["true", "false", "false"]);
+		assert.deepEqual(["Your thinking", "Why explanations", "Agent thinking"].map(label => toggle(label).getAttribute("aria-checked")), ["false", "false", "false"]);
 		assert.ok(!document.body.textContent?.includes("Innermost orbit."));
 
 		await act(async () => toggle("Why explanations").click());
@@ -104,8 +104,8 @@ it("Start expanded: three switches that write the appearance section and apply l
 		await act(async () => acknowledge());
 		assert.equal(writes.length, 2);
 		assert.equal(toggle("Why explanations").getAttribute("aria-checked"), "true");
-		assert.deepEqual(writes.at(-1), { proseFontSize: 20, expandByDefault: { why: true, userThinking: false } });
-		assert.equal(document.querySelector('[data-testid="thinking-trigger"]')?.getAttribute("aria-expanded"), "false", "the mounted row collapses live");
+		assert.deepEqual(writes.at(-1), { proseFontSize: 20, expandByDefault: { why: true, userThinking: true } });
+		assert.equal(document.querySelector('[data-testid="thinking-trigger"]')?.getAttribute("aria-expanded"), "true", "the mounted row expands live");
 		assert.ok(document.body.textContent?.includes("Innermost orbit."), "the other kind is untouched");
 	} finally {
 		await act(async () => root.unmount());

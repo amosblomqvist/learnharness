@@ -298,7 +298,7 @@ describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)"
 
 describe("ThinkingBlock — the document band (owner rounds, 2026-10-07)", () => {
 	it("the row is the document band — round four geometry (owner, 2026-10-07)", () => {
-		const html = renderToStaticMarkup(<ThinkingBlock text="banded" />);
+		const html = renderToStaticMarkup(<ThinkingBlock text="banded" defaultOpen />);
 		assert.ok(html.includes("bg-card"), "the card-color band");
 		assert.ok(html.includes("border-l-[calc(3ch-14px)]"), "narrow rail — 14px gap inside the 3ch inset");
 		assert.ok(html.includes("py-1") && html.includes("pl-[14px]"), "4px band padding");

@@ -407,12 +407,15 @@ export interface MdRenderingSettings {
 
 /** The collapsible blocks whose starting state Appearance → Start expanded
  *  sets (`expandByDefault` is the factory value) and whose chat shortcut
- *  flips every block of the kind for the page load. */
+ *  flips every block of the kind for the page load. The setting only adds
+ *  expansion: off/unset leaves each surface at its own default, and
+ *  `surfaceOpen` marks kinds where some surfaces start open on their own,
+ *  so the first shortcut press collapses rather than expands. */
 export const DISCLOSURES = {
-	userThinking: { expandByDefault: true, action: "toggle-user-thinking", label: "Your thinking" },
-	why: { expandByDefault: false, action: "toggle-why", label: "Why explanations" },
-	agentThinking: { expandByDefault: false, action: "toggle-agent-thinking", label: "Agent thinking" },
-} as const satisfies Record<string, { expandByDefault: boolean; action: KeyAction; label: string }>;
+	userThinking: { expandByDefault: false, surfaceOpen: true, action: "toggle-user-thinking", label: "Your thinking" },
+	why: { expandByDefault: false, surfaceOpen: false, action: "toggle-why", label: "Why explanations" },
+	agentThinking: { expandByDefault: false, surfaceOpen: false, action: "toggle-agent-thinking", label: "Agent thinking" },
+} as const satisfies Record<string, { expandByDefault: boolean; surfaceOpen: boolean; action: KeyAction; label: string }>;
 
 export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
