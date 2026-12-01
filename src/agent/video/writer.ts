@@ -8,7 +8,7 @@ import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { SHORT_CLARITY_RULING } from "./clarity.ts";
-import { allocation, slugify, validateScript, type GatheredSources, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
+import { SHORT_MAX_WORDS, allocation, slugify, validateScript, type GatheredSources, type VideoKind, type VideoScript, type VideoSettings } from "../../core/videos.ts";
 
 /** The script writer (videos, project 3): the skill's narration rules,
  *  one submit with the plan, narration, on-screen notes and the Python
@@ -23,7 +23,7 @@ export function writerSystem(kind: VideoKind): string {
 	const start = base.indexOf("- **Teach it the way 3Blue1Brown does");
 	const end = base.indexOf("- **Bridge every segment", start);
 	const top = start >= 0 ? base.slice(start, end > start ? end : undefined).trim() : "";
-	return `${base}\n\n# Most important: plain, clear English\n\nAbove every other rule here, the narration must be clear to a friend with no background on first hearing. A clarity editor will read it aloud before anything is recorded and send back every sentence that breaks this rule.\n\n${top}`;
+	return `${base}\n\n# Most important: it makes sense on first hearing\n\nAbove every other rule here, the narration must make sense to a viewer with no background on first hearing, taught the way the rule below says. A clarity editor will read it aloud before anything is recorded and send back every sentence that breaks it.\n\n${top}`;
 }
 
 export interface WriterInput {
@@ -42,11 +42,11 @@ export function writerPrompt(i: WriterInput): string {
 	const s = i.settings;
 	const parts: string[] = [];
 	if (s.kind === "short") {
-		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than 160, one idea with its math, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most exam-relevant concept and name it in the title."}`);
+		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than ${SHORT_MAX_WORDS}, one idea with its math, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most exam-relevant concept and name it in the title."}`);
 	} else {
 		const a = allocation(s.minutes);
 		parts.push(`Write a full landscape explainer of about ${s.minutes} minutes: ${i.target} words in all (within 15 %).`);
-		parts.push(`Time split: ~${s.minutes} min: ${a.motivation} motivation → ${a.concepts} concepts → ${a.example} worked example → ${a.wrap} wrap.`);
+		parts.push(`Time split: ~${s.minutes} min: ${a.motivation} opening question → ${a.concepts} epitome and elaborations → ${a.example} fullest worked case → ${a.wrap} synthesis.`);
 		parts.push("Captions will be burned in, so the picture must leave the bottom band free; mention nothing about captions.");
 	}
 	parts.push(`THE CLAIMS (from the learner's knowledge graph)\n${i.sources.claims.length ? i.sources.claims.map((c) => `[${c.id}] ${c.name}: ${c.statement}`).join("\n") : "(none: leave claims empty)"}`);

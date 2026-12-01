@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../src/agent/models.ts";
 import { keepEdits, writeScript, writerPrompt, writerSystem } from "../src/agent/video/writer.ts";
-import type { VideoScript, VideoSettings } from "../src/core/videos.ts";
+import { SHORT_MAX_WORDS, type VideoScript, type VideoSettings } from "../src/core/videos.ts";
 
 function fauxEngine(steps: FauxResponseStep[]): PiEngine {
 	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
@@ -35,11 +35,12 @@ test("the prompts carry the skill's rules verbatim and the targets", () => {
 	assert.match(writerSystem("short"), /The user's short format/);
 	const p = writerPrompt({ settings: settings(), sources, target: 1896 });
 	assert.match(p, /1896 words/);
-	assert.match(p, /~12 min: 2 motivation → 5 concepts → 4 worked example → 1 wrap/);
+	assert.match(p, /~12 min: 2 opening question → 5 epitome and elaborations → 4 fullest worked case → 1 synthesis/);
 	assert.match(p, /\[c1\] Gradient: points uphill/);
 	const short = writerPrompt({ settings: settings({ kind: "short", minutes: 1, concept: "step size" }), sources, target: 155 });
 	assert.match(short, /55–59 s/);
 	assert.match(short, /step size/);
+	assert.match(short, new RegExp(`never more than ${SHORT_MAX_WORDS}`));
 });
 
 test("the owner's edited lines survive a rewrite word for word", () => {

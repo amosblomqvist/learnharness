@@ -29,7 +29,7 @@ test("the writer's prompt ends on the top rule, so it isn't buried under the vis
 	for (const kind of ["full", "short"] as const) {
 		const sys = writerSystem(kind);
 		const last = sys.slice(sys.lastIndexOf("\n# "));
-		assert.match(last, /plain, clear English/);
+		assert.match(last, /it makes sense on first hearing/);
 		assert.match(last, /Teach it the way 3Blue1Brown does \(TOP RULE, owner\)/);
 	}
 });
