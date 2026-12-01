@@ -80,6 +80,7 @@ it("track: the horizontal scroller, vertical scroll only as an overflow valve", 
 		// use same margin as above"). The fill cap subtracts it twice.
 		"--lh-column-edge: 1.5rem",
 		"--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge))",
+		"--lh-column-air: 0.75",
 		"padding: var(--lh-column-edge) 2rem",
 		// Paint containment: the board's own paint work stays inside this box.
 		"contain: paint",
@@ -229,10 +230,13 @@ it("older rows stay painted in column mode: no content-visibility: auto oscillat
 it("the history ends on a half-column of air, not a column", () => {
 	// Owner, 2026-11-29: "add a single column spacer at end of history for
 	// breathing room" -> "padding of half a column width" (a whole spacer
-	// column read as "very wide"). The air is measured, not styled: the board's
-	// trailing padding does not extend the scroller's overflow at all, and a
-	// spacer column is always a full measure. So it is an absolutely placed,
-	// half-column-wide, 1px-tall strip just past the last content column
+	// column read as "very wide"), then 2026-12-02: half a column was "not enough
+	// breathing room", widened to 0.75 of the measure rather than a blank column
+	// (which would be transcript-dependent: a full measure plus gap). The air is
+	// measured, not styled: the board's trailing padding does not extend the
+	// scroller's overflow at all (re-measured 2026-12-02: scrollWidth 21696 with
+	// the air, 21696 with none), and a spacer column is always a full measure. So
+	// it is an absolutely placed, 1px-tall strip just past the last column
 	// (components/column-track.tsx places it): it only extends the track's
 	// NATIVE scroll range, so the drag, the fling and the stick-to-right all end
 	// there with nothing to fight the scrollbar over.
@@ -243,7 +247,7 @@ it("the history ends on a half-column of air, not a column", () => {
 		"top: 0",
 		"left: 0",
 		"height: 1px",
-		"width: calc(var(--lh-column-width, 68ch) * 0.5)",
+		"width: calc(var(--lh-column-width, 68ch) * var(--lh-column-air))",
 		"pointer-events: none",
 	]);
 	assert.ok(

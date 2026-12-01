@@ -891,6 +891,9 @@ body {
 	/* Symmetric top/bottom padding; `--lh-column-fill` is the usable column height. */
 	--lh-column-edge: 1.5rem;
 	--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge));
+	/* Air left at the end of the history, in columns (owner, 2026-12-02: the
+	 * half-column spacer was "not enough breathing room"). */
+	--lh-column-air: 0.75;
 	padding: var(--lh-column-edge) 2rem;
 	/* Clip ink overflow and scope paint invalidation to the scrollport. */
 	contain: paint;
@@ -908,15 +911,22 @@ body {
 	column-fill: auto;
 }
 
-/* Trailing half-column spacer positioned from the scroller's content end
- * (`scrollWidth - paddingInlineEnd`, not a pane rect, which lags during resizes
- * and compounds `scrollWidth`) by `syncEndAir` in `components/column-track.tsx`. */
+/* Trailing air after the last column, as a fraction of the learner's measure,
+ * positioned from the scroller's content end (`scrollWidth - paddingInlineEnd`,
+ * not a pane rect, which lags during resizes and compounds `scrollWidth`) by
+ * `syncEndAir` in `components/column-track.tsx`.
+ *
+ * It has to be an element, not the track's end padding: the board's own multicol
+ * fragments paint past the board box and swallow end padding, so padding adds no
+ * scroll range (measured: scrollWidth 21696 with air, 21696 without). It also
+ * cannot be a blank column in the flow, because that would depend on the
+ * transcript's last column. */
 .lh-column-track [data-testid="column-end-air"] {
 	position: absolute;
 	top: 0;
 	left: 0;
 	height: 1px;
-	width: calc(var(--lh-column-width, 68ch) * 0.5);
+	width: calc(var(--lh-column-width, 68ch) * var(--lh-column-air));
 	pointer-events: none;
 }
 
