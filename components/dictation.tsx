@@ -9,7 +9,6 @@ import { useDictationLanguage } from "@/components/dictation-preference";
 import { setDictationActive } from "@/components/dictation-state";
 import { dictationSetup, useRequestFeature, useRetry, useRuntimeStatus } from "@/components/runtime-status";
 import { Segmenter } from "@/components/dictation-segmenter";
-import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
 
 /**
@@ -110,7 +109,6 @@ let recordingOwner: symbol | null = null;
 let recordingTarget: ((text: string) => unknown) | null = null;
 const controllers = new Map<symbol, { primary: boolean; toggle: () => void; cancel: () => void }>();
 function toggleGlobalDictation() {
-	if (dispatchFocusedPluginShortcut("toggle-dictation")) return;
 	for (const controller of controllers.values()) {
 		if (controller.primary) {
 			controller.toggle();
@@ -209,8 +207,7 @@ export function appendToPrimaryInput(text: string): boolean {
 }
 
 /* The CORE finisher registry: the pending question's dock needs finish()
- * without a prop bridge. Explicit plugin controllers never register here;
- * their submit paths await their own controller.finish(). */
+ * without a prop bridge. */
 let dictationFinisher: (() => Promise<void>) | null = null;
 
 /** Finish the core page's dictation before continuing (see Dictation.finish). */
@@ -228,20 +225,6 @@ export function joinDictation(current: string, final: string): string {
  * unmount guard is identity-based so dev-mode double-invoked effects
  * can't clear another claimant.
  */
-export function usePluginQuestionDictationTarget(append: (text: string) => void | Promise<void>, claimed: boolean) {
-	useEffect(() => {
-		if (!claimed) return;
-		questionTarget = append;
-		return () => {
-			if (questionTarget === append) {
-				// Cancel/discard an obsolete capture before releasing its destination.
-				if (recordingTarget === append) cancelGlobalDictation();
-				questionTarget = null;
-			}
-		};
-	}, [append, claimed]);
-}
-
 export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
@@ -297,8 +280,6 @@ export type Dictation = {
 /**
  * Shared capture engine with one synchronous window-wide recording owner.
  * Each primary run captures its main/question or explicit side destination.
- * Explicit plugin controllers never claim the primary target or finisher;
- * their asynchronous transcript delivery is part of finishing.
  */
 export function useDictation({ append, destination = "primary", disabled = false }: {
 	append: (text: string) => void;
@@ -404,8 +385,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 				setDictationActive(false);
 			}
 			setPhase("idle");
-			// A plugin's async onTranscript is part of finishing, not a
-			// fire-and-forget notification: send must see its controlled text.
+			// An async transcript delivery is part of finishing, not a
+			// fire-and-forget notification: send must see the delivered text.
 			for (const waiter of waitersRef.current.splice(0)) {
 				if (failed) waiter.reject(failed.error);
 				else waiter.resolve();
@@ -609,7 +590,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
 
 	// One shared pair of shortcut listeners, regardless of widget count:
-	// focused plugin control first, otherwise core fallback; Esc always
+	// the primary controller toggles; Esc always
 	// cancels the actual recording owner rather than the focused widget.
 	useEffect(() => {
 		return () => {

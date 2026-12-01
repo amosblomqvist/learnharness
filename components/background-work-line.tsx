@@ -3,18 +3,19 @@
 import { useCallback, useRef, useState } from "react";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useActivity, type ActivityFeed } from "@/components/activity-dock";
-import { workLabel, type WorkKind } from "@/components/work-label";
+import { workLabel } from "@/components/work-label";
+import { isBuiltinJobKind } from "@/src/core";
 
 type RunningWork = { id: string; label: string };
 
 /** Everything running right now, newest first, as plain-language lines. */
 export function runningWork(feed: ActivityFeed): RunningWork[] {
-	const jobs = feed.jobs
-		.filter((j) => j.status === "running")
-		.map((j) => ({ id: j.id, label: workLabel({ kind: j.kind as WorkKind, title: j.kind === "plugin" ? j.title : undefined }) }));
-	const plugins = (feed.pluginWorkers ?? []).map((w) => ({ id: w.id, label: workLabel({ kind: "plugin", title: w.title }) }));
+	const jobs = feed.jobs.flatMap((j) => {
+		const kind = j.kind;
+		return j.status === "running" && isBuiltinJobKind(kind) ? [{ id: j.id, label: workLabel({ kind }) }] : [];
+	});
 	const extractions = feed.extractions.map((e) => ({ id: e.id, label: workLabel({ kind: "extraction" }) }));
-	return [...jobs, ...plugins, ...extractions];
+	return [...jobs, ...extractions];
 }
 
 /** The status bar's left slot: one line while background work runs, nothing

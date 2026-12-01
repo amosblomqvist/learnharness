@@ -6,14 +6,13 @@ import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { installModalDom } from "./modal-dom.ts";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type PluginSettingsSchema, type UserSettings } from "../src/core/index.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type UserSettings } from "../src/core/index.ts";
 
 let CommitInput: typeof import("../components/settings/controls.tsx").CommitInput;
 let AppearanceSection: typeof import("../components/settings/appearance-section.tsx").AppearanceSection;
 let GraphSection: typeof import("../components/settings/appearance-section.tsx").GraphSection;
 let AgentSection: typeof import("../components/settings/agent-section.tsx").AgentSection;
 let SettingsDialogBody: typeof import("../components/settings/settings-dialog.tsx").SettingsDialogBody;
-let PluginSettingsRows: typeof import("../components/plugin-settings-rows.tsx").PluginSettingsRows;
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -80,7 +79,6 @@ async function fixture(run: (f: {
 	({ AppearanceSection, GraphSection } = await import("../components/settings/appearance-section.tsx"));
 	({ AgentSection } = await import("../components/settings/agent-section.tsx"));
 	({ SettingsDialogBody } = await import("../components/settings/settings-dialog.tsx"));
-	({ PluginSettingsRows } = await import("../components/plugin-settings-rows.tsx"));
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.querySelector("#root")!);
 	try {
@@ -306,44 +304,6 @@ it("Settings PUT keeps an unfocused draft until server acknowledgement and does 
 	assert.equal(input.value, "9"); assert.equal(input.disabled, false);
 	await act(async () => { saved.resolve(Response.json({ settings: agentRecord(4) })); });
 	assert.equal(input.value, "4");
-}));
-
-it("plugin validation and callback failures retain drafts; successful callbacks use controlled schema values", async () => fixture(async f => {
-	const errors: unknown[] = []; const changes: unknown[] = [];
-	let reject = true;
-	const schema: PluginSettingsSchema = { rows: [
-		{ key: "text", type: "text", label: "Text", value: "stored", validate: value => value === "invalid" ? "Invalid preference" : undefined,
-			async onChange(value) { changes.push(value); if (reject) throw new Error("Plugin save failed"); } },
-		{ key: "number", type: "number", label: "Number", value: 3, min: 1, max: 5, onChange(value) { changes.push(value); } },
-	] };
-	const render = () => f.render(<PluginSettingsRows schema={schema} onError={error => { errors.push(error); }} />);
-	await render(); const input = f.input('[data-plugin-setting="text"] input');
-	await f.type(input, "invalid"); await f.key(input, "Escape");
-	assert.equal(input.value, "invalid"); assert.equal(changes.length, 0);
-	assert.ok(document.body.textContent?.includes("Invalid preference"));
-	await f.type(input, "candidate"); await f.blur(input);
-	assert.equal(input.value, "candidate"); assert.equal(errors.length, 1);
-	assert.ok(document.body.textContent?.includes("Plugin save failed"));
-	reject = false; input.focus(); await f.blur(input);
-	assert.equal(input.value, "stored", "void callback completion does not assign optimistic plugin state");
-	const number = f.input('[data-plugin-setting="number"] input');
-	await f.type(number, "6"); await f.blur(number);
-	assert.equal(number.value, "6"); assert.ok(document.body.textContent?.includes("Value is outside the allowed range."));
-	await f.type(number, ""); await f.blur(number); assert.equal(number.value, "");
-	await f.type(number, "4"); await f.blur(number); assert.equal(number.value, "3");
-	assert.deepEqual(changes, ["candidate", "candidate", 4]);
-}));
-
-it("plugin asynchronous callbacks retain pending text and reconcile the latest supplied schema", async () => fixture(async f => {
-	const save = deferred<void>();
-	let schema: PluginSettingsSchema = { rows: [{ key: "text", type: "text", label: "Text", value: "old", onChange: () => save.promise }] };
-	const render = () => f.render(<PluginSettingsRows schema={schema} />);
-	await render(); const input = f.input(); await f.type(input, "candidate"); await f.blur(input);
-	assert.equal(input.value, "candidate"); assert.equal(input.disabled, true, "existing plugin pending disabling is preserved");
-	schema = { rows: [{ key: "text", type: "text", label: "Text", value: "normalized", onChange: () => save.promise }] };
-	await render(); assert.equal(input.value, "candidate");
-	await act(async () => { save.resolve(); });
-	assert.equal(input.value, "normalized"); assert.equal(input.disabled, false);
 }));
 
 it("a late older Settings record cannot roll back a newer acknowledged field", async () => fixture(async f => {

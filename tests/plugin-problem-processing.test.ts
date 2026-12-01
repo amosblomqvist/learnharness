@@ -9,7 +9,6 @@ import { preparePluginProblemSubmission, pluginProblemAvailabilityOf } from "../
 import { activeProblemOf, toLlmMessages, type LhMessage } from "../src/core/native-messages.ts";
 import { inputAppends, parseChatInput } from "../src/core/input-events.ts";
 import { preparePluginSubmission, type PluginSubmissionTarget } from "../src/core/plugin-submissions.ts";
-import { SessionModel } from "../components/session-core.ts";
 
 const image = { type: "image" as const, mimeType: "image/png", data: "YQ==" };
 const input = { statement: "Code", mode: "composition", modelSolution: "solution", payload: {} };
@@ -115,11 +114,4 @@ test("intercepted practice submissions keep native images separate from JSON and
   assert.equal(blocks.filter(block => block.type === "image").length, 2);
   assert.equal(blocks.some(block => block.type === "text" && block.text?.includes(image.data)), false);
   assert.throws(() => parseChatInput({ ...f.submission, images: { readingThinking: [image] } }), /Invalid/);
-});
-
-test("plugin practice 409 responses never automatically repost processing", async () => {
-  const f = fixture(); let posts = 0;
-  const model = new SessionModel({ chatId: "chat", initialMessages: f.record.messages, fetch: async () => { posts++; return new Response("Busy", { status: 409 }); } });
-  const response = await model.postInputEvent(f.submission);
-  assert.equal(response.status, 409); assert.equal(await response.text(), "Busy"); assert.equal(posts, 1);
 });

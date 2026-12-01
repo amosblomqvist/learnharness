@@ -1,39 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SessionModel } from "../components/session-core.ts";
-import { pendingPluginQuestionOf, type LhMessage, type PluginQuestionSnapshot } from "../src/core/index.ts";
+import type { LhMessage } from "../src/core/index.ts";
 
 const deferred = <T>() => { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-const snapshot: PluginQuestionSnapshot = { protocolVersion: 1, pluginId: "fixture", typeId: "code", label: "Code", variant: "probe", questionId: "q1", contractVersion: 1, occurrence: { messageId: "a", contentIndex: 0, toolCallId: "call", toolName: "code" }, input: { question: "Question", payload: {} }, questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: false, requiresAnswerRefinement: false };
 const older = [{ id: "u", role: "user", content: "start", timestamp: 1 }] as LhMessage[];
-const current = [...older, { id: "a", role: "assistant", content: [{ type: "toolCall", id: "call", name: "code", arguments: snapshot.input }], stopReason: "toolUse", timestamp: 2, lhQuestions: { "0": snapshot } }] as LhMessage[];
-const saved = () => Response.json({ messages: current, pluginQuestionAvailability: { questionId: "q1", status: "available" } });
+const current = [...older, { id: "a", role: "assistant", content: [{ type: "text", text: "reply" }], stopReason: "stop", timestamp: 2 }] as LhMessage[];
+const saved = () => Response.json({ messages: current });
 const done = () => new Response("data: [DONE]\n\n");
 
-for (const adoption of ["replace", "append"] as const) test(`late independent ${adoption} GET cannot erase terminal question authority or its draft`, async () => {
+for (const adoption of ["replace", "append"] as const) test(`late independent ${adoption} GET cannot erase terminal canonical adoption`, async () => {
 	const oldGet = deferred<Response>(); let reads = 0;
 	const model = new SessionModel({ chatId: "fixture", initialMessages: older, fetch: async () => ++reads === 1 ? oldGet.promise : saved() });
 	const idle = model.readRecord({ adoption });
 	await model.consumeStream(done());
-	const draft = model.pluginQuestionDraft(snapshot); draft.answer = { status: "unready", value: "learner draft" };
 	oldGet.resolve(Response.json({ messages: older })); assert.equal(await idle, undefined);
-	assert.equal(model.readyRef, true); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1"); assert.equal(model.pluginQuestionDraft(snapshot), draft);
+	assert.equal(model.readyRef, true); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("older terminal GET cannot overwrite a newer acknowledged independent GET (reverse completion)", async () => {
 	const terminalGet = deferred<Response>(); const started = deferred<void>(); let reads = 0;
 	const model = new SessionModel({ chatId: "fixture", initialMessages: older, fetch: async () => { if (++reads === 1) { started.resolve(); return terminalGet.promise; } return saved(); } });
 	const terminal = model.consumeStream(done()); await started.promise;
-	assert.ok(await model.readRecord()); const draft = model.pluginQuestionDraft(snapshot); draft.thinking = "kept";
+	assert.ok(await model.readRecord());
 	terminalGet.resolve(Response.json({ messages: older })); await terminal;
-	assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1"); assert.equal(model.pluginQuestionDraft(snapshot), draft); assert.equal(model.getState().reconciliation, "ready"); assert.equal(model.readyRef, true);
+	assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a"); assert.equal(model.getState().reconciliation, "ready"); assert.equal(model.readyRef, true);
 });
 
 test("newer issued but pending GET does not block the only completed canonical response", async () => {
 	const first = deferred<Response>(), second = deferred<Response>(); let reads = 0;
 	const model = new SessionModel({ chatId: "fixture", initialMessages: older, fetch: async () => ++reads === 1 ? first.promise : second.promise });
 	const a = model.readRecord(); const b = model.readRecord();
-	first.resolve(saved()); assert.ok(await a); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	first.resolve(saved()); assert.ok(await a); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 	second.resolve(Response.json({ messages: [...current, { id: "later", role: "user", content: "later", timestamp: 3 }] })); assert.ok(await b); assert.equal(model.getState().canonicalMessages.at(-1)!.id, "later");
 });
 
@@ -42,7 +40,7 @@ test("failure of an older independent GET cannot undo terminal canonical adoptio
 	const model = new SessionModel({ chatId: "fixture", initialMessages: older, fetch: async () => ++reads === 1 ? first.promise : saved() });
 	const independent = model.readRecord(); await model.consumeStream(done());
 	first.reject(new Error("old read offline")); await assert.rejects(independent, /old read offline/);
-	assert.equal(model.readyRef, true); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	assert.equal(model.readyRef, true); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("failure of an older terminal GET stays ready when a newer independent GET already adopted", async () => {
@@ -50,7 +48,7 @@ test("failure of an older terminal GET stays ready when a newer independent GET 
 	const model = new SessionModel({ chatId: "fixture", initialMessages: older, fetch: async () => { if (++reads === 1) { started.resolve(); return first.promise; } return saved(); } });
 	const terminal = model.consumeStream(done()); await started.promise; assert.ok(await model.readRecord());
 	first.reject(new Error("terminal read offline")); await terminal;
-	assert.equal(model.getState().reconciliation, "ready"); assert.equal(model.readyRef, true); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	assert.equal(model.getState().reconciliation, "ready"); assert.equal(model.readyRef, true); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("an older pre-terminal response cannot authorize readiness when the terminal GET fails", async () => {
@@ -68,7 +66,7 @@ test("a newer failed read does not invalidate an older successful terminal GET",
 	const terminal = model.consumeStream(done()); await started.promise;
 	await assert.rejects(model.readRecord(), /newer read offline/);
 	first.resolve(saved()); await terminal;
-	assert.equal(model.readyRef, true); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	assert.equal(model.readyRef, true); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("a new stream epoch invalidates reads started before attachment without delaying attach-first", async () => {
@@ -77,7 +75,7 @@ test("a new stream epoch invalidates reads started before attachment without del
 	const idle = model.readRecord(); const running = model.resumeStream(false); await attached.promise;
 	assert.deepEqual(urls, ["/api/chats/fixture", "/api/chats/fixture/stream"]);
 	oldRead.resolve(Response.json({ messages: [] })); assert.equal(await idle, undefined); assert.equal(model.getState().canonicalMessages[0]!.id, "u");
-	stream.resolve(done()); await running; assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	stream.resolve(done()); await running; assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("delayed acceptance of a detached opening cannot strand replacement terminal reconciliation", async () => {
@@ -93,7 +91,7 @@ test("delayed acceptance of a detached opening cannot strand replacement termina
 	ack.resolve(Response.json({ ok: true })); assert.equal(await opening, true);
 	canonical.resolve(saved()); await replacement;
 	assert.equal(model.getState().status, "ready"); assert.equal(model.getState().reconciliation, "ready"); assert.equal(model.readyRef, true);
-	assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("current-owner acceptance still invalidates a canonical read begun while its POST was pending", async () => {
@@ -113,7 +111,7 @@ test("current-owner acceptance still invalidates a canonical read begun while it
 	assert.equal(reads, 1);
 	oldRead.resolve(Response.json({ messages: older })); assert.equal(await stale, undefined);
 	closeAck(); await sending;
-	assert.equal(model.readyRef, true); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	assert.equal(model.readyRef, true); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });
 
 test("a legitimately invalidated current terminal GET exposes reconciliation-only retry instead of staying syncing", async () => {
@@ -145,7 +143,6 @@ test("reconciliation after stop starts a fresh null-owner read and only joins it
 	replacement.resolve(saved());
 	assert.deepEqual(await Promise.all([fresh, joined, stillJoined]), [true, true, true]);
 	assert.equal(model.getState().reconciliation, "ready"); assert.equal(model.readyRef, true);
-	assert.equal(model.getState().pluginQuestionAvailability?.status, "available");
 });
 
 for (const oldResult of ["success", "failure"] as const) {
@@ -162,7 +159,6 @@ for (const oldResult of ["success", "failure"] as const) {
 		assert.equal(await old, false);
 		assert.equal(model.getState().reconciliation, expected);
 		assert.equal(model.readyRef, replacementResult === "success");
-		assert.equal(model.getState().pluginQuestionAvailability?.status, replacementResult === "success" ? "available" : undefined);
 	});
 }
 
@@ -170,5 +166,5 @@ for (const method of ["setMessages", "adoptRecord"] as const) test(`direct ${met
 	const oldRead = deferred<Response>();
 	const model = new SessionModel({ chatId: "fixture", initialMessages: older, fetch: async () => oldRead.promise });
 	const idle = model.readRecord(); model[method](current);
-	oldRead.resolve(Response.json({ messages: older })); assert.equal(await idle, undefined); assert.equal(pendingPluginQuestionOf(model.getState().canonicalMessages)?.questionId, "q1");
+	oldRead.resolve(Response.json({ messages: older })); assert.equal(await idle, undefined); assert.equal(model.getState().canonicalMessages.at(-1)?.id, "a");
 });

@@ -2,12 +2,11 @@
 
 import { CircleX } from "lucide-react";
 import type { PdfResult, ResearchResult, SubagentArtifactData } from "@/src/core";
-import type { LhViewMessage, PluginBackgroundResult, SubagentResultMeta } from "@/src/core";
+import type { LhViewMessage } from "@/src/core";
 import { isSubagentFailure } from "@/src/core";
 import { DemoOutputCard } from "@/components/artifacts/demo-card";
 import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
-import { PluginWorkerCard } from "@/components/artifacts/plugin-worker-card";
 import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
 
 /**
@@ -26,8 +25,7 @@ import { WorkerResultDetails } from "@/components/artifacts/worker-result-presen
  *   demo / visual — the artifact itself (sandboxed iframe / sanitized SVG).
  *     The sub-agent's verification notes are model-facing glue and do NOT
  *     render; only a failure note does.
- *   plugin — the separate later task outcome, with an optional registered
- *     tool renderer and a persisted readable fallback (the call keeps its ack).
+ *   any other kind — renders nothing.
  */
 export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 	const artifactPart = message.parts.find((p) => p.type === "data-subagent-artifact");
@@ -55,10 +53,6 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 		);
 	}
 	switch (data.kind) {
-		case "plugin": {
-			const meta = (message.metadata as { subagentResult?: SubagentResultMeta } | undefined)?.subagentResult;
-			return <PluginWorkerCard result={data.result as PluginBackgroundResult} toolCallId={meta?.toolCallId ?? ""} />;
-		}
 		case "research":
 			return isSubagentFailure("research", data.result as ResearchResult) ? (
 				<ResearchBriefCard output={data.result} />
@@ -75,6 +69,8 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
 			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
 		case "visual":
 			return <VisualOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
+		default:
+			return null;
 	}
 }
 

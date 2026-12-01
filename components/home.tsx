@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { SurfaceRegion, usePageSurfaceBoundary } from "./plugin-surfaces";
+import { useRouter } from "next/navigation";
 import { CornerDownLeftIcon } from "lucide-react";
 import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
@@ -36,9 +35,6 @@ export function Home({
 }) {
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
-	const pathname = usePathname();
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/", viewKey: "/", bodyRef });
 	const [topic, setTopic] = useState("");
 	/** Learn starts a lesson; Practice opens the quiz/exam form with the topic filled in. */
 	const [mode, setMode] = useState<"learn" | "practice">("learn");
@@ -164,7 +160,7 @@ export function Home({
 			<TopBar>
 				<span className="font-ui text-sm text-jlt-mute">Home</span>
 			</TopBar>
-			<div ref={bodyRef} className="relative min-h-0 flex-1 overflow-auto">
+			<div className="relative min-h-0 flex-1 overflow-auto">
 				<main className="mx-auto flex w-full max-w-6xl gap-10 px-14 pt-12 pb-10">
 					<div className="min-w-0 max-w-[36rem] flex-1">
 						<h1 className="mb-5 font-ui text-[32px] font-normal leading-10 tracking-[-0.8px] text-foreground">
@@ -250,7 +246,6 @@ export function Home({
 						<HomeKnowledge />
 					</div>
 				</main>
-				<SurfaceRegion target={surfaceTarget} />
 			</div>
 			<StatsBar turns={[] as TurnUsage[]} />
 			<FirstRunTour ready={configured && !zeroKeys && !setupOpen} />

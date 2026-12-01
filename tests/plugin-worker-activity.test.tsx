@@ -4,8 +4,6 @@ import { after, test, type TestContext } from "node:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRoot } from "react-dom/client";
-import { parseHTML } from "linkedom";
 import { Type } from "typebox";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -29,8 +27,6 @@ const { activityFeed } = await import("../src/server/observability.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { subscribe } = await import("../src/core/events.ts");
-const { ActivityProvider, ActivitySection, toBlobs } = await import("../components/activity-dock.tsx");
-const { ServerEventsProvider } = await import("../components/server-events.tsx");
 const { POST } = await import("../app/api/activity/abort/route.ts");
 const pin = { provider: "offline-fixture", id: "held" };
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -148,9 +144,6 @@ test("native host-job linkage deduplicates plugin+task through acceptance and ru
 	registerPluginWorkerActivity({ pluginId: "different-plugin", pluginName: "Other", signal: otherActivation.signal, cancel() {} })(metadata({ id: task.id }));
 	feed = activityFeed();
 	assert.equal(feed.pluginWorkers.length, 1, "dedup includes plugin identity, not just task UUID");
-	const blobs = toBlobs(feed);
-	assert.equal(blobs.find(row => row.id === job.id)?.process, "job", "linked END retains native abortJob route");
-	assert.equal(blobs.find(row => row.id === core.id)?.process, "job");
 	jobStore.updateJob(job.id, { status: "done" }); jobStore.updateJob(core.id, { status: "done" });
 });
 
@@ -229,62 +222,4 @@ test("successful completion drops rows; usage/model remain metadata and registry
 		changed(metadata({ status: "succeeded" }));
 		assert.deepEqual(activityFeed().pluginWorkers, []);
 	} finally { off(); activation.abort(); }
-});
-
-test("native row displays standalone metadata, has no session link, and END uses task namespace; closing view leaves work alive", async t => {
-	const f = fixture(t, "view-fixture"); const task = f.start(); await tick();
-	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-	const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-		Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true };
-	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-	Object.assign(globalThis, globals);
-	const oldFetch = globalThis.fetch;
-	const calls: { url: string; body: unknown }[] = [];
-	globalThis.fetch = async (url, init) => { calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null }); return Response.json({ ok: true }); };
-	const root = createRoot(document.querySelector("#root")!);
-	try {
-		await act(async () => { root.render(<ActivitySection feed={activityFeed()} />); });
-		assert.match(document.body.textContent!, /Panel fixture · registered-worker/);
-		const detail = document.querySelector("button[aria-expanded]")!;
-		await act(async () => { detail.dispatchEvent(new window.Event("click", { bubbles: true })); });
-		assert.equal(document.querySelector("a[href^='/chat/']"), null);
-		assert.match(document.body.textContent!, /offline-fixture:held/);
-		assert.match(document.body.textContent!, /Context—/);
-		await act(async () => { document.querySelector("[data-testid='activity-abort']")!.dispatchEvent(new window.Event("click", { bubbles: true })); });
-		assert.deepEqual(calls, [{ url: "/api/activity/abort", body: { kind: "plugin-worker", id: `view-fixture:${task.id}` } }]);
-	} finally {
-		await act(async () => root.unmount()); globalThis.fetch = oldFetch;
-		for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
-	}
-	assert.equal(f.service.get(task.id).status, "running", "unmounting view never disposes the worker");
-});
-
-test("ActivityProvider refreshes worker rows from activity-changed without polling", async t => {
-	const f = fixture(t, "push-fixture"); const task = f.start(); await tick();
-	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-	const globals = { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-		Element: dom.window.Element, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true };
-	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-	Object.assign(globalThis, globals);
-	const oldFetch = globalThis.fetch;
-	let fetches = 0;
-	globalThis.fetch = async () => { fetches++; return Response.json(activityFeed()); };
-	const frames = new Map<string, (data: string) => void>();
-	const connect = () => ({ close() {}, onOpen() {}, onEvent(name: string, callback: (data: string) => void) { frames.set(name, callback); } });
-	const forward = subscribe(event => { if (event.type === "activity-changed") frames.get(event.type)?.("{}"); });
-	const root = createRoot(document.querySelector("#root")!);
-	t.mock.timers.enable({ apis: ["setTimeout"] });
-	try {
-		await act(async () => { root.render(<ServerEventsProvider connect={connect}><ActivityProvider><ActivitySection /></ActivityProvider></ServerEventsProvider>); });
-		assert.equal(fetches, 1);
-		assert(document.querySelector("[data-testid='activity-blob-plugin-worker']"));
-		await act(async () => { t.mock.timers.tick(10_000); });
-		assert.equal(fetches, 1, "no standing activity poll");
-		await act(async () => { f.service.cancel(task.id); t.mock.timers.tick(250); });
-		assert.equal(fetches, 2, "worker event schedules the existing refresh");
-		assert.equal(document.querySelector("[data-testid='activity-blob-plugin-worker']"), null);
-	} finally {
-		forward(); await act(async () => root.unmount()); t.mock.timers.reset(); globalThis.fetch = oldFetch;
-		for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
-	}
 });

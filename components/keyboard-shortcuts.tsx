@@ -35,14 +35,10 @@ import {
 	kbdEventForAction,
 	KEYBOARD_ACTIONS,
 } from "@/src/core";
-import { pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { composingQuestionKey } from "./ime";
 import { isDictationActive } from "@/components/dictation";
-import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/interaction-scope";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
-import { usePlugins } from "./plugins";
-import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
 
 // Re-exported for the contract pin (tests/keyboard-toggle-sidebar.test.ts):
 // the dispatcher composes event names through the ONE helper — a second
@@ -54,7 +50,6 @@ export function KeyboardShortcuts() {
 	const [cheatOpen, setCheatOpen] = useState(false);
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
-	const { manager } = usePlugins();
 
 	// Router + cheat + settings state inside a ref so the keydown listener
 	// (attached once) never goes stale.
@@ -67,14 +62,13 @@ export function KeyboardShortcuts() {
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
+			if (composingQuestionKey(e)) return;
 			// Provider capture already suppressed native Tab without stopping
 			// target propagation. Keep the legacy unprovided fixture fallback.
 			if (e.key === "Tab") {
 				if (!controller) e.preventDefault();
 				if (e.shiftKey) {
-					if (!dispatchFocusedPluginShortcut("cycle-thinking", controller))
-						window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
+					window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
 				}
 				// Plain Tab cycles the active surface's text fields (owner,
 				// keyboard round 2026-10-06) — forward-only, wrapping; each
@@ -114,7 +108,7 @@ export function KeyboardShortcuts() {
 			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
 			if (e.defaultPrevented) return;
 			const action = actionForBinding(eventBinding(e));
-			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
+			if (!action) return;
 
 			// The input guard: inside a typing surface only mod/alt combos
 			// fire (they never type a character). Bare keys — "?" included —
@@ -164,16 +158,15 @@ export function KeyboardShortcuts() {
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;
 				default:
-					if (dispatchFocusedPluginShortcut(action, controller)) break;
 					// Core dictation is a background-page service, not a modal
-					// command. A foreground plugin gets its focused claim above.
+					// command.
 					if (action === "toggle-dictation" && !isInteractionScopeEligible(document.body, controller)) break;
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [controller, manager]);
+	}, [controller]);
 
 	return <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
 }
@@ -183,7 +176,6 @@ export function KeyboardShortcuts() {
  *  stay discoverable. */
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const headingId = useId();
-	const { rows: pluginRows } = usePluginShortcutRows();
 	const scopes = ["global", "chat", "graph"] as const;
 	const scopeLabels: Record<(typeof scopes)[number], string> = {
 		global: "Global",
@@ -229,13 +221,6 @@ function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 						</div>
 					);
 				})}
-				{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} className="mb-4" data-testid={`kbd-cheat-plugin-${pluginId}`}>
-					<div className="mb-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</div>
-					{pluginRows.filter(row => row.pluginId === pluginId).map(row => <div key={row.id} className="mb-1 text-sm">
-						<div className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{row.name}</span><kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-xs text-card-foreground">{row.binding ? formatBinding(row.binding) : "Unbound"}</kbd></div>
-						<div className="text-xs text-muted-foreground/70">{pluginShortcutScopeLabel(row)}{row.reason ? ` · Inactive: ${row.reason}` : ""}</div>
-					</div>)}
-				</div>)}
 		</HostDialog>
 	);
 }

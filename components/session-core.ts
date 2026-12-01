@@ -17,8 +17,6 @@ import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	needsContinuation,
-	activeProblemOf,
-	activeProblemOccurrenceOf,
 	pendingQuestionOf,
 	failedResponseAtEnd,
 	measuredContextTokens,
@@ -39,19 +37,11 @@ import {
 	type SessionPricing,
 } from "../src/core";
 
-import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
-import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
+import { copyImmutableData } from "../src/core/index.ts";
 
-import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
-
-export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
-export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
-export interface PluginQuestionAvailability { questionId: string; status: "available" | "unavailable" }
 export interface SessionRecordSnapshot {
-	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhMessage[];
 	turnError?: string;
-	pluginQuestionAvailability?: PluginQuestionAvailability;
 	turnInFlight?: boolean;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
@@ -69,7 +59,6 @@ export interface SessionRecordReadOptions {
 	/** Preserve reattach's existing non-OK-record replay fallback. */
 	tolerateHttpFailure?: boolean;
 }
-export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
@@ -214,7 +203,6 @@ function sameDetails(a: unknown, b: unknown): boolean {
 }
 
 export interface SessionState {
-	pluginProblemAvailability?: PluginProblemAvailability;
 	messages: LhViewMessage[];
 	nativeMessages: LhMessage[];
 	canonicalMessages: LhMessage[];
@@ -223,10 +211,7 @@ export interface SessionState {
 	/** Completed conversation usage; null after compaction or before first usage. */
 	contextTokens: number | null;
 	status: SessionStatus;
-	/** Local submission with optional grading/processing, awaiting its POST response. */
-	evaluating: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
-	pluginQuestionAvailability?: PluginQuestionAvailability;
 	error: { message: string } | null;
 	/** Steers sent but not yet drained (composer steering, 2026-10-03):
 	 *  the queued indicator's truth. An entry dies when its id lands in
@@ -283,11 +268,7 @@ export class SessionModel {
 	private base: LhMessage[];
 	private tail: LhMessage[] = [];
 	private questionDrafts = new Map<string, QuestionDraft>();
-	private pluginQuestionDrafts = new Map<string, PluginQuestionDraft>();
-	private pluginProblemDrafts = new Map<string, PluginProblemDraft>();
-	private pluginProblemAvailability?: PluginProblemAvailability;
 	private reconciliationValue: SessionState["reconciliation"] = "ready";
-	private pluginQuestionAvailability?: PluginQuestionAvailability;
 	private reconciliationTask: Promise<boolean> | null = null;
 	private reconciliationOwner: AbortController | null = null;
 	// Effect reconnections may have no stream owner on either side of stop().
@@ -314,8 +295,6 @@ export class SessionModel {
 	/** The in-flight assistant message's client id (see applyWireEvent). */
 	private streamingMessageId: string | null = null;
 	private statusValue: SessionStatus = "ready";
-	/** Presentation only; never changes admission, persistence or turn ownership. */
-	private evaluationOwner: AbortController | null = null;
 	/** Request/loop failures are transient; provider failures derive from messages. */
 	private errorValue: { message: string } | null = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
@@ -337,7 +316,6 @@ export class SessionModel {
 		this.chatId = opts.chatId;
 		this.base = copyImmutableData(opts.initialMessages);
 		this.tail = copyImmutableData(this.tail);
-		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
 		this.errorValue = opts.initialError === undefined ? null : { message: opts.initialError };
 		this.automaticContinuationBlocked = opts.initialError !== undefined;
 		// BOUND: the browser's native fetch is a Window method — storing it
@@ -387,10 +365,7 @@ export class SessionModel {
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
 			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
 			status: this.statusValue,
-			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
-			pluginQuestionAvailability: this.pluginQuestionAvailability,
-			pluginProblemAvailability: this.pluginProblemAvailability,
 			error: this.errorValue ?? providerError,
 			steerQueue: this.steerQueueValue,
 		};
@@ -471,11 +446,11 @@ export class SessionModel {
 		if (mode !== "none" && this.imagePostOwner) return undefined;
 		if (mode === "replace" && !options.allowInFlight && (this.statusValue === "submitted" || this.statusValue === "streaming")) return undefined;
 		if (mode === "append") {
-			if (!this.appendMessages(record.messages, record.pluginQuestionAvailability, true, record.pluginProblemAvailability)) return undefined;
+			if (!this.appendMessages(record.messages)) return undefined;
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
 		} else if (mode === "replace") {
 			this.canonicalAcknowledged = Math.max(this.canonicalAcknowledged, ticket);
-			this.replaceMessages(record.messages, record.turnError, record.pluginQuestionAvailability, record.pluginProblemAvailability);
+			this.replaceMessages(record.messages, record.turnError);
 		}
 		return record;
 	}
@@ -536,39 +511,9 @@ export class SessionModel {
 		return task;
 	}
 
-	pluginProblemDraft(snapshot: PluginProblemSnapshot): PluginProblemDraft {
-		let draft = this.pluginProblemDrafts.get(snapshot.problemId);
-		if (!draft) { draft = { submission: { status: "empty" }, thinking: "" }; this.pluginProblemDrafts.set(snapshot.problemId, draft); }
-		return draft;
-	}
-
-	pluginQuestionDraft(snapshot: PluginQuestionSnapshot): PluginQuestionDraft {
-		const key = pluginQuestionOccurrenceKey(snapshot.occurrence);
-		let draft = this.pluginQuestionDrafts.get(key);
-		if (!draft) { draft = { answer: { status: "empty" }, thinking: "", readingThinking: "" }; this.pluginQuestionDrafts.set(key, draft); }
-		return draft;
-	}
-
-	async dismissPluginQuestion(occurrence: PluginQuestionOccurrence, questionId?: string): Promise<void> {
-		if (!this.readyRef) return;
-		const current = pluginQuestionCallsOf(this.base).find(call => (call.status === "answerable" || call.status === "unreadable") && samePluginQuestionOccurrence(call.occurrence, occurrence));
-		if (!current || (current.snapshot ? current.snapshot.questionId !== questionId : current.annotation.status !== "unreadable" || (questionId !== undefined && (current.annotation.binding?.questionId ?? current.annotation.identity?.questionId) !== questionId))) return;
-		this.setStatus("submitted");
-		try {
-			const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input: { type: "dismiss-plugin-question", occurrence, ...(questionId ? { questionId } : {}) } }) });
-			if (!response.ok) throw new Error("The dismissal failed.");
-			await response.text();
-			this.invalidateCanonicalReads();
-			await this.reconcile();
-		} catch (error) { this.setError((error as Error).message); }
-		finally { this.setStatus("ready"); }
-	}
-
 	/** The 409 identity-retry fetch (the Wave B contract): the event was
 	 *  never persisted (write-ahead happens only on acceptance), so the
-	 *  retry waits out the running turn and re-POSTs the SAME body. Plugin
-	 *  question answers are excluded: a busy refusal needs explicit retry,
-	 *  never an automatic second grading attempt. */
+	 *  retry waits out the running turn and re-POSTs the SAME body. */
 	async postInputEvent(input: ChatInput, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
 		const body = JSON.stringify({ chatId: this.chatId, input });
 		const init: RequestInit = {
@@ -583,7 +528,6 @@ export class SessionModel {
 			finally { onPostPending?.(false); }
 		};
 		let response = await post();
-		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
@@ -878,18 +822,6 @@ export class SessionModel {
 		const refused = () => { settleDelivery(); return false; };
 		const recovering = this.statusValue === "error";
 		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
-		const pluginPending = pendingPluginQuestionOf(this.base);
-		if (!pluginPending && pluginQuestionCallsOf(this.base).some(call => call.status === "unreadable")) return refused();
-		if (pluginPending) {
-			if (this.pluginQuestionAvailability?.questionId !== pluginPending.questionId || this.pluginQuestionAvailability.status !== "available") return refused();
-			if (input.type !== "plugin-question-answer" || input.questionId !== pluginPending.questionId || !samePluginQuestionOccurrence(input.occurrence, pluginPending.occurrence)) return refused();
-		} else if (input.type === "plugin-question-answer") return refused();
-		if (input.type === "plugin-problem-submission") {
-			const active = activeProblemOf(this.base)?.pluginProblem, occurrence = activeProblemOccurrenceOf(this.base);
-			if (!active || active.problemId !== input.problemId || !occurrence || !samePluginQuestionOccurrence(occurrence, input.occurrence) ||
-				this.pluginProblemAvailability?.problemId !== active.problemId || this.pluginProblemAvailability.status !== "available") return refused();
-		}
-		if (input.type === "thinking" && activeProblemOf(this.base)?.pluginProblem) return refused();
 		const subject = input.type === "answer" ? pendingQuestionOf(this.nativeHistory()) : null;
 		// A render-scoped answer must not move to another occurrence sharing
 		// its id. This identity is local only; the server's wire is unchanged.
@@ -897,16 +829,13 @@ export class SessionModel {
 			(subject?.key !== questionKey || subject.toolCallId !== input.toolCallId)) return refused();
 		const expectedKey = questionKey ?? (input.type === "answer" && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
 		const imageBearing = input.type === "text" || input.type === "thinking" ? !!input.images?.length
-			: input.type === "answer" ? Object.values(input.answer.images ?? {}).some(images => images?.length)
-				: (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && Object.values(input.images ?? {}).some(images => images?.length);
+			: input.type === "answer" && Object.values(input.answer.images ?? {}).some(images => images?.length);
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
 		this.releaseImagePost(this.imagePostOwner);
 		this.consumeAbort?.abort();
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
-		this.evaluationOwner = (input.type === "plugin-question-answer" && pluginPending?.requiresGrading) ||
-			(input.type === "plugin-problem-submission" && activeProblemOf(this.base)?.pluginProblem?.requiresProcessing) ? controller : null;
 		this.setError(null);
 		this.setStatus("submitted");
 		if (recovering && input.type === "answer") {
@@ -970,19 +899,10 @@ export class SessionModel {
 			// the page's sentInitial guard had already flipped), leaving the
 			// session dead until a second message, which then persisted
 			// WITHOUT the first — the optimistic tail rode a record that never
-			// contained it. Usually the POST is a short Diet B ack. A graded
-			// plugin answer instead awaits grading and save (accepted connection
-			// contention), but still must not inherit view teardown. The
-			// STREAM consume stays on the controller — releasing that held
+			// contained it. The POST is a short Diet B ack. The STREAM
+			// consume stays on the controller — releasing that held
 			// connection is Diet A's whole job.
-			let res: Response;
-			try {
-				res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
-			} finally {
-				// The response follows optional processing and save. A detached or
-				// superseded request must never clear its successor's label.
-				if (this.evaluationOwner === controller) this.mutate(() => { this.evaluationOwner = null; });
-			}
+			const res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
 			if (res.status === 409) {
 				settleDelivery();
 				throw new Error("A turn is already running — try again in a moment.");
@@ -1072,11 +992,11 @@ export class SessionModel {
 	 *  settled mid-send (the race): fall back to the plain text send —
 	 *  the entry is dropped and send() pushes its own optimistic card.
 	 */
-	async steer(text: string, images?: import("../src/core/plugin-submissions.ts").PluginSubmissionContent["images"], onAccepted?: () => void, onDeliverySettled?: () => void): Promise<boolean> {
+	async steer(text: string, onAccepted?: () => void, onDeliverySettled?: () => void): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const t = text.trim();
-		if (!t && !images?.length) { settleDelivery(); return false; }
+		if (!t) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
@@ -1089,12 +1009,12 @@ export class SessionModel {
 			const res = await this.fetch(`/api/chats/${this.chatId}/steer`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ input: { type: "steer", id, text: t, ...(images?.length ? { images } : {}) } }),
+				body: JSON.stringify({ input: { type: "steer", id, text: t } }),
 			});
 			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
 			if (res.status === 409) {
 				dropSteer();
-				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload
+				return await this.send({ type: "text", text: t }, onAccepted, undefined, settleDelivery);
 			}
 			dropSteer();
 			settleDelivery();
@@ -1120,7 +1040,7 @@ export class SessionModel {
 	 * durable record wins: the error surfaces, the record-changed sync
 	 * (or any later refetch) replaces the optimistic append with truth. */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
-		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
+		if (!this.readyRef) return;
 		const subject = pendingQuestionOf(this.nativeHistory());
 		if (questionKey !== undefined && (subject?.key !== questionKey || subject.toolCallId !== toolCallId)) return;
 		const tool = pendingCallTool(this.nativeHistory(), toolCallId) ?? "quiz";
@@ -1199,27 +1119,21 @@ export class SessionModel {
 	}
 
 	/** Full snapshot swap (the idle settle sync — server canon). */
-	setMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability): void {
+	setMessages(record: LhMessage[], turnError?: string): void {
 		this.invalidateCanonicalReads();
-		this.replaceMessages(record, turnError, availability, problemAvailability);
+		this.replaceMessages(record, turnError);
 	}
 
-	private replaceMessages(record: LhMessage[], turnError?: string, availability?: PluginQuestionAvailability, problemAvailability?: PluginProblemAvailability): void {
+	private replaceMessages(record: LhMessage[], turnError?: string): void {
 		if (this.imagePostOwner) return;
 		record = copyImmutableData(record);
 		this.mutate(() => {
 			this.base = record;
-			this.pluginQuestionAvailability = availability;
-			this.pluginProblemAvailability = problemAvailability;
-			const problemId = activeProblemOf(record)?.pluginProblem?.problemId;
-			for (const key of this.pluginProblemDrafts.keys()) if (key !== problemId) this.pluginProblemDrafts.delete(key);
 			if (turnError !== undefined) {
 				this.errorValue = { message: turnError };
 				this.automaticContinuationBlocked = true;
 			}
 			this.forgetResolvedDrafts(record);
-			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));
-			for (const key of this.pluginQuestionDrafts.keys()) if (!pluginKeys.has(key)) this.pluginQuestionDrafts.delete(key);
 			this.incompleteUsageIds.clear();
 			this.tail = [];
 			this.imagePreview = null;
@@ -1239,7 +1153,7 @@ export class SessionModel {
 		this.appendMessages(record);
 	}
 
-	private appendMessages(record: LhMessage[], availability?: PluginQuestionAvailability, updateAvailability = false, problemAvailability?: PluginProblemAvailability): boolean {
+	private appendMessages(record: LhMessage[]): boolean {
 		if (this.imagePostOwner) return false;
 		record = copyImmutableData(record);
 		const recordIds = new Set(record.map((m) => (m as { id?: string }).id));
@@ -1247,7 +1161,6 @@ export class SessionModel {
 		if (baseAbsorbed) return false; // not a pure append — the idle full sync is the net
 		this.mutate(() => {
 			this.base = record;
-			if (updateAvailability) { this.pluginQuestionAvailability = availability; this.pluginProblemAvailability = problemAvailability; }
 			this.forgetResolvedDrafts(record);
 			this.tail = this.tail.filter((m) => !(typeof m.id === "string" && recordIds.has(m.id)) && !absorbed(m, record));
 		});

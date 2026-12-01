@@ -75,7 +75,7 @@ afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); 
 test("Models is the first/default page and Providers and keys follows it", () => {
  const html = renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />);
  const ids = [...html.matchAll(/data-testid="settings-nav-([^"]+)"/g)].map((m) => m[1]);
- assert.deepEqual(ids, ["models", "keys", "dictation", "tools", "voice", "usage", "graph", "plugins", "prompts", "keyboard"]);
+ assert.deepEqual(ids, ["models", "keys", "dictation", "tools", "voice", "usage", "graph", "prompts", "keyboard"]);
  assert.match(html, /settings-nav-models[^>]*aria-current="true"/);
  assert.equal(parseHTML(html).document.querySelector('[data-testid="settings-nav-keys"]')?.textContent, "Providers and keys");
 });

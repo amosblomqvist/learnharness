@@ -3,7 +3,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { GraphSourcesGroups } from "../components/settings/graph-sources.tsx";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { mountApp } from "./helpers/mount-app.tsx";
 
 it("lists sources with claim counts, imports, and opens the delete dialog", async () => {
 	const fetch = (async (url: string) => {
@@ -20,7 +20,7 @@ it("lists sources with claim counts, imports, and opens the delete dialog", asyn
 		});
 		return Response.json({});
 	}) as typeof globalThis.fetch;
-	const f = await mountPluginChrome({ activate() {} }, <GraphSourcesGroups />, { pathname: "/", fetch });
+	const f = await mountApp(<GraphSourcesGroups />, { pathname: "/", fetch });
 	try {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
 		assert.ok(document.querySelector('[data-testid="import-files"]'));

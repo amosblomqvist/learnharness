@@ -3,19 +3,12 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
-import { PluginsProvider, createPluginWindowOwner } from "../../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../../components/server-events.tsx";
-import type { PluginFrontendModule, PluginInfo } from "../../src/core/plugins.ts";
 import { InteractionLayersProvider } from "../../components/interaction-layers.tsx";
 import { installModalDom } from "../modal-dom.ts";
 
-export const pluginInfo = (id = "fixture"): PluginInfo => ({
-	id, origin: "community", enabled: true, status: "active", revision: "fixture-1",
-	manifest: { apiVersion: 1, id, name: `Plugin ${id}`, version: "1.0.0", minAppVersion: "0.4.1", main: "main.js" },
-});
-
-/** In-memory plugins/fetch only: never opens a real data directory or provider. */
-export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, prepareDom }: { strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
+/** In-memory fetch only: never opens a real data directory or provider. */
+export async function mountApp(children: ReactNode, { strictMode = false, pathname = "/", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, prepareDom }: { strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, innerWidth: 900, innerHeight: 700,
@@ -43,23 +36,18 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 	Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 700, writable: true });
 	let width = 900;
 	Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get() { return width; } });
-	Object.defineProperty(dom.window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return this.hasAttribute("data-plugin-chrome-title") ? 200 : 80; } });
+	Object.defineProperty(dom.window.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return 80; } });
 	dom.window.HTMLElement.prototype.getBoundingClientRect = function () {
 		// Labeled top-bar buttons (h-7 px-2) measure wide; icon buttons narrow.
 		const w = /\bh-7\b/.test(this.className) && /\bpx-2\b/.test(this.className) ? 80 : 36;
 		return { top: 0, bottom: 36, left: 0, right: w, width: w, height: 36, x: 0, y: 0, toJSON() {} };
 	};
 	const restorePreparedDom = prepareDom?.(dom);
-	const owner = createPluginWindowOwner({
-		fetch: async () => Response.json({ plugins: [pluginInfo()], directory: "/in-memory-plugins" }),
-		importModule: async () => frontend, pathname: () => pathname, navigate() {},
-	});
-	window.__lhPluginWindow = owner;
 	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	const root = createRoot(document.querySelector("#root")!);
 	const render = async (content: ReactNode) => {
-		const tree = <InteractionLayersProvider><AppRouterContext.Provider value={router}><PathnameContext.Provider value={pathname}><ServerEventsProvider connect={connect}><PluginsProvider>{content}</PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></InteractionLayersProvider>;
+		const tree = <InteractionLayersProvider><AppRouterContext.Provider value={router}><PathnameContext.Provider value={pathname}><ServerEventsProvider connect={connect}>{content}</ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></InteractionLayersProvider>;
 		await act(async () => { root.render(strictMode ? <React.StrictMode>{tree}</React.StrictMode> : tree); });
 	};
 	try { await render(children); }
@@ -76,7 +64,7 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 		}
 	}
 	return {
-		document: dom.document, owner, render,
+		document: dom.document, render,
 		async resize(value: number) { width = value; Object.defineProperty(dom.window, "innerWidth", { configurable: true, value }); await act(async () => { window.dispatchEvent(new dom.window.Event("resize")); }); },
 		async click(element: HTMLElement) { await act(async () => { element.dispatchEvent(new dom.window.Event("click", { bubbles: true })); }); },
 		async close() {

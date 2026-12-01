@@ -1,12 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { PanelLeftIcon } from "lucide-react";
-import { SurfaceRegion, usePageSurfaceBoundary } from "./plugin-surfaces";
 import { useInteractionLayer } from "./interaction-layers";
 import { usePopoverDismiss } from "./popover-dismiss";
-import { PluginGraphActions } from "./plugin-chrome";
 import { TopBar } from "@/components/top-bar";
 import { buildGraphModel, groupKey } from "@/components/graph/graph-model";
 import { GraphStage, type GraphStageApi } from "@/components/graph/graph-stage";
@@ -27,9 +25,6 @@ function readPanelOpen(): boolean {
 
 /** The knowledge graph at /graph. */
 export function GraphScreen({ initialConfigured = true }: { initialConfigured?: boolean; rendering?: boolean }) {
-	const pathname = usePathname();
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const surfaceTarget = usePageSurfaceBoundary({ active: pathname === "/graph", viewKey: "/graph", bodyRef });
 	const { snapshot, failed, refresh } = useGraphSnapshot();
 	const fields = useFieldTags();
 	const model = useMemo(() => (snapshot && (fields.view || fields.failed) ? buildGraphModel(snapshot, fields.view ? fieldGroupOf(fields.view) : undefined) : null), [snapshot, fields.view, fields.failed]);
@@ -114,10 +109,9 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 					))}
 				</nav>
 				<span className="flex-1" />
-				<PluginGraphActions />
 				{model && !empty && <FindClaim model={model} onPick={(id) => openClaim(id, true)} />}
 			</TopBar>
-			<div ref={bodyRef} className="relative flex min-h-0 flex-1">
+			<div className="relative flex min-h-0 flex-1">
 				{panelOpen && model && !empty && (
 					<div ref={groupRef} className="h-full">
 						<GroupPanel model={model} group={group} title={fields.view ? "Fields" : "Sources"} branches={branches} onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
@@ -157,7 +151,6 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 							}} />
 					</div>
 				)}
-				<SurfaceRegion target={surfaceTarget} />
 			</div>
 			<footer className="flex h-[26px] shrink-0 items-center justify-end gap-[18px] border-t border-border px-3.5 font-mono text-[11px] text-jlt-faint">
 				{model && !empty && <>

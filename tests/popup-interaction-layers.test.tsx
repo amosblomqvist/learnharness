@@ -9,7 +9,6 @@ import { usePopoverDismiss } from "../components/popover-dismiss.ts";
 import { createPortal } from "react-dom";
 import { installModalDom } from "./modal-dom.ts";
 import { KeysSection } from "../components/settings/keys-section.tsx";
-import { usePluginMenuDismiss } from "../components/plugin-model-picker.tsx";
 
 async function withDom(run: (controller: () => InteractionLayersController, render: (node: React.ReactNode) => Promise<void>) => Promise<void>) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -149,27 +148,6 @@ test("nested popups share the unclipped modal host, integer paint order, and one
 	await key(controller(), outer, "Escape");
 	assert.equal(document.querySelector('[data-testid="outer-menu"]'), null);
 	assert(document.querySelector('[role="dialog"]'));
-}));
-
-function RepeatedPicker({ id }: { id: string }) {
-	const [open, setOpen] = useState(false);
-	const root = useRef<HTMLDivElement>(null);
-	// Like the real controls, open after the anchor exists. An initially open
-	// child cannot measure a parent host ref before React attaches that ref.
-	useEffect(() => { setOpen(true); }, []);
-	const close = () => setOpen(false);
-	usePluginMenuDismiss(open, root, close);
-	return <div ref={root}><button>{id}</button>{open && <MenuShell anchorRef={root} testid="plugin-model-menu"
-		preferredSide="up" menuClass="fixture" onClose={() => { close(); return "closed"; }}><button>{id} option</button></MenuShell>}</div>;
-}
-
-test("repeated plugin picker instances dismiss only the actual top panel on outside pointerdown", async () => withDom(async (_controller, render) => {
-	await render(<><RepeatedPicker id="first" /><RepeatedPicker id="second" /></>);
-	assert.equal(document.querySelectorAll('[data-testid="plugin-model-menu"]').length, 2);
-	await act(async () => { document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true })); });
-	const remaining = document.querySelectorAll('[data-testid="plugin-model-menu"]');
-	assert.equal(remaining.length, 1);
-	assert.equal(remaining[0]?.textContent, "first option", "do not use the first matching testid as the ownership proxy");
 }));
 
 function LegacyMetadata() {

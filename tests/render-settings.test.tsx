@@ -52,14 +52,14 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 		assert.ok(!html.includes("settings-dialog"));
 	});
 
-	it("the dialog frame: role=dialog + the ✕ + the ten pages, Models first", () => {
+	it("the dialog frame: role=dialog + the ✕ + the nine pages, Models first", () => {
 		const html = renderToStaticMarkup(<SettingsDialogBody onClose={() => {}} />);
 		const { document } = parseHTML(html);
 		assert.ok(html.includes('role="dialog"'));
 		assert.ok(html.includes('aria-modal="true"'));
 		assert.ok(html.includes('aria-label="Close settings"'));
 		const buttons = [...document.querySelectorAll('[data-testid="settings-nav"] button')];
-		assert.deepEqual(buttons.map((b) => b.textContent), ["Models", "Providers and keys", "Dictation", "Tools", "Voice", "Usage", "Knowledge graph", "Plugins", "Prompts and tools", "Shortcuts"]);
+		assert.deepEqual(buttons.map((b) => b.textContent), ["Models", "Providers and keys", "Dictation", "Tools", "Voice", "Usage", "Knowledge graph", "Prompts and tools", "Shortcuts"]);
 		assert.equal(document.querySelectorAll('[data-testid="settings-nav"] svg').length, 0, "plain labels, no icons");
 		assert.ok(tagOf(html, "settings-nav-models").includes('aria-current="true"'));
 		assert.match(html, /Settings<span[^>]*>\/<\/span><span[^>]*>Models<\/span>/, "the title bar names the page");
