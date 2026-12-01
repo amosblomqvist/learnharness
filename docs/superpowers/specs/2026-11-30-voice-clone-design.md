@@ -26,7 +26,6 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
 ## Anti-goals
 
 - Storing the uploaded audio (owner: only the fingerprint is kept).
-- Saving a voice without the consent confirmation.
 - Sending audio or fingerprints to any server.
 - A silent quality drop: each sentence is checked against the script and retried; after 3 tries the closest take is kept (owner), never an untried one.
 
@@ -57,8 +56,7 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
 - Only the fingerprint is kept; the uploaded clip is deleted after processing.
 - **Several named voices.**
 - A sentence that still doesn't match after 3 tries: keep the closest take; the video carries on (owner).
-- Consent: a required checkbox per voice — `This is my voice, or I have this person's permission to clone it.`;
-  **Save voice** stays disabled until it is ticked.
+- **No consent box (owner, later ruling): consent is assumed.** Save needs only a name and a clip.
 
 - Clips are **60 seconds or less** (minimum 10 s, my call).
 - **Up to 4 voices** for now.
@@ -76,7 +74,6 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
   Add a voice
     Name: [            ]
     [ Upload a 60-second mp3… ]   (mp3, wav or m4a; 10–60 seconds)
-    ☐ This is my voice, or I have this person's permission to clone it.
     [ Save voice ]
   ```
   Before the voice tools are installed, the page shows instead:
@@ -86,7 +83,7 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
   saved voices: a muted `Your voice` button that opens Settings → Voice.
 - **Errors (copy):** clip too short/long → `Use a clip between 10 and 60 seconds.`; unreadable file →
   `That file isn't audio we can read.`; duplicate name → `You already have a voice called {name}.`
-- **Storage:** `<data>/voices/<id>.json` = `{ id, name, embedding: number[192], createdAt, consentedAt }` (id = slug + short random).
+- **Storage:** `<data>/voices/<id>.json` = `{ id, name, embedding: number[192], createdAt }` (id = slug + short random).
 - **Limits (owner):** up to 4 voices (adding a fifth → `You can keep up to 4 voices. Delete one first.`); names 1–30 characters, trimmed; duplicates checked case-insensitively.
 - **Deleting a voice** deletes its file; videos store only `clone:<id>` (no fingerprint copy), so re-narrating a video
   whose voice was deleted fails with the message below — deletion really deletes.
@@ -116,7 +113,7 @@ voice clone" for videos where a cloned voice is picked; Kokoro stays the default
   with the runtime env and secrets scrubbed, like Kokoro narration today.
 - **Pace:** script length targets use 160 WPM for cloned voices; the existing post-narration calibration corrects
   drift when review is off.
-- **APIs:** `GET /api/voices`, `POST /api/voices` (multipart: name, file, consent=true — refused without it),
+- **APIs:** `GET /api/voices`, `POST /api/voices` (multipart: name, file),
   `DELETE /api/voices/:id`.
 
 ## Constraints

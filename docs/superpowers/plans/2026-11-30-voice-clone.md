@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Narrate a video in a cloned voice: upload a ≤60 s clip on Settings → Voice, name it, confirm consent, then pick it on the video form; narration runs ZONOS3-Mini locally with Whisper word timings.
+**Goal:** Narrate a video in a cloned voice: upload a ≤60 s clip on Settings → Voice, name it, then pick it on the video form; narration runs ZONOS3-Mini locally with Whisper word timings.
 
 **Architecture:** A new runtime feature `voice` (pieces `zonos-env`, `zonos-model`, plus shared `uv`, `python`, `ffmpeg`, `whisper-model`) installed on request. A voice store in the data folder keeps only fingerprints. A new `python/video_utils/tts_zonos.py` backend writes the same `durations.json` as Kokoro, so everything after narration is unchanged.
 
@@ -17,11 +17,11 @@
 - Apple Silicon only (`runtimeSupported()`); nothing downloads until `POST /api/runtime/request {feature:"voice"}`.
 - Clips: mp3, wav or m4a, **10–60 seconds**. Up to **4** voices. Names 1–30 chars, trimmed, duplicates case-insensitive.
 - Exact copy:
-  - `This is my voice, or I have this person's permission to clone it.` (required checkbox; **Save voice** disabled until ticked)
+  - No consent box: consent is assumed (owner). Empty name → `Give the voice a name.`; name over 30 → `Use a name of up to 30 characters.`
   - `Cloned voices need about {n} GB of tools.` / `[ Download voice tools ]` / `(plus the 1.6 GB dictation model, used to time the words)`
   - `Use a clip between 10 and 60 seconds.` · `That file isn't audio we can read.` · `You already have a voice called {name}.` · `You can keep up to 4 voices. Delete one first.`
   - `The voice "{name}" was deleted. Pick another voice.` · `Voice tools aren't set up yet.` · `Cloned voices need a Mac with Apple silicon.`
-- Only the fingerprint is stored: `<data>/voices/<id>.json` = `{ id, name, embedding: number[192], createdAt, consentedAt }`; uploads and converted WAVs are deleted (also on failure).
+- Only the fingerprint is stored: `<data>/voices/<id>.json` = `{ id, name, embedding: number[192], createdAt }`; uploads and converted WAVs are deleted (also on failure).
 - Narration: per sentence, match = difflib ratio over normalized words (lowercase, punctuation stripped, digits ≡ number words); retry below 0.8 with a new seed, up to 3 tries, then keep the closest take.
 - No Fish: don't touch or wire `tts_fish.py`.
 
@@ -53,16 +53,16 @@
 **Files:** Create `src/server/voices.ts`, `app/api/voices/route.ts` (GET, POST multipart), `app/api/voices/[id]/route.ts` (DELETE), `python/video_utils/zonos_embed.py` (CLI: `<spk-encoder.gguf> <wav> → prints JSON array of 192 floats`); export from `src/server/index.ts`. Test: `tests/voices.test.ts`.
 
 **Interfaces (produces):**
-- `type SavedVoice = { id: string; name: string; embedding: number[]; createdAt: string; consentedAt: string }`
+- `type SavedVoice = { id: string; name: string; embedding: number[]; createdAt: string }`
 - `listVoices(): Omit<SavedVoice, "embedding">[]`, `getVoice(id: string): SavedVoice | null`, `deleteVoice(id: string): boolean`
-- `addVoice(o: { name: string; bytes: Uint8Array; filename: string; consent: boolean }): Promise<Omit<SavedVoice,"embedding">>` — throws `VoiceInputError` with the exact copy; flow: refuse unless consent; check count < 4 and name rules; write temp file under the data folder's tmp; convert with the runtime ffmpeg to 44.1 kHz mono WAV; probe duration (10–60 s); run `zonos_embed.py` with `toolPaths().zonosPython` (env scrubbed, `HF_HUB_OFFLINE=1`); save JSON (atomic); delete temps in `finally`. Refuses with `Voice tools aren't set up yet.` when the voice stage isn't ready, and `Cloned voices need a Mac with Apple silicon.` when unsupported.
-- API: `GET /api/voices` → `{ voices }`; `POST /api/voices` (form fields `name`, `file`, `consent=true`) → 201 `{ voice }` | 400 `{ error }`; `DELETE /api/voices/:id` → 204 | 404.
+- `addVoice(o: { name: string; bytes: Uint8Array; filename: string }): Promise<Omit<SavedVoice,"embedding">>` — throws `VoiceInputError` with the exact copy; flow: refuse unless consent; check count < 4 and name rules; write temp file under the data folder's tmp; convert with the runtime ffmpeg to 44.1 kHz mono WAV; probe duration (10–60 s); run `zonos_embed.py` with `toolPaths().zonosPython` (env scrubbed, `HF_HUB_OFFLINE=1`); save JSON (atomic); delete temps in `finally`. Refuses with `Voice tools aren't set up yet.` when the voice stage isn't ready, and `Cloned voices need a Mac with Apple silicon.` when unsupported.
+- API: `GET /api/voices` → `{ voices }`; `POST /api/voices` (form fields `name`, `file`) → 201 `{ voice }` | 400 `{ error }`; `DELETE /api/voices/:id` → 204 | 404.
 - `voiceDeps` test seam for ffmpeg/probe/embed so unit tests don't need the real model.
 
-- [ ] **Step 1: Failing tests** (seamed): `refuses bad clips and leaves no temp files` (5 s and 75 s probes → `Use a clip between 10 and 60 seconds.`; unreadable → `That file isn't audio we can read.`; temp dir empty after each); `fifth voice is refused`; duplicate name (case-insensitive) refused; consent false refused; a good add stores exactly the five fields and no audio file exists under the data folder.
+- [ ] **Step 1: Failing tests** (seamed): `refuses bad clips and leaves no temp files` (5 s and 75 s probes → `Use a clip between 10 and 60 seconds.`; unreadable → `That file isn't audio we can read.`; temp dir empty after each); `fifth voice is refused`; duplicate name (case-insensitive) refused;  a good add stores exactly the five fields and no audio file exists under the data folder.
 - [ ] **Step 2–4:** FAIL → implement → PASS; tsc; `npm test`.
 - [ ] **Step 5: Live (one pass):** with Task 1's runtime, add a voice from a **synthetic** 20 s ffmpeg clip (`-f lavfi -i "sine=f=220:d=20"` mixed with noise) through the API and confirm a 192-number embedding is stored; delete it.
-- [ ] **Step 6: Commit** `feat(voice): voice store with consent, limits and fingerprints only`.
+- [ ] **Step 6: Commit** `feat(voice): voice store with limits and fingerprints only`.
 
 ### Task 3: ZONOS3 narration backend
 
@@ -79,7 +79,7 @@
 
 **Files:** Create `components/settings/voice-page.tsx` (+ register in `components/settings/settings-dialog.tsx` as section `voice`, label `Voice`, after Tools); modify `components/videos/create-form.tsx` (Voice row: Kokoro buttons, then one button per saved voice by name; with none, a muted `Your voice` button opening Settings → Voice; saved voices disabled with `Set up…` when `stage.voice` isn't ready; hidden when unsupported), `components/videos/video-api.ts` (voices list), `components/settings/tools-page.tsx` (two new rows come from `/api/tools` automatically — verify they render). Test: `tests/voice-ui.test.tsx`.
 
-- [ ] **Step 1: Failing rendered tests (minimal):** Voice page lists saved voices with Delete; Add form: Save disabled until the consent box is ticked; a server error shows its copy; before tools are ready it shows `Cloned voices need about {n} GB of tools.` + `Download voice tools` (POSTs the voice request once); unsupported shows the Apple-silicon copy. Create form shows saved voices by name and `Your voice` when none.
+- [ ] **Step 1: Failing rendered tests (minimal):** Voice page lists saved voices with Delete; Add form: Save needs a name and a clip (no consent box); a server error shows its copy; before tools are ready it shows `Cloned voices need about {n} GB of tools.` + `Download voice tools` (POSTs the voice request once); unsupported shows the Apple-silicon copy. Create form shows saved voices by name and `Your voice` when none.
 - [ ] **Step 2–4:** FAIL → implement (existing components/type scale only) → PASS; tsc; `npm test`.
 - [ ] **Step 5: Commit** `feat(voice): Settings → Voice and cloned voices on the video form`.
 
