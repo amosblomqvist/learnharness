@@ -57,6 +57,26 @@ const voicesDir = () => path.join(voiceDeps.dataDir(), "voices");
 const tmpRoot = () => path.join(voiceDeps.dataDir(), "tmp");
 const voiceFile = (id: string) => path.join(voicesDir(), `${id}.json`);
 
+// The temp folders of adds in progress, on globalThis: Next dev gives each route its own module
+// instances (the jobs.ts lesson), and one route's sweep must never remove another's folder.
+type VoicesGlobal = { active: Set<string>; swept: boolean };
+const g = globalThis as typeof globalThis & { __jltVoices?: VoicesGlobal };
+const V = (g.__jltVoices ??= { active: new Set(), swept: false });
+
+/** Removes the upload folders a killed process left in `<data>/tmp` (every voice-* folder no add here is using). */
+function sweepTemps(): void {
+	V.swept = true;
+	let names: string[];
+	try { names = fs.readdirSync(tmpRoot()); } catch { return; }
+	for (const n of names) {
+		const p = path.join(tmpRoot(), n);
+		if (!n.startsWith("voice-") || V.active.has(p)) continue;
+		try { fs.rmSync(p, { recursive: true, force: true }); } catch (error) { console.warn(`[voices] could not remove ${p}:`, error); }
+	}
+}
+/** Once per server process, on the first use of the voices. */
+const sweepOnce = () => { if (!V.swept) sweepTemps(); };
+
 function isVoice(v: unknown): v is SavedVoice {
 	const o = v as Partial<SavedVoice> | null;
 	return !!o && typeof o.id === "string" && ID.test(o.id) && typeof o.name === "string" && typeof o.createdAt === "string" && typeof o.consentedAt === "string"
@@ -86,10 +106,12 @@ const summary = ({ id, name, createdAt, consentedAt }: SavedVoice): VoiceSummary
 
 /** The saved voices, oldest first, without their fingerprints. */
 export function listVoices(): VoiceSummary[] {
+	sweepOnce();
 	return allVoices().map(summary);
 }
 
 export function getVoice(id: string): SavedVoice | null {
+	sweepOnce();
 	return ID.test(id) ? readVoice(voiceFile(id)) : null;
 }
 
@@ -116,6 +138,7 @@ function newId(name: string): string {
 
 /** Makes a voice from a 10–60 s clip: only its fingerprint is kept. */
 export async function addVoice(o: { name: string; bytes: Uint8Array; filename: string; consent: boolean }): Promise<VoiceSummary> {
+	sweepTemps();
 	if (o.consent !== true) throw new VoiceInputError("Confirm that this is your voice, or that you have this person's permission to clone it.");
 	const consentedAt = new Date().toISOString();
 	const name = o.name.trim();
@@ -129,6 +152,7 @@ export async function addVoice(o: { name: string; bytes: Uint8Array; filename: s
 
 	fs.mkdirSync(tmpRoot(), { recursive: true });
 	const tmp = fs.mkdtempSync(path.join(tmpRoot(), "voice-"));
+	V.active.add(tmp);
 	let embedding: number[];
 	try {
 		const ext = path.extname(o.filename).toLowerCase();
@@ -144,6 +168,7 @@ export async function addVoice(o: { name: string; bytes: Uint8Array; filename: s
 		embedding = await voiceDeps.embed(wav, tmp);
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
+		V.active.delete(tmp);
 	}
 	if (embedding.length !== EMBEDDING_LENGTH || !embedding.every((n) => Number.isFinite(n))) throw new Error("The voice fingerprint came out wrong.");
 

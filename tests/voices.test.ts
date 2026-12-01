@@ -6,11 +6,16 @@ import { afterEach, test } from "node:test";
 import { VoiceInputError, addVoice, deleteVoice, getVoice, listVoices, voiceDeps } from "../src/server/voices.ts";
 
 const original = { ...voiceDeps };
-afterEach(() => { Object.assign(voiceDeps, original); });
+const made: string[] = [];
+afterEach(() => {
+	Object.assign(voiceDeps, original);
+	for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 /** A data folder of its own, voice tools ready, and seams standing in for ffmpeg, ffprobe and the encoder. */
 function fixture(o: { seconds?: number; readable?: boolean } = {}) {
 	const data = fs.mkdtempSync(path.join(os.tmpdir(), "jlt-voices-"));
+	made.push(data);
 	voiceDeps.dataDir = () => data;
 	voiceDeps.tools = () => "ready";
 	voiceDeps.convert = async (_input, output) => {
@@ -73,4 +78,13 @@ test("a good add stores exactly the five fields and no audio", async () => {
 	assert.equal(deleteVoice(voice.id), true);
 	assert.equal(getVoice(voice.id), null);
 	assert.equal(deleteVoice(voice.id), false);
+});
+
+test("an upload a killed process left behind is removed on the next add", async () => {
+	const data = fixture();
+	const stale = path.join(data, "tmp", "voice-stale");
+	fs.mkdirSync(stale, { recursive: true });
+	fs.writeFileSync(path.join(stale, "upload.mp3"), "audio");
+	await addVoice(clip("Noah"));
+	assert.deepEqual(tempLeft(data), []);
 });
