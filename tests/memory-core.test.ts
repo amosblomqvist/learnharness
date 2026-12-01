@@ -9,6 +9,7 @@ import {
 	MEMORY_PROFILE_ID,
 	memoryLimits,
 	memoryOverview,
+	memoryTokens,
 	parseMemory,
 	readMemory,
 	renderMemoryIndex,
@@ -201,6 +202,42 @@ describe("learner-written entries", () => {
 		for (const actor of ["manager", "intake"] as const) {
 			assert.equal(apply(edited, [{ op: "delete_topic", topic: "Linear Algebra" }], actor).changed, true);
 		}
+	});
+});
+
+describe("the token estimate", () => {
+	it("counts Latin text at four characters a token", () => {
+		assert.equal(memoryTokens(""), 0);
+		assert.equal(memoryTokens("abcd"), 1);
+		assert.equal(memoryTokens("abcde"), 2);
+	});
+
+	it("counts each CJK character as one token, punctuation included", () => {
+		assert.equal(memoryTokens("特征向量"), 4);
+		assert.equal(memoryTokens("特征向量。"), 5);
+		assert.equal(memoryTokens("ひらがなカタカナ"), 8);
+		assert.equal(memoryTokens("한국어"), 3);
+		assert.equal(memoryTokens("，（）"), 3, "fullwidth punctuation");
+	});
+
+	it("adds the two for mixed text", () => {
+		// 5 CJK characters + 9 others (ceil(9 / 4) = 3).
+		assert.equal(memoryTokens("会算 $A=PDP$ 对角化"), 8);
+	});
+
+	it("counts a character outside the BMP once", () => {
+		assert.equal("𠀀".length, 2);
+		assert.equal(memoryTokens("𠀀"), 1);
+	});
+
+	it("is what the limits measure: a Chinese entry fills a topic four times faster", () => {
+		const limits: MemoryLimits = { ...memoryLimits(), profileTokens: 10 };
+		const { results } = apply(emptyMemory(T0), [
+			{ op: "add_entry", topic: "profile", text: "电子工程系大三学生。" }, // 10 tokens: exactly the limit
+			{ op: "add_entry", topic: "profile", text: "好" },
+		], "intake", limits);
+		assert.deepEqual(results.map((r) => r.ok), [true, false]);
+		assert.match((results[1] as { error: string }).error, /The Profile is full/);
 	});
 });
 

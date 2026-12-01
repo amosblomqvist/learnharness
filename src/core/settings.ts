@@ -564,11 +564,12 @@ export interface MemorySettings {
 	/** The after-session maintenance worker only. Off keeps the snapshot. */
 	autoUpdate?: boolean;
 	/** The worker's trigger and batch budget: it runs once a session's
-	 *  unprocessed transcript reaches this many tokens, in batches of at most
-	 *  this many. FLOOR 500 for the same penny-batch reason as
+	 *  unprocessed transcript reaches this many tokens (the same estimate as
+	 *  capacityTokens), in batches of at most this many. FLOOR 500 for the same penny-batch reason as
 	 *  graph.extractionChunkTokens; no ceiling. */
 	updateChunkTokens?: number;
-	/** The whole memory's size limit, in estimated tokens (characters ÷ 4).
+	/** The whole memory's size limit, in estimated tokens (one per CJK
+	 *  character, characters ÷ 4 otherwise).
 	 *  FLOOR 10_000; no ceiling. Lowering it below the current size deletes
 	 *  nothing: it only refuses further growth. */
 	capacityTokens?: number;

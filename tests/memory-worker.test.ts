@@ -140,6 +140,15 @@ describe("the memory worker", () => {
 		assert.equal(watermark(chatId), undefined);
 	});
 
+	it("measures the stretch with the memory token estimate: a short Chinese stretch reaches the budget", async () => {
+		seedMemory();
+		// 60 CJK characters: 60 tokens here, 15 at a flat four characters a token.
+		const chatId = session([learner("我分不清投影和坐标。".repeat(6))]);
+		const { worker: w, seen } = worker([submit([])]);
+		assert.deepEqual(await w.run(chatId), { batches: 1, applied: 0 });
+		assert.equal(seen.length, 1);
+	});
+
 	it("processes the stretch, writes as the worker, advances the watermark and records the spend", async () => {
 		const state = seedMemory();
 		const messages = [learner(long("I think P(A|B) equals P(B|A)")), tutor("Not quite.")];

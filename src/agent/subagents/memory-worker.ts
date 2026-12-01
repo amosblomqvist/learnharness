@@ -10,6 +10,7 @@ import type { CallUsage, ChatRecord } from "../../core/contracts/chat.ts";
 import {
 	isMemoryEmpty,
 	memoryOpsInputSchema,
+	memoryTokens,
 	renderMemoryIndex,
 	type MemoryLimits,
 	type MemoryOpsInput,
@@ -110,7 +111,7 @@ export function memoryUpdateSettled(chatId: string): Promise<void> {
 	return (runs().get(chatId)?.done ?? Promise.resolve()).then(() => undefined, () => undefined);
 }
 
-const messageTokens = (message: LhMessage): number => Math.ceil(serializeForSummary([message]).length / 4);
+const messageTokens = (message: LhMessage): number => memoryTokens(serializeForSummary([message]));
 
 /**
  * Where the session's unprocessed stretch starts, and whether the watermark
