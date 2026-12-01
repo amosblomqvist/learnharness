@@ -32,14 +32,13 @@ Before writing narration, compute **target words = minutes × backend WPM**:
 
 | Backend | WPM | Notes |
 |---------|-----|-------|
-| Fish `myvoice` | 150–160 | incl. gaps, speed 1.0. Speech is capped at 1.05× the speaker's own pace (~176 WPM, measured from the reference clip; `MAX_RATE`), so the total is ~165 with 250/400 ms gaps — measure from the first TTS run |
 | Kokoro | 150–165 | incl. gaps: `af_heart` ~164, `am_michael` ~150; `am_puck` at 1.15 (shorts) ~170–185 — measure from the first TTS run |
 | Edge-TTS | 145–165 | `en-US-GuyNeural` ~144 |
 | OpenAI | 160–175 | |
 | MiniMax | 150–170 | expressive narrators run slower |
 | Chatterbox | 255–280 | ~70% faster than the rest — plan for it |
 
-25 min on Fish `myvoice` ≈ 4500 words; on Kokoro ≈ 4000; on Chatterbox ≈ 6750. After the first segment's TTS, sanity-check: if it runs far off budget, stop and recalibrate. If the total is off after generation: recompute WPM from `durations.json` (words ÷ seconds × 60), revise narration, delete the audio directory, and regenerate from scratch (never append).
+25 min on Kokoro ≈ 4000 words; on Chatterbox ≈ 6750. After the first segment's TTS, sanity-check: if it runs far off budget, stop and recalibrate. If the total is off after generation: recompute WPM from `durations.json` (words ÷ seconds × 60), revise narration, delete the audio directory, and regenerate from scratch (never append).
 
 ### Step 3: Write Narration with Cue Markers
 `intermediate/<project>/src/part_<project>_narration.py`:
@@ -61,7 +60,7 @@ VIDEO1 = {
   - **Keep it interesting through the story, not tricks.** A surprising result ("Now swap them… half a person more"), a question the viewer is already asking ("Who gets what?"), talking to the viewer, and concrete names (Jane, Alice, an apartment, a voucher). Contractions are good.
   - **Read it aloud before TTS** and ask: would a friend with no background follow every sentence on first hearing? If a line needs the picture or a re-listen to make sense, rewrite it.
 - **Bridge every segment.** The first words of each segment hook onto the last ("So what's the best plan?", "The catch?", "Let's test greedy…", "The program sees the whole board…"). Never jump to a new idea cold.
-- Cues may sit mid-sentence (`"…the chance they stay housed, {OBJ} and we maximize…"`); Fish and Kokoro word timings place them exactly. Don't break a sentence apart just to make room for a cue.
+- Cues may sit mid-sentence (`"…the chance they stay housed, {OBJ} and we maximize…"`); Kokoro and cloned-voice word timings place them exactly. Don't break a sentence apart just to make room for a cue.
 - `{CUE_NAME}` goes **before** the keyword it references.
 - Full videos: segments of ~60–100 words (25–40 s), 3–5 segments per scene.
 - Follow the Video Structure: concept segments first; example segments narrate one step per sentence.

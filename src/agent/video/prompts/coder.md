@@ -29,7 +29,7 @@ seg_dur, cue_t, until, sync, fill = make_sync_helpers(DURATIONS_FILE)
 
 This provides `CText()` (kerning-fixed Text — **always use instead of `Text()`**; Pango kerning breaks at small sizes, [#2844](https://github.com/ManimCommunity/manim/issues/2844)), colors (`BG ACCENT GOLD TEAL SOFT_WHITE DIMMED`), motion helpers (`pop_in pop_out stagger EASE_*`), profile helpers (`vertical safe_bounds min_font_size park fit`), and sync helpers.
 
-**Audio-video sync — the cue system.** TTS records each `{CUE}`'s time in `durations.json` (exact with Fish and Kokoro word timestamps; estimated from character position on other backends):
+**Audio-video sync — the cue system.** TTS records each `{CUE}`'s time in `durations.json` (exact with Kokoro and cloned-voice word timestamps; estimated from character position on other backends):
 
 ```python
 class Scene1_Example(Scene):
