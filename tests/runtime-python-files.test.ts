@@ -29,7 +29,7 @@ function walk(dir: string): string[] {
 }
 
 describe("vendored video_utils", () => {
-	for (const f of ["manim_helpers.py", "validate_scenes.py", "tts.py", "captions.py", "rewind.py", "extract_pptx.py"]) {
+	for (const f of ["manim_helpers.py", "validate_scenes.py", "tts.py", "captions.py", "pace.py", "extract_pptx.py"]) {
 		it(`has ${f}`, () => assert.ok(fs.existsSync(path.join(py, "video_utils", f))));
 	}
 	it("has no bytecode caches", () => {

@@ -450,7 +450,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					...r, status: "ready", progress: undefined, error: undefined,
 					outputs: { ...r.outputs, srt: cap.srt, captioned: cap.captioned },
 					chapters: chaptersFrom(durations, script),
-					durationSeconds: Math.round((audioSeconds(durations, script) + (record.settings.kind === "short" ? 1.2 : 0)) * 10) / 10,
+					durationSeconds: Math.round(audioSeconds(durations, script) * 10) / 10,
 				}));
 				end(id, step);
 			}

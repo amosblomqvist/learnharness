@@ -15,7 +15,7 @@ import { getVoice, voiceDeps } from "./voices.ts";
 /**
  * The mechanical steps of a video (project 3), through the skill's own
  * video_utils: narration (Kokoro, or a cloned voice with ZONOS3-Mini), rendering (sandboxed Manim), joining
- * (ffmpeg, plus the rewind for shorts) and captions (always on, burned in,
+ * (ffmpeg) and captions (always on, burned in,
  * in CMU Concrete — the lessons' academic font — with an .srt alongside).
  */
 
@@ -251,14 +251,6 @@ export async function renderScene(name: string, paths: ProjectPaths, settings: V
 
 // ─── Join ──────────────────────────────────────────────────────────────────
 
-const REWIND_PROGRAM = [
-	"import json, sys",
-	"cfg = json.load(sys.stdin)",
-	"sys.path.insert(0, cfg['root'])",
-	"from video_utils.rewind import add_rewind",
-	"add_rewind(cfg['video'], cfg['output'], duration=cfg['duration'])",
-];
-
 export async function joinVideo(sceneNames: string[], paths: ProjectPaths, settings: VideoSettings, o: StepOpts = {}): Promise<{ video: string; cover?: string }> {
 	const slug = slugOf(paths);
 	fs.mkdirSync(paths.output, { recursive: true });
@@ -282,22 +274,20 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("list.txt", muxed), "-c", "copy", video], o), "Joining the scenes");
 		return { video };
 	}
-	// Short: the picture, then its rewind; the narration padded with silence under the rewind.
+	// Short: the picture, held until the narration ends, with the narration over it.
 	const raw = path.join(paths.output, `${slug}_scenes.mp4`);
 	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("scenes.txt", sceneNames.map((n) => renderedPath(n, paths, settings))), "-c", "copy", raw], o), "Joining the scenes");
 	const narration = path.join(paths.output, `${slug}_narration.mp3`);
 	check(await mediaDeps.ffmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile("audio.txt", sceneNames.map((n) => path.join(paths.audio, `${n}.mp3`))), "-c", "copy", narration], o), "Joining the narration");
-	// The picture must last as long as the voice before the rewind is added, or the last words are cut.
+	// The picture must last as long as the voice, or the last words are cut.
 	let picture = raw;
 	const hold = await holdFor(raw, narration);
 	if (hold) {
 		picture = path.join(paths.output, `${slug}_padded.mp4`);
 		check(await mediaDeps.ffmpeg(["-y", "-i", raw, ...holdArgs(hold), "-an", picture], o), "Holding the last frame");
 	}
-	const rewound = path.join(paths.output, `${slug}_rewound.mp4`);
-	check(await mediaDeps.python(py(REWIND_PROGRAM), { ...o, cwd: paths.root, input: JSON.stringify({ root: toolsRoot(), video: picture, output: rewound, duration: 1.2 }, null, 1) }), "The rewind");
 	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
-	check(await mediaDeps.ffmpeg(["-y", "-i", rewound, "-i", narration, "-c:v", "copy", "-filter:a", "apad", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
+	check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", narration, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
 	const cover = path.join(paths.final, `${slug}_cover.png`);
 	check(await mediaDeps.ffmpeg(["-y", "-ss", "1", "-i", video, "-frames:v", "1", cover], o), "The cover frame");
 	return { video, cover };

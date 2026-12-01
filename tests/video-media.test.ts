@@ -283,7 +283,7 @@ test("render: a scene file that is a link is never followed by the header rewrit
 	assert.equal(fs.readFileSync(path.join(root, "elsewhere", path.basename(p.sceneFile)), "utf8"), text);
 });
 
-test("join: each scene muxed with its audio then concatenated; shorts rewind, then pad the narration", async () => {
+test("join: each scene muxed with its audio then concatenated; shorts mux the held picture with the narration, no rewind", async () => {
 	const p = projectPaths("vid_abc123", "gd", root);
 	const full = await joinVideo(["Scene1_A", "Scene2_B"], p, settings("full"));
 	assert.equal(full.video, path.join(p.final, "gd.mp4"));
@@ -293,9 +293,10 @@ test("join: each scene muxed with its audio then concatenated; shorts rewind, th
 	assert.ok(calls.some((c) => c.kind === "ffmpeg" && c.args.includes("concat")));
 	calls = [];
 	const short = await joinVideo(["Scene1_A"], p, settings("short"));
-	const order = calls.map((c) => (c.kind === "python" && body(c).includes("add_rewind") ? "rewind" : c.args.includes("apad") ? "apad" : c.args.includes("-frames:v") ? "cover" : "other"));
-	assert.ok(order.indexOf("rewind") < order.indexOf("apad"), order.join(","));
-	assert.match(body(calls.find((c) => body(c).includes("add_rewind"))!), /"duration": 1\.2/);
+	assert.ok(!calls.some((c) => body(c).includes("add_rewind")), "no rewind");
+	assert.ok(!calls.some((c) => c.args.includes("apad")), "no silence padding");
+	const narrationMux = calls.find((c) => c.kind === "ffmpeg" && c.args.includes(path.join(p.output, "gd_narration.mp3")) && c.args.includes("-shortest"))!;
+	assert.equal(narrationMux.args[narrationMux.args.indexOf("-i") + 1], path.join(p.output, "gd_scenes.mp4"));
 	assert.ok(short.cover?.endsWith("gd_cover.png"));
 });
 
@@ -332,8 +333,8 @@ test("when the voice outlasts the picture, the last frame holds instead of the w
 	assert.ok(mux.args.join(" ").includes("tpad=stop_mode=clone:stop_duration=2.5"), mux.args.join(" "));
 	calls = [];
 	await joinVideo(["Scene1_A"], p, settings("short"));
-	const rewindInput = JSON.parse(calls.find((c) => c.args.join(" ").includes("add_rewind"))!.input!) as { video: string };
-	assert.match(rewindInput.video, /_padded\.mp4$/, "the rewind starts from the padded picture");
+	const narrationMux = calls.find((c) => c.kind === "ffmpeg" && c.args.some((a) => a.endsWith("_narration.mp3")) && c.args.includes("-shortest"))!;
+	assert.match(narrationMux.args[narrationMux.args.indexOf("-i") + 1]!, /_padded\.mp4$/, "the narration goes over the held picture");
 	assert.ok(calls.some((c) => c.kind === "ffmpeg" && c.args.join(" ").includes("tpad=stop_mode=clone:stop_duration=2.5")));
 	calls = [];
 	mediaDeps.probe = async () => 10;
