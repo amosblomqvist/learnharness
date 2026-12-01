@@ -7,7 +7,6 @@ import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
-import { Hint } from "@/components/ui/hint";
 import { resolveSettings } from "@/src/core";
 
 /**
@@ -301,26 +300,20 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	};
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
-			<Hint
-				// Trimmed (owner, subtlety round 2026-09-25).
-				label={label}
-				side="bottom"
+			<button
+				type="button"
+				data-testid="coverage-ring"
+				onClick={() => setOpen((o) => !o)}
+				aria-expanded={open}
+				className="relative flex h-5 cursor-pointer items-center justify-center gap-1.5 transition-opacity hover:opacity-80"
 			>
-				<button
-					type="button"
-					data-testid="coverage-ring"
-					onClick={() => setOpen((o) => !o)}
-					aria-expanded={open}
-					className="relative flex h-5 cursor-pointer items-center justify-center gap-1.5 transition-opacity hover:opacity-80"
-				>
-					{/* The donut: track + fill. The whole ring pulses while a run
-					    is in flight (motion = the working-state signal). */}
-					<span className="flex size-5 items-center justify-center">
-						<CoverageRingGlyph fill={fill} running={coverage.running} />
-					</span>
-					<span className="font-ui text-xs text-jlt-mute">{label}</span>
-				</button>
-			</Hint>
+				{/* The donut: track + fill. The whole ring pulses while a run
+				    is in flight (motion = the working-state signal). */}
+				<span className="flex size-5 items-center justify-center">
+					<CoverageRingGlyph fill={fill} running={coverage.running} />
+				</span>
+				<span className="font-ui text-xs text-jlt-mute">{label}</span>
+			</button>
 			{open && (
 				<div
 					ref={panelRef}
