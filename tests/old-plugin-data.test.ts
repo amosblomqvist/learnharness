@@ -30,13 +30,23 @@ test("old plugin questions and problem submissions disappear, block nothing and 
 		{ id: "answer", role: "toolResult", toolCallId: "answered", toolName: "coding_question", content: [{ type: "text", text: "{}" }],
 			details: { kind: "plugin-question", questionId: "q1", answer: "for (;;) {}" }, isError: false, timestamp: 2,
 			lhQuestionOccurrence: { messageId: "answered-pose", contentIndex: 0, toolCallId: "answered", toolName: "coding_question" } } as LhMessage,
+		assistant("plugin-pose", [fauxToolCall("coding_problem", { statement: "Sum a list" }, { id: "pose" })]),
+		{ id: "pose-ack", role: "toolResult", toolCallId: "pose", toolName: "coding_problem", content: [{ type: "text", text: "Problem posed" }],
+			details: { pluginProblem: { problemId: "p1" } }, isError: false, timestamp: 3 } as LhMessage,
 		{ id: "submission", role: "custom", customType: "plugin-problem-submission", content: "PLUGIN SUBMISSION TEXT", display: true,
 			details: { kind: "plugin-problem-submission", submission: "x" }, timestamp: 3 },
+		assistant("conclude", [fauxToolCall("conclude", { outcome: "solved" }, { id: "conclude" })]),
+		{ id: "conclude-ack", role: "toolResult", toolCallId: "conclude", toolName: "conclude", content: [{ type: "text", text: "ok" }], details: null, isError: false, timestamp: 4 } as LhMessage,
+		assistant("dispatch", [fauxToolCall("make_cards", { topic: "loops" }, { id: "dispatch" })]),
+		{ id: "dispatch-ack", role: "toolResult", toolCallId: "dispatch", toolName: "make_cards", content: [{ type: "text", text: "Dispatched" }],
+			details: { jobId: "job_old", dispatched: true }, isError: false, timestamp: 5 } as LhMessage,
+		{ id: "steer_job_old", role: "custom", customType: "subagent-steer", content: "Cards ready", display: true,
+			details: { jobId: "job_old", kind: "plugin", toolCallId: "dispatch", result: {} }, timestamp: 6 },
 		assistant("open-pose", [fauxText("One more."), fauxToolCall("coding_question", { question: "Write another" }, { id: "open" })], { lhQuestions: { "1": annotation["0"] } }),
 	];
 
 	const parts = projectView(messages).flatMap((message) => message.parts);
-	assert.deepEqual(parts.filter((part) => part.type.includes("coding_question") || part.type.includes("plugin")), []);
+	assert.deepEqual(parts.filter((part) => part.type.startsWith("tool-") || part.type.includes("plugin") || part.type.includes("subagent")), []);
 	assert.ok(parts.some((part) => part.text === "One more."), "the teacher's own prose stays visible");
 	assert.equal(pendingQuestionOf(messages), null);
 	assert.equal(hasUnresolvedQuestion(messages), false);

@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { isOldPluginProblemPose, isOldPluginQuestionCall, isOldPluginResult, modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
+import { isOldPluginJobMarker, modelSolutionForConclude, oldPluginHistory, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
@@ -138,10 +138,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 	}
 
-	// toolCallId → whether its NEWEST call so far is a hidden old plugin
-	// call: that call's results stay hidden too (results follow their call,
-	// so this mirrors findToolPart's newest-first pairing).
-	const hiddenCall = new Map<string, boolean>();
+	// Old plugin calls and their results are not shown (never bound to a
+	// part either, not even a reused id's).
+	const oldPlugin = oldPluginHistory(messages);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -206,8 +205,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			// Old plugin results never bind to a part (not even a reused id's).
-			if (isOldPluginResult(m) || hiddenCall.get((m as ToolResultMessage).toolCallId)) continue;
+			if (oldPlugin.results.has(m)) continue;
 			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
 			continue;
 		}
@@ -239,11 +237,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				} else if (block.type === "thinking") {
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
-					// Old plugin question calls and problem poses are not shown.
-					const hidden = isOldPluginQuestionCall(m, contentIndex) ||
-						isOldPluginProblemPose(messages, { messageId: m.id, contentIndex, toolCallId: block.id, toolName: block.name });
-					hiddenCall.set(block.id, hidden);
-					if (hidden) continue;
+					if (oldPlugin.calls.has(`${m.id}:${contentIndex}`)) continue;
 					const part = toolPartOf(block, live, streamingMessage);
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
@@ -391,11 +385,6 @@ function applyResultTo(part: LhViewPart | undefined, result: ToolResultMessage):
 	// rendered nothing) is dropped from the view — the record keeps it.
 }
 
-/** An old plugin worker's result/abort/failure marker (not shown). */
-function isOldPluginJobMarker(marker: LhMarkerMessage): boolean {
-	return (marker.details as { kind?: unknown } | null)?.kind === "plugin";
-}
-
 /** A marker's projected message (handoff/steers) or splice (plan block). */
 function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 	switch (marker.customType) {
@@ -419,7 +408,7 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "subagent-steer": {
-			if (isOldPluginJobMarker(marker)) return;
+			if (isOldPluginJobMarker(marker as LhMessage)) return; // old plugin worker results are not shown
 			const meta = marker.details as SubagentResultMeta;
 			const artifact = marker.details as {
 				kind: SubagentArtifactData["kind"];
@@ -442,7 +431,7 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "subagent-abort": {
-			if (isOldPluginJobMarker(marker)) return;
+			if (isOldPluginJobMarker(marker as LhMessage)) return; // old plugin worker results are not shown
 			const meta = marker.details as SubagentResultMeta & { aborted: true };
 			out.push({
 				id: marker.id,

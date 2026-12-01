@@ -30,6 +30,7 @@ import {
 	SEND_TO_USER_TOOL,
 	userFacingTextOf,
 	isOldPluginResult,
+	oldPluginHistory,
 } from "./native-messages.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 
@@ -44,6 +45,8 @@ export interface MarkdownContext {
 	/** toolCallId → the call part's name + arguments. */
 	calls: Map<string, { name: string; args: Record<string, unknown> | undefined }>;
 	failedOutputCalls?: ReadonlySet<string>;
+	/** Results of hidden old plugin calls (oldPluginHistory). */
+	oldPluginResults?: ReadonlySet<LhMessage>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
@@ -62,7 +65,7 @@ function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages) };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), oldPluginResults: oldPluginHistory(messages).results };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -179,7 +182,7 @@ export function messageMarkdown(
 	} else if (role === "toolResult") {
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
-		if (isOldPluginResult(message)) return null; // old plugin question/problem data is not exported
+		if (isOldPluginResult(message) || ctx?.oldPluginResults?.has(message)) return null; // old plugin data is not exported
 		const { heading, body } = toolResultBody(result, ctx);
 		parts.push(`### ${heading}${anchor}\n\n${citationsToReadableText(body.join("\n\n"))}`);
 	}

@@ -31,6 +31,7 @@ import {
 	newMessageId,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
+	oldPluginHistory,
 	questionCallsOf,
 	SEND_TO_USER_TOOL,
 	sendToUserText,
@@ -437,6 +438,8 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
 	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
 	const failedOutputs = failedOutputCallIds(messages);
+	// Old plugin results (e.g. a conclude of an old plugin problem) are left out.
+	const oldPluginResults = oldPluginHistory(messages).results;
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
 	for (const m of messages.slice(0, start)) {
@@ -466,7 +469,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			}
 		} else if (m.role === "toolResult") {
 			const result = m as ToolResultMessage;
-			if (result.isError) continue;
+			if (result.isError || oldPluginResults.has(m)) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
 				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
 				if (md) blocks.push(md);

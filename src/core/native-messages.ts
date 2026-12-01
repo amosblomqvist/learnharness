@@ -492,6 +492,15 @@ export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
 ): { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown } | undefined {
+	const pose = concludedPose(messages, concludeCallId);
+	return pose && !pose.old ? (pose.input ?? undefined) as
+		| { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown }
+		| undefined : undefined;
+}
+
+/** The newest clean pose before this conclude call: a native pose's input,
+ * or `old` when it was an old plugin pose. */
+function concludedPose(messages: readonly LhMessage[], concludeCallId: string): { old: false; input: unknown } | { old: true } | undefined {
 	let mi = messages.findIndex(
 		(m) =>
 			(m as { role?: string }).role === "assistant" &&
@@ -513,13 +522,10 @@ export function problemInputForConclude(
 			const block = assistant.content[bi]!;
 			if (block.type !== "toolCall" || !clean.has(block.id)) continue;
 			const occurrence = { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name };
-			// An old plugin pose was the newest problem; it folds nothing.
-			if (isOldPluginProblemPose(messages, occurrence)) return undefined;
+			if (isOldPluginProblemPose(messages, occurrence)) return { old: true };
 			const problem = practiceProblemForCall(messages, occurrence);
 			if (!problem) continue;
-			return (problem.input ?? undefined) as
-				| { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown }
-				| undefined;
+			return { old: false, input: problem.input };
 		}
 	}
 	return undefined;
@@ -1018,15 +1024,17 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 // ─── old plugin data (the plugin system was removed 2026-11-30) ──────────────
 // Old records can hold plugin question calls (assistant `lhQuestions`
 // annotations) and their results, plugin problem poses (acked with
-// details.pluginProblem) and "plugin-problem-submission" markers. They stay
-// in the record and on the model wire (minus the annotations), but are never
-// shown, never pending and never the active problem.
+// details.pluginProblem), "plugin-problem-submission" markers, and plugin
+// background-tool dispatches whose steer/abort markers carry kind "plugin".
+// They stay in the record. On the model wire the calls and results stay
+// (minus the annotations) while submission markers are dropped. They are
+// never shown, never pending and never the active problem.
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Is this assistant content block an old plugin question call? */
-export function isOldPluginQuestionCall(message: LhMessage, contentIndex: number): boolean {
+function isOldPluginQuestionCall(message: LhMessage, contentIndex: number): boolean {
 	if (!Object.hasOwn(message, "lhQuestions")) return false;
 	const map = message.lhQuestions;
 	return !isRecord(map) || Object.hasOwn(map, String(contentIndex));
@@ -1060,4 +1068,54 @@ export function isOldPluginProblemPose(messages: readonly LhMessage[], occurrenc
 		if (result.role === "toolResult" && result.toolCallId === call.id && result.toolName === call.name) return isOldPluginProblemAck(result);
 	}
 	return false;
+}
+
+/** An old plugin worker's result/abort/failure marker. */
+export function isOldPluginJobMarker(message: LhMessage): boolean {
+	return message.role === "custom" && (message.customType === "subagent-steer" || message.customType === "subagent-abort") &&
+		isRecord(message.details) && message.details.kind === "plugin";
+}
+
+/** Everything of the old plugin data that views hide: call blocks (keyed
+ * `${messageId}:${contentIndex}`) and the result messages that belong to
+ * them. Hidden calls are old plugin questions and problem poses, plugin
+ * dispatches named by an old plugin job marker, and conclude calls whose
+ * newest clean pose was an old plugin pose. A result belongs to the newest
+ * call with its id before it (the view's own pairing). */
+export function oldPluginHistory(messages: readonly LhMessage[]): { calls: ReadonlySet<string>; results: ReadonlySet<LhMessage> } {
+	const calls = new Set<string>();
+	const newest = new Map<string, { key: string; name: string }>();
+	for (const m of messages) {
+		if (m.role === "assistant") {
+			if (!Array.isArray(m.content)) continue; // foreign/legacy shapes: nothing to hide
+			for (const [contentIndex, block] of m.content.entries()) {
+				if (block.type !== "toolCall") continue;
+				const key = `${m.id}:${contentIndex}`;
+				newest.set(block.id, { key, name: block.name });
+				if (isOldPluginQuestionCall(m, contentIndex) ||
+					(block.name === PRACTICE_CONCLUDE_TOOL && concludedPose(messages, block.id)?.old)) calls.add(key);
+			}
+		} else if (m.role === "toolResult") {
+			const call = newest.get(m.toolCallId);
+			if (call && call.name === m.toolName && isOldPluginProblemAck(m)) calls.add(call.key);
+		} else if (m.role === "custom" && isOldPluginJobMarker(m)) {
+			const id = (m.details as { toolCallId?: unknown }).toolCallId;
+			const call = typeof id === "string" ? newest.get(id) : undefined;
+			if (call) calls.add(call.key);
+		}
+	}
+	const results = new Set<LhMessage>();
+	newest.clear();
+	for (const m of messages) {
+		if (m.role === "assistant") {
+			if (!Array.isArray(m.content)) continue;
+			for (const [contentIndex, block] of m.content.entries()) {
+				if (block.type === "toolCall") newest.set(block.id, { key: `${m.id}:${contentIndex}`, name: block.name });
+			}
+		} else if (m.role === "toolResult") {
+			const call = newest.get(m.toolCallId);
+			if (isOldPluginResult(m) || (call && calls.has(call.key))) results.add(m);
+		}
+	}
+	return { calls, results };
 }
