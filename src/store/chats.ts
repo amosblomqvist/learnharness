@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { mergeLearningEvents } from "../core/learning-history.ts";
+import { serializeChat } from "./chat-json.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
@@ -66,10 +67,12 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 function writeChat(record: ChatRecord): void {
 	const file = chatFile(record.id);
 	const stamped = { ...withOrganization(record, organization.entry(record.id)), version: CURRENT_CHAT_VERSION }; // FORK: the record keeps current flags for older builds
-	const json = JSON.stringify(stamped, null, "\t");
 	const previous = recordCache.get(record.id)?.record;
+	// FORK: a cached chat with big (image) messages reuses their bytes; the file's bytes are the same (store/chat-json.ts).
+	const reused = previous ? serializeChat(stamped) : undefined;
+	const json = reused ? "" : JSON.stringify(stamped, null, "\t");
 	forgetRecord(record.id);
-	writeFileAtomicSync(file, json, { allowInPlaceFallback: true });
+	writeFileAtomicSync(file, reused?.bytes ?? json, { allowInPlaceFallback: true });
 	let stat: fs.Stats;
 	try {
 		stat = fs.statSync(file);
@@ -77,7 +80,9 @@ function writeChat(record: ChatRecord): void {
 		return; // the next getChat reads the file
 	}
 	if (stat.size > RECORD_CACHE_BYTES) return;
-	rememberRecord(record.id, signatureOf(stat), stat.size, writtenRecord(stamped, json, previous));
+	const written = writtenRecord(stamped, json, previous);
+	rememberRecord(record.id, signatureOf(stat), stat.size, written);
+	reused?.keep(written.messages);
 }
 
 /** What a fresh parse of the file writeChat just wrote returns, without
