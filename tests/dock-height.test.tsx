@@ -35,7 +35,7 @@ Object.assign(globalThis, {
 // dock import would select the hook's SSR effect before this setup ever runs.
 const { QuestionDock } = await import("../components/question-dock.tsx");
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel, scrollSheet } = await import("../components/dock-height.ts");
+const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel, scrollSheet, shouldReopenAtBoardEnd, REARM_IDLE_MS } = await import("../components/dock-height.ts");
 
 const normal = {
 	columnHeight: 700, outsideHeight: 60, beforeShellHeight: 0,
@@ -434,5 +434,32 @@ describe("scrollSheet — the sheet owns the wheel wherever the pointer is", () 
 	it("folds a question that fits: nothing to scroll at all", () => {
 		const { root } = sheet({ top: 0, height: 300, from: 300 }, { top: 0, height: 600, from: 600 });
 		assert.equal(scrollSheet(root, 120), false);
+	});
+});
+
+describe("shouldReopenAtBoardEnd — the end of the board pulls the question up", () => {
+	const base = { atEnd: true, delta: 120, armed: true, owns: true, unrevealed: false };
+	it("opens a folded sheet on a forward wheel at the end", () => {
+		assert.equal(shouldReopenAtBoardEnd(base), true);
+	});
+	it("stays shut for the rest of the gesture that folded it", () => {
+		// One fling must not fold and reopen: the fold clears `armed`.
+		assert.equal(shouldReopenAtBoardEnd({ ...base, armed: false }), false);
+	});
+	it("stays shut when the board is not at its end", () => {
+		assert.equal(shouldReopenAtBoardEnd({ ...base, atEnd: false }), false);
+	});
+	it("ignores an upward wheel, and a resting hand", () => {
+		assert.equal(shouldReopenAtBoardEnd({ ...base, delta: -120 }), false);
+		assert.equal(shouldReopenAtBoardEnd({ ...base, delta: 0 }), false);
+	});
+	it("never opens without a question, nor for an unrevealed teach check", () => {
+		assert.equal(shouldReopenAtBoardEnd({ ...base, owns: false }), false);
+		assert.equal(shouldReopenAtBoardEnd({ ...base, unrevealed: true }), false);
+	});
+	it("waits for wheel silence, not a guessed inertia duration", () => {
+		// A post-fold timer would have to know how long momentum lasts; silence
+		// on the stream is the only honest end-of-gesture signal.
+		assert.equal(REARM_IDLE_MS, 140);
 	});
 });

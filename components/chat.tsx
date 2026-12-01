@@ -40,7 +40,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { forwardDockWheel, scrollSheet, useDockHeight } from "@/components/dock-height";
+import { REARM_IDLE_MS, forwardDockWheel, scrollSheet, shouldReopenAtBoardEnd, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -1233,6 +1233,8 @@ export function Chat({
 	   (owner, 2026-11-29: "jump to latest should be moved to right side middle edge
 	   replaced by black circle with white arrow pointing right"). */
 	const [boardAtEnd, setBoardAtEnd] = useState(true);
+	// Bumped by the jump-to-latest arrow; DockOverlay turns it into an expand.
+	const [expandRequest, setExpandRequest] = useState(0);
 	useEffect(() => {
 		if (!columnsMode || !transcriptElement) return;
 		const track = transcriptElement;
@@ -2178,6 +2180,7 @@ export function Chat({
 			overBoard
 			onExpandedChange={setQuestionOpen}
 			atBoardEnd={boardAtEnd}
+			expandRequest={expandRequest}
 			hideWhenAway={columnsMode}
 			viewReader={inputViewReader}
 			viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
@@ -2530,7 +2533,13 @@ export function Chat({
 							                               (oracle review, 2026-11-29). */
 							aria-hidden={boardAtEnd || questionOpen}
 							tabIndex={boardAtEnd || questionOpen ? -1 : 0}
-							onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
+							onClick={() => {
+								transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" });
+								// The end of the board pulls a pending question up; asking for it
+								// explicitly keeps the button working when it is already at the end
+								// (oracle, 2026-12-01).
+								setExpandRequest(n => n + 1);
+							}}
 							/* Rests as a subtle dot (`size-3 opacity-25`) and morphs into the 40px
 							   disc with arrow on pointer proximity or `:focus-visible` (owner,
 							   2026-11-29: "a thick black dot that expands (morph) into the circle on hover"). */
@@ -2809,6 +2818,7 @@ export function DockOverlay({
 	onExpandedChange,
 	hideWhenAway,
 	atBoardEnd,
+	expandRequest,
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
@@ -2879,6 +2889,11 @@ export function DockOverlay({
 	     *  there pulls a collapsed question back up (owner, 2026-12-01: it should
 	     *  be position based, so the arrow opens the sheet too, not only a wheel). */
 	atBoardEnd?: boolean;
+	/** Bumped by the jump-to-latest arrow: an explicit "jump to the end and pull
+	     *  the question up". The arrow cannot rely on the `atBoardEnd` edge — a
+	     *  learner already at the end, or folding the sheet there, would see a
+	     *  button that does nothing (oracle, 2026-12-01). */
+	expandRequest?: number;
 	/** Reports whether an active question/problem is currently expanded so board
 	     *  mode can lock horizontal panning and hide jump-to-latest (owner, 2026-11-29:
 	     *  "scrolling horizontally shouldnt be a thing when viewing question (expanded
@@ -3227,6 +3242,9 @@ export function DockOverlay({
 		clearTimeout(foldTimerRef.current);
 		foldTimerRef.current = setTimeout(() => setFolding(false), 260);
 		setExpanded(false);
+		// The gesture that folded the sheet may not pull it straight back up: a
+		// single fling would fold and reopen in the same second (oracle, 2026-12-01).
+		reopenArmedRef.current = false;
 	};
 	useEffect(() => () => clearTimeout(foldTimerRef.current), []);
 
@@ -3324,6 +3342,21 @@ export function DockOverlay({
 	// where the learner's attention is. Captured on the window so the board's
 	// own wheel handler never sees the event; the dock's inner handler keeps
 	// plain in-card gestures (it owns everything inside `blockRef`).
+	// The latch that keeps one gesture from folding the sheet and pulling it
+	// straight back up. In vertical mode the fold creates distance, so `d < 16`
+	// is a real condition; the board's overlay fold leaves `scrollLeft` at its
+	// end, so the equivalent is a forward wheel there — allowed once the hand has
+	// stopped (REARM_IDLE_MS of wheel silence) or reversed (oracle, 2026-12-01).
+	const reopenArmedRef = useRef(true);
+	const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const armOnWheelIdle = () => {
+		clearTimeout(wheelIdleTimerRef.current);
+		wheelIdleTimerRef.current = setTimeout(() => {
+			reopenArmedRef.current = true;
+		}, REARM_IDLE_MS);
+	};
+	useEffect(() => () => clearTimeout(wheelIdleTimerRef.current), []);
+
 	useEffect(() => {
 		const root = blockRef.current;
 		if (!root || !ownsDock) return;
@@ -3332,19 +3365,52 @@ export function DockOverlay({
 		const onPopup = (target: EventTarget | null) =>
 			target instanceof Element && !!target.closest('[role="dialog"], [data-testid="plan-marginalia"]');
 		const onWheel = (event: WheelEvent) => {
-			if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+			// Every tick keeps the gesture alive, including the momentum tail that
+			// carries on long after the fingers lift.
+			armOnWheelIdle();
 			const target = event.target as Node | null;
-			if (target && root.contains(target)) return;
+			const insideSheet = !!target && root.contains(target);
+			// A hand that reverses is a new intention, and inertia never reverses.
+			if (event.deltaY < 0) reopenArmedRef.current = true;
+			if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
+			if (insideSheet) return;
 			if (onPopup(target)) return;
 			// Horizontal gestures stay with the board (e.g. a trackpad swipe).
 			if (event.deltaY === 0) return;
-			if (!expanded) return;
 			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientHeight : 1);
+			if (!expanded) {
+				// Still wheeling forward at the end of the board: pull the question up,
+				// once per gesture, exactly as vertical re-opens at the transcript's
+				// bottom. Resting at the end does nothing.
+				if (!shouldReopenAtBoardEnd({
+					atEnd: !!atBoardEndRef.current,
+					delta,
+					armed: reopenArmedRef.current,
+					owns: ownsDock,
+					unrevealed: revealPendingRef.current,
+				})) return;
+				event.preventDefault();
+				event.stopPropagation();
+				reopenArmedRef.current = false;
+				expandAndRevealRef.current();
+				return;
+			}
 			event.preventDefault();
 			event.stopPropagation();
 			// Nothing left to scroll: the gesture folds the sheet to its bar, the
-			// same way scrolling up past its top already does.
-			if (!scrollSheet(root, delta)) foldSheet();
+			// same way scrolling up past its top already does. Not while the sheet
+			// is being revealed, though: the wheel that pulled it up keeps ticking
+			// (and a fling ticks for a second), and folding on that tick is what
+			// made it appear for an instant and vanish again. The 2s intent window
+			// is the same gate vertical mode puts on its own fold.
+			if (scrollSheet(root, delta)) return;
+			if (expandIntentRef.current) return;
+			foldSheet();
+		};
+		// A drag that ends re-arms the latch straight away: a pointer fold is over
+		// when the finger lifts, whatever the wheel stream did.
+		const onGestureEnd = () => {
+			reopenArmedRef.current = true;
 		};
 		// A pointer-down on the board folds the sheet too (owner, 2026-12-01:
 		// "if clicking the board whern question is expanded should collapse").
@@ -3356,9 +3422,13 @@ export function DockOverlay({
 		};
 		window.addEventListener("wheel", onWheel, { passive: false, capture: true });
 		window.addEventListener("pointerdown", onPointerDown, { capture: true });
+		window.addEventListener("pointerup", onGestureEnd, { capture: true });
+		window.addEventListener("touchend", onGestureEnd, { capture: true });
 		return () => {
 			window.removeEventListener("wheel", onWheel, { capture: true });
 			window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+			window.removeEventListener("pointerup", onGestureEnd, { capture: true });
+			window.removeEventListener("touchend", onGestureEnd, { capture: true });
 		};
 	}, [ownsDock, expanded]);
 
@@ -3414,12 +3484,27 @@ export function DockOverlay({
 	// there by hand. Only the ARRIVAL counts, so a sheet folded at the end stays
 	// folded until the learner leaves the end and comes back.
 	const wasAtBoardEndRef = useRef(atBoardEnd);
+	const atBoardEndRef = useRef(atBoardEnd);
+	atBoardEndRef.current = atBoardEnd;
+	const revealPendingRef = useRef(revealPending);
+	revealPendingRef.current = revealPending;
 	useEffect(() => {
 		const arrived = !!atBoardEnd && !wasAtBoardEndRef.current;
 		wasAtBoardEndRef.current = atBoardEnd;
 		if (!arrived || !ownsDock || expanded || revealPending) return;
 		expandAndRevealRef.current();
 	}, [atBoardEnd, ownsDock, expanded, revealPending]);
+	// The jump-to-latest arrow is an explicit action, not a position edge (oracle,
+	// 2026-12-01): pressing it while already at the end, or on a sheet folded
+	// there, must still pull the question up.
+	const answeredExpandRequestRef = useRef(expandRequest ?? 0);
+	useEffect(() => {
+		const request = expandRequest ?? 0;
+		if (request === answeredExpandRequestRef.current) return;
+		answeredExpandRequestRef.current = request;
+		if (!ownsDock || revealPending) return;
+		expandAndRevealRef.current();
+	}, [expandRequest, ownsDock, revealPending]);
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
 	// while a question waits with the dock CLOSED — behind its reveal
 	// invitation or collapsed by scroll — Enter is never dead. Any live
