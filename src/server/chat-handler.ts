@@ -46,6 +46,7 @@ import { memoryLimits } from "../core/memory.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
+	memoryAutoUpdateEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
@@ -57,7 +58,8 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { persistTurn, triggerExtraction, triggerMemoryUpdate, TurnPersistenceError } from "./turn-service.ts";
+import { createMemoryWorker } from "../agent/subagents/memory-worker.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
@@ -146,6 +148,19 @@ export const extraction = createExtractionPipeline({
 	// Key-presence gate (provider-key interlude, 2026-09-25): same check
 	// the job runner gets — a stage engine whose provider key is gone
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
+	providerKeyMissing: (provider, tier) =>
+		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+});
+
+/** The app's ONE memory worker (personal memory): the cheap-slot background
+ *  run that maintains the learner's memory after turns settle. Same engine
+ *  resolution and key gate as the extraction stages. */
+export const memoryWorker = createMemoryWorker({
+	chatStore: stores.chatStore,
+	memoryStore: stores.memoryStore,
+	limits: () => memoryLimits(effectiveSettings().memory.capacityTokens),
+	getChunkTokens: () => effectiveSettings().memory.updateChunkTokens,
+	engineFor: () => resolveEngine("memoryWorker"),
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
 });
@@ -932,6 +947,13 @@ export async function handleChatInput(
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
 					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+				}
+				// THE MEMORY WORKER: teaching and practice sessions both feed the
+				// learner's memory; an intake writes it directly. Same dispatch
+				// gate as extraction (a turn that never reached a model taught
+				// nothing new).
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "intake" && memoryAutoUpdateEnabled(effective.memory)) {
+					triggerMemoryUpdate(memoryWorker, chatId);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
