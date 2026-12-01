@@ -427,8 +427,8 @@ export function Chat({
 		// full opacity — the animation only has to be present while it runs.
 		const done = setTimeout(() => setSettlingAnswer(current => (current === newest ? null : current)), 700);
 		return () => clearTimeout(done);
-		// answeredKey is the part list's identity; answeredIds is rebuilt every render.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// Keyed on the part list's identity: answeredIds is rebuilt every render, so
+		// depending on it would restart this timer on every frame.
 	}, [answeredKey, columnsMode]);
 
 	// The decision is held in a ref and only re-evaluated when the window width
@@ -535,8 +535,8 @@ export function Chat({
 			// Only a real FLIP plays the beats (owner, 2026-11-29: "shouldnt play
 			// every time desktop is resized but only when switching from vertical to
 			// column and vice versa"). A resize that keeps the same layout still
-			// updates the measure — the column width is clamped to the window — and
-			// that has to land immediately, with no white screen and no waves.
+			// updates the measure — the width the board would use — and that has to
+			// land immediately, with no white screen and no waves.
 			const flips = previous !== null && previous !== next;
 			if (firstFitRef.current || !flips) {
 				const first = firstFitRef.current;
@@ -3539,25 +3539,6 @@ export function DockOverlay({
 			)}
 			style={{ right: sbInset }}
 		>
-			{/* The gradient is the dock's own square, not the window's (owner,
-			   2026-11-29: "gradient behind dock / shell takes the entire width of
-			   screen, this is excessive, should become a square with rounded edges
-			   instead"): it is exactly as wide as the shell and wears the shell's
-			   own rounding, so the transcript fades out behind the question and
-			   nowhere else. */}
-			{/* The band is the vertical transcript's foot and nothing else. Over the
-			   board the dock stands on its own square instead (owner, 2026-11-29):
-			   the square is the card's own measure, it wears a fade at its top edge so
-			   the history dissolves into it rather than being sliced, and the extra
-			   96px of band above the card is gone ("isnt centered", "clips text", "is
-			   too large", "doesnt use gradient"). */}
-			{/* The band is the vertical transcript's foot; over the board the dock's
-			   own plate does that job. */}
-			{!overBoard && (
-				<div className="mx-auto w-full" style={adaptedW ? { maxWidth: adaptedW } : undefined}>
-					<div aria-hidden="true" className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-				</div>
-			)}
 			<div
 				ref={blockRef}
 				/* The block paints the page colour only when a QUESTION holds the dock
@@ -3566,9 +3547,9 @@ export function DockOverlay({
 				   bottom centre as everything else, exactly the layout the animated
 				   dock uses (owner, 2026-11-29: "the background still covers the entire
 				   width of window though. so just make sure layout is the same as the
-				   state we animated and perfected"). It used to key off an expanded
-				   every expanded dock, which is why a full-width sheet appeared in a
-				   state that has no question in it. */
+				   state we animated and perfected"). It used to key off "expanded" alone,
+				   which is true for every expanded dock, so a full-width sheet appeared
+				   in states that have no question in them. */
 				className={cn("relative pb-5", expanded && ownsDock && "bg-background")}
 				/* The white stops abruptly at the top otherwise (owner, 2026-11-29: "top
 				   of background stop abruptly just add a grad there"): the block's own

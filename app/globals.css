@@ -960,29 +960,6 @@ body {
 	column-fill: auto;
 }
 
-/* Turn wrapper inside the multi-column track: plain block flow so prose
- * fragments cleanly across columns without clipping or flex barriers. */
-/* The pending question at the end of the document (owner, 2026-11-29): it is
- * the board's own last block, so it flows with the history instead of owning a
- * column of its own. */
-
-/* Its own column, never mixed into the history (owner, 2026-11-29): the card
- * always starts a fresh column, and it is atomic so its background, border and
- * padding can never be split over two columns — a split fragment paints white
- * and reads as an empty column. */
-/* The breathing room the board ends on (owner, 2026-11-29: "add a single column
- * spacer at end of history for breathing room"). A multicol column cannot be
- * narrowed and the track's end padding does not extend the scroller (measured: 0,
- * 32 and 1000px of it all leave scrollWidth unchanged), so this is one empty
- * column, and how much of it is shown is the scroll limit in
- * components/column-track.tsx, not a width. It needs a real height — an empty div
- * takes no column — and it is atomic, so it can never join the history's column. */
-/* The board ends on air, not on the dock's edge (owner, 2026-11-29: "add a single
- * column spacer at end of history for breathing room", then "reveal a little of
- * spacer", "little more"). It is padding inside the last column, not a spacer
- * column: a column is always the full measure, so an empty one adds a whole
- * column of scroll range that JavaScript then has to trim — and a scrollbar drag
- * gives no signal for when it ended, so the trim fought the drag and the fling. */
 /* The breathing room the board ends on (owner, 2026-11-29: "add a single column
  * spacer at end of history for breathing room" -> "padding of half a column
  * width"). Half a column of air to the right of the LAST column, placed by

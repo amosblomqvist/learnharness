@@ -270,18 +270,16 @@ function chatHtml(appearance: AppearanceSettings | undefined): string {
 }
 
 describe("the board is decided by the measure, not chosen", () => {
-	it("the stored layout field no longer picks the tree: the board renders first", () => {
+	it("before the first measurement the board renders, so a wide window never flashes the vertical tree", () => {
 		// The decision is a measurement (components/chat.tsx): null = not measured
-		// yet renders the board, so a wide window never flashes the vertical tree.
-		// The old setting is inert — a stored "vertical" cannot override it.
-		for (const appearance of [undefined, { layout: "vertical" } as AppearanceSettings, { layout: "columns" } as AppearanceSettings]) {
-			const html = chatHtml(appearance);
-			assert.match(html, /class="lh-column-track[^"]*"/);
-		}
+		// yet renders the board. There is no stored field that can pick the tree —
+		// a record written by an older build is simply ignored.
+		const html = chatHtml(undefined);
+		assert.match(html, /class="lh-column-track[^"]*"/);
 	});
 
 	it("the track carries a floating dock layer over its bottom edge", () => {
-		const html = chatHtml({ layout: "columns" });
+		const html = chatHtml(undefined);
 		assert.match(html, /class="lh-column-track[^"]*"/);
 		assert.equal(html.includes("lh-transcript-column"), false, "the vertical transcript column is not rendered");
 		assert.equal(html.includes("dock-spacer"), false, "column mode needs no dock reserve");
