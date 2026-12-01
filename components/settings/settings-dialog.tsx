@@ -95,6 +95,7 @@ const DialogContext = createContext<{ open: (section?: string, row?: string) => 
 interface SettingsWriteOrder {
 	issued: number;
 	acknowledged: number;
+	pendingWrites: number;
 	disclosureSave?: Promise<void>;
 	record?: UserSettings;
 	fileAccessError?: string | null;
@@ -112,7 +113,7 @@ export function SettingsDialogProvider({
 }) {
 	const interactions = useInteractionLayers();
 	const layerId = useId();
-	const writeOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, listeners: new Set() });
+	const writeOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, pendingWrites: 0, listeners: new Set() });
 	const [show, setShow] = useState(false);
 	const [landOn, setLandOn] = useState<SectionId>("keys");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
@@ -198,7 +199,7 @@ export function SettingsDialogBody({
 }) {
 	const { onAppearanceChange } = useAppearance();
 	const inheritedWriteOrder = useContext(WriteOrderContext);
-	const standaloneWriteOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, listeners: new Set() });
+	const standaloneWriteOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, pendingWrites: 0, listeners: new Set() });
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
 	const { snapshot } = usePlugins();
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
@@ -320,6 +321,8 @@ export function SettingsDialogBody({
 			body: object,
 		): Promise<boolean> => {
 			const ticket = ++writeOrder.current.issued;
+			const authority = writeOrder.current;
+			authority.pendingWrites++;
 			setError(null);
 			try {
 				const res = await fetch(`/api/settings/${section}`, {
@@ -357,6 +360,8 @@ export function SettingsDialogBody({
 			} catch (error) {
 				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
 				return false;
+			} finally {
+				authority.pendingWrites--;
 			}
 		},
 		[onAppearanceChange, writeOrder],
@@ -534,6 +539,7 @@ export function SettingsDialogBody({
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)
 										}
+										isSettingsSaving={() => writeOrder.current.pendingWrites > 0}
 										onSectionChange={(next: AgentSettings) =>
 											write("agent", next)
 										}

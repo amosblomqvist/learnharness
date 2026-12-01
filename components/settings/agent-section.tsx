@@ -125,6 +125,8 @@ function ModelCatalogRefreshRow() {
 	</SettingsRow>;
 }
 
+const SETTINGS_SAVING_HINT = "Settings is still saving. Try again after the save finishes.";
+
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** SegmentInfo as GET /api/settings/prompts returns it. */
@@ -378,6 +380,7 @@ export function AgentSection({
 	graph,
 	compaction,
 	onSectionChange,
+	isSettingsSaving,
 	onModelsChange,
 	onCompactionChange,
 }: {
@@ -394,6 +397,8 @@ export function AgentSection({
 	compaction: CompactionSettings | undefined;
 	/** Writes the composed WHOLE agent section (replace-PUT discipline). */
 	onSectionChange: (next: AgentSettings) => boolean | Promise<boolean>;
+	/** True while any Settings write is in flight; prompt Save/Delete decline then. */
+	isSettingsSaving?: () => boolean;
 	/** Writes the composed models section (slots — replace-PUT discipline). */
 	onModelsChange: (next: ModelsSettings) => void;
 	/** Writes the whole compaction section (replace-PUT discipline). */
@@ -499,6 +504,10 @@ export function AgentSection({
 	}, [openMenu, interactions]);
 
 	async function saveSegment(path: string, text: string) {
+		if (isSettingsSaving?.()) {
+			setSegmentStatus(SETTINGS_SAVING_HINT);
+			return;
+		}
 		setSegmentStatus(null);
 		const res = await fetch(`/api/settings/prompts/${path}`, {
 			method: "PUT",
@@ -524,6 +533,10 @@ export function AgentSection({
 	}
 
 	async function deleteSegment(path: string) {
+		if (isSettingsSaving?.()) {
+			setSegmentStatus(SETTINGS_SAVING_HINT);
+			return;
+		}
 		setSegmentStatus(null);
 		const res = await fetch(`/api/settings/prompts/${path}`, { method: "DELETE" });
 		if (!res.ok) {
