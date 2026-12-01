@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import {
-	approveVideo, createVideo, getVideo, makeShortFrom, retryVideo, reviseScript, stopVideo, updateScript, videoDeps, videoIdle,
+	approveVideo, createVideo, getVideo, listVideoSummaries, makeShortFrom, retryVideo, reviseScript, stopVideo, updateScript, videoDeps, videoIdle,
 } from "../src/server/videos.ts";
 import { LayoutCapError, sceneHeader } from "../src/agent/video/coder.ts";
 import { mediaDeps } from "../src/server/video-media.ts";
@@ -249,12 +249,20 @@ test("edits are kept word for word through Ask for changes", async () => {
 test("a short from a video keeps its sources and links back", async () => {
 	const v = createVideo(settings());
 	await videoIdle(v.id);
-	const s = makeShortFrom(v.id)!;
+	const s = makeShortFrom(v.id) as VideoRecord;
 	assert.equal(s.kind, "short");
 	assert.equal(s.parent, v.id);
 	assert.equal(s.settings.concept, "Gradient descent");
 	assert.deepEqual(s.settings.sources, getVideo(v.id)!.settings.sources);
 	await videoIdle(s.id);
+});
+
+test("a short from a video whose cloned voice was deleted is refused before anything is created", async () => {
+	const v = createVideo(settings({ voice: "clone:gone", voiceName: "Mum" }));
+	await videoIdle(v.id);
+	const before = listVideoSummaries().length;
+	assert.deepEqual(makeShortFrom(v.id), { error: 'The voice "Mum" was deleted. Pick another voice.' });
+	assert.equal(listVideoSummaries().length, before);
 });
 
 test("while the runtime is being set up, a video doesn't start and says how far setup is", async () => {

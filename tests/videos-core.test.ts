@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	allocation, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentWords, slugify, transcriptFrom, ttsScenes, validateScript, wordTarget,
+	allocation, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentWords, shortRewriteTarget, slugify, transcriptFrom, ttsScenes, validateScript, wordTarget,
 	type VideoScript, type VideoSettings,
 } from "../src/core/videos.ts";
 
@@ -155,4 +155,9 @@ test("inParallel lets the others finish before it rethrows the first error", asy
 		done.push(n);
 	}), /boom/);
 	assert.deepEqual(done.sort(), [2, 3]);
+});
+
+test("a short's rewrite target fits the voice's measured pace into a minute", () => {
+	assert.equal(shortRewriteTarget(139), 132);
+	assert.equal(shortRewriteTarget(170), 155);
 });

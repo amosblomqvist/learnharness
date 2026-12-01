@@ -26,6 +26,8 @@ const CLONE_VOICE = /^clone:([a-z0-9-]{1,64})$/;
 export function cloneVoiceId(voice: string): string | null {
 	return CLONE_VOICE.exec(voice)?.[1] ?? null;
 }
+/** The refusal for a cloned voice that no longer exists. */
+export const deletedVoiceMessage = (name?: string): string => (name ? `The voice "${name}" was deleted. Pick another voice.` : "That voice was deleted. Pick another voice.");
 const voiceWpm = (voice: VideoVoice): number => VOICE_WPM[voice as KokoroVoice] ?? CLONE_WPM;
 /** A saved cloned voice as the browser sees it (the fingerprint stays on the server). */
 export type VoiceSummary = { id: string; name: string; createdAt: string };
@@ -189,6 +191,10 @@ export function allocation(minutes: number): { motivation: number; concepts: num
 	return { motivation, concepts: Math.max(1, minutes - motivation - example - wrap), example, wrap };
 }
 
+/** A short's rewrite target: the usual one, or fewer words when this voice's measured pace would run past a minute. */
+export function shortRewriteTarget(measuredWpm: number): number {
+	return Math.min(SHORT_WORD_TARGET, Math.floor((57 * measuredWpm) / 60));
+}
 export function wordTarget(s: Pick<VideoSettings, "kind" | "minutes" | "voice">): number {
 	return s.kind === "short" ? SHORT_WORD_TARGET : Math.round(s.minutes * voiceWpm(s.voice));
 }

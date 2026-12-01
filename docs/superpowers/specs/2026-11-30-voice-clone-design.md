@@ -6,7 +6,7 @@ Status: approved by the owner (2026-11-30)
 
 Let a video be narrated in a cloned voice: someone uploads about 60 seconds of a voice as an mp3, names it, confirms
 consent, and from then on that voice is a choice on the video form next to the Kokoro voices. Narration uses Zyphra's
-ZONOS3-Mini (Apache-2.0) running locally on Apple Silicon. This replaces the earlier owner rule "Kokoro only, never the
+ZONOS3-Mini (code MIT, weights Apache-2.0) running locally on Apple Silicon. This replaces the earlier owner rule "Kokoro only, never the
 voice clone" for videos where a cloned voice is picked; Kokoro stays the default.
 
 ## Goals

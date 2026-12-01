@@ -5,7 +5,7 @@ import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import { VIDEOS_DIR } from "../../config.ts";
 import {
-	VIDEO_STEPS, chaptersFrom, cloneVoiceId, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
+	VIDEO_STEPS, chaptersFrom, cloneVoiceId, deletedVoiceMessage, shortRewriteTarget, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
 	type VideoRecord, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
 } from "../core/videos.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
@@ -189,9 +189,11 @@ function copyParentFile(parentId: string, id: string, file: NonNullable<VideoSet
 }
 
 /** "Make a short from this": the same sources, built on the video's subject. */
-export function makeShortFrom(id: string): VideoRecord | null {
+export function makeShortFrom(id: string): VideoRecord | { error: string } | null {
 	const parent = read(id);
 	if (!parent) return null;
+	const clone = cloneVoiceId(parent.settings.voice);
+	if (clone && !getVoice(clone)) return { error: deletedVoiceMessage(parent.settings.voiceName) };
 	return createVideo({ ...parent.settings, kind: "short", minutes: 1, concept: parent.title }, { parent });
 }
 
@@ -362,7 +364,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					const measuredWpm = scriptWords(script) / (audioSeconds(durations, script) / 60);
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
 					const next = keepEdits(await videoDeps.write({
-						settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
+						settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: record.settings.kind === "short" ? shortRewriteTarget(measuredWpm) : wordTarget(record.settings),
 						previous: script, measuredWpm, runPython: runPython(paths), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
 					}), script);
 					update(id, (r) => ({ ...r, script: next, progress: PROGRESS.narration }));

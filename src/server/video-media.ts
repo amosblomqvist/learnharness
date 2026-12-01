@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { VIDEO_FPS, cloneVoiceId, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
+import { VIDEO_FPS, cloneVoiceId, deletedVoiceMessage, ttsScenes, type VideoScript, type VideoSettings } from "../core/videos.ts";
 import { pronunciationsFor } from "../core/pronunciations.ts";
 import { plainFileInside, type ProjectPaths } from "../store/videos.ts";
 import { rewriteSceneHeader, sceneHeader } from "../agent/video/coder.ts";
@@ -181,7 +181,7 @@ const CLONE_TTS_PROGRAM = [
 /** A cloned voice's fingerprint, or a readable refusal: the voice was deleted, or its tools can't run here yet. */
 function cloneVoice(id: string, settings: VideoSettings): number[] {
 	const voice = getVoice(id);
-	if (!voice) throw new Error(settings.voiceName ? `The voice "${settings.voiceName}" was deleted. Pick another voice.` : "That voice was deleted. Pick another voice.");
+	if (!voice) throw new Error(deletedVoiceMessage(settings.voiceName));
 	const tools = voiceDeps.tools();
 	if (tools === "unsupported") throw new Error("Cloned voices need a Mac with Apple silicon.");
 	if (tools !== "ready") throw new Error("Voice tools aren't set up yet.");
