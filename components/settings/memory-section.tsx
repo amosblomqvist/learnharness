@@ -274,6 +274,7 @@ export function MemorySection({
 								onNavigate={onNavigate}
 							/>
 						))}
+						<NewTopicForm onOps={applyOps} />
 					</SettingsGroup>
 
 					<div className="mt-5 flex flex-wrap items-center gap-3 border-t border-border/60 pt-4">
@@ -351,6 +352,57 @@ export function MemorySection({
 				</>
 			)}
 		</>
+	);
+}
+
+/** Create a topic by hand: a name and the one-line description tutors choose by. */
+function NewTopicForm({ onOps }: { onOps: (operations: MemoryOp[]) => Promise<boolean> }) {
+	const [open, setOpen] = useState(false);
+	const [name, setName] = useState("");
+	const [description, setDescription] = useState("");
+	const [busy, setBusy] = useState(false);
+	if (!open) {
+		return (
+			<button type="button" data-testid="memory-topic-new" className={cn(textButton, "self-start")} onClick={() => setOpen(true)}>
+				New topic
+			</button>
+		);
+	}
+	return (
+		<form
+			data-testid="memory-topic-new-form"
+			className="flex flex-wrap items-center gap-2"
+			onSubmit={(e) => {
+				e.preventDefault();
+				if (busy || !name.trim() || !description.trim()) return;
+				setBusy(true);
+				void onOps([{ op: "create_topic", name: name.trim(), description: description.trim() }]).then((ok) => {
+					setBusy(false);
+					if (ok) { setName(""); setDescription(""); setOpen(false); }
+				});
+			}}
+		>
+			<input
+				type="text"
+				value={name}
+				onChange={(e) => setName(e.target.value)}
+				placeholder="Topic name"
+				aria-label="New topic name"
+				data-testid="memory-topic-new-name"
+				className={cn(field, "w-44 flex-none")}
+			/>
+			<input
+				type="text"
+				value={description}
+				onChange={(e) => setDescription(e.target.value)}
+				placeholder="One line: what is in it"
+				aria-label="New topic description"
+				data-testid="memory-topic-new-description"
+				className={cn(field, "min-w-40 flex-1")}
+			/>
+			<button type="submit" data-testid="memory-topic-new-save" className={quietButton} disabled={busy || !name.trim() || !description.trim()}>Add</button>
+			<button type="button" className={textButton} onClick={() => setOpen(false)}>Cancel</button>
+		</form>
 	);
 }
 

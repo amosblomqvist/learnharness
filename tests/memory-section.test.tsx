@@ -153,6 +153,34 @@ it("the learner's edits go through /api/memory/ops and a rejection is shown", as
 	});
 });
 
+it("a topic can be created by hand, and a rejected name keeps the form open", async () => {
+	let topics = [PROFILE];
+	let reject = true;
+	await fixture((call) => {
+		if (call.url === "/api/memory" && call.method === "GET") return Response.json(viewOf(topics));
+		if (call.url === "/api/memory/ops") {
+			if (reject) return Response.json({ results: [{ ok: false, op: "create_topic", error: 'A topic named "Profile" already exists (id profile).' }], memory: viewOf(topics) });
+			topics = [PROFILE, { ...PROB, entries: [] }];
+			return Response.json({ results: [{ ok: true, op: "create_topic", topicId: "t_1", topicName: "Probability", summary: "ok" }], memory: viewOf(topics) });
+		}
+		return undefined;
+	}, async ({ render, $, click, type, submit, calls }) => {
+		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await click("memory-topic-new");
+		assert.equal(($("memory-topic-new-save") as HTMLButtonElement).disabled, true, "both fields are required");
+		await type("memory-topic-new-name", " Probability ");
+		await type("memory-topic-new-description", "Conditional probability trips them up");
+		await submit("memory-topic-new-form");
+		assert.deepEqual(calls.find((c) => c.url === "/api/memory/ops")!.body, { operations: [{ op: "create_topic", name: "Probability", description: "Conditional probability trips them up" }] });
+		assert.match($("memory-action-error")!.textContent!, /already exists/);
+		assert.ok($("memory-topic-new-form"), "the form stays open with its text");
+		reject = false;
+		await submit("memory-topic-new-form");
+		assert.ok($("memory-topic-t_1"));
+		assert.equal($("memory-topic-new-form"), null);
+	});
+});
+
 it("the switches compose over the stored section, and auto-update dims with memory off", async () => {
 	const writes: MemorySettings[] = [];
 	await fixture((call) => call.url === "/api/memory" ? Response.json(viewOf([PROFILE])) : undefined, async ({ render, $, click }) => {
