@@ -236,40 +236,6 @@ export function dockSheetScroller(root: HTMLElement, delta: number): HTMLElement
 	return null;
 }
 
-/** Silence on the wheel stream that ends one gesture. Real gestures — finger
- *  contact plus its momentum tail — keep emitting `wheel` ticks every 8-16ms
- *  on a precision touchpad, so 140ms of silence means the hand stopped. A
- *  post-fold timer would guess how long inertia lasts and would either block a
- *  deliberate second scroll or reopen mid-fling (oracle, 2026-12-01). Note
- *  `scrollend` cannot be used: with the board clamped at its end and the sheet
- *  overlay intercepting the wheel, no native scroll animation runs at all. */
-export const REARM_IDLE_MS = 140;
-
-/** Whether the end of the board should pull the folded sheet back up.
- *
- *  In vertical mode `d < 16` means "still scrolling forward into the bottom".
- *  The board has no distance to give — collapsing the overlay leaves
- *  `scrollLeft` at `maxScrollLeft` — so the same intent is a forward wheel at
- *  the end, allowed once per gesture. `armed` is cleared by the fold and set
- *  again only when the gesture stops (or the hand reverses), so one fling
- *  cannot fold the sheet and reopen it. */
-export function shouldReopenAtBoardEnd({
-	atEnd,
-	delta,
-	armed,
-	owns,
-	unrevealed,
-}: {
-	atEnd: boolean;
-	delta: number;
-	armed: boolean;
-	/** A question or problem owns the dock: nothing to pull up otherwise. */
-	owns: boolean;
-	unrevealed: boolean;
-}): boolean {
-	return atEnd && delta > 0 && armed && owns && !unrevealed;
-}
-
 /** Move the sheet by `delta`; `false` when it has nothing left to give, which
  *  is the caller's cue to fold it back to the bar. */
 export function scrollSheet(root: HTMLElement, delta: number): boolean {
