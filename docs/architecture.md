@@ -20,7 +20,7 @@ This reference describes the [repository source](README.md#about-these-docs). Se
 
 ## Conversations and turns
 
-A **conversation** is a durable `ChatRecord` with native `LhMessage[]`, settings, optional plan, and usage logs. Missing `kind` means teaching; `practice` selects the practitioner. An **engine** is the resolved Pi model, stream function, and thinking level. An application **turn** constructs a fresh native Pi `Agent` from saved history; it can make several model calls and execute tools. It is not an HTTP connection or a single generation.
+A **conversation** is a durable `ChatRecord` with native `LhMessage[]`, settings, optional plan, and usage logs. Missing `kind` means teaching; `practice` selects the practitioner; `intake` selects the [memory intake agent](#personal-memory). An **engine** is the resolved Pi model, stream function, and thinking level. An application **turn** constructs a fresh native Pi `Agent` from saved history; it can make several model calls and execute tools. It is not an HTTP connection or a single generation.
 
 ```mermaid
 flowchart LR
@@ -72,6 +72,7 @@ A side answer is **not an application turn**. [`server/side-chat.ts`](../src/ser
 | Prober | `probe` or `recall`, `ask_user_question`, `probe_done` | Read-only files, research/PDF dispatch; gated graph readers |
 | Teacher | `quiz` or `explain`, `ask_user_question`, `plan_init` | Read-only files, research/PDF/demo/visual dispatch; `show_image` |
 | Practitioner | `problem`, `conclude` | Read-only files, research/PDF dispatch; gated graph readers |
+| Intake | `ask_user_question`, `memory_commit` | Read-only files, PDF dispatch; gated graph readers; `memory_read` |
 
 Mechanic choices, settings toggles, and readiness affect availability. Practice side tools are composed separately from teaching toggles. Claude-family agents can receive `send_to_user`. Argument healing precedes semantic validation; invalid calls return errors the model can correct.
 
@@ -82,6 +83,33 @@ A matching successful `probe_done` result selects the teacher and queues a fresh
 Practice uses the same turn/persistence/recovery path, not a separate problem-set service. [`tools/practice.ts`](../src/agent/tools/practice.ts) commits a statement and solution with `problem`; `conclude` records the outcome and reveals that solution. A turn-scoped gate enforces one active problem. The post-conclusion pause is doctrine, not a terminating `conclude` result. Next adds an explicit marker. Practice outcomes are session evidence, not graph mastery; ordinary practice settlement skips extraction.
 
 [Prompt composition](../src/agent/prompts/README.md) and [tool-content display recovery](tool-content-recovery.md) have separate references. Plugins can add bounded question/problem types without replacing builtins; see [Trusted local plugins](#trusted-local-plugins-api-v1).
+
+## Personal memory
+
+Memory is a set of durable notes about the learner, kept across sessions: a fixed **Profile** topic plus open **topics**, each holding independent entries with a writer and, where there is one, a source session ([`core/memory.ts`](../src/core/memory.ts)). It is separate from the knowledge graph, which records objective propositions and not the learner.
+
+```mermaid
+flowchart LR
+    INTAKE[Intake session] --> OPS[applyMemoryOps]
+    WORKER[Worker after a turn] --> OPS
+    MANAGER[Manager instruction] --> OPS
+    USER[Edits in Settings] --> OPS
+    OPS --> STORE[data/memory/memory.json]
+    STORE --> SNAPSHOT[Index snapshot at session birth]
+    STORE --> READ[memory_read on demand]
+```
+
+**One reducer.** Every writer goes through `applyMemoryOps`, a pure function that applies a batch of operations in order and returns a per-operation result. The size limits live there (whole memory, per topic, the Profile, per entry, topic count), and so does the rule that the background worker cannot change or delete an entry the learner wrote or edited. A rejected operation returns its reason to the model, which can correct and resubmit. Writers read, apply and write in one synchronous step; this is same-process serialization, not cross-process locking.
+
+**Two-level reading.** A teaching or practice session is born with a snapshot of the memory *index* — the Profile in full and one line per topic — stamped on `ChatRecord.memorySnapshot` by `POST /api/chats`. [`chat-handler.ts`](../src/server/chat-handler.ts) appends that exact text to the composed system prompt every turn, so the prompt stays byte-stable for prompt caching and survives compaction, which a transcript message would not. The agent opens a topic's entries with `memory_read`, which reads the store live. A snapshot is never rewritten: later memory changes reach the next session. With `memory.enabled` off, new sessions get no snapshot, existing snapshots stop composing, and tutoring agents lose `memory_read`; the data stays.
+
+**Intake.** A `kind: "intake"` session runs the intake agent from turn one ([`tools/intake.ts`](../src/agent/tools/intake.ts), `prompts/intake/`). It reads what the learner attached and what earlier sessions covered, interviews with `ask_user_question`, shows the draft, and writes with `memory_commit`. It carries no snapshot, triggers no extraction, is hidden from chains browsing like practice, and receives no plugin contributions. Showing the draft before committing is prompt doctrine; the structural guard is only that `memory_commit` refuses while a question is open.
+
+**Worker.** After a teaching or practice turn settles, [`memory-worker.ts`](../src/agent/subagents/memory-worker.ts) processes the stretch of that session it has not seen. A per-session watermark (the last processed message id) lives in the memory store. A run starts once the unprocessed stretch reaches `memory.updateChunkTokens`, takes it in batches of at most that budget, and advances the watermark after each batch that completes; a failed or aborted batch leaves it, so the next trigger retries. The worker does not start a memory (an empty one is skipped) and does not replay sessions older than the memory itself. It runs as the `memoryWorker` role on the cheap slot under the shared worker-request admission gate. A stretch below the budget when a session ends is never processed.
+
+**Manager.** Settings → Memory's instruction box calls `POST /api/memory/instruct`: one instruction, one tool-using run on the `memoryManager` role (strong slot, foreground purpose), one at a time ([`server/memory.ts`](../src/server/memory.ts)). It cannot ask a follow-up; a vague instruction ends with a reply saying what it needs.
+
+**Accounting.** Intake turns are ordinary session turns. Worker and manager runs have no transcript message to attach to, so their usage goes to `data/memory/usage.jsonl` and Settings → Memory shows the total. They are not in the stats bar, the graph cost pill, or the activity dock.
 
 ## Background work
 
@@ -97,7 +125,7 @@ This is single-process coordination over JSON files, not a transactional queue o
 
 One process-global FIFO gate limits background **model request streams**, releasing each permit when the request ends, before tools or child waits—not after a whole agent finishes. Settings → Agent → Models → **Concurrent worker requests** (`agent.workerRequestConcurrency`) defaults to **8**, including when unset. Any positive safely representable whole integer is accepted without an arbitrary cap; invalid values are rejected, not clamped. A live increase drains queued requests immediately up to the limit; a decrease lets active requests finish and admits another only when the active count is below the new limit. Queued cancellation prevents provider dispatch.
 
-Core extractor/auditor/research/demo/visual/PDF requests and all detached `ctx.workers` tasks share the pool, even user-initiated tasks. Direct teacher/prober/practice requests and their compaction, interactive plugin-managed conversations and standalone raw plugin inference are excluded. `purpose` governs subscription consent, not worker classification. Routes and windows share a pool within one app-server process, never across independent server processes. Source-serial extraction chunks, the audit-through-merge consistency lock and the frontend three-file upload queue remain independent of this gate. See the [plugin host work/recovery map](plugin-architecture.md#inference-persistent-work-and-recovery).
+Core extractor/auditor/research/demo/visual/PDF/memory-worker requests and all detached `ctx.workers` tasks share the pool, even user-initiated tasks. Direct teacher/prober/practice requests and their compaction, interactive plugin-managed conversations and standalone raw plugin inference are excluded. `purpose` governs subscription consent, not worker classification. Routes and windows share a pool within one app-server process, never across independent server processes. Source-serial extraction chunks, the audit-through-merge consistency lock and the frontend three-file upload queue remain independent of this gate. See the [plugin host work/recovery map](plugin-architecture.md#inference-persistent-work-and-recovery).
 
 ### Learner-image snapshots
 
@@ -155,6 +183,7 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
 | Sources, organization, positions, render preferences | JSON maps under `graph/` |
 | Preferences and prompt overrides | `settings.json`, `prompts/` |
+| Personal memory, worker watermarks, memory-agent usage | `memory/memory.json`, `memory/usage.jsonl` |
 | Core plugin writable records | `core-plugin-data/<id>/` |
 | Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
 | Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |
@@ -201,4 +230,4 @@ Native and plugin dialogs, anchored popups and page surfaces share [`interaction
 
 ## Verification starting points
 
-Tests use injected engines/ports, fake transports, and renderer seams. Start with `chat-flow`, `session-core`, `turn-recovery`, `job-delivery-recovery`, `extraction`, `notes-import-route`, `practice-flow`, `prompt-overrides`, `golden-fixtures`, and `plugin-*` under `tests/`. Fixture checks establish their exercised contracts, not live account entitlements, teaching quality, or cross-process durability. Commands and runtime prerequisites belong in [Development](development.md#checks). Historical plugin verification records live in the [archive](archive/plugin-implementation-history.md), not the current runtime contract.
+Tests use injected engines/ports, fake transports, and renderer seams. Start with `chat-flow`, `session-core`, `turn-recovery`, `job-delivery-recovery`, `extraction`, `notes-import-route`, `practice-flow`, `prompt-overrides`, `golden-fixtures`, `memory-*`, `intake-agents`, and `plugin-*` under `tests/`. Fixture checks establish their exercised contracts, not live account entitlements, teaching quality, or cross-process durability. Commands and runtime prerequisites belong in [Development](development.md#checks). Historical plugin verification records live in the [archive](archive/plugin-implementation-history.md), not the current runtime contract.

@@ -62,6 +62,7 @@ export interface ServerEvents {
     "side-chats-changed": {
         chatId: string;
     };
+    "memory-changed": Record<string, never>;
     "plugins-changed": Record<string, never>;
     "plugin-message": {
         pluginId: string;
@@ -90,6 +91,7 @@ export interface ServerEvents {
 - ["compaction-changed".running](#serverevents-compaction-changedrunning)
 - ["side-chats-changed"](#serverevents-side-chats-changed)
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
+- ["memory-changed"](#serverevents-memory-changed)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["plugin-message"](#serverevents-plugin-message)
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
@@ -237,6 +239,14 @@ GET /api/chats/:id/side-chats. Closing never deletes it.
 
 ```ts
 chatId: string;
+```
+
+### ServerEvents "memory-changed"
+
+Personal memory changed (any writer). Refetch GET /api/memory.
+
+```ts
+"memory-changed": Record<string, never>;
 ```
 
 ### ServerEvents "plugins-changed"

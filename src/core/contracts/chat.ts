@@ -10,7 +10,6 @@ import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
-import type { MemorySnapshot } from "../memory.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -60,6 +59,17 @@ export interface ChatRecord {
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+}
+
+/** The learner-memory index a tutoring session is born with: the Profile in
+ * full and one line per topic (core/memory.ts builds it). Defined here, with
+ * the record that carries it, so the record's contract does not pull the
+ * memory module's own types along. */
+export interface MemorySnapshot {
+	/** When the snapshot was taken (ISO). */
+	at: string;
+	/** The text appended to the session's system prompt, unchanged for its whole life. */
+	text: string;
 }
 
 /** The chat record format this build writes and understands. */

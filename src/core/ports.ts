@@ -15,6 +15,7 @@ import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
 	ChatRecord,
 	ImageSnapshot,
+	MemorySnapshot,
 	ChatSettings,
 	ChatSummary,
 	GraphChain,
@@ -80,7 +81,7 @@ export interface ChatStore {
 	saveSettings(id: string, settings: ChatSettings): void;
 	/** Stamp the session's birth memory snapshot. Not conversation activity:
 	 *  updatedAt stays put, like saveSettings. */
-	saveMemorySnapshot(id: string, snapshot: import("./memory.ts").MemorySnapshot): void;
+	saveMemorySnapshot(id: string, snapshot: MemorySnapshot): void;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */

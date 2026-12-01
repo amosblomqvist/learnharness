@@ -12,6 +12,7 @@
  */
 
 import { Type, type Static } from "typebox";
+import type { MemorySnapshot } from "./contracts/chat.ts";
 
 export const MEMORY_PROFILE_ID = "profile";
 export const MEMORY_PROFILE_NAME = "Profile";
@@ -436,13 +437,6 @@ export function memorySnapshotPreamble(date: string): string {
 		"",
 		"Treat what you read as a prior, not as fact. It can be stale or wrong, and what the learner shows in this session outranks it. Use it to choose where to start, which examples to reach for and how fast to go, and to avoid re-asking what is already recorded. Don't recite it back.",
 	].join("\n");
-}
-
-export interface MemorySnapshot {
-	/** When the snapshot was taken (ISO). */
-	at: string;
-	/** The text appended to the session's system prompt, unchanged for its whole life. */
-	text: string;
 }
 
 /** The snapshot a new tutoring session is born with; null when there is nothing to carry. */

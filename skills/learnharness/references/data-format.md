@@ -36,7 +36,8 @@ Each `chats/*.json` file is an object with:
 | --- | --- |
 | `id`, `title` | Stable session identity and user-visible name |
 | `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
-| `kind` | `teach` or `practice`; absent means `teach` |
+| `kind` | `teach`, `practice` or `intake`; absent means `teach`. An intake session is the memory interview, not a lesson |
+| `memorySnapshot` | Optional `{at, text}`: the learner-memory index a teaching or practice session started with. Fixed for the session's life |
 | `version` | Format stamp; absent means v1 |
 | `messages` | Complete stored chronological history, including custom app markers |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |

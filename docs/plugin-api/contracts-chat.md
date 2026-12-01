@@ -13,6 +13,7 @@
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
+- [MemorySnapshot](#memorysnapshot) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -98,10 +99,12 @@ Supporting declaration used by a public type. This is not an additional runtime 
 
 Session kind: teach is the default when a saved record omits kind.
 Practice uses the adaptive-practice agent without teaching extraction or
-graph writes. Reading an absent kind does not require a record migration.
+graph writes. Intake is the personal-memory interview: its own agent, no
+extraction, no memory snapshot (it reads memory live and writes it).
+Reading an absent kind does not require a record migration.
 
 ```ts
-export type ChatKind = "teach" | "practice";
+export type ChatKind = "teach" | "practice" | "intake";
 ```
 
 ## ChatListItem
@@ -162,12 +165,13 @@ export interface ChatRecord {
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
+    memorySnapshot?: MemorySnapshot;
     sideChats?: SideChatThread[];
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -182,6 +186,7 @@ export interface ChatRecord {
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
+- [memorySnapshot](#chatrecord-memorysnapshot)
 - [sideChats](#chatrecord-sidechats)
 - [version](#chatrecord-version)
 
@@ -265,6 +270,18 @@ Per-chat model/thinking overrides for the conversation agents.
 
 ```ts
 settings?: ChatSettings;
+```
+
+### ChatRecord memorySnapshot
+
+The learner-memory index this session was born with (the Profile and
+the topic index, core/memory.ts). Stamped once at creation and never
+rewritten, so the system prompt it composes into stays byte-stable for
+the session's life. Absent on sessions created with memory off or
+empty, and on intake sessions, which read memory live.
+
+```ts
+memorySnapshot?: MemorySnapshot;
 ```
 
 ### ChatRecord sideChats
@@ -623,6 +640,43 @@ width: number;
 
 ```ts
 height: number;
+```
+
+## MemorySnapshot
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+The learner-memory index a tutoring session is born with: the Profile in
+full and one line per topic (core/memory.ts builds it). Defined here, with
+the record that carries it, so the record's contract does not pull the
+memory module's own types along.
+
+```ts
+export interface MemorySnapshot {
+    at: string;
+    text: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [at](#memorysnapshot-at)
+- [text](#memorysnapshot-text)
+
+### MemorySnapshot at
+
+When the snapshot was taken (ISO).
+
+```ts
+at: string;
+```
+
+### MemorySnapshot text
+
+The text appended to the session's system prompt, unchanged for its whole life.
+
+```ts
+text: string;
 ```
 
 ## SideChatAnchor
