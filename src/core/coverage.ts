@@ -315,8 +315,6 @@ export function stepSlots(messages: ReadonlyArray<LhMessage>, nodeId: string): C
 	return stepSegments(messages, coverageSlots(messages)).get(nodeId) ?? [];
 }
 
-/** The lesson's goal is reached when every sink of the plan (a node no
- *  edge leaves — the goal sits at the sink) has a passed check. */
 /** The transcript index at which the goal was FIRST reached (the pass that
  *  completed the last unpassed sink); -1 while it is not. */
 export function goalPassedAt(tree: PlanTree | undefined, messages: ReadonlyArray<LhMessage>): number {

@@ -311,12 +311,14 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 					data-testid="coverage-ring"
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
-					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
+					className="relative flex h-5 cursor-pointer items-center justify-center gap-1.5 transition-opacity hover:opacity-80"
 				>
 					{/* The donut: track + fill. The whole ring pulses while a run
 					    is in flight (motion = the working-state signal). */}
-					<CoverageRingGlyph fill={fill} running={coverage.running} />
-					<span className="sr-only">{label}</span>
+					<span className="flex size-5 items-center justify-center">
+						<CoverageRingGlyph fill={fill} running={coverage.running} />
+					</span>
+					<span className="font-ui text-xs text-jlt-mute">{label}</span>
 				</button>
 			</Hint>
 			{open && (
