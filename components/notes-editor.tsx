@@ -167,10 +167,13 @@ function drawChart(view: EditorView, chart: string) {
 	const views = drawing.get(chart);
 	if (views) return void views.add(view);
 	drawing.set(chart, new Set([view]));
-	// Loaded on first use, as mermaid is large. A chart that can't be drawn keeps showing its code.
-	const mode = typeof document !== "undefined" && document.documentElement.classList.contains("light") ? "light" : "dark";
+	// Loaded on first use. A chart that can't be drawn keeps showing its code.
 	import("@/components/mermaid-render")
-		.then(({ renderMermaid }) => renderMermaid(chart, mode))
+		.then(({ renderMermaid, resolvedChartFont }) => {
+			const { svg, error } = renderMermaid(chart, resolvedChartFont(view.dom) ?? "sans-serif", "note");
+			if (error !== null) throw new Error(error);
+			return svg;
+		})
 		.then(
 			(svg) => {
 				charts.set(chart, svg);

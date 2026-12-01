@@ -215,13 +215,14 @@ describe("notes editor", () => {
 		const text = [...view.contentDOM.querySelectorAll(".cm-line")].find((l) => l.textContent === "text")!;
 		for (const c of ["lh-note-quote", "lh-note-callout", "lh-note-callout-top", "lh-note-callout-bottom"]) assert.ok(text.classList.contains(c), c);
 	});
-	it("draws a mermaid block as a chart, showing its code until the chart is drawn", async () => {
+	it("draws a mermaid block as a chart, showing its code under the cursor", async () => {
 		const text = "```mermaid\ngraph TD; A-->B\n```\n\nafter";
 		const { view } = await mount(text);
 		const block = view.contentDOM.querySelector(".lh-note-mermaid-block");
 		assert.ok(block, "a chart block, not a code block");
 		assert.equal(view.contentDOM.querySelector(".lh-note-code-block"), null);
-		assert.equal(block.textContent, "graph TD; A-->B");
+		for (let i = 0; i < 50 && !view.contentDOM.querySelector(".lh-note-mermaid svg.pele"); i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(view.contentDOM.querySelector(".lh-note-mermaid svg.pele"), "the chart is drawn with pele");
 		await focus(view);
 		view.dispatch({ selection: { anchor: 5 } });
 		assert.ok(view.contentDOM.textContent!.includes("```mermaid"), "the cursor in it shows its source");

@@ -116,7 +116,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   await page.waitForFunction(selector => document.querySelector(selector)?.querySelectorAll('[data-testid="plugin-worker-header"]').length === 12, {}, gallery);
   // The existing static Mermaid fixture mounts asynchronously. Wait without
   // scrolling so it cannot change the inner-bottom target during this proof.
-  await page.waitForFunction(selector => !!document.querySelector(selector)?.querySelector('svg[id^="lh-mermaid"], [data-testid="mermaid-render"] svg, .mermaid svg'), {}, example('markdown'));
+  await page.waitForFunction(selector => !!document.querySelector(selector)?.querySelector('svg.pele, svg[id^="lh-mermaid"], [data-testid="mermaid-render"] svg, .mermaid svg'), {}, example('markdown'));
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.waitForFunction(selector => {
     const root = document.querySelector(selector), main = document.querySelector('main'), sidebar = document.querySelector('aside');
@@ -559,7 +559,7 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   evidence.stage = "Markdown and static workers";
   await page.waitForSelector(`${example("markdown")} table`);
   await page.waitForSelector(`${example("markdown")} .katex`);
-  await page.waitForFunction(selector => !!document.querySelector(selector)?.querySelector('svg[id^="lh-mermaid"], [data-testid="mermaid-render"] svg, .mermaid svg'), {}, example("markdown"));
+  await page.waitForFunction(selector => !!document.querySelector(selector)?.querySelector('svg.pele, svg[id^="lh-mermaid"], [data-testid="mermaid-render"] svg, .mermaid svg'), {}, example("markdown"));
   assert.ok(await page.$eval(`${example("markdown")} pre code`, node => node.textContent.includes("Hello, gallery")));
   for (const status of ["succeeded", "failed", "cancelled", "interrupted"]) {
     for (const presentation of ["collapsed", "card", "plain"]) {
