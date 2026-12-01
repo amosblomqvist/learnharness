@@ -1,6 +1,6 @@
 """Local TTS with Kokoro-82M and exact word-timestamp cues.
 
-Same interface and durations.json schema as tts_edge, but:
+Word-timed cues in durations.json:
 - Runs fully offline on CPU (Apple Silicon / CUDA also fine). No API key.
 - Cue times come from Kokoro's per-word timestamps, not character-ratio estimates.
 

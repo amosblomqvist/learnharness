@@ -4,9 +4,9 @@
 
 A **one-off** 9:16 short for Instagram Reels, YouTube Shorts, TikTok. Same pipeline and quality gates (Python-checked numbers, validator, frame review), in **the user's short format** below:
 
-- **No checkpoint.** State the defaults in one line and start: *"Making a ~58 s vertical short (1080×1920, 30 fps) on <concept>, narrated by <Kokoro am_puck | your Fish voice clone, per tts_settings.json> at natural pace, captions burned in."*
+- **No checkpoint.** State the defaults in one line and start: *"Making a ~58 s vertical short (1080×1920, 30 fps) on <concept>, narrated by <the Kokoro voice you picked | your cloned voice> at natural pace, captions burned in."*
 - **One-off.** Self-contained: never a series, no "part 1/3", no references to other videos. If the source covers more than fits, use the concept the user named; otherwise pick the single most exam-relevant concept, name it in that one line, and go.
-- **Length: under 60 s — target 55–59 s, never over a minute.** Use nearly the whole minute so nothing feels rushed, but stay under it. At Fish `myvoice` (~165 WPM overall with the 1.05× rate cap) that is **~150–160 words**. Count words before TTS; after TTS, if the total is ≥ 60 s, trim words (never speed up) and regenerate.
+- **Length: under 60 s — target 55–59 s, never over a minute.** Use nearly the whole minute so nothing feels rushed, but stay under it. At the narrator's pace (~165 WPM overall with the 1.05× rate cap) that is **~150–160 words**. Count words before TTS; after TTS, if the total is ≥ 60 s, trim words (never speed up) and regenerate.
 
 ### The user's short format (MANDATORY for every short)
 

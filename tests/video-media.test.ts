@@ -348,7 +348,6 @@ test("the app's own Python never runs from the model-writable folder and never i
 	assert.equal(call.args[0], "-I", "isolated mode: the working folder is not on sys.path");
 	assert.notEqual(call.cwd, p.intermediate);
 	assert.ok(!call.cwd?.startsWith(p.intermediate));
-	assert.match(body(call), /NOTES_TO_VIDEO_TTS[^\n]*kokoro/, "Kokoro is pinned; no voice clone");
 });
 
 test("live: a planted json.py next to the app's Python is not imported", { skip: !fs.existsSync(videoPython()) && "no runtime video env" }, async () => {

@@ -122,7 +122,6 @@ export function frameTimes(durations: unknown, scene: { name: string; segments: 
 
 const TTS_PROGRAM = [
 	"import json, os, re, sys",
-	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro, never Fish (owner); cloned voices run CLONE_TTS_PROGRAM",
 	"cfg = json.load(sys.stdin)",
 	"sys.path.insert(0, cfg['root'])",
 	// misaki points espeak at the env's own data when it is imported; point it at the short copy instead.
