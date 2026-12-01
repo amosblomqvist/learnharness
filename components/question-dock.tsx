@@ -1109,6 +1109,17 @@ function QuestionDockForm({
 						/>
 					)}
 					</div>
+				{(toolName === "probe" || toolName === "recall") && (
+					<Button
+						type="button"
+						variant="ghost"
+						disabled={compactionRunning || preparing}
+						onClick={() => onSubmit(buildAnswer(qd, { skipped: true }, toolName))}
+						className="h-9 shrink-0 rounded-sm px-3.5 font-ui text-sm text-jlt-mute"
+					>
+						Skip: start from the basics
+					</Button>
+				)}
 				<Button
 					type="submit"
 					disabled={!canSubmit || compactionRunning || preparing}

@@ -55,7 +55,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const questionTextRef = useRef<HTMLDivElement>(null);
 	const detailsRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
-	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed
+	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed && !answer.skipped
 		&& (answer.kind === "quiz" || answer.kind === "ask") && (answer.options?.length ?? 0) > 0;
 	const [near, setNear] = useState(false);
 	const [cardInner, setCardInner] = useState(0);
@@ -120,7 +120,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		? { gridTemplateColumns: `minmax(0, 1fr) calc(${columns.answer}px - ${ANSWER_COLUMN_INSET_CSS})`, columnGap: COLUMN_GAP_CSS }
 		: undefined;
 
-	if (answer.dismissed) {
+	if (answer.dismissed || answer.skipped) {
 		return (
 			<div className="rounded-md border bg-card p-4 font-ui text-sm text-jlt-mute">
 				<span className="font-prose text-[16px] text-jlt-body">{answer.questionText}</span>

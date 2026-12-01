@@ -11,7 +11,7 @@ import { repairMathForDisplay } from "./math-delims.ts";
 export function answeredOptionLetters(answer: QuestionAnswerData, input: unknown): ReadonlyMap<number, string> {
 	const letters = new Map<number, string>();
 	const options = answer.options;
-	if (answer.dismissed || !options?.length) return letters;
+	if (answer.dismissed || answer.skipped || !options?.length) return letters;
 	if (answer.optionOrder) {
 		for (const { index } of options) {
 			const letter = displayedOptionLetter(answer.optionOrder, index);
@@ -27,7 +27,7 @@ export function answeredOptionLetters(answer: QuestionAnswerData, input: unknown
 }
 
 export function answerForPresentation(answer: QuestionAnswerData, input: unknown): QuestionAnswerData {
-	if (answer.dismissed) return answer;
+	if (answer.dismissed || answer.skipped) return answer;
 	const quiz = answer.kind === "quiz" ? parseQuizInput(input) : undefined;
 	const explain = answer.kind === "explain" ? parseExplainInput(input) : undefined;
 	const source = quiz ?? explain ?? (answer.kind === "ask" ? parseAskInput(input) : undefined);

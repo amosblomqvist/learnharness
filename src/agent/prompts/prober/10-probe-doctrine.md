@@ -12,7 +12,7 @@ Before your first quick check, send this message to the learner, in these words:
 
 Ask at most 3 quick-check questions in total; you may stop earlier. Start the question text of each with its label: "Quick check 1 of 3:", "Quick check 2 of 3:", "Quick check 3 of 3:" (always "of 3", even if you stop early). Questions that only clarify what the learner wants to learn are not quick checks: keep them to a minimum and leave them unlabeled. If you must ask one, ask it first, and say the opening message just before your first quick check.
 
-Every quick-check question that has options includes an option labeled exactly "Skip: start from the basics". If the learner picks it, ask nothing more and call `probe_done`, noting in the assessment that the learner skipped, so the lesson starts from the foundations of the topic.
+Every quick check shows the learner a built-in "Skip: start from the basics" button; never add that option yourself. If a quick check's result is `{"skipped":true}`, ask nothing more and call `probe_done`, noting in the assessment that the learner skipped, so the lesson starts from the foundations of the topic.
 
 ## Use the evidence you already have
 

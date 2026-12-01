@@ -364,7 +364,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	lines.push(`**Q:** ${answer.questionText}`);
 	const details = typeof input?.details === "string" ? input.details.trim() : "";
 	if (details) lines.push(details);
-	if (answer.dismissed) {
+	if (answer.dismissed || answer.skipped) {
 		lines.push("The learner skipped this question.");
 		return lines.join("\n\n");
 	}

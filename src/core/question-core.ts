@@ -473,6 +473,8 @@ export interface QuestionAnswerData {
 	committed?: string; // explain only (rendering): the model's committed answer
 	explanation?: string; // quiz only (rendering)
 	dismissed?: boolean;
+	/** Probe-phase built-in "Skip: start from the basics" (owner): ungraded, no answer, nothing revealed. */
+	skipped?: boolean;
 	answeredAt: string;
 }
 
@@ -488,6 +490,7 @@ export interface ClientQuestion {
 
 /** What the server passes to the bridge when the learner answers. */
 export interface AnswerRequest {
+	skipped?: boolean; // probe/recall built-in skip — never graded
 	dontKnow?: boolean;
 	values?: string[]; // option values
 	other?: string; // ask "Other"
@@ -767,6 +770,7 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 		}
 		base.answers.sort((a, b) => a.index - b.index);
 	}
+	if (req.skipped === true) return { kind: qd.kind, ...(tool ? { tool } : {}), questionText: qd.question, dontKnow: false, answers: [], skipped: true, answeredAt: base.answeredAt };
 	if (req.other?.trim()) base.other = req.other.trim();
 	if (req.text?.trim()) base.text = req.text.trim();
 
@@ -817,6 +821,7 @@ export function dismissedAnswer(kind: QuestionKind, questionText: string): Quest
 
 export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, unknown> {
 	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
+	if (ad.skipped) return { kind: ad.kind, skipped: true };
 	const out: Record<string, unknown> = { kind: ad.kind };
 	if (ad.dontKnow) out.dontKnow = true;
 	// Array.isArray: the seam is called with `unknown` answers (test
