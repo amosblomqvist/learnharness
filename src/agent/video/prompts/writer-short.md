@@ -6,11 +6,11 @@ A **one-off** 9:16 short for Instagram Reels, YouTube Shorts, TikTok. Same pipel
 
 - **No checkpoint.** State the defaults in one line and start: *"Making a ~58 s vertical short (1080×1920, 30 fps) on <concept>, narrated by <the Kokoro voice you picked | your cloned voice> at natural pace, captions burned in."*
 - **One-off.** Self-contained: never a series, no "part 1/3", no references to other videos. If the source covers more than fits, use the concept the user named; otherwise pick the single most exam-relevant concept, name it in that one line, and go.
-- **Length: under 60 s — target 55–59 s, never over a minute.** Use nearly the whole minute so nothing feels rushed, but stay under it. At the narrator's pace (~165 WPM overall with the 1.05× rate cap) that is **~150–160 words**. Count words before TTS; after TTS, if the total is ≥ 60 s, trim words (never speed up) and regenerate.
+- **Length: under 60 s — target 55–59 s, never over a minute.** Use nearly the whole minute so nothing feels rushed, but stay under it. At the narrator's pace (150 WPM for every voice; the app adjusts the speech to it) that is **~140–147 words**. Count words before TTS; after TTS, if the total is ≥ 60 s, trim words and regenerate.
 
 ### The user's short format (MANDATORY for every short)
 
-Modeled on two reference shorts the user picked (a K-means explainer and a "number × weight → … → ChatGPT" explainer from the same creator): one idea built up link by link as an **"If you…, you get…" chain**, shown as **one clean, continuous animated visualization** that evolves on screen with no cuts. It ends by **rewinding to the first frame**, so the short loops.
+Modeled on two reference shorts the user picked (a K-means explainer and a "number × weight → … → ChatGPT" explainer from the same creator): one idea built up link by link as an **"If you…, you get…" chain**, shown as **one clean, continuous animated visualization** that evolves on screen with no cuts.
 
 **1. Build the short on whatever makes the idea clearest (user preference).** Use a real-world application only when it makes the idea easier to see than the math itself (a city deciding who gets an apartment and who gets a voucher makes an integer linear program concrete). When the concept has its own direct picture, show that instead: for the rank of a matrix, two arrows whose mixes fill only a line (rank 1) or a whole plane (rank 2) beat a smoothie the viewer has to translate back into vectors. An analogy that needs translating back makes the short harder, not easier. Either way, the math builds up step by step and the method or concept is named at the end.
 
@@ -23,7 +23,7 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 - **Start from the smallest, unremarkable case** and say so ("Say a city has one apartment and one person who needs it. That's easy."). Then **grow one step at a time** (a second person and a voucher → the chances → the obvious pick → the better pick → a whole city's waitlist). The climb from "easy" to a citywide decision is the hook.
 - The reference shorts' **"If you…, you get…" chain** is a tool, not a rule. Use it only where it still sounds like natural speech. Clarity beats the formula: the rigid chain sounded stiff to the user.
 - **Climax on the method, named at the end,** tied to the picture the viewer just watched build up. Draw it simply and never reproduce brand logos.
-- **No spoken loop line by default.** Platforms auto-loop, so spend the words on the explanation and end on the method's name. A short silent rewind (below) carries the picture back to frame 0. (A spoken loop line in its own `"s_loop"` segment is optional when there's time.)
+- **No spoken loop line by default.** Platforms auto-loop, so spend the words on the explanation and end on the method's name. (A spoken loop line in its own `"s_loop"` segment is optional when there's time.)
 - Every number comes from a Python check, as in the Video Structure. Video Structure for shorts: the story *is* both parts, built on one concrete instance whose setup is the visualization, which stays on screen throughout.
 
 **3. Clean, clear animated visualization as the background (user preference).** The screen is a visualization, not slides:
@@ -42,9 +42,8 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 - **When the header is math, it accumulates** instead of jumping: each step adds or wraps a term of the previous expression (`x·w` → `Σᵢ wᵢxᵢ` → `Σᵢ wᵢxᵢ + b` → `σ(Wx+b)`), so the math visibly grows with the picture. `header_to` keeps shared terms still (`TransformMatchingTex`). **Each symbol keeps one colour for the whole short.**
 - The cover frame shows the title over the opening visual.
 
-**5. Rewind loop ending.**
-- The scene ends a beat after the last word. `video_utils.rewind.add_rewind(rendered, out, duration=1.2)` then appends a **short silent** fast reversed replay with **ghosted motion trails** (`trails=True`) that lands on frame 0. Then the platform's auto-loop restarts it seamlessly. **No ◀◀ icon** (`icon=False`, the default): platforms auto-loop, so the icon is redundant (user preference).
-- Mux the narration with `-filter:a apad … -shortest` so the audio is padded with silence under the rewind instead of cutting the video.
+**5. Ending.**
+- The scene ends a beat after the last word.
 - No outro and no like/subscribe.
 
 **6. Coherence (user preference).** Never a blank or near-empty frame. The visualization is always on screen and the header always holds the title or a formula.

@@ -27,9 +27,9 @@ test("the create button says what will happen", () => {
 });
 
 test("the review counter compares words with the target", () => {
-	assert.deepEqual(reviewLength(1940, 1896, "am_puck"), { words: 1940, seconds: 737, state: "ok" });
-	assert.equal(reviewLength(2200, 1896, "am_puck").state, "over");
-	assert.equal(reviewLength(1500, 1896, "am_puck").state, "under");
+	assert.deepEqual(reviewLength(1940, 1800, "am_puck"), { words: 1940, seconds: 776, state: "ok" });
+	assert.equal(reviewLength(2200, 1800, "am_puck").state, "over");
+	assert.equal(reviewLength(1500, 1800, "am_puck").state, "under");
 });
 
 const rec = (over: Partial<VideoRecord>): VideoRecord => ({

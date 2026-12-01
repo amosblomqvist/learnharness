@@ -28,17 +28,9 @@ Every full video has two parts, in this order (shorts fold both into their "If y
 
 ### Step 2a: Calibrate Narration Length Against TTS Pace (MANDATORY)
 
-Before writing narration, compute **target words = minutes × backend WPM**:
+Narration runs at **150 WPM** for every voice (the app adjusts the speech to it): target words = minutes × 150.
 
-| Backend | WPM | Notes |
-|---------|-----|-------|
-| Kokoro | 150–165 | incl. gaps: `af_heart` ~164, `am_michael` ~150; `am_puck` at 1.15 (shorts) ~170–185 — measure from the first TTS run |
-| Edge-TTS | 145–165 | `en-US-GuyNeural` ~144 |
-| OpenAI | 160–175 | |
-| MiniMax | 150–170 | expressive narrators run slower |
-| Chatterbox | 255–280 | ~70% faster than the rest — plan for it |
-
-25 min on Kokoro ≈ 4000 words; on Chatterbox ≈ 6750. After the first segment's TTS, sanity-check: if it runs far off budget, stop and recalibrate. If the total is off after generation: recompute WPM from `durations.json` (words ÷ seconds × 60), revise narration, delete the audio directory, and regenerate from scratch (never append).
+25 min ≈ 3750 words. After the first segment's TTS, sanity-check: if it runs far off budget, stop and recalibrate. If the total is off after generation: recompute WPM from `durations.json` (words ÷ seconds × 60), revise narration, delete the audio directory, and regenerate from scratch (never append).
 
 ### Step 3: Write Narration with Cue Markers
 `intermediate/<project>/src/part_<project>_narration.py`:

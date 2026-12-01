@@ -2,7 +2,7 @@
 
 ### The user's short format (MANDATORY for every short)
 
-Modeled on two reference shorts the user picked (a K-means explainer and a "number × weight → … → ChatGPT" explainer from the same creator): one idea built up link by link as an **"If you…, you get…" chain**, shown as **one clean, continuous animated visualization** that evolves on screen with no cuts. It ends by **rewinding to the first frame**, so the short loops.
+Modeled on two reference shorts the user picked (a K-means explainer and a "number × weight → … → ChatGPT" explainer from the same creator): one idea built up link by link as an **"If you…, you get…" chain**, shown as **one clean, continuous animated visualization** that evolves on screen with no cuts.
 
 **1. Build the short on whatever makes the idea clearest (user preference).** Use a real-world application only when it makes the idea easier to see than the math itself (a city deciding who gets an apartment and who gets a voucher makes an integer linear program concrete). When the concept has its own direct picture, show that instead: for the rank of a matrix, two arrows whose mixes fill only a line (rank 1) or a whole plane (rank 2) beat a smoothie the viewer has to translate back into vectors. An analogy that needs translating back makes the short harder, not easier. Either way, the math builds up step by step and the method or concept is named at the end.
 
@@ -15,7 +15,7 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 - **Start from the smallest, unremarkable case** and say so ("Say a city has one apartment and one person who needs it. That's easy."). Then **grow one step at a time** (a second person and a voucher → the chances → the obvious pick → the better pick → a whole city's waitlist). The climb from "easy" to a citywide decision is the hook.
 - The reference shorts' **"If you…, you get…" chain** is a tool, not a rule. Use it only where it still sounds like natural speech. Clarity beats the formula: the rigid chain sounded stiff to the user.
 - **Climax on the method, named at the end,** tied to the picture the viewer just watched build up. Draw it simply and never reproduce brand logos.
-- **No spoken loop line by default.** Platforms auto-loop, so spend the words on the explanation and end on the method's name. A short silent rewind (below) carries the picture back to frame 0. (A spoken loop line in its own `"s_loop"` segment is optional when there's time.)
+- **No spoken loop line by default.** Platforms auto-loop, so spend the words on the explanation and end on the method's name. (A spoken loop line in its own `"s_loop"` segment is optional when there's time.)
 - Every number comes from a Python check, as in the Video Structure. Video Structure for shorts: the story *is* both parts, built on one concrete instance whose setup is the visualization, which stays on screen throughout.
 
 **3. Clean, clear animated visualization as the background (user preference).** The screen is a visualization, not slides:
@@ -34,9 +34,8 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 - **When the header is math, it accumulates** instead of jumping: each step adds or wraps a term of the previous expression (`x·w` → `Σᵢ wᵢxᵢ` → `Σᵢ wᵢxᵢ + b` → `σ(Wx+b)`), so the math visibly grows with the picture. `header_to` keeps shared terms still (`TransformMatchingTex`). **Each symbol keeps one colour for the whole short.**
 - The cover frame shows the title over the opening visual.
 
-**5. Rewind loop ending.**
-- The scene ends a beat after the last word. `video_utils.rewind.add_rewind(rendered, out, duration=1.2)` then appends a **short silent** fast reversed replay with **ghosted motion trails** (`trails=True`) that lands on frame 0. Then the platform's auto-loop restarts it seamlessly. **No ◀◀ icon** (`icon=False`, the default): platforms auto-loop, so the icon is redundant (user preference).
-- Mux the narration with `-filter:a apad … -shortest` so the audio is padded with silence under the rewind instead of cutting the video.
+**5. Ending.**
+- The scene ends a beat after the last word.
 - No outro and no like/subscribe.
 
 **6. Coherence (user preference).** Never a blank or near-empty frame. The visualization is always on screen and the header always holds the title or a formula.
@@ -49,9 +48,9 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 
 - **Fill the frame.** It must not look like a shrunken landscape video. Put the header formula at the top and the visualization in the large middle area (roughly y ∈ [-3.8, 4.4]), sized to use the height. Title 56–72, header formula 44–56, labels on the visual ≥ 40 (`min_font_size()`). `fit(m, max_width=7.3)` on the header.
 - **Never shrink math to make it fit.** Equations stay ≥ 44 pt on screen. When a formula or a set of constraints is too wide, **stack it on separate lines** (e.g. two constraints on one row and the third below, or one per line) instead of `fit()`-shrinking a single row. Then move the visualization down or scale it to make room, in the same `play()`.
-- **Pacing:** TTS `speed=1.0, gap_ms=250, segment_gap_ms=400` (Kokoro: `speed=1.05`) — never sped up; segments of 20–50 words, each a few full sentences; animations 0.4–1.0 s; waits ≤ 0.5 s; something changes on screen at least every ~2 s.
+- **Pacing:** TTS `gap_ms=250, segment_gap_ms=400`; after TTS the app sets the narration to 150 WPM for every voice; segments of 20–50 words, each a few full sentences; animations 0.4–1.0 s; waits ≤ 0.5 s; something changes on screen at least every ~2 s.
 - **Captions (always burned in):** `generate_ass_words(DURATIONS, "<project>_short.ass")` → 1–3 words at a time, large bold, current word highlighted, chunks break at punctuation, placed just above the platform UI. Then `burn_captions(video, ass, "final/<project>/<project>_short.mp4")`. Word timing is exact. Also write the `.srt` for platforms that accept caption uploads.
-- **Build order:** render the scene, which ends just after the last word. Then `add_rewind(rendered, rewound, duration=1.2)`, mux the narration with `apad` + `-shortest`, burn captions, and grab the cover.
+- **Build order:** render the scene, which ends just after the last word. Then mux the narration with `-shortest`, burn captions, and grab the cover.
 - **Cover:** `ffmpeg -ss <~1 s> -i <short>.mp4 -frames:v 1 final/<project>/<project>_cover.png`, a frame with the title fully visible over the opening visual.
 - **Review frames against the real timing.** The validator's `--screenshots` only fires on `fill()`, so scenes that use their own timing helper get few screenshots. After building, read the absolute segment and cue times from `durations.json` and extract frames at those moments (`ffmpeg -ss <t> … -frames:v 1`, tiled into one contact sheet). Look at every transition: a frame just after each segment boundary must not be blank.
 - **Output:** `final/<project>/<project>_short.mp4`, `<project>_short.srt`, `<project>_cover.png`.
@@ -65,8 +64,8 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 | Opening | per plan | title at top from frame 0 over the smallest case; morphs into the header |
 | Narration | super clear, like explaining to a friend; every number with its meaning | same, as one story that scales up (an application only when it helps); method named last; loop line |
 | Screen | equations + diagrams per scene | one clean continuous visualization + a header that tracks each step; no text cards |
-| Ending | takeaway | rewind loop to frame 0 (`video_utils.rewind.add_rewind`) |
-| TTS | the Kokoro voice the user picked, or their cloned voice, speed 1.0 | same; Kokoro speed 1.05, cloned voice 1.0 |
+| Ending | takeaway | ends a beat after the last word |
+| TTS | the Kokoro voice the user picked, or their cloned voice; the app sets it to 150 WPM | same |
 | Sentence / segment gap | 350 ms / 500 ms | 250 ms / 400 ms |
 | Captions | soft `.srt` (burned on request) | burned-in word captions (`.ass`) + `.srt` |
 | Safe bounds | x ±6.5, y ±3.5 | x [-4.1, 3.6], y [-4.0, 5.76] |
