@@ -60,9 +60,9 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 | Setting | Full video | Short |
 |---------|-----------|-------|
 | Format | 1920×1080, 24 fps (`-qh --fps 24`) | 1080×1920, 30 fps (`vertical()`) |
-| Length | per checkpoint | 55–59 s, never ≥ 60 s (≈150–160 words) |
+| Length | per checkpoint | 55–59 s, never ≥ 60 s (≈140–147 words) |
 | Opening | per plan | title at top from frame 0 over the smallest case; morphs into the header |
-| Narration | super clear, like explaining to a friend; every number with its meaning | same, as one story that scales up (an application only when it helps); method named last; loop line |
+| Narration | taught the 3Blue1Brown way (Step 3 TOP RULE); only the numbers the viewer needs, each with its meaning | same, simple to complex: the smallest case first, then each step up (an application only when it helps); method named last |
 | Screen | equations + diagrams per scene | one clean continuous visualization + a header that tracks each step; no text cards |
 | Ending | takeaway | ends a beat after the last word |
 | TTS | the Kokoro voice the user picked, or their cloned voice; the app sets it to 150 WPM | same |

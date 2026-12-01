@@ -36,7 +36,7 @@ export function voiceLabel(s: { voice: VideoVoice; voiceName?: string }): string
 /** Every video (owner): 1080p at 30 fps, captions burned in plus an .srt. No choices. */
 export const VIDEO_FPS = 30;
 export const LENGTH_PRESETS = [5, 8, 12, 15, 20, 25, 30] as const;
-/** The skill's short: under a minute, about 150–160 words. */
+/** A short: under a minute at 150 WPM, about 142 words and at most 147. */
 export const SHORT_WORD_TARGET = 142;
 export const SHORT_MAX_WORDS = 147;
 export const LAYOUT_ROUNDS = 6;

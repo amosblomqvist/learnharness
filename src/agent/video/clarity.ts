@@ -18,7 +18,7 @@ import { SHORT_WORD_TARGET, type VideoKind, type VideoScript } from "../../core/
 const PROMPTS = path.join(/* turbopackIgnore: true */ ROOT, "src", "agent", "video", "prompts");
 const read = (name: string) => fs.readFileSync(path.join(PROMPTS, name), "utf8").replace(/^<!--[\s\S]*?-->\n/, "");
 
-/** The skill's TOP RULE block, verbatim (from the writer's copy of Step 3). */
+/** The TOP RULE block, word for word from writer.md's Step 3. */
 export function topRule(): string {
 	const text = read("writer.md");
 	const start = text.indexOf("- **Teach it the way 3Blue1Brown does");
@@ -26,7 +26,7 @@ export function topRule(): string {
 	return text.slice(start, end > start ? end : undefined).trim();
 }
 
-/** The short format's narration rules, verbatim. */
+/** The short format's narration rules, word for word from writer-short.md. */
 function shortNarrationRules(): string {
 	const text = read("writer-short.md");
 	const start = text.indexOf("**2. Narration: a clear story that scales up.**");
