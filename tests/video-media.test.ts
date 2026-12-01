@@ -10,9 +10,8 @@ import { videoPython } from "../src/server/video-tools.ts";
 import { rewriteSceneHeader, sceneHeader } from "../src/agent/video/coder.ts";
 import { toolsRoot } from "../src/server/video-sandbox.ts";
 import { runtimePaths, runtimeSupported } from "../src/server/runtime/paths.ts";
-import { checkOwnCopy, ownCopyRoots, ownToolsDeps } from "../src/server/own-tools.ts";
+import { checkOwnCopy, ownCopyRoots, ownToolsDeps, toolPaths } from "../src/server/own-tools.ts";
 import { PINS } from "../src/server/runtime/manifest.ts";
-import { toolPaths } from "../src/server/own-tools.ts";
 import { voiceDeps } from "../src/server/voices.ts";
 
 const original = { ...mediaDeps };
@@ -161,8 +160,8 @@ test("clone voice runs the zonos program with the voice's embedding, not Kokoro"
 	mediaDeps.zonosPython = async (args, o) => { zonos = { kind: "python", args, input: o.input }; writeDurations(o.input); return ok; };
 	const durations = await generateNarration(script, projectPaths("vid_abc123", "gd", root), { ...settings(), voice: "clone:noah-a1b2c3", voiceName: "Noah" });
 	assert.equal(calls.length, 0, "the app's Video Python (Kokoro) never runs");
-	const cfg = JSON.parse(zonos!.input!) as { zonos: { model_dir: string; embedding: number[]; whisper_model: string }; voice?: string };
-	assert.deepEqual(cfg.zonos, { model_dir: toolPaths().zonosModel, embedding, whisper_model: toolPaths().dictationModel });
+	const cfg = JSON.parse(zonos!.input!) as { zonos: { model_dir: string; embedding: number[]; whisper_model: string; respell: Record<string, string> }; voice?: string };
+	assert.deepEqual(cfg.zonos, { model_dir: toolPaths().zonosModel, embedding, whisper_model: toolPaths().dictationModel, respell: {} });
 	assert.equal(cfg.voice, undefined);
 	assert.match(body(zonos!), /generate_and_save\(.*zonos=cfg\['zonos'\]/);
 	assert.deepEqual(durations, { Scene1_A: { scene_duration: 3 }, segments: {} });

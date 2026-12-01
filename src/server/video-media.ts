@@ -122,7 +122,7 @@ export function frameTimes(durations: unknown, scene: { name: string; segments: 
 
 const TTS_PROGRAM = [
 	"import json, os, re, sys",
-	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro only: never the voice clone (owner)",
+	"os.environ['NOTES_TO_VIDEO_TTS'] = 'kokoro'  # Kokoro, never Fish (owner); cloned voices run CLONE_TTS_PROGRAM",
 	"cfg = json.load(sys.stdin)",
 	"sys.path.insert(0, cfg['root'])",
 	// misaki points espeak at the env's own data when it is imported; point it at the short copy instead.
@@ -170,7 +170,7 @@ async function withShortEspeakData<T>(run: (data: string) => Promise<T>): Promis
 }
 
 /** A cloned voice (ZONOS3-Mini): the voice's fingerprint, the GGUFs, and the dictation model that times the words.
- *  Kokoro's pronunciation marks are Kokoro's own syntax, so the script goes as written. */
+ *  Of the pronunciations, only the respellings apply (said as plain text); the sounds are Kokoro's own codes. */
 const CLONE_TTS_PROGRAM = [
 	"import json, sys",
 	"cfg = json.load(sys.stdin)",
@@ -198,7 +198,7 @@ export async function generateNarration(script: Pick<VideoScript, "scenes" | "pr
 	let r: RunResult;
 	if (embedding) {
 		const t = toolPaths();
-		const input = JSON.stringify({ ...base, zonos: { model_dir: t.zonosModel, embedding, whisper_model: t.dictationModel } });
+		const input = JSON.stringify({ ...base, zonos: { model_dir: t.zonosModel, embedding, whisper_model: t.dictationModel, respell: pronunciationsFor(script).respell } });
 		r = await mediaDeps.zonosPython(py(CLONE_TTS_PROGRAM), { ...o, input, cwd: paths.root, timeoutMs: 3 * 60 * 60_000 });
 	} else {
 		const { phonemes, respell } = pronunciationsFor(script);

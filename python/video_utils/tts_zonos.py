@@ -2,7 +2,8 @@
 
 Same interface and durations.json schema as tts_kokoro; the app runs it with the Voice clone Python:
     from video_utils.tts_zonos import generate_and_save
-    timing = generate_and_save(SCENES, AUDIO_DIR, short=False, model_dir=..., embedding=[...], whisper_model=...)
+    timing = generate_and_save(SCENES, AUDIO_DIR, short=False, model_dir=..., embedding=[...], whisper_model=...,
+                               respell={"Euler": "Oiler"})
 
 Each sentence (split as Kokoro splits) is generated with a fixed seed per sentence, then read back with
 Whisper. Its word timestamps time the script's words (Kokoro's cue helpers turn them into cue times).
@@ -107,11 +108,19 @@ def _script_words(sentence: str) -> list[str]:
     return [w for w in words if re.search(r"\w", w)]
 
 
-def _align(words: list[str], heard: list[dict], duration: float) -> tuple[float, list[dict]]:
+def _respell(text: str, respell: dict) -> str:
+    """`text` with each respelled word swapped for its respelling ("Euler" -> "Oiler"), as the voice should say it."""
+    for w in sorted(respell, key=len, reverse=True):
+        text = re.sub(r"(?<!\w)" + re.escape(w) + r"(?!\w)", lambda m, w=w: respell[w], text)
+    return text
+
+
+def _align(words: list[str], heard: list[dict], duration: float, said: list[str] | None = None) -> tuple[float, list[dict]]:
     """How closely `heard` matches the script's `words` (0–1), and each script word timed from what was heard.
-    Words Whisper missed share the time between their timed neighbours."""
+    `said`: each word as it was spoken (its respelling), compared in its place. Words Whisper missed share the
+    time between their timed neighbours."""
     a, a_word, b, b_word = [], [], [], []
-    for i, w in enumerate(words):
+    for i, w in enumerate(said or words):
         for t in _normalize(w):
             a.append(t)
             a_word.append(i)
@@ -181,15 +190,17 @@ def _silence(ms: int) -> np.ndarray:
 
 # ─── Narration ───────────────────────────────────────────────────────────
 
-def _sentence(text: str, tmp_wav: Path, synth, hear) -> tuple[np.ndarray, list[dict]]:
-    """The first take that matches the script, else the closest of TRIES; lead trimmed as Kokoro's."""
+def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.ndarray, list[dict]]:
+    """The first take that matches the script, else the closest of TRIES; lead trimmed as Kokoro's.
+    Respelled words are generated and matched respelled, and timed under the script's spelling."""
     words = _script_words(text)
+    said = [_respell(w, respell) for w in words]
     seed = zlib.crc32(text.encode()) & 0x7FFFFFFF
     best = None
     for attempt in range(TRIES):
-        pcm = synth(text, seed + attempt)
+        pcm = synth(_respell(text, respell), seed + attempt)
         _write_wav(pcm, tmp_wav)
-        ratio, timed = _align(words, hear(tmp_wav), len(pcm) / SR)
+        ratio, timed = _align(words, hear(tmp_wav), len(pcm) / SR, said)
         if best is None or ratio > best[0]:
             best = (ratio, pcm, timed, attempt)
         if ratio >= MATCH:
@@ -208,14 +219,14 @@ def _sentence(text: str, tmp_wav: Path, synth, hear) -> tuple[np.ndarray, list[d
     return pcm, timed
 
 
-def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, hear) -> tuple[dict, np.ndarray]:
+def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, hear, respell: dict) -> tuple[dict, np.ndarray]:
     """One segment, as tts_kokoro.generate_segment returns it, plus its audio."""
     clean_text, cues = _extract_cues(narration)
     sentence_data, parts = [], []
     cumulative = 0.0
     char_cursor = 0
     for i, sent in enumerate(_split_sentences(clean_text)):
-        pcm, words = _sentence(sent, audio_dir / f"{seg_key}_s{i}.take.wav", synth, hear)
+        pcm, words = _sentence(sent, audio_dir / f"{seg_key}_s{i}.take.wav", synth, hear, respell)
         _write_wav(pcm, audio_dir / f"{seg_key}_s{i}.wav")
         if i > 0:
             parts.append(_silence(gap_ms))
@@ -260,8 +271,11 @@ def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, 
     return {"duration": round(len(audio) / SR, 3), "sentences": sentence_data, "cues": cue_times, "file": str(seg_file)}, audio
 
 
-def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir, embedding, whisper_model) -> dict:
-    """Generate every scene in the cloned voice and save durations.json (tts_kokoro's schema)."""
+def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir, embedding, whisper_model,
+                      respell: dict | None = None) -> dict:
+    """Generate every scene in the cloned voice and save durations.json (tts_kokoro's schema).
+    `respell`: {word: how to say it}, the pronunciation list's respellings (Kokoro's sound codes don't apply)."""
+    respell = respell or {}
     audio_dir = Path(audio_dir)
     audio_dir.mkdir(parents=True, exist_ok=True)
     gap_ms, segment_gap_ms = (SHORT_GAP_MS, SHORT_SCENE_GAP_MS) if short else (GAP_MS, SCENE_GAP_MS)
@@ -273,7 +287,7 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
             parts, seg_results = [], {}
             for i, (seg_key, narration) in enumerate(scene_data["segments"].items()):
                 print(f"  {seg_key}:")
-                result, audio = _segment(seg_key, narration, audio_dir, gap_ms, synth, hear)
+                result, audio = _segment(seg_key, narration, audio_dir, gap_ms, synth, hear, respell)
                 if i > 0:
                     parts.append(_silence(segment_gap_ms))
                 parts.append(audio)
@@ -297,8 +311,9 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
 def _self_test() -> None:
     import tempfile
 
-    scenes = {"Scene1_A": {"segments": {"s1_seg1": "{START} The first sentence is right here. The second {MID} one comes out garbled."}}}
-    second = "The second one comes out garbled."
+    # The first sentence uses a respelled word: generated respelled, matched and timed as the script's word.
+    scenes = {"Scene1_A": {"segments": {"s1_seg1": "{START} Euler, Euler and Euler again. The second {MID} one comes out garbled."}}}
+    first, second = "Oiler, Oiler and Oiler again.", "The second one comes out garbled."
 
     def run(garble):
         """garble(attempt) -> how many of the second sentence's words Whisper mishears on that take."""
@@ -322,14 +337,17 @@ def _self_test() -> None:
 
         _load, _write_mp3 = fake_load, lambda pcm, path: Path(path).write_bytes(b"mp3")
         with tempfile.TemporaryDirectory() as d:
-            timing = generate_and_save(scenes, d, model_dir="m", embedding=[0.0] * 192, whisper_model="w")
+            timing = generate_and_save(scenes, d, model_dir="m", embedding=[0.0] * 192, whisper_model="w", respell={"Euler": "Oiler"})
             saved = json.loads((Path(d) / "durations.json").read_text())
         assert saved == json.loads(json.dumps(timing)), "durations.json holds what was returned"
         seg = saved["Scene1_A"]["segments"]["s1_seg1"]
         tries = [seed for t, seed in takes if t == second]
         assert len(tries) == 3 and len(set(tries)) == 3, tries
+        assert [t for t, _ in takes if t != second] == [first], "respelled, and it matched on the first take"
+        assert seg["sentences"][0]["text"] == "Euler, Euler and Euler again."
+        assert [w["text"] for w in seg["sentences"][0]["words"]] == ["Euler", "Euler", "and", "Euler", "again"]
         for s in seg["sentences"]:
-            assert [w["text"] for w in s["words"]] == s["text"].rstrip(".").split(), s
+            assert [w["text"] for w in s["words"]] == _script_words(s["text"]), s
             assert all(isinstance(w["start"], float) and w["end"] >= w["start"] for w in s["words"]), s
         assert set(seg["cues"]) == {"START", "MID"}, seg["cues"]
         assert saved["segments"] == {"s1_seg1": seg["duration"]}
