@@ -164,6 +164,13 @@ it("wide math, code and tables scroll inside their own box under the track", () 
 		const declarations = rulesFor(box).flatMap(style => style.declarations);
 		assert.ok(declarations.includes("overscroll-behavior-x: contain"), box);
 	}
+	// The board's display-math box never scrolls vertically: an 8px horizontal bar
+	// shrinks the client box below `scrollHeight` and a stray vertical bar then
+	// swallows the wheel before it can pan the board.
+	const mathBox = rulesFor(".lh-column-track .katex-display").flatMap(style => style.declarations);
+	assert.ok(mathBox.includes("max-height: var(--lh-column-fill, calc(100cqh - 2rem))"), "the equation is still capped to the column");
+	assert.ok(mathBox.includes("overflow-y: hidden"), "and never scrolls vertically");
+	assert.ok(!mathBox.includes("overflow-y: auto"), "a vertical bar would swallow the wheel before the board pans");
 	// Vertical mode keeps its own boxes untouched — the containment is column-scoped.
 	assert.deepEqual(declarationsFor(".katex-display"), ["overflow-x: auto", "overflow-y: hidden"]);
 });

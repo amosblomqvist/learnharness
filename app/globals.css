@@ -1036,7 +1036,7 @@ body {
 }
 
 /* Cap media and display math to `--lh-column-fill` so elements taller than one
- * column (including under zoom) scale or scroll instead of slicing at the fold. */
+ * column (including under zoom) scale or clip instead of slicing at the fold. */
 .lh-column-track img,
 .lh-column-track svg,
 .lh-column-track video {
@@ -1046,9 +1046,13 @@ body {
 	break-inside: avoid;
 }
 
+/* Display math scrolls sideways only. KaTeX glyphs overhang the line box by a few
+ * pixels, so with `overflow-y: auto` an 8px horizontal scrollbar shrank the client
+ * box enough to spawn a vertical bar, which also captured the wheel before the
+ * board could pan (`verticalScrollerAt`). */
 .lh-column-track .katex-display {
 	max-height: var(--lh-column-fill, calc(100cqh - 2rem));
-	overflow-y: auto;
+	overflow-y: hidden;
 }
 
 .lh-column-track [data-kbdrow],
