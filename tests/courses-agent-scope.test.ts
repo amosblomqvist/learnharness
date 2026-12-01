@@ -183,3 +183,33 @@ it("a session-file grant swapped for a symlink is refused, never promoted to a d
 	assert.throws(() => guardSourcePath(path.join(lecture, "diary.md"), after), /Access denied/);
 	assert.throws(() => guardSourcePath(path.join(privateDir, "diary.md"), after), /Access denied/);
 });
+
+
+it("visual PDF dispatch and runtime both use the chat course policy", async () => {
+	const { tinyPdf } = await import("./helpers/tiny-pdf.ts");
+	const { settingsStore } = await import("../src/store/settings.ts");
+	const { jobStore } = await import("../src/store/jobs.ts");
+	const { chatStore } = await import("../src/store/chats.ts");
+	const { createJobRunner } = await import("../src/agent/subagents/runner.ts");
+	const inside = path.join(cvDir, "allowed.pdf"), outside = path.join(vlaDir, "not-allowed.pdf");
+	fs.writeFileSync(inside, tinyPdf([{}])); fs.writeFileSync(outside, tinyPdf([{}]));
+	setFileAccessPolicy(fileAccessPolicy);
+	const beforeSettings = settingsStore.readSettings();
+	const beforeCourses = courseStore.read();
+	const chat = chatStore.createChat("Course PDF regression");
+	courseStore.write(applyCourseAction(beforeCourses, { action: "assign", sourceId: chat.id, courseId: "cv" }, { id: "", at: "t" }));
+	try {
+		settingsStore.writeSettings({ version: 1, agent: { fileAccess: { restricted: true, folders: [] } } });
+		const tools = jobTools({ chatId: chat.id, jobStore, spawn: () => {} });
+		await tools.visual!.execute!("allowed-course-pdf", { brief: "Find a figure", pdf: { path: inside, page: 1 } });
+		assert.ok(jobStore.findJobByToolCallId(chat.id, "allowed-course-pdf"));
+		settingsStore.writeSettings({ version: 1, agent: { fileAccess: { restricted: false, folders: [] } } });
+		const job = jobStore.createJob({ chatId: chat.id, toolCallId: "outside-at-runtime", kind: "visual", input: { brief: "Find a figure", pdf: { path: outside, page: 1 } } });
+		const runner = createJobRunner({ chatStore, jobStore, deliver: async () => {}, engineFor: () => ({ model: { id: "scope-test", provider: "test", api: "openai-responses", input: ["text", "image"] }, apiKey: "synthetic", thinkingLevel: "off" } as never) });
+		await runner.runJob(job.id);
+		assert.match(jobStore.getJob(job.id)?.error ?? "", /Access denied/);
+	} finally {
+		settingsStore.writeSettings(beforeSettings ?? { version: 1 });
+		courseStore.write(beforeCourses);
+	}
+});

@@ -116,3 +116,10 @@ it("the scan's protected-path predicate catches canonical aliases of protected h
 		fsMod.rmSync(base, { recursive: true, force: true });
 	}
 });
+
+
+it("assign rejects reserved source IDs after trimming whitespace", () => {
+	for (const sourceId of ["__proto__", "constructor", "prototype"]) {
+		assert.throws(() => parseCourseAction({ action: "assign", sourceId: ` ${sourceId} `, courseId: "cv" }), /Invalid source ID/);
+	}
+});

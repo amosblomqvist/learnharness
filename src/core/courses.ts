@@ -237,9 +237,10 @@ export function parseCourseAction(raw: unknown): CourseAction {
 		case "rename": return { action: "rename", id: str("id", "Course ID"), name: str("name", "Name") };
 		case "set-includes": return { action: "set-includes", id: str("id", "Course ID"), includes: list("includes") };
 		case "assign": {
-			if (r.sourceId === "__proto__" || r.sourceId === "constructor" || r.sourceId === "prototype") throw new Error("Invalid source ID.");
+			const sourceId = str("sourceId", "Source ID");
+			if (sourceId === "__proto__" || sourceId === "constructor" || sourceId === "prototype") throw new Error("Invalid source ID.");
 			if (r.courseId !== null && (typeof r.courseId !== "string" || !r.courseId)) throw new Error("Invalid course.");
-			return { action: "assign", sourceId: str("sourceId", "Source ID"), courseId: r.courseId as string | null };
+			return { action: "assign", sourceId, courseId: r.courseId as string | null };
 		}
 		case "add-folder": return { action: "add-folder", id: str("id", "Course ID"), path: str("path", "Folder path") };
 		case "remove-folder": return { action: "remove-folder", id: str("id", "Course ID"), folderId: str("folderId", "Folder ID") };

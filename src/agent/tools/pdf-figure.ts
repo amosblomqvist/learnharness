@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { renderOpenPdfPage, type PdfCrop } from "../subagents/headless.ts";
 import { openPdfBytes } from "../subagents/pdf-ops.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
+import { resolvePolicyForChat } from "./file-access.ts";
 import { learnerImageFromBytes, type LearnerImage } from "./learner-image.ts";
 
 /** Pages and crops render at about this long side; storage caps at 1600 too. */
@@ -79,10 +80,10 @@ async function readPdfFigureFile(absolute: string, signal?: AbortSignal): Promis
 	}
 }
 
-async function openFigurePdf(rawPath: string, page: number, signal?: AbortSignal) {
+async function openFigurePdf(rawPath: string, page: number, signal?: AbortSignal, chatId?: string) {
 	signal?.throwIfAborted();
 	// Reuse the shared file-access policy, including canonical/symlink checks.
-	const path = resolveSourcePath(rawPath);
+	const path = resolveSourcePath(rawPath, resolvePolicyForChat(chatId));
 	let opened: Awaited<ReturnType<typeof openPdfBytes>>;
 	try {
 		opened = await openPdfBytes(await readPdfFigureFile(path, signal), signal);
@@ -102,8 +103,8 @@ async function openFigurePdf(rawPath: string, page: number, signal?: AbortSignal
 }
 
 /** Dispatch-time gate: an unusable PDF or page fails the visual call. */
-export async function checkPdfPage(rawPath: string, page: number, signal?: AbortSignal): Promise<string> {
-	const { path, close } = await openFigurePdf(rawPath, page, signal);
+export async function checkPdfPage(rawPath: string, page: number, signal?: AbortSignal, chatId?: string): Promise<string> {
+	const { path, close } = await openFigurePdf(rawPath, page, signal, chatId);
 	await close();
 	signal?.throwIfAborted();
 	return path;
@@ -111,8 +112,8 @@ export async function checkPdfPage(rawPath: string, page: number, signal?: Abort
 
 /** Job-time recheck: open one authorized byte snapshot. The preview and
  * every crop use that same page, never re-open the path. */
-export async function loadPdfFigureSource(rawPath: string, page: number, signal?: AbortSignal): Promise<PdfFigureSource> {
-	const { path, doc, close } = await openFigurePdf(rawPath, page, signal);
+export async function loadPdfFigureSource(rawPath: string, page: number, signal?: AbortSignal, chatId?: string): Promise<PdfFigureSource> {
+	const { path, doc, close } = await openFigurePdf(rawPath, page, signal, chatId);
 	try {
 		signal?.throwIfAborted();
 		const sourcePage = await doc.getPage(page);
