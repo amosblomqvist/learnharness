@@ -16,16 +16,23 @@ import { mediaDeps, serverEnv } from "./video-media.ts";
  * folder under `<data>/tmp` while the fingerprint is made, and are deleted whatever happens.
  */
 
-export type SavedVoice = { id: string; name: string; embedding: number[]; createdAt: string; consentedAt: string };
+export type SavedVoice = { id: string; name: string; embedding: number[]; createdAt: string };
 export type VoiceSummary = Omit<SavedVoice, "embedding">;
 
 export class VoiceInputError extends Error {}
+/** The fingerprint couldn't be made (a tool problem, not the clip's length or format): the route answers 500. */
+export class VoiceEmbedError extends Error {
+	constructor(cause: unknown) {
+		super("Couldn't make a voice from that clip. Try another clip.", { cause });
+	}
+}
 
 export const MAX_VOICES = 4;
 const MAX_NAME = 30;
 const MIN_SECONDS = 10;
 const MAX_SECONDS = 60;
 const EMBEDDING_LENGTH = 192;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 /** Conversion stops a little past the limit, so a long upload never makes a long WAV. */
 const CONVERT_SECONDS = MAX_SECONDS + 1;
 const ID = /^[a-z0-9-]{1,64}$/;
@@ -79,14 +86,16 @@ const sweepOnce = () => { if (!V.swept) sweepTemps(); };
 
 function isVoice(v: unknown): v is SavedVoice {
 	const o = v as Partial<SavedVoice> | null;
-	return !!o && typeof o.id === "string" && ID.test(o.id) && typeof o.name === "string" && typeof o.createdAt === "string" && typeof o.consentedAt === "string"
+	return !!o && typeof o.id === "string" && ID.test(o.id) && typeof o.name === "string" && typeof o.createdAt === "string"
 		&& Array.isArray(o.embedding) && o.embedding.length === EMBEDDING_LENGTH && o.embedding.every((n) => typeof n === "number" && Number.isFinite(n));
 }
 
 function readVoice(file: string): SavedVoice | null {
 	try {
 		const v: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-		return isVoice(v) && file === voiceFile(v.id) ? v : null;
+		if (!isVoice(v) || file !== voiceFile(v.id)) return null;
+		const { id, name, embedding, createdAt } = v; // files from before the owner dropped the consent box also carry consentedAt
+		return { id, name, embedding, createdAt };
 	} catch {
 		return null;
 	}
@@ -102,7 +111,7 @@ function allVoices(): SavedVoice[] {
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
-const summary = ({ id, name, createdAt, consentedAt }: SavedVoice): VoiceSummary => ({ id, name, createdAt, consentedAt });
+const summary = ({ id, name, createdAt }: SavedVoice): VoiceSummary => ({ id, name, createdAt });
 
 /** The saved voices, oldest first, without their fingerprints. */
 export function listVoices(): VoiceSummary[] {
@@ -137,10 +146,8 @@ function newId(name: string): string {
 }
 
 /** Makes a voice from a 10–60 s clip: only its fingerprint is kept. */
-export async function addVoice(o: { name: string; bytes: Uint8Array; filename: string; consent: boolean }): Promise<VoiceSummary> {
+export async function addVoice(o: { name: string; bytes: Uint8Array; filename: string }): Promise<VoiceSummary> {
 	sweepTemps();
-	if (o.consent !== true) throw new VoiceInputError("Confirm that this is your voice, or that you have this person's permission to clone it.");
-	const consentedAt = new Date().toISOString();
 	const name = o.name.trim();
 	if (!name) throw new VoiceInputError("Give the voice a name.");
 	if (name.length > MAX_NAME) throw new VoiceInputError(`Use a name of up to ${MAX_NAME} characters.`);
@@ -149,6 +156,7 @@ export async function addVoice(o: { name: string; bytes: Uint8Array; filename: s
 	if (tools === "unsupported") throw new VoiceInputError("Cloned voices need a Mac with Apple silicon.");
 	if (tools !== "ready") throw new VoiceInputError("Voice tools aren't set up yet.");
 	if (o.bytes.byteLength === 0) throw new VoiceInputError("That file isn't audio we can read.");
+	if (o.bytes.byteLength > MAX_UPLOAD_BYTES) throw new VoiceInputError("That file is over 25 MB.");
 
 	fs.mkdirSync(tmpRoot(), { recursive: true });
 	const tmp = fs.mkdtempSync(path.join(tmpRoot(), "voice-"));
@@ -165,15 +173,19 @@ export async function addVoice(o: { name: string; bytes: Uint8Array; filename: s
 		// Tenths: a "60-second" export that measures 60.04 s still counts as 60.
 		const tenths = Math.round(seconds * 10) / 10;
 		if (tenths < MIN_SECONDS || tenths > MAX_SECONDS) throw new VoiceInputError(`Use a clip between ${MIN_SECONDS} and ${MAX_SECONDS} seconds.`);
-		embedding = await voiceDeps.embed(wav, tmp);
+		try {
+			embedding = await voiceDeps.embed(wav, tmp);
+		} catch (error) {
+			throw new VoiceEmbedError(error);
+		}
+		if (embedding.length !== EMBEDDING_LENGTH || !embedding.every((n) => Number.isFinite(n))) throw new VoiceEmbedError(new Error(`a fingerprint of ${embedding.length} numbers`));
 	} finally {
 		fs.rmSync(tmp, { recursive: true, force: true });
 		V.active.delete(tmp);
 	}
-	if (embedding.length !== EMBEDDING_LENGTH || !embedding.every((n) => Number.isFinite(n))) throw new Error("The voice fingerprint came out wrong.");
 
 	checkRoom(name); // another add may have landed meanwhile
-	const voice: SavedVoice = { id: newId(name), name, embedding, createdAt: new Date().toISOString(), consentedAt };
+	const voice: SavedVoice = { id: newId(name), name, embedding, createdAt: new Date().toISOString() };
 	fs.mkdirSync(voicesDir(), { recursive: true });
 	writeFileAtomicSync(voiceFile(voice.id), `${JSON.stringify(voice)}\n`);
 	return summary(voice);
