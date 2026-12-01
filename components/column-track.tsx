@@ -1,61 +1,41 @@
 "use client";
 /**
- * THE COLUMN TRACK (column-layout wave, T4): the board transcript's turns laid
- * left-to-right as panes that pan horizontally. The board is not a setting: it
- * is what the transcript becomes when the learner's measure fits the session
- * area as a pane (components/chat.tsx decides).
- * The dock is NOT a pane: the composer and the practice dock float over the
- * bottom of the board, pinned to the window, so they stay reachable wherever
- * the learner has panned to and never scroll away with the board. A waiting
- * question is the same dock's card (components/chat.tsx), not a pane.
+ * Horizontal multi-column transcript track. Layout mode is derived in
+ * `components/chat.tsx` from window width and the learner's transcript measure.
  *
- * The grouping IS the layout's grammar (groupMessagesIntoColumns): one pane
- * per learner exchange — a learner message and the teacher's reply to it —
- * and a pane of its own for scaffolding that is not an exchange (a sub-agent
- * steer delivery, the probe→teach handoff). New turns append on the right and
- * older ones move left; the TRACK is the vertical scroller as well as the
- * horizontal one (globals.css .lh-column-track), because a two-axis multicol
- * cannot scroll one column on its own.
+ * Turns are grouped by learner exchange (`groupMessagesIntoColumns`) and flow
+ * left-to-right across CSS multi-column panes, with new turns appending on the
+ * right. The composer and question dock float outside the track so they stay
+ * fixed while history pans underneath.
  *
- * The track follows the newest pane: while it sits at its right end, every new
- * turn and every streamed token pins it there again. A learner who pans back
- * into history stops the follow — the pane being read must not slide away
- * under them — and the right-edge disc (components/chat.tsx) resumes it.
- *
- * A vertical wheel pans the board. Two things come first: a wheel ON a
- * scrollbar moves that bar (the mechanism is scrollbarAxisAt), and a card under
- * the pointer that can still move vertically takes the whole step
- * (verticalScrollerAt). Only when neither applies does the step pan the board.
+ * The track pins to its right end as turns stream in, pauses auto-follow when
+ * the learner scrolls left into history, and routes vertical wheel input through
+ * hovered scrollbars and vertically scrollable cards before panning horizontally.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { LhViewMessage } from "@/src/core";
 import { isSubagentSteer, isProbeHandoff } from "./transcript-rows";
 
-/** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
+/** `useLayoutEffect` that falls back to `useEffect` during SSR. */
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-/** How close to the track's right end still counts as following the newest
- *  pane: fractional layout widths and a still-growing pane's first frame must
- *  not read as the learner scrolling into history. */
+/** Pixel tolerance from `scrollWidth - clientWidth` that still counts as pinned
+ *  to the right end: streamed content grows mid-frame faster than a scroll event
+ *  arrives, and sub-pixel layout rounding can leave `scrollLeft` a few pixels short. */
 export const COLUMN_STICK_SLACK = 32;
 
-/** One column pane: a learner exchange, or one piece of standalone
- *  scaffolding (see groupMessagesIntoColumns). */
+/** One pane in the board: a learner exchange or standalone scaffolding message. */
 export interface ColumnGroup {
-	/** Stable pane/React identity: the first message's id, or the group's
-	 *  position for legacy transcripts whose ids are empty. */
+	/** Stable React key: first message id, or `col-${startIndex}` when ids are empty. */
 	key: string;
-	/** The first message's index in the transcript — rows decide the phase
-	 *  seam and the streaming tail from absolute positions. */
+	/** Absolute transcript index of `messages[0]`, used for phase seams and tail state. */
 	startIndex: number;
 	messages: LhViewMessage[];
 }
 
-/** A learner's own turn: the message that opens an exchange. Mirrors the
- *  transcript's own branches — scaffolding deliveries (sub-agent steer, the
- *  probe→teach handoff) and marker cards (custom-message data parts, which
- *  render as cards rather than speech) are not learner turns. */
+/** True for a learner-authored message that opens a new exchange (excludes
+ *  sub-agent steers, probe→teach handoffs, and data-only marker cards). */
 function isLearnerTurn(message: LhViewMessage): boolean {
 	return message.role === "user"
 		&& !isSubagentSteer(message)
@@ -63,12 +43,10 @@ function isLearnerTurn(message: LhViewMessage): boolean {
 		&& !(message.parts.length > 0 && message.parts.every((part) => part.type.startsWith("data-")));
 }
 
-/** The layout's grouping: every learner exchange is ONE pane (its learner
- *  message plus the teacher's replies and any marker cards that follow it),
- *  while a sub-agent steer delivery or a probe→teach handoff — never part of
- *  an exchange, never a user bubble — is a pane of its own. Messages keep
- *  their transcript order and index (startIndex), so a pane renders exactly
- *  the rows the vertical column would render at that position. */
+/** Groups transcript messages into panes: each learner turn starts a pane that
+ *  collects subsequent assistant replies and marker cards, while sub-agent steers
+ *  and probe→teach handoffs get standalone panes. Preserves transcript order and
+ *  starting indices. */
 export function groupMessagesIntoColumns(messages: readonly LhViewMessage[]): ColumnGroup[] {
 	const groups: ColumnGroup[] = [];
 	const open = (message: LhViewMessage, index: number): ColumnGroup => {
@@ -85,10 +63,8 @@ export function groupMessagesIntoColumns(messages: readonly LhViewMessage[]): Co
 	return groups;
 }
 
-/** The block the learner is reading: the first visible box inside the
- *  leftmost visible column. Repagination moves every block to a new column, so
- *  this is the reference the board keeps in place across a content change (a
- *  click that expands a thinking block, a streamed token, a card that grows). */
+/** Returns the first visible block in the leftmost visible column so `ColumnTrack`
+ *  can restore its horizontal viewport offset after multi-column repagination. */
 export function columnAnchor(track: HTMLElement): { el: HTMLElement; left: number } | null {
 	const bounds = track.getBoundingClientRect();
 	for (const row of track.querySelectorAll<HTMLElement>(".lh-column-pane > *")) {
@@ -100,10 +76,8 @@ export function columnAnchor(track: HTMLElement): { el: HTMLElement; left: numbe
 	return null;
 }
 
-/** What the stick-to-right controller watches (pure, exported for tests): a
- *  new pane, a new message inside the newest pane, or text arriving in its
- *  last message — streaming appends inside one part, so its length is the
- *  only signal a token produces. */
+/** Content fingerprint for follow-mode updates: changes when a pane is added,
+ *  a message is appended to the newest pane, or streamed text grows in its last part. */
 export function columnTrackSignature(groups: readonly ColumnGroup[]): string {
 	const newest = groups.at(-1);
 	if (!newest) return "0";
@@ -112,10 +86,7 @@ export function columnTrackSignature(groups: readonly ColumnGroup[]): string {
 	return `${groups.length}:${newest.messages.length}:${last?.parts.length ?? 0}:${text}`;
 }
 
-/** The box's scrollbar gutters, from the difference between its border box and
- *  its content box: an 8px bar reads as 8 (the app styles one, app/globals.css).
- *  Overlay scrollbars read as 0 and take no pointer room, so there is nothing
- *  to hit — correctly. */
+/** Minimal layout box metrics used to detect pointer hits on classic scrollbar gutters. */
 export interface ScrollbarBox {
 	clientWidth: number;
 	clientHeight: number;
@@ -126,19 +97,16 @@ export interface ScrollbarBox {
 	getBoundingClientRect(): { left: number; top: number };
 }
 
-/** Which of `el`'s scrollbars the pointer sits ON, if any: "y" for the
- *  vertical bar, "x" for the horizontal one, null for the content.
- *
- *  Wheeling on a bar moves THAT bar, either axis (owner, 2026-11-28: "if mouse
- *  is on a scrollbar, scrolling scrolls that bar" — "should work for
- *  horizontal bars as well"). The axis matters because a vertical wheel over a
- *  horizontal bar does nothing natively, so the handler must translate it. */
+/** Returns `"y"` or `"x"` if `(clientX, clientY)` lies over `el`'s classic
+ *  scrollbar gutter (`offset - client`), or `null` over content. Used by the
+ *  wheel handler so vertical wheel gestures over a horizontal scrollbar scroll
+ *  that bar rather than panning the track. */
 export function scrollbarAxisAt(el: ScrollbarBox, clientX: number, clientY: number): "x" | "y" | null {
 	const rect = el.getBoundingClientRect();
 	const inWidth = clientX >= rect.left && clientX <= rect.left + el.offsetWidth;
 	const inHeight = clientY >= rect.top && clientY <= rect.top + el.offsetHeight;
 	if (!inWidth || !inHeight) return null;
-	// A gutter exists only where there is something to scroll.
+	// Only treat the gutter as active when the axis actually overflows.
 	const vGutter = el.offsetWidth - el.clientWidth;
 	if (vGutter > 0 && el.scrollHeight > el.clientHeight + 1
 		&& clientX >= rect.left + el.clientWidth) return "y";
@@ -148,14 +116,12 @@ export function scrollbarAxisAt(el: ScrollbarBox, clientX: number, clientY: numb
 	return null;
 }
 
-/** The scrollLeft that pins the track to its newest (rightmost) pane. */
+/** Maximum `scrollLeft` pinning the track to its rightmost content. */
 export function columnStickTarget(track: { scrollWidth: number; clientWidth: number }): number {
 	return Math.max(0, track.scrollWidth - track.clientWidth);
 }
 
-/** Following = the track sits at its right end. Scrolling left into history
- *  (or a reveal that centred an older pane) stops the follow; reaching the
- *  right end again — by hand or through Jump to latest — resumes it. */
+/** True when `scrollLeft` is within `slack` pixels of the track's right end. */
 export function columnAtRightEnd(
 	track: { scrollLeft: number; scrollWidth: number; clientWidth: number },
 	slack = COLUMN_STICK_SLACK,
@@ -164,68 +130,47 @@ export function columnAtRightEnd(
 	return limit - track.scrollLeft <= slack;
 }
 
-/** The narrowest column the board will draw (owner, 2026-11-28). */
+/** Floor width (px) for a single board column. */
 export const COLUMN_MIN_WIDTH = 200;
 
-/** The board appears once the session area holds this many columns of the
- *  learner's measure: at 2.5 the next column is already on screen, so the
- *  turns visibly continue to the right instead of sitting in one wide column
- *  that happens to be panned (owner, 2026-11-28). */
+/** Minimum visible columns required to activate board mode so adjacent columns
+ *  peek into view and establish horizontal flow. */
 export const COLUMN_FIT_RATIO = 2.5;
 
-/** The board column for a Transcript-width setting: the same text measure the
- *  vertical transcript gives at that setting, floored at COLUMN_MIN_WIDTH.
+/** Converts a Transcript-width setting (`rem`, or `null` for Full) into a board
+ *  column width in px, floored at `COLUMN_MIN_WIDTH`.
  *
- *  Vertical, the transcript box is (setting + 1)rem wide and its text is that
- *  minus 3rem of column padding minus the message's own ~34px — 82px in, and
- *  16px per setting step. A board column is the box the text sits in, and the
- *  pane adds that same ~34px, so the column is (setting - 2)rem: one setting,
- *  one line length, whether the turns read down or across (owner,
- *  2026-11-28 — the switch must not resize the text).
- *
- *  null = Full, which has no measure and therefore no board — it reads as the
- *  plain vertical transcript. */
+ *  Vertical mode renders `.lh-transcript-column` at `(setting + 1)rem` with `3rem`
+ *  of horizontal padding (`px-6`), leaving `(setting - 2)rem` for message content.
+ *  Using `(setting - 2)rem` as the board column width keeps line lengths identical
+ *  across vertical and board layouts. Returns `null` when Transcript width is `Full`. */
 export function boardColumnWidth(setting: number | null, rem: number): number | null {
 	if (setting === null) return null;
 	return Math.max(COLUMN_MIN_WIDTH, (setting - 2) * rem);
 }
 
-/** The board takes over when the session area (minus the track's own padding)
- *  is at least COLUMN_FIT_RATIO columns wide. */
+/** True when `availableWidth - padding` fits at least `COLUMN_FIT_RATIO` columns. */
 export function boardFits(availableWidth: number, columnWidth: number, padding: number): boolean {
 	if (!(columnWidth > 0)) return false;
 	return availableWidth - padding >= COLUMN_FIT_RATIO * columnWidth;
 }
 
 export interface ColumnTrackProps {
-	/** One pane per group, in transcript order (groupMessagesIntoColumns). */
+	/** Exchange panes in transcript order (`groupMessagesIntoColumns`). */
 	groups: readonly ColumnGroup[];
-	/** One pane's rows; the caller owns what a row is. */
+	/** Renders a single pane's rows. */
 	renderGroup: (group: ColumnGroup) => React.ReactNode;
-	/** The live tail of the newest turn (placeholder, compaction, errors) —
-	 *  the last pane's, since that is where the newest turn is. */
+	/** Live streaming/pending tail appended to the newest pane. */
 	tail?: React.ReactNode;
-	/** Reports the track as the session's transcript scope (citation reveal
-	 *  and the selection toolbar read it). */
+	/** Registers the track element as the transcript root for find-in-session and citations. */
 	onTrackElement?: (element: HTMLDivElement | null) => void;
-	/** The measure the board actually uses, in px, when the learner's
-	 *  transcript width has to be clamped to keep two panes on screen. Unset
-	 *  = the stylesheet's --lh-column-width. */
+	/** Computed column width in px (`boardColumnWidth`); falls back to CSS `--lh-column-width`. */
 	columnWidthPx?: number;
-	/** An open question owns the screen (owner, 2026-11-29: "scrolling
-	 *  horizontally shouldnt be a thing when viewing question"): the board stops
-	 *  panning under it, by wheel and by bar. The columns stay laid out — nothing
-	 *  reflows — they just stop moving. */
+	/** Disables horizontal panning (wheel and scrollbar) while a question overlay is open. */
 	lockHorizontal?: boolean;
 }
 
-/** The box a vertical wheel should scroll instead of the board: the nearest
- *  ancestor of `target` (up to, never including, the track) that can still
- *  move vertically in the wheel's direction. A card that scrolls itself takes
- *  the gesture, and so does the question card (owner, 2026-11-29: "scrolling on
- *  a card that can be scrolled vertically should scroll through it vertically
- *  instead of global horizontal scroll"). At its end the board pans again, so
- *  the gesture is never swallowed. */
+/** Minimal layout box metrics for vertical scroll containment checks. */
 export interface VerticalScrollerBox {
 	scrollTop: number;
 	scrollHeight: number;
@@ -234,6 +179,9 @@ export interface VerticalScrollerBox {
 	parentElement: VerticalScrollerBox | null;
 }
 
+/** Nearest ancestor of `target` inside `track` that has `overflow-y: auto|scroll`
+ *  and remaining scroll room in `delta`'s direction, or `null` if the wheel
+ *  gesture should fall through to horizontal track panning. */
 export function verticalScrollerAt(
 	target: VerticalScrollerBox | null,
 	track: VerticalScrollerBox,
@@ -242,13 +190,9 @@ export function verticalScrollerAt(
 ): VerticalScrollerBox | null {
 	if (delta === 0) return null;
 	for (let el = target; el && el !== track; el = el.parentElement) {
-		// Only a box that really scrolls owns the wheel. Content that merely
-		// overflows a visible box (a long paragraph, a tall wrapper) reports
-		// scrollHeight over clientHeight and scrollTop pinned at 0: counting it
-		// made the wheel die on the way down and pass on the way up, which is
-		// the asymmetry this rule exists to remove (owner, 2026-11-29:
-		// "weirdly baised towards scrolling up, scrolling down never takes
-		// priority").
+		// Require explicit vertical scroll overflow: elements with `overflow-y: visible`
+		// can report `scrollHeight > clientHeight` with `scrollTop === 0`, which would
+		// falsely intercept downward wheel events at scroll boundaries.
 		if (!/auto|scroll/.test(overflowYOf(el))) continue;
 		if (el.scrollHeight <= el.clientHeight + 1) continue;
 		const room = delta > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
@@ -265,14 +209,10 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 	const followingRef = useRef(following);
 	followingRef.current = following;
 	const signature = columnTrackSignature(groups);
-	// Null on mount: the first run pins the freshly laid-out track to its newest
-	// pane (a session opens on the latest turn, exactly like the vertical column).
+	// Null on mount so the initial layout pins to the newest pane.
 	const lastSignatureRef = useRef<string | null>(null);
-	// The block the learner is reading, and where it sat. Multi-column flow
-	// re-paginates the WHOLE board whenever any block changes height, so a click
-	// in the newest rows silently moves every older block to another column: the
-	// reader stays at the same scrollLeft and their history is gone. This anchor
-	// is scrolled back into place after every render.
+	// Tracks the first visible block in the leftmost visible column so horizontal
+	// scroll position can be compensated when multi-column flow repaginates.
 	const anchorRef = useRef<{ el: HTMLElement; left: number } | null>(null);
 
 	const pinToLatest = useCallback(() => {
@@ -280,31 +220,18 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		if (track) track.scrollLeft = columnStickTarget(track);
 	}, []);
 
-	// The board ends in half a column of air (globals.css, data-testid=
-	// "column-end-air"): the spacer sits just past the last content column, and
-	// the last column moves on every reflow, so its left is measured, not styled.
-	// Writes only on change; runs on every commit.
+	// Positions `[data-testid="column-end-air"]` at the right edge of the last column
+	// so the track's native scroll range includes half a column of trailing breathing room.
 	const syncEndAir = useCallback(() => {
 		const track = trackRef.current;
 		const air = endAirRef.current;
 		if (!track || !air || typeof getComputedStyle !== "function") return;
-		// Where the content ends is read from the SCROLLER, not from the panes'
-		// boxes (owner, 2026-11-29: "it happens when making board smaller ... started
-		// happening after messing around with animations"). Pane rects are
-		// viewport-relative and a resize leaves them reporting the previous layout
-		// for a frame; adding scrollLeft on top of that overshot, the spacer sat
-		// far right, and every later measurement read its own inflation back.
-		// Hiding the spacer for the read removes it from the number entirely: it is
-		// out of flow, so the columns do not move while it is hidden.
+		// Measure `track.scrollWidth` with the spacer temporarily hidden so a previous
+		// spacer position cannot inflate the reading during resizes. Save and restore
+		// `scrollLeft` so Chromium does not clamp scroll position backward while hidden.
 		const inline = air.style.display;
-		// Hiding the spacer shrinks the scroll range for the duration of the read,
-		// so if the learner is scrolled into the air Chromium clamps scrollLeft
-		// backwards on the forced layout — a visible snap on every update. Save it
-		// and put it back (oracle review, 2026-11-29).
 		const scrollLeft = track.scrollLeft;
 		air.style.display = "none";
-		// padding-inline-end, not -right: the air is after the last column, which is
-		// the inline end in either direction.
 		const contentRight = track.scrollWidth - (Number.parseFloat(getComputedStyle(track).paddingInlineEnd) || 0);
 		air.style.display = inline;
 		if (track.scrollLeft !== scrollLeft) track.scrollLeft = scrollLeft;
@@ -312,11 +239,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		if ((Number.parseFloat(air.style.left) || 0) !== next) air.style.left = `${next}px`;
 	}, []);
 
-	// Keep the anchor where the learner left it. Reading the previous anchor's
-	// new position and correcting scrollLeft by that delta restores the view even
-	// though the fragment moved to a different column (or a different scroll
-	// range entirely). Following the newest pane takes precedence: while the
-	// track sits at its right end the board is meant to move.
+	// Restore the reading anchor's viewport offset when content changes repaginate
+	// older columns while auto-follow is paused, then resync the trailing spacer.
 	useIsoLayoutEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
@@ -327,17 +251,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		}
 		anchorRef.current = columnAnchor(track);
 		syncEndAir();
-		// Keyed on what can move a block, not on nothing and not on every commit.
-		// `syncEndAir` hides the spacer and reads scrollWidth, which forces two
-		// synchronous layouts; run on every render and the whole layout switch
-		// stutters (owner, 2026-11-29: "layout change got a lot worse"). The
-		// previous deps array was the other extreme — `syncEndAir` never changes,
-		// so the effect was mount-only and the anchor was never restored at all.
+		// Keyed on `signature` and `following` (not every render) because `syncEndAir`
+		// forces synchronous layout reads when hiding and restoring the spacer.
 	}, [signature, following]);
 
-	// One pane, whichever shape it takes: the empty-session pane (which holds
-	// nothing but the live tail) and a group's pane share every attribute, so
-	// they are built here rather than twice in the markup.
+	// Shared pane wrapper for both empty sessions (tail-only) and message groups.
 	const pane = (key: string, rows: React.ReactNode, newest: boolean) => (
 		<div
 			key={key}
@@ -351,28 +269,21 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		</div>
 	);
 
-	// New/streaming content pins the track to its right end — unless the
-	// learner panned back into history, in which case their pane stays put.
+	// Pin to the right end on new turns or streamed tokens unless the learner scrolled left.
 	useIsoLayoutEffect(() => {
 		if (signature === lastSignatureRef.current) return;
 		lastSignatureRef.current = signature;
 		if (followingRef.current) pinToLatest();
 	}, [signature, pinToLatest]);
 
-	// The transcript keeps growing after the first paint (fonts, KaTeX, diagrams,
-	// a streamed turn) and that growth happens without a signature change — a
-	// click that expands a thinking block is the same thing: the newest pane gets
-	// taller and the board has to follow it, or the new content lands off-screen.
-	// The track's own box never changes size in that case, so observe the newest
-	// pane (and the track, for window resizes).
+	// Reposition trailing air and maintain right-end pin as async content (fonts,
+	// KaTeX, diagrams, expanded blocks) or window resizes change layout dimensions.
 	useEffect(() => {
 		if (typeof ResizeObserver === "undefined") return;
 		const track = trackRef.current;
 		const observer = new ResizeObserver(() => {
-			// Air first, pin second (oracle review, 2026-11-29): syncEndAir extends
-			// scrollWidth by up to half a column, so pinning to the OLD right end
-			// first left the track short of it — the next scroll event then read as
-			// "panned into history" and follow mode dropped.
+			// Run `syncEndAir` before `pinToLatest` so `scrollWidth` includes the updated
+			// spacer offset; pinning first would leave `scrollLeft` short and drop follow mode.
 			syncEndAir();
 			if (followingRef.current) pinToLatest();
 		});
@@ -382,14 +293,11 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		return () => observer.disconnect();
 	}, [pinToLatest, signature, syncEndAir]);
 
-	// The scroll position IS the follow state: a scroll event that leaves the
-	// right end is the learner (or a reveal) moving into history.
+	// Update follow state and reading anchor from native scroll events without overriding `scrollLeft`.
 	useEffect(() => {
 		const track = trackRef.current;
 		if (!track) return;
 		const onScroll = () => {
-			// Nothing here writes the scroll position back: a held bar stays exactly
-			// where the browser put it, which is the whole point.
 			setFollowing(columnAtRightEnd(track));
 			anchorRef.current = columnAnchor(track);
 		};
@@ -402,8 +310,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		return () => onTrackElement?.(null);
 	}, [onTrackElement]);
 
-	// A vertical wheel pans the board horizontally. Native listener: React's
-	// onWheel is passive and could not prevent the page from scrolling instead.
+	// Route wheel gestures through hovered scrollbars and nested vertical scrollers
+	// before panning the board horizontally (non-passive so `preventDefault` works).
 	const lockRef = useRef(lockHorizontal);
 	lockRef.current = lockHorizontal;
 	useEffect(() => {
@@ -411,11 +319,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 		if (!track) return;
 		const onWheel = (event: WheelEvent) => {
 			const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-			// A wheel ON a scrollbar is that bar's own gesture, at any depth: a
-			// card's vertical bar, a formula's horizontal one. Scroll THAT bar,
-			// on ITS axis, instead of panning the board under the pointer. The
-			// vertical wheel is translated for a horizontal bar, because a
-			// vertical wheel over one does nothing on its own.
+			// 1. A wheel directly over a scrollbar moves that scrollbar along its own axis
+			//    (translating vertical wheel delta for horizontal bars).
 			for (let el = event.target instanceof HTMLElement ? event.target : null; el && el !== track; el = el.parentElement) {
 				const axis = scrollbarAxisAt(el, event.clientX, event.clientY);
 				if (!axis) continue;
@@ -426,13 +331,8 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				}
 				return;
 			}
-			// One rule, both directions, same speed: while a card under the pointer
-			// can still move vertically, the whole step goes to it; the moment it
-			// cannot, the whole step pans the board. No share of the step is
-			// carved off by how much room the card had left, so a slow gesture and
-			// a fast one behave the same (owner, 2026-11-29: "not sure im a fan of
-			// speed here we are not doing tactile"). The gesture is consumed
-			// either way, so nothing scrolls twice.
+			// 2. Otherwise, let the nearest nested vertical scroller consume the full step
+			//    until it hits its boundary, then hand off cleanly to horizontal panning.
 			const nested = verticalScrollerAt(
 				event.target instanceof HTMLElement ? event.target : null,
 				track,
@@ -444,15 +344,9 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				event.preventDefault();
 				return;
 			}
-			// An open question owns the screen: the gesture belongs to its reading
-			// field, and the history behind it stays exactly where it is.
+			// 3. Pan the board horizontally unless locked by an open question overlay.
 			if (lockRef.current) return;
 			if (delta === 0 || track.scrollWidth <= track.clientWidth) return;
-			// The board's end is the scroller's own end: no limit, no snap, no
-			// transform, nothing to fight the scrollbar over (owner, 2026-11-29: "the
-			// scroll horizontal overscroll is bad", "holding the scroll bard at end
-			// still causes it to freak out"). The air at the end is the spacer above,
-			// and the track's own end is the limit.
 			track.scrollLeft += delta;
 			event.preventDefault();
 		};
@@ -470,51 +364,29 @@ export function ColumnTrack({ groups, renderGroup, tail, onTrackElement, columnW
 				className={lockHorizontal ? "lh-column-track overflow-x-hidden" : "lh-column-track"}
 				style={columnWidthPx ? ({ "--lh-column-width": `${Math.round(columnWidthPx)}px` } as CSSProperties) : undefined}
 			>
-				{/* The fragmented box is exactly ONE column wide, so the browser's
-				 * used column width IS the learner's measure; every further column
-				 * is an overflow column spilling to the right inside the track. A
-				 * multicol as wide as the whole track would resolve to a single
-				 * column of track width — cards laid out 1350px wide in a 650px
-				 * pane (owner's report, 2026-11-28). */}
+				{/* Sized to one column width so `column-width` resolves to the learner's
+					measure and additional columns spill horizontally into the track. */}
 				<div data-testid="column-board" className="lh-column-board">
 					{groups.length === 0
 						? pane("empty", null, true)
 						: groups.map((group, index) => pane(group.key, renderGroup(group), index === groups.length - 1))}
 				</div>
-				{/* The board's trailing air (see globals.css): placed by syncEndAir,
-				    sized by the stylesheet, invisible to the pointer. */}
+				{/* Trailing half-column spacer positioned at `scrollWidth - paddingInlineEnd`
+				    by `syncEndAir` (not a pane rect, which lags during resizes). */}
 				<div data-testid="column-end-air" ref={endAirRef} aria-hidden="true" />
 			</div>
-			{/* The end of the board fades in from the right (owner, 2026-11-29:
-			    "gradient emanating from spacer to last last column horizontally
-			    towards left"): the breathing column and the last slices of the final
-			    text column dissolve into the page instead of being cut by the edge.
-			    The width is the end column's kept third plus a generous tail, and it
-			    passes pointer events straight through so the scrollbar still works. */}
+			{/* Right-edge fade dissolving the trailing column into the background;
+				`overflow-hidden` clips the shifted gradient box so it cannot extend body scroll. */}
 			<div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-				{/* Clipped by the wrapper above: half of the gradient hangs past the
-				    board's edge, and a transform outside a box counts in the page's own
-				    scrollable overflow — it put a horizontal scrollbar on the window
-				    (owner, 2026-11-29: "I now have two horizontal scroll bars and a
-				    vertical one for the entire board"). */}
 				<div
 					className="absolute inset-y-0 right-0"
 					style={{
-						/* The box is the whole fade, gentle enough to read as air, but half
-						   of it hangs past the board's edge (owner, 2026-11-29: "move grad
-						   to right instead of dividing it"): only the tail is on screen, so
-						   the page whitens at the very edge instead of half way across the
-						   last column. */
 						width: "calc(var(--lh-column-width, 68ch) * 0.45 + 10rem)",
 						transform: "translateX(50%)",
 						background: "linear-gradient(to left, var(--background) 45%, transparent)",
 					}}
 				/>
 			</div>
-			{/* No "Jump to latest" pill at the bottom of the screen (owner,
-			    2026-11-29: "remove jump to latest at bottom of screen please"): the
-			    board's way back is the disc at the middle of the right edge, in the
-			    direction the board actually grows. */}
 		</div>
 	);
 }

@@ -265,17 +265,10 @@ body {
 	line-height: 1.25;
 }
 
-/* Thin scrollbar (app-wide): dark thumb, transparent track.
- *
- * Chromium gets this from the ::-webkit-scrollbar rules below and from NOTHING
- * else. Setting `scrollbar-width` or `scrollbar-color` on an element makes
- * Chromium ignore the ::-webkit-scrollbar pseudo-elements and paint the
- * scrollbar itself, track colour included — and that self-painted track is the
- * white plate the owner keeps seeing ("the first is white while the second is
- * grey. I want the first gone", still white after the track colour was named).
- * Owning every part of the scrollbar is the only way to have no plate at all.
- *
- * Firefox has no pseudo-elements, so it gets the two properties instead. */
+/* Thin dark scrollbar with a transparent track.
+ * Setting `scrollbar-width` / `scrollbar-color` in Chromium disables
+ * `::-webkit-scrollbar` and paints an opaque track background, so gate the
+ * standard properties to engines without `::-webkit-scrollbar` (Firefox). */
 @supports not selector(::-webkit-scrollbar) {
 	* {
 		scrollbar-width: thin;
@@ -283,11 +276,8 @@ body {
 	}
 }
 
-/* The scrollbar element itself carries a background of its own in Blink, and a
- * transparent track alone leaves that white plate showing behind the pill (owner,
- * 2026-11-29: "scroll bar background in cards is white rectangle but bars are grey
- * long pills" — "you can just remove the white rectangle and keep the bar"). Every
- * part of it is transparent here; only the thumb paints. */
+/* Keep the scrollbar container and track parts transparent in Blink so only
+ * the thumb renders. */
 ::-webkit-scrollbar {
 	width: 8px;
 	height: 8px;
@@ -467,20 +457,15 @@ body {
 	overflow-y: hidden;
 }
 
-/* The slack a formula's scroll box is allowed beyond its container before it
- * starts scrolling (owner, 2026-11-28). Bigger = fewer bars on formulas that
- * only just exceed the measure. */
+/* Extra horizontal tolerance before an inline formula's scroll box activates. */
 [data-session-surface] {
 	--lh-math-box-slack: 1rem;
 }
 
-/* Inline code and inline math never wrap on the session page (owner,
- * session-appearance-layout): a split box or formula reads badly. A span
- * moves to the next line whole; one wider than its column scrolls sideways
- * as the last resort (the adaptive question layout widens the card first).
- * inline-block + baseline-source:first keeps the text on the line's
- * baseline; a scroller's baseline would otherwise drop to its bottom edge.
- * (KaTeX's glyph room: below.) */
+/* Inline code and inline math never wrap: a split box or formula reads badly.
+ * The span moves to the next line whole and scrolls sideways only when it is
+ * wider than its container. `inline-block` + `baseline-source: first` keeps the
+ * text on the line's baseline (a scroller's baseline is its bottom edge). */
 [data-session-surface] [data-streamdown="inline-code"],
 [data-session-surface] :not(.katex-display) > .katex {
 	display: inline-block;
@@ -491,18 +476,15 @@ body {
 	vertical-align: baseline;
 	baseline-source: first;
 }
-/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
- * (the padding above) may reach past the last row by a fraction of a pixel,
- * which would otherwise make the wrapper scroll vertically. */
+/* A table's wrapper scrolls sideways only: inline glyph room can reach a
+ * fraction of a pixel past the last row and would trigger a vertical bar. */
 [data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
 	overflow-y: hidden;
 }
 
-/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
- * a line may otherwise break between an inline-block and a comma. The glued
- * GROUP is then the unit that moves and, when wider than its column,
- * scrolls — the punctuation included, never clipped outside it. Inside a
- * group the spans themselves neither scroll nor cap their width. */
+/* Keep trailing punctuation attached to inline code or math (components/md-nobreak.ts).
+ * The `.lh-nobreak` wrapper acts as the single horizontal scroll container when the
+ * glued group exceeds column width; inner spans give up their own overflow below. */
 [data-session-surface] .lh-nobreak {
 	display: inline-block;
 	max-width: calc(100% + var(--lh-math-box-slack, 1rem));
@@ -512,34 +494,24 @@ body {
 	vertical-align: baseline;
 	baseline-source: first;
 }
-/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
- * margin, so lines keep their height) keeps the clip and the scroller off
- * them — on the formula's own scroller, or on its group's. */
+/* KaTeX glyphs overhang their boxes; balanced padding and negative margins prevent
+ * clipping without altering line height. The cap restores the 0.4em margin delta
+ * inside shrink-to-fit parents and adds --lh-math-box-slack before scrolling. */
 [data-session-surface] :not(.katex-display) > .katex,
 [data-session-surface] .lh-nobreak:has(.katex) {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
-	/* The side margins shrink a shrink-to-fit parent (an option label) by
-	   0.4em, so the cap has to give that back; on top of that the box gets
-	   --lh-math-box-slack of room (owner, 2026-11-28: "just increase the size
-	   of the bounding box") so a formula that is a hair too wide does not grow
-	   a scrollbar it does not need. Set the knob on [data-session-surface]. */
 	max-width: calc(100% + 0.4em + var(--lh-math-box-slack, 1rem));
 }
-/* ONE box scrolls a formula, never two (owner, 2026-11-28: "some expressions
- * sometimes get two horizontal scrolling bars, like if it was inside two
- * boxes"). Inside a glued group the GROUP is the scroller; the formula's own
- * box gives up its cap and its overflow. The doubled .katex is deliberate: it
- * lifts the selector to 0,4,0 so it outranks the inline-box rule
- * ([data-session-surface] :not(.katex-display) > .katex, 0,3,0) instead of
- * depending on source order — that rule re-armed overflow-x: auto on a box that
- * already sat inside a scroller, which is the second bar. */
+/* Prevent nested horizontal scrollbars inside `.lh-nobreak` groups: the outer
+ * group owns scrolling, while inner spans relinquish their width cap and overflow.
+ * Doubled `.katex` raises specificity to (0,4,0) to beat the standalone rule above. */
 [data-session-surface] .lh-nobreak [data-streamdown="inline-code"],
 [data-session-surface] .lh-nobreak .katex.katex {
 	max-width: none;
 	overflow: visible;
 }
-/* (Display math is a block, never glued: every formula in a group is inline.) */
+/* Display math is block-level and never wrapped in `.lh-nobreak`. */
 [data-session-surface] .lh-nobreak .katex {
 	padding: 0;
 	margin: 0;
@@ -899,22 +871,16 @@ body {
 }
 
 /* ============================================================
- * Hybrid column layout — the CSS primitives for the board. The
- * layout is decided by the measure (components/chat.tsx), not
- * chosen. Everything here is scoped under .lh-column-track /
- * .lh-column-pane, so vertical mode is untouched.
+ * Horizontal multi-column board layout (components/column-track.tsx).
+ * Activated automatically when window width fits >= 2.5 columns of the
+ * learner's transcript measure; scoped to .lh-column-track so vertical
+ * mode (.lh-transcript-column) is unaffected.
  * ============================================================ */
 
-/* The horizontal multi-column flow (the transcript's measure). Content fills
- * column 1 top-to-bottom, then spills automatically into column 2 to the
- * right, with horizontal scrolling only.
- * Absolutely positioned so its height is DEFINITE: multi-column
- * fragmentation only works against a definite block size, otherwise the
- * browser piles every row into one clipped column.
- * overflow-y: auto is a safety valve, not a reading mode: a block is
- * atomic (below), so a single block taller than one column has nowhere to
- * break and would be clipped by `hidden`; with auto the rare one can still
- * be reached. When every block fits, no vertical scrollbar appears. */
+/* Horizontal scrollport with a definite block height (`position: absolute; inset: 0`)
+ * required for CSS multi-column fragmentation. `overflow-y: auto` is a fallback
+ * for any single atomic block taller than one column; `container-type: size`
+ * exposes the track's inner height as `100cqh` for block height caps. */
 .lh-column-track {
 	position: absolute;
 	inset: 0;
@@ -922,36 +888,18 @@ body {
 	overflow-x: auto;
 	overflow-y: auto;
 	overscroll-behavior-x: contain;
-	/* One edge on all four sides of a column (owner, 2026-11-29: "columns height
-	 * could be increased to use same margin as above"): the foot used to be 6rem
-	 * against a 1.5rem head, so every column stopped short of the bottom with a
-	 * margin four times as thick as the top one. Both are this number now, so
-	 * the columns are taller by the difference and end level with the head.
-	 * Every cap that fills a column reads --lh-column-fill, which subtracts the
-	 * edge twice, so cards and pictures end where the column ends. */
+	/* Symmetric top/bottom padding; `--lh-column-fill` is the usable column height. */
 	--lh-column-edge: 1.5rem;
 	--lh-column-fill: calc(100cqh - 2 * var(--lh-column-edge));
 	padding: var(--lh-column-edge) 2rem;
-	/* Paint containment: the board's paint work stays inside this box — it clips
-	 * ink overflow and scopes paint invalidation. It does NOT isolate the board
-	 * from the document's atomic layer commit (only a separate WebContents
-	 * would). It already clips (overflow auto); this says so to the engine. */
+	/* Clip ink overflow and scope paint invalidation to the scrollport. */
 	contain: paint;
-
-	/* The room there is to display a block: this box's own height. A size
-	 * query container makes it readable from inside as 100cqh, so a cap can
-	 * be a fraction of the space that actually exists instead of a number
-	 * measured in JavaScript and left stale by the next resize. */
 	container-type: size;
 }
 
-/* The fragmented box: exactly ONE column wide, so the used column width is the
- * learner's measure (-—lh-column-width, set by components/settings/
- * appearance.tsx; unset = Full keeps 68ch) and every later column is an
- * overflow column spilling right inside the scrolling track. This width is
- * load-bearing: the same multicol properties on a box as wide as the whole
- * track resolve to a SINGLE column of track width, and the turn cards lay out
- * a full track wide inside it instead of at the measure. */
+/* Sized to exactly one column width so `column-width` resolves to the learner's
+ * measure (`--lh-column-width`, default `68ch`) and subsequent columns spill
+ * horizontally into the track's overflow. */
 .lh-column-board {
 	width: var(--lh-column-width, 68ch);
 	height: 100%;
@@ -960,16 +908,9 @@ body {
 	column-fill: auto;
 }
 
-/* The breathing room the board ends on (owner, 2026-11-29: "add a single column
- * spacer at end of history for breathing room" -> "padding of half a column
- * width"). Half a column of air to the right of the LAST column, placed by
- * JavaScript (components/column-track.tsx, data-testid="column-end-air").
- * Measurement, not stylesheet, because neither of the pure-CSS routes works:
- * the board's own trailing padding does not extend the scroller's overflow,
- * and a spacer COLUMN is always a full measure ("very wide"). 1px tall and
- * pointer-transparent: it only extends the track's NATIVE scroll range, so the
- * drag, the fling and the stick-to-right all end there with nothing to fight
- * the scrollbar over. */
+/* Trailing half-column spacer positioned from the scroller's content end
+ * (`scrollWidth - paddingInlineEnd`, not a pane rect, which lags during resizes
+ * and compounds `scrollWidth`) by `syncEndAir` in `components/column-track.tsx`. */
 .lh-column-track [data-testid="column-end-air"] {
 	position: absolute;
 	top: 0;
@@ -979,18 +920,13 @@ body {
 	pointer-events: none;
 }
 
-/* The last pane's bottom padding would be a fragment of its own — a whole
- * empty column at the end (owner, 2026-11-29). The air after the history
- * is the spacer's job. */
+/* Avoid trailing pane padding creating an empty column at the end of the board. */
 .lh-column-track [data-testid="column-pane"]:last-child {
 	padding-bottom: 0;
 }
 
-/* No lone line over a column break (owner, 2026-11-29: "when render is big
- * enough, a single line from last column goes into a new column being mostly
- * white which looked like an extra spacer"). A paragraph that would leave a
- * single line at the top or the bottom of a column takes two lines with it
- * instead, so the board never ends in a nearly-blank column of one line. */
+/* Require at least two lines on either side of a column break so a single
+ * stranded line never starts a fresh, mostly blank column at the end of the board. */
 .lh-column-track p,
 .lh-column-track li,
 .lh-column-track blockquote,
@@ -1003,10 +939,7 @@ body {
 	display: block;
 }
 
-/* The answered card dissolves into its column (owner, 2026-11-29: "animation of
- * card should be it dissolves into it's spot so fades calmly"), at the same 500ms
- * read as breathing in. Opacity only: the board pans right at the same moment,
- * and anything more than a fade competes with that movement. */
+/* Opacity-only fade when a submitted card settles into history while the track pans. */
 @keyframes lh-answer-settle {
 	from { opacity: 0; }
 	to { opacity: 1; }
@@ -1018,19 +951,14 @@ body {
 	}
 }
 
-/* Vertical mode skips off-screen older turns with content-visibility: auto.
- * Inside CSS multi-column, a skipped row becomes a single monolithic blank box
- * of its remembered block size, which turns history white and makes scrollWidth
- * and scrollbars oscillate violently at the right end. */
+/* Disable vertical-mode `content-visibility: auto` skipping inside multi-column,
+ * where off-screen skipped rows render as blank placeholders and destabilize `scrollWidth`. */
 .lh-column-track [data-older-transcript-row] {
 	content-visibility: visible;
 	contain-intrinsic-block-size: none;
 }
 
-
-/* Wide math, code and tables keep their own horizontal scroll box in
- * column mode instead of panning the outer track (the same boxes the
- * vertical rules above already give overflow-x: auto). */
+/* Keep horizontal wheel/trackpad overscroll inside wide blocks instead of panning the track. */
 .lh-column-track .katex-display,
 .lh-column-track :not(.katex-display) > .katex,
 .lh-column-track [data-testid="md-table"] > .overflow-x-auto,
@@ -1038,18 +966,10 @@ body {
 	overscroll-behavior-x: contain;
 }
 
-/* Inline math flows in the line, it never owns a scroll box (owner,
- * 2026-11-29: "inline math is displayed at bottom of prev column, text moves
- * to next column with holes"). In vertical mode a formula IS its own scroll
- * container — an atomic inline-block (the [data-session-surface] rule above,
- * 0,3,0) — and Blink's multicol layer breaks the line AROUND an atomic inline
- * taller than the room left in the column: the words move into the next
- * column while the formula's box stays painted at the bottom of the current
- * one. Here the container is unwrapped — no box is ever left where a column
- * break can sit around it. The doubled classes keep these at 0,4,0 so they
- * beat the vertical-mode rules regardless of source order. Display math
- * (.katex-display) is untouched: it is a block, and the atomic rule below
- * moves it whole. */
+/* Unwrap inline math and `.lh-nobreak` groups to `display: inline` in column mode:
+ * Blink breaks lines around atomic `inline-block` elements near a column bottom,
+ * stranding the formula at the foot of the previous column. Doubled classes give
+ * (0,4,0) specificity to override the vertical-mode rules above. */
 .lh-column-track :not(.katex-display) > .katex.katex,
 .lh-column-track .lh-nobreak.lh-nobreak,
 .lh-column-track .lh-nobreak.lh-nobreak:has(.katex),
@@ -1062,12 +982,8 @@ body {
 	margin: 0;
 }
 
-/* A paragraph whose ONLY content is one formula (components/md-nobreak.ts
- * marks it data-lh-eq-para; any word text, even one, disqualifies it): in
- * column mode that unit gets the block scroll container display math has
- * (owner, 2026-11-29: wide lines like T_1 = ... spilled into the next column
- * once the inline scroll box was dropped). It moves whole. The padding and
- * its negative margin keep the scroller off the glyphs. */
+/* Paragraphs containing only a standalone inline formula (components/md-nobreak.ts)
+ * behave as atomic horizontal scroll blocks so wide equations stay in one column. */
 .lh-column-track p[data-lh-eq-para] > .katex.katex,
 .lh-column-track p[data-lh-eq-para] > :is(strong, em, b, i, del, s, a),
 .lh-column-track p[data-lh-eq-para] > .lh-nobreak.lh-nobreak {
@@ -1080,20 +996,14 @@ body {
 	margin: 0 -0.2em;
 }
 
-/* Blink cannot fragment a flex container — it slices straight through it at
- * the column boundary, which cut cards in half no matter what the card's own
- * break-inside said. So in column mode the message wrappers (Message and
- * MessageContent are flex columns, components/ai-elements/message.tsx) are
- * block flow with the same 0.5rem rhythm: the block chain is fragmentable and
- * `break-inside: avoid` on a card is honoured, so the card moves whole into
- * the next column. */
+/* Blink slices flex and `overflow: hidden` containers across column boundaries,
+ * ignoring `break-inside: avoid` on children. Reset message wrappers to block flow
+ * with `overflow: visible` so child cards fragment cleanly between columns. */
 .lh-column-track .is-assistant,
 .lh-column-track .is-user,
 .lh-column-track .is-assistant > *,
 .lh-column-track .is-user > * {
 	display: block;
-	/* MessageContent clips (overflow-hidden) for the user bubble's rounded
-	 * corners; a clipping box is monolithic too. */
 	overflow: visible;
 }
 
@@ -1102,13 +1012,8 @@ body {
 	margin-top: 0.5rem;
 }
 
-/* The wrapper reset above outranks a bare `.katex-display` (0,2,0 over
- * 0,1,0), so a display equation that is a direct child of the message
- * wrapper lost the horizontal scroll box the vertical rules give it, and a
- * formula wider than the column painted over the next one. Give the box back
- * at 0,3,0 for the blocks that carry their own overflow in vertical mode
- * (owner, 2026-11-28: an equation scrolls inside its column, never across
- * columns). */
+/* Restore horizontal containment on direct-child display math, code, and tables
+ * after the `.is-assistant > *` reset above. */
 .lh-column-track .is-assistant > .katex-display,
 .lh-column-track .is-user > .katex-display,
 .lh-column-track .is-assistant > pre,
@@ -1121,10 +1026,7 @@ body {
 	overscroll-behavior-x: contain;
 }
 
-/* A BLOCK IS ATOMIC (owner, 2026-11-28): a card cut in two across columns
- * reads as broken, so every card, code block, table and display equation
- * moves whole into the next column instead of splitting. Prose still
- * fragments between blocks — that is what fills a column to its bottom. */
+/* Keep cards, tables, code blocks, and display equations intact across column breaks. */
 .lh-column-track [data-testid="answered-card"],
 .lh-column-track [data-testid="plan-block-compact"],
 .lh-column-track [data-testid="md-table"],
@@ -1133,17 +1035,8 @@ body {
 	break-inside: avoid;
 }
 
-/* NOTHING IS TALLER THAN A COLUMN (owner, 2026-11-29: "expressions (images
- * really) can get cut off at the end of a column (splitted) this shouldnt
- * happen ... happens at certain magnification"). A box that is atomic can still
- * be sliced when it does not fit anywhere: a column is all the room there is,
- * so Blink cuts the box at the fold instead of moving it. Magnification is what
- * tips it over — the same picture, equation or diagram that fitted at one zoom
- * is a little taller than the column at the next.
- *
- * So the tall things are capped to the column's own height (100cqh is the
- * track's height, which is the column's) and scroll in themselves rather than
- * running past the fold. Replaced content keeps its ratio under the cap. */
+/* Cap media and display math to `--lh-column-fill` so elements taller than one
+ * column (including under zoom) scale or scroll instead of slicing at the fold. */
 .lh-column-track img,
 .lh-column-track svg,
 .lh-column-track video {
@@ -1158,45 +1051,20 @@ body {
 	overflow-y: auto;
 }
 
-/* An option row is atomic inside a card too, so the card never breaks
- * mid-answer even if it is ever allowed to fragment again. */
 .lh-column-track [data-kbdrow],
 .lh-column-track [data-testid="answered-other"] {
 	break-inside: avoid;
 }
 
-/* A card is never taller than 80% of the room there is to display it
- * (owner's rule, 2026-11-28): 80cqh, where the query container is
- * .lh-column-track and 100cqh is the height it actually has. Not the viewport
- * (it counts chrome the board never uses — a 1140px window is not 1140px of
- * column, which is why 80vh put the card past the bottom of the column) and
- * not the whole column (a card at full height leaves its neighbours none).
- *
- * The cap exists because a card taller than its column cannot MOVE whole into
- * another one — the column is all the room there is — so the browser slices
- * it. The card scrolls in itself instead.
- *
- * The cap is the column MINUS the card's own chrome, not a flat 80% (owner,
- * 2026-11-29: "text is still getting cut off"). At 80cqh a card scrolled while
- * its column still had a fifth of its height free, and the line at the edge of
- * that box was cut in half — the same card, and the same text, fitted whole
- * once the box was allowed the room it had. 6rem is what the card spends on
- * padding, border and its header line; the rest is text.
- *
- * The scroll box is the card's OWN CHILD, never the card. `overflow-y: auto`
- * on the card would make it a scroll container, and the adaptive question
- * layout measures the card's clientWidth to decide its two columns — a card
- * that clips is still measured, but the clip fights the grid it places. The
- * inner wrapper scrolls, so the card keeps a plain, measurable box. */
-/* Vertical mode: the body adds no box at all — the card is exactly as it
- * was before the wrapper existed. */
+/* Vertical mode: `.lh-answered-card-body` adds no layout box. */
 [data-session-surface] .lh-answered-card-body {
 	display: contents;
 }
+/* Column mode: scroll tall card bodies internally within the remaining column height
+ * (`--lh-column-fill` minus ~6rem of card padding, border, and header chrome) rather
+ * than making the outer card a scroll container, which would interfere with adaptive
+ * column width measurement. */
 .lh-column-track [data-answered-card-body] {
-	/* A BOX, explicitly: the vertical rule above is display: contents and
-	 * matches here too, and an element that generates no box has no height
-	 * to cap and nothing to scroll — the cards silently stopped scrolling. */
 	display: block;
 	max-height: calc(var(--lh-column-fill, 100cqh) - 6rem);
 	overflow-x: hidden;
@@ -1204,22 +1072,11 @@ body {
 	overscroll-behavior-y: contain;
 }
 
-/* An equation inside an answer's choice: the choice's label is a flex item
- * that stays shrink-to-fit, so a percentage inside it has no definite width
- * to resolve against and the formula's own scroll box never caps — it spilled
- * past the card into the next column.
- *
- * The label takes the rest of its row (flex: 1 1 0 + min-width: 0), which
- * gives that 100% a number. The label is deliberately NOT the scroll box: the
- * formula's own box carries 0.4em of glyph-room slack (see the
- * :not(.katex-display) > .katex rule above), so a label acting as the scroller
- * would overflow by that slack on EVERY formula and show a bar even when the
- * formula has room to spare. With a definite width, the mechanism is exactly
- * the vertical layout's: the formula scrolls only when it is genuinely too
- * wide. */
+/* Give option labels a definite flex width (`min-width: 0`) so nested KaTeX
+ * formulas resolve `max-width: 100%` and scroll themselves instead of overflowing
+ * the card. */
 .lh-column-track [data-answered-option-label],
 .lh-column-track [data-testid="answered-other"] > span {
 	flex: 1 1 0;
 	min-width: 0;
 }
-

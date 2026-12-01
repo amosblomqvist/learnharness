@@ -158,16 +158,14 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 // mounted while the question owns the band so widening fades it back.
 const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
-// The dock overlay's gradient band (h-24) — part of the reserved tail.
+// Gradient band height above the dock shell — included in the reserved tail.
 const GRADIENT_H = 96;
-/* How far the dock's and the plan's background takes to become opaque (owner,
- * 2026-11-29: "top of background stop abruptly just add a grad there", then "extend
- * grad reach"): the fade is the top of the white, not a line across it. */
+/* Distance over which the dock and plan-flank backgrounds fade from transparent
+ * to `--background` (owner, 2026-11-29: "top of background stop abruptly just add
+ * a grad there", then "extend grad reach"). */
 const TOP_FADE = "8rem";
-/* The white does not begin at the dock's own top edge: it begins one fade higher up
- * the page, and only then does it dissolve (owner, 2026-11-29: "move opaque frontier
- * up"). The frontier is therefore TOP_FADE above the block, with TOP_FADE of gradient
- * above that. */
+/* Raises the opaque `--background` frontier above the dock's top edge so the
+ * gradient sits higher over the transcript (owner, 2026-11-29: "move opaque frontier up"). */
 const OPAQUE_LIFT = TOP_FADE;
 // Fold thresholds (owner, scroll round 1, tuned round 3): pixel distance
 // from the bottom — position, not velocity. Leave the bottom → the box
@@ -270,25 +268,13 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	);
 }
 
-/**
- * The teaching session. All chat state lives in useChat; the server persists
- * the canonical transcript after every turn.
- *
- * The bottom blob is ONE persistent shell whose contents swap (chat composer ↔
- * question dock ↔ collapsed bar). The shell is sticky INSIDE the scroller —
- * never overlapping the transcript at rest, never covering the scrollbar —
- * and DockOverlay animates its height on variant changes.
- */
-/** The two halves of a layout switch, in ms — the fade out here, the fade back
- *  in in the .lh-layout fade class below. They are the same number on purpose:
- *  the swap happens at the midpoint of one continuous dissolve. */
+/** Duration (ms) of each half of a layout transition (`data-testid="layout-fade"`,
+ *  `duration-500`); the tree swap executes at the midpoint of the dissolve. */
 const FADE_OUT_MS = 500;
 const FADE_IN_MS = 500;
-/** How long the window edge must be still before a deferred flip runs. Pure DOM
- *  has no "resize ended" event: 140ms is longer than a couple of dropped frames
- *  at 60Hz (so a live drag cannot trip it) and short enough to feel immediate on
- *  release. Electron's BrowserWindow `resized` would be exact on macOS/Windows;
- *  this is the portable substitute. */
+/** Idle delay (ms) after the last resize event before a deferred layout flip runs.
+ *  140ms bridges dropped frames during a 60Hz pointer drag without feeling sluggish
+ *  on release (portable DOM substitute for Electron's native `resized` event). */
 const RESIZE_SETTLE_MS = 140;
 
 export function Chat({
@@ -383,20 +369,14 @@ export function Chat({
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
-	// The transcript layout is decided, not chosen (owner, 2026-11-28): the
-	// board (components/column-track.tsx) when the learner's measure fits the
-	// session area as a pane, the vertical column otherwise. There is no
-	// setting for it any more — the Transcript width is the setting.
+	// Layout is derived from window width and Transcript width (`--lh-column-width`),
+	// never chosen manually: board mode (`components/column-track.tsx`) activates
+	// once the window fits >= 2.5 columns; otherwise the single vertical column is used.
 	const { appearance } = useAppearance();
 	const columnGroups = useMemo(() => groupMessagesIntoColumns(messages), [messages]);
-	// A column is the learner's transcript measure; when that measure is wider
-	// than the session area the transcript reads vertically instead (null = not
-	// measured yet: columns, so a wide window never flashes the vertical tree).
+	// `null` before first measurement defaults to board mode so wide windows do not flash vertical.
 	const [trackFits, setTrackFits] = useState<boolean | null>(null);
-	// The measure the board uses, in px: the learner's Transcript width
-	// (--lh-column-width) as boardColumnWidth reads it. It is NOT clamped to the
-	// window — below 2.5 columns the board simply stops being used and the
-	// vertical transcript takes over. Null = the stylesheet's own value.
+	// Resolved board column width in px (`boardColumnWidth`); `null` uses the CSS fallback.
 	const [columnWidthPx, setColumnWidthPx] = useState<number | null>(null);
 	const columnsMode = trackFits !== false;
 	/* The card that just arrived, settling into its column (owner, 2026-11-29:
@@ -406,7 +386,10 @@ export function Chat({
 	   glitch. Instead the answered card lands where it belongs and dissolves
 	   there in 500ms (app/globals.css .lh-answer-settle), while the dock folds away
 	   underneath it. Only in column mode: the vertical column has no snap to
-	   show, and its own card entrance already covers it. */
+	/* Newly submitted answer card dissolving into its column (owner, 2026-11-29:
+	   "a fast not jarring animation showing the question card answered snap to
+	   the board or move to its position"). Opacity-only (`globals.css .lh-answer-settle`,
+	   500ms) so it does not compete with the track panning right; column mode only. */
 	const [settlingAnswer, setSettlingAnswer] = useState<string | null>(null);
 	const answeredIds: string[] = messages
 		.flatMap(m => m.parts)
@@ -427,15 +410,10 @@ export function Chat({
 		// full opacity — the animation only has to be present while it runs.
 		const done = setTimeout(() => setSettlingAnswer(current => (current === newest ? null : current)), 700);
 		return () => clearTimeout(done);
-		// Keyed on the part list's identity: answeredIds is rebuilt every render, so
-		// depending on it would restart this timer on every frame.
+			// Keyed on `answeredKey` (a string) because `answeredIds` is a fresh array each render.
 	}, [answeredKey, columnsMode]);
 
-	// The decision is held in a ref and only re-evaluated when the window width
-	// or the Transcript-width setting actually changes, because the two layouts
-	// measure the session area differently: at a knife-edge width a plain test
-	// would flip the tree on every observer callback — a full-screen blink, with
-	// the vertical tree's own rows still blank for a frame.
+	// Latest layout decision (`true` = board, `false` = vertical) used to detect actual flips.
 	const fitRef = useRef<boolean | null>(null);
 	const firstFitRef = useRef(true);
 	/* The layout swap dissolves rather than cuts (owner, 2026-11-29: "changing
@@ -443,17 +421,19 @@ export function Chat({
 	   trees share no nodes, so the area fades out, is replaced, and fades back
 	   in. Set on every decision change and cleared after the beat; the first
 	   render is skipped so opening
-	   a session does not fade a layout that was never replaced. */
-	/** An open question owns the screen: the board behind it does not pan and
-	 *  the jump-to-latest dot does not offer to go anywhere. */
+	/** True while a question card is open in the dock; locks board panning and hides jump-to-latest. */
 	const [questionOpen, setQuestionOpen] = useState(false);
 	/* ONE global fade (owner, 2026-11-29: "simplify, to global fade not per
 	   element"). The tree fades down, is replaced, and fades back in — no scrim,
 	   no per-element waves, and the fade in starts in the same frame the new tree
 	   is on screen.
 	   It goes fully out and fully back in; the only way to make the swap itself
-	   cheap is to not be looking at it, so the two halves are short. */
+	/* Global dissolve across layout switches (owner, 2026-11-29: "changing layout
+	   should have everything fading (fade out fade in)" / "simplify, to global fade
+	   not per element"). Fades an opaque overlay in ("out"), swaps the tree at the
+	   midpoint, then fades the overlay out ("in"). */
 	const [layoutPhase, setLayoutPhase] = useState<"idle" | "out" | "in">("idle");
+	// Timer IDs for the two halves of a transition (`out` = midpoint swap, `done` = fade-in end).
 	const layoutBeatRef = useRef<{ out?: number; done?: number }>({});
 	/* A flip is DEFERRED while the window edge is moving (owner + oracle,
 	   2026-11-29). Blink commits the whole document's layer tree at once, so
@@ -463,13 +443,19 @@ export function Chat({
 	   width. That is what froze the top bar's chips: not their geometry (which was
 	   always the window's, hence every measurement agreeing) but the pixels of a
 	   whole stale frame. So while the edge moves, the current layout stays and
-	   only its measure follows; the flip lands once the drag has settled. */
+	/* Defer layout flips while the window edge is actively moving (owner + oracle,
+	   2026-11-29): Blink commits the document's layer tree atomically, so mounting
+	   a wide multi-column surface mid-drag stalls rasterization and leaves top-bar
+	   chrome frozen on a previous-width frame. While dragging, keep the active
+	   layout and update only its measure until `settle` fires. */
 	const pendingFlipRef = useRef<{ next: boolean; columnWidth: number | null } | null>(null);
 	/* Is a flip already paid for and waiting/drawing? While it is, the applied
 	   state deliberately lags the latched decision, so a later measurement must
 	   not "helpfully" switch the tree — that is what cancelled the fade in one
 	   direction (owner, 2026-11-29: "works for column -> vertical but not the other
-	   way around"). */
+	/* Guards against non-flipping measure updates overriding the tree while a
+	   fade beat is in progress (owner, 2026-11-29: "works for column -> vertical
+	   but not the other way around"). */
 	const beatInFlightRef = useRef(false);
 	const resizingRef = useRef(false);
 	const resizeIdleRef = useRef<number | undefined>(undefined);
@@ -493,6 +479,7 @@ export function Chat({
 			beat.done = window.setTimeout(() => {
 				beatInFlightRef.current = false;
 				setLayoutPhase("idle");
+						// Outlive `FADE_IN_MS` so the overlay class is not cleared mid-dissolve.
 			}, FADE_IN_MS + 400);
 		}, FADE_OUT_MS);
 	}, []);
@@ -504,20 +491,16 @@ export function Chat({
 	const widthRef = useRef(0);
 	const columnRef = useRef(0);
 	useLayoutEffect(() => {
-		const host = sessionFindScopeRef.current;
+			const host = sessionFindScopeRef.current;
 		if (!host) return;
 		const measure = () => {
-			// The fit is decided on the WINDOW, not on the session area. The side
-			// panels take width from the area — the session list on the left, the
-			// plan tree on the right — and opening one must not re-choose the
-			// layout (owner, 2026-11-28: "it counts to what the visible area is,
-			// it shouldn't"). The board scrolls sideways, so a narrower area
-			// still reads; only the window narrowing does.
+			// Measure the window (`documentElement.clientWidth`), not the session pane,
+			// so opening the sidebar or plan panel never flips layouts (owner,
+			// 2026-11-28: "it counts to what the visible area is, it shouldn't").
 			const width = Math.round(host.ownerDocument.documentElement.clientWidth);
 			const rem = Number.parseFloat(getComputedStyle(host.ownerDocument.documentElement).fontSize) || 16;
-			// The column IS the learner's Transcript width setting, and the
-			// setting is read directly: a settings change repaints without
-			// resizing the host, so it has to be seen here.
+			// Read `appearance.transcriptMaxWidth` directly because settings changes do
+			// not trigger a window or host resize.
 			const columnWidth = boardColumnWidth(appearance.transcriptMaxWidth, rem);
 			const measured = columnWidth ?? 0;
 			// Either input changing re-decides: the setting, or the area.
@@ -525,25 +508,19 @@ export function Chat({
 			widthRef.current = width;
 			columnRef.current = Math.round(measured);
 			const padding = 4 * rem;
-			// Owner's rule (2026-11-28): Full reads vertically; a measure reads
-			// vertically too until the session area holds 2.5 of its columns, and
-			// reads as a board from there on down — narrower setting, narrower
-			// columns, never under COLUMN_MIN_WIDTH.
+			// Board activates when `Full` is unset and the window holds >= 2.5 columns (owner, 2026-11-28).
 			const next = columnWidth !== null && boardFits(width, columnWidth, padding);
 			const previous = fitRef.current;
 			fitRef.current = next;
-			// Only a real FLIP plays the beats (owner, 2026-11-29: "shouldnt play
-			// every time desktop is resized but only when switching from vertical to
-			// column and vice versa"). A resize that keeps the same layout still
-			// updates the measure — the width the board would use — and that has to
-			// land immediately, with no white screen and no waves.
+			// Only play the fade beat when switching modes, not on same-mode resizes
+			// (owner, 2026-11-29: "shouldnt play every time desktop is resized but only
+			// when switching from vertical to column and vice versa").
 			const flips = previous !== null && previous !== next;
 			if (firstFitRef.current || !flips) {
 				const first = firstFitRef.current;
 				firstFitRef.current = false;
-				// A flip is in flight: the measure may follow the window, the tree may
-				// not. Switching here would land the new layout before the fade has
-				// finished, which read as "no animation".
+								// While a beat is in flight or pending, update only the measure so the
+								// tree does not swap before the fade completes.
 				if (!first && (beatInFlightRef.current || pendingFlipRef.current)) {
 					startTransition(() => setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth)));
 					return;
@@ -554,19 +531,16 @@ export function Chat({
 				});
 				return;
 			}
-			// The swap is the beat's midpoint, so it must land exactly there. The bug
-			// it fixes was wrapping this in startTransition, which let React defer the
-			// tree past the fade in (owner, 2026-11-29: "we lost fade in/out though");
-			// flushSync also guarantees the commit finishes inside this timer rather
-			// than in a later render.
+						// Commit synchronously at the beat's midpoint: wrapping this in `startTransition`
+						// allowed React to defer the swap past the fade-in (owner, 2026-11-29:
+						// "we lost fade in/out though").
 			const apply = () => {
 				flushSync(() => {
 					setColumnWidthPx(columnWidth === null ? null : Math.round(columnWidth));
 					setTrackFits(next);
 				});
 			};
-			// Mid-drag: remember the decision and let the current layout stand. The
-			// idle timer below applies it once the edge stops moving.
+						// While dragging, stash the flip for `settle()` once the edge stops moving.
 			if (resizingRef.current) {
 				pendingFlipRef.current = { next, columnWidth: columnWidth === null ? null : Math.round(columnWidth) };
 				return;
@@ -580,7 +554,9 @@ export function Chat({
 		   resize event and the observer's callback both mean "the edge is moving",
 		   and each used to schedule its own timer — the observer's only cleared the
 		   flag, so it overwrote the timer that was meant to apply the deferred flip
-		   and the flip never happened at all. Both now call the same pair. */
+				/* Single shared settle timer for both `window.resize` and `ResizeObserver`
+				   (owner, 2026-11-29: "still not animating"). Separate timers previously let
+				   the observer overwrite the resize settle callback and drop `pendingFlipRef`. */
 		const settle = () => {
 			resizingRef.current = false;
 			const pending = pendingFlipRef.current;
@@ -605,6 +581,9 @@ export function Chat({
 		};
 		window.addEventListener("resize", onResize);
 		if (typeof ResizeObserver === "undefined") return () => window.removeEventListener("resize", onResize);
+				// Call `noteResize()` unconditionally rather than gating on window width:
+				// macOS emits trailing resize events during window animations, and gating
+				// starved the settle timer.
 		const observer = new ResizeObserver(() => {
 			// Any entry means the area is moving. Guarding this on the window width
 			// (an oracle suggestion) starved the settle path — macOS keeps emitting
@@ -1249,7 +1228,10 @@ export function Chat({
 	/* The board's right end — "latest" — tracked here because the jump-to-latest
 	   disc lives at the window's edge, outside the track (owner, 2026-11-29:
 	   "jump to latest should be moved to right side middle edge replaced by black
-	   circle with white arrow pointing right"). */
+	/* Tracks whether the board is scrolled to its rightmost pane so the
+	   window-level jump-to-latest control knows when more content lies to the right
+	   (owner, 2026-11-29: "jump to latest should be moved to right side middle edge
+	   replaced by black circle with white arrow pointing right"). */
 	const [boardAtEnd, setBoardAtEnd] = useState(true);
 	useEffect(() => {
 		if (!columnsMode || !transcriptElement) return;
@@ -1262,7 +1244,9 @@ export function Chat({
 	/* The arrow hides like the dock (owner, 2026-11-29: "hide arrow same way as
 	   dock, so hovering mouse close by brings it up"): it is painted only while
 	   the pointer is at the middle of the right edge, and stays mounted so it can
-	   fade both ways. */
+	/* Expands the right-edge dot into the jump-to-latest circle when the pointer
+	   nears the middle of the right edge (owner, 2026-11-29: "hide arrow same way
+	   as dock, so hovering mouse close by brings it up"). */
 	const [arrowNear, setArrowNear] = useState(false);
 	useEffect(() => {
 		if (!columnsMode) return;
@@ -1905,18 +1889,16 @@ export function Chat({
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
 
-	// The rows, the live tail and the dock are created ONCE here: vertical
-	// renders them in today's Conversation + bottom-overlay tree, "columns"
-	// renders the same rows as left-to-right panes with the dock as the
-	// rightmost column (components/column-track.tsx). Two layouts, one source.
+	// Shared transcript pieces: vertical mode renders rows inside `Conversation`
+	// with a flow-space tail spacer; board mode groups the same rows into panes
+	// inside `ColumnTrack` with `DockOverlay` floating outside the track.
 	const transcriptEmpty = (
 		<ConversationEmptyState
 			title="New session"
 			description="The teacher will open by probing what you already know."
 		/>
 	);
-	// The live tail of the newest turn: in column mode these rows belong to the
-	// newest pane — that is where the newest turn is.
+	// Live turn status and errors appended to the end of the transcript (or newest board pane).
 	const transcriptTail = (
 		<>
 			{/* THE placeholder, ACTION-gated (owner, optimistic round 3, 2026-10-02):
@@ -2135,6 +2117,8 @@ export function Chat({
 									{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
 									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 								</Fragment>;
+															// Frozen plan snapshot rendered as carried (never re-derived).
+															// Board panes show the compact card; the full DAG opens in the popup.
 							case "data-plan-block":
 								// The plan in the chat (wave 4): a frozen snapshot
 								// block — rendered as carried, never re-derived. In the
@@ -2184,18 +2168,13 @@ export function Chat({
 		</Fragment>
 		)
 	);
-	// The plan rides the dock's right flank in BOTH layouts; the board's pane only
-	// carries the compact card, which opens the same popup.
+	// Shared floating dock for both layouts; plan marginalia flanks open questions in both modes.
 	const dockOverlay = (
 		<DockOverlay
-			/* Floating in BOTH layouts (owner, 2026-11-29): in the vertical
-			   transcript the dock used to be a full-width band with a gradient
-			   across the whole bottom edge, and a pending question inherited it —
-			   "it has gradient everywhere at bottom and locks scrolling. this
-			   should be changed to behave like question dock". The pending
-			   question is the same card in both layouts, so it gets the same
-			   treatment: its own plate at the bottom centre, over the prose,
-			   with the page still free to scroll behind it. */
+			/* Floating plate in both layouts (owner, 2026-11-29: "it has gradient
+			   everywhere at bottom and locks scrolling. this should be changed to
+			   behave like question dock") so a pending question never locks scrolling
+			   across the whole window width. */
 			overBoard
 			onExpandedChange={setQuestionOpen}
 			hideWhenAway={columnsMode}
@@ -2240,7 +2219,9 @@ export function Chat({
 			   layouts (owner, 2026-11-29: "display plan to the right of question just
 			   like vertical layout"): the board now draws the dock with the vertical
 			   geometry, so the flank it already knows how to place is the right
-			   place — no column of its own any more. */
+			/* Render plan marginalia to the right of the dock in both layouts
+			               (owner, 2026-11-29: "display plan to the right of question just like
+			               vertical layout"). */
 			plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
 			onOpenPlan={() => setPlanOpen(true)}
 			requiresReveal={requiresReveal}
@@ -2321,12 +2302,8 @@ export function Chat({
 		/>
 	);
 
-	// Column mode's dock: a StickToBottom provider, because the dock's own height
-	// budget measures a column to fit the question, and its fold machine needs a
-	// scroller to live in. It is
-	// NOT a pane of the track: the layer below pins it over the board's bottom
-	// edge, so it stays put wherever the learner pans and the question sheet
-	// opens upward over the tiles instead of scrolling away to the right.
+	// Provides the `StickToBottomContext` (`scrollRef`, `isAtBottom`) expected by
+	// `DockOverlay` when mounted outside `Conversation` in board mode.
 	const columnDock = (
 		<Conversation className="h-full w-full" role="region" aria-label="Composer" initial="instant">
 			{(context) => (
@@ -2489,11 +2466,8 @@ export function Chat({
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
-				{/* The fade is an OVERLAY, not the content's own opacity: a sheet over the
-				    area gives the same fade to white with only the sheet animated, so no
-				    part of the transcript sits on a composited layer for the beat. (The
-				    bar's stale-frame freeze was the flip landing mid-drag, not this —
-				    see the deferral comment above.) */}
+				{/* Opaque overlay dissolving to `--background`. It is a sheet over the
+				    area, not the content's own opacity, so only the sheet is animated. */}
 				<div
 					aria-hidden="true"
 					data-testid="layout-fade"
@@ -2505,6 +2479,9 @@ export function Chat({
 				{columnsMode ? (
 					<>
 						<ColumnTrack
+							/* Board renders transcript history only — no reserved dock or plan column
+							                               (owner, 2026-11-29: "drop custom pill, spacing columns and custom
+							                               animations" then "remove plan column"). */
 							groups={columnGroups}
 							columnWidthPx={columnWidthPx ?? undefined}
 							onTrackElement={setTranscriptElement}
@@ -2536,6 +2513,10 @@ export function Chat({
 						    pointer-inert, so it costs nothing and cannot take a click. */}
 						<button
 							type="button"
+							/* Jump-to-latest control at the middle of the right edge (owner,
+							                            2026-11-29: "jump to latest should be moved to right side middle edge
+							                            replaced by black circle with white arrow pointing right"). Kept
+							                            mounted so opacity dissolves smoothly when reaching the right end. */
 							data-testid="board-jump-latest"
 							aria-label="Jump to the latest"
 							title="Jump to the latest"
@@ -2543,17 +2524,15 @@ export function Chat({
 							   this on `arrowNear` (a mousemove-only flag) made the control
 							   invisible to keyboard and screen-reader users, and could put
 							   aria-hidden on a focused element. It is now present whenever
-							   there is more board to the right. */
+							/* Gated only on `boardAtEnd || questionOpen` (not mouse-only `arrowNear`)
+							                               so keyboard and screen-reader users can discover and focus it
+							                               (oracle review, 2026-11-29). */
 							aria-hidden={boardAtEnd || questionOpen}
 							tabIndex={boardAtEnd || questionOpen ? -1 : 0}
 							onClick={() => transcriptElement?.scrollTo({ left: columnStickTarget(transcriptElement), behavior: "smooth" })}
-							/* At rest it is a quiet dot, not nothing (owner, 2026-11-29:
-							   "a thick black dot that expands (morph) into the circle and
-							   expands (morph) into the circle on hover"): fully hidden, nothing said the
-							   edge was live. The pointer grows the same element into the
-							   40px disc and the white arrow fades in, so the morph is one
-							   box changing size. right-4 in both states: the dot sits
-							   where the disc sits, and the activation box is unchanged. */
+							/* Rests as a subtle dot (`size-3 opacity-25`) and morphs into the 40px
+							   disc with arrow on pointer proximity or `:focus-visible` (owner,
+							   2026-11-29: "a thick black dot that expands (morph) into the circle on hover"). */
 							className={cn(
 								"group absolute top-1/2 right-4 z-20 flex -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-foreground text-background shadow-lg transition-[opacity,translate,width,height] duration-300 ease-out motion-reduce:transition-none",
 								boardAtEnd || questionOpen
@@ -2568,6 +2547,7 @@ export function Chat({
 						{/* The floating dock layer: inert everywhere except on the dock
 						    itself (DockOverlay is pointer-events-none at its root), so
 						    the board still pans and its cards still take clicks. */}
+						// Pointer-transparent overlay layer hosting the floating dock over the board.
 						<div data-testid="column-dock-layer" className="pointer-events-none absolute inset-0 z-10">
 							{columnDock}
 						</div>
@@ -2590,6 +2570,8 @@ export function Chat({
 						    the overlay — the flow-space replacement for the old
 						    sticky dock. Zero only pre-measurement (the first layout
 						    effect reports before paint). */}
+						// Flow-space spacer matching `DockOverlay`'s measured height so at-rest
+						// vertical transcript content scrolls clear of the floating dock.
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
 				{dockOverlay}
@@ -2854,12 +2836,8 @@ export function DockOverlay({
 	queuedSteers,
 	overBoard,
 }: {
-	/** The dock floats over the transcript instead of sitting on a band across
-	 *  the window's foot. Always true now (owner, 2026-11-29): the band painted a
-	 *  gradient the width of the screen and held the page, and a pending question
-	 *  showed it in the vertical transcript — the question card must behave the
-	 *  same wherever the learner is reading. Kept as a prop because every rule
-	 *  below still reads it as "this is a floating dock". */
+	/** Enables the full-width elevated background plate and top fade when a
+	     *  question is expanded over the transcript (owner, 2026-11-29). */
 	overBoard?: boolean;
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -2894,18 +2872,14 @@ export function DockOverlay({
 	 *  question (the composer is replaced); null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
 	pluginPractice?: Omit<PluginProblemDockProps, "expanded" | "onExpand">;
-	/** The dock folds away when the pointer leaves (owner, 2026-11-29: "can you
-	 *  dynamically hide it like macos dock"). Board only: over the board the
-	 *  composer is an overlay on reading, and the bottom edge brings it back.
-	 *  In the vertical transcript the composer is the page's foot and the one
-	 *  place to type, so it stays. The pending question never hides either way —
-	 *  it is being answered. */
+	/** Auto-hide the dock when idle in board mode, revealing on bottom-edge hover
+	     *  or focus (owner, 2026-11-29: "can you dynamically hide it like macos dock").
+	     *  Disabled in vertical mode where the composer anchors the bottom of the page. */
 	hideWhenAway?: boolean;
-	/** Reports whether a question is open. The board and the jump-to-latest
-	 *  arrow live outside this component, and an open question is a modal
-	 *  reading surface: the board must not pan behind it (owner, 2026-11-29:
-	 *  "scrolling horizontally shouldnt be a thing when viewing question
-	 *  (expanded fully) and arrow shouldnt show up there either"). */
+	/** Reports whether an active question/problem is currently expanded so board
+	     *  mode can lock horizontal panning and hide jump-to-latest (owner, 2026-11-29:
+	     *  "scrolling horizontally shouldnt be a thing when viewing question (expanded
+	     *  fully) and arrow shouldnt show up there either"). */
 	onExpandedChange?: (expanded: boolean) => void;
 	/** (commit, text) — the practice dock's two submit lanes. */
 	onSubmitThinking: (text: string) => void;
@@ -2931,8 +2905,7 @@ export function DockOverlay({
 	/** Reports the dock's settled height (block + gradient) — ChatView's
 	 *  dockReserve state feeds the transcript's spacer from it. */
 	onReserve: (h: number) => void;
-	/** The plan marginalia's content (the bare diagram) — rendered only
-	 *  while a question owns the band. Null until a plan exists. */
+	/** Plan marginalia rendered in the right flank while a question is open; `undefined` until a plan exists. */
 	plan?: React.ReactNode;
 	/** Opens the full-DAG popup (the marginalia + chip share it). */
 	onOpenPlan: () => void;
@@ -2975,6 +2948,8 @@ export function DockOverlay({
 	// so the board behind it must stay pannable and the dot must keep offering
 	// the way forward.
 	useEffect(() => {
+		// Only report open when a question or problem actually owns the dock so an
+		// expanded composer between turns does not lock board scrolling.
 		onExpandedChange?.(expanded && ownsDock);
 	}, [expanded, ownsDock, onExpandedChange]);
 	const initialPendingRef = useRef(pendingId);
@@ -3211,23 +3186,15 @@ export function DockOverlay({
 		return () => ro.disconnect();
 	}, [scrollRef]);
 
-	// Wheel over the dock must still scroll the transcript (owner, scroll
-	// round 2): the overlay is a SIBLING of the scroller, so the browser's
-	// native scroll chaining stops at the overlay (the old in-flow dock
-	// chained for free). Internal scrollers — the question area, textarea
-	// overflow, the model menus — keep native scrolling, including their
-	// own edge chaining; only when nothing under the cursor can take the
-	// delta do we forward it to the transcript.
-	// The dock hides like a macOS dock and comes back when the pointer reaches the
-	// bottom middle (owner, 2026-11-29: "can you dynamically hide it like macos
-	// dock ? so if mouse near bottom middle it shows up ?"). Only over the board,
-	// where the dock floats: the vertical transcript's band is the page's foot and
-	// never goes away. A question that is OPEN never hides — it is being answered.
+	// Auto-hide the dock when idle in board mode and reveal when the pointer
+	// approaches the bottom-center edge (owner, 2026-11-29: "can you dynamically
+	// hide it like macos dock ? so if mouse near bottom middle it shows up ?").
 	const [nearEdge, setNearEdge] = useState(true);
 	/* Keyboard focus is a second reason to stay (oracle review, 2026-11-29): the
 	   dock used to slide away with the composer still in the tab order, so Tab
 	   moved focus into a box nobody could see. While anything inside is focused,
-	   "away" is impossible. */
+	/* Keep the dock visible whenever a descendant holds keyboard focus so Tab
+	   navigation never moves focus off-screen (oracle review, 2026-11-29). */
 	const [focusInside, setFocusInside] = useState(false);
 	useEffect(() => {
 		if (!hideWhenAway) return;
@@ -3264,6 +3231,10 @@ export function DockOverlay({
 			// field, the stats row, and the plan in its flank, which stands outside
 			// the dock's own column.
 			const live = dockRef.current?.getBoundingClientRect();
+						// Reveal near bottom-center edge; stay visible while the pointer is within
+						// `STAY_MARGIN` of the dock or its plan marginalia flank (owner, 2026-11-29:
+						// "cursor close to edge dock shows up, as long as cursor can interact with
+						// ANY parts of dock dock stays visible").
 			const atEdge = event.clientY >= window.innerHeight - 24
 				&& Math.abs(event.clientX - window.innerWidth / 2) <= (live ? live.width : DOCK_W) / 2;
 			// The stay box is the dock plus a margin (owner, 2026-11-29: "dock
@@ -3292,10 +3263,9 @@ export function DockOverlay({
 		const el = scrollRef.current;
 		if (!root) return;
 		const onWheel = (e: WheelEvent) => {
-			// Scrolling DOWN with the pointer on the dock opens it (owner,
-			// 2026-11-29: "scrolling down while mouse is hovering dock answer field
-			// should expand it"): the collapsed dock is a single line and the wheel is
-			// the natural way to ask for more of it.
+						// Scrolling down over a collapsed question bar expands it (owner,
+						// 2026-11-29: "scrolling down while mouse is hovering dock answer field
+						// should expand it").
 			if (hideWhenAway && ownsDock && !expanded && e.deltaY > 0) {
 				const box = dockRef.current?.getBoundingClientRect();
 				const onDockField = !!box && e.clientX >= box.left && e.clientX <= box.right
@@ -3306,14 +3276,9 @@ export function DockOverlay({
 					return;
 				}
 			}
-			// Wheel-UP past the top of the question folds it away and gives the
-			// history back (owner, 2026-11-29: "i want to scroll up to get back to
-			// history", then "lost closing using scrolling"). The stretch that used to
-			// sit in front of it is gone ("remove strech on question since nothing
-			// else is"); what closes is the same setExpanded(false) the vertical
-			// layout's own scroll-away collapse uses, so the fold is the same fold. A
-			// scroller that can still move up keeps the wheel: the card is read to its
-			// top first, and only then does the dock close.
+						// Scrolling up once any nested question scroller reaches its top collapses
+						// the sheet back to the bar so the board can be browsed (owner,
+						// 2026-11-29: "i want to scroll up to get back to history").
 			if (hideWhenAway && ownsDock && expanded && e.deltaY < 0) {
 				let roomLeft = false;
 				for (let n = e.target as HTMLElement | null; n && n !== root; n = n.parentElement) {
@@ -3340,6 +3305,7 @@ export function DockOverlay({
 	// collapse button. A field keeps its own Esc (dictation cancel), so only
 	// presses outside a typing surface collapse.
 	useEffect(() => {
+				// Escape outside a text input collapses an expanded question/problem sheet.
 		if (!ownsDock || !expanded || mode === "chat") return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
