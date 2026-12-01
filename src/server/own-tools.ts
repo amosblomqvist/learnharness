@@ -28,6 +28,8 @@ export const TOOL_LABELS: Record<ToolItem, string> = {
 	voiceModel: "Voice model",
 	dictationPython: "Dictation Python",
 	dictationModel: "Dictation model",
+	clonePython: "Voice clone Python",
+	cloneModel: "Voice clone model",
 };
 
 /** The piece each item stands in for. */
@@ -38,6 +40,8 @@ export const TOOL_PIECES: Record<ToolItem, PieceId> = {
 	voiceModel: "kokoro",
 	dictationPython: "whisper-env",
 	dictationModel: "whisper-model",
+	clonePython: "zonos-env",
+	cloneModel: "zonos-model",
 };
 
 /** The feature whose download an item belongs to (LaTeX: practice's TeX, which videos use too). */
@@ -48,6 +52,8 @@ export const TOOL_FEATURES: Record<ToolItem, Feature> = {
 	voiceModel: "videos",
 	dictationPython: "dictation",
 	dictationModel: "dictation",
+	clonePython: "voice",
+	cloneModel: "voice",
 };
 
 /** The items a video run uses. */
@@ -77,6 +83,8 @@ export const noLongerWorks = (item: ToolItem, problem: string) => `Your ${TOOL_L
 /** en_core_web_sm: misaki installs it with pip on first use when missing, which must never happen to the user's env. */
 const VIDEO_MODULES = ["manim", "kokoro", "pydub", "soundfile", "fitz", "pptx", "en_core_web_sm"];
 const DICTATION_MODULES = ["mlx_whisper"];
+/** ZONOS3-Mini's MLX engine, and mlx-whisper to time the words it speaks. */
+const CLONE_MODULES = ["zonos3_mlx", "mlx_whisper"];
 const TEX_PROGRAMS = ["latex", "dvisvgm", "kpsewhich", "latexmk"];
 /** The TeX programs the sandbox runs (Manim's latex and dvisvgm; kpsewhich for the caption font). */
 const SANDBOXED_TEX = ["latex", "dvisvgm", "kpsewhich"];
@@ -244,6 +252,8 @@ async function inspect(item: ToolItem, p: string): Promise<Checked> {
 		case "voiceModel": return checkFolder(p, [{ name: "config.json" }, { name: "kokoro-v1_0.pth" }, { name: "voices", dir: true }]);
 		case "dictationPython": return checkPython(p, DICTATION_MODULES, false);
 		case "dictationModel": return checkFolder(p, [{ name: "config.json" }, { name: "weights.safetensors", any: ["weights.safetensors", "weights.npz"] }]);
+		case "clonePython": return checkPython(p, CLONE_MODULES, false);
+		case "cloneModel": return checkFolder(p, [{ name: "backbone-ptq.gguf" }, { name: "spk-encoder.gguf" }, { name: "zac-keep2.gguf" }]);
 	}
 }
 
@@ -443,6 +453,9 @@ export type ToolPaths = {
 	voiceModel: string;
 	dictationPython: string;
 	dictationModel: string;
+	zonosPython: string;
+	/** A folder with backbone-ptq.gguf, spk-encoder.gguf and zac-keep2.gguf. */
+	zonosModel: string;
 	own: Record<ToolItem, boolean>;
 };
 
@@ -457,6 +470,8 @@ export function toolPaths(p: RuntimePaths = runtimePaths()): ToolPaths {
 		voiceModel: saved.voiceModel ?? hfSnapshot(p, PINS.kokoro),
 		dictationPython: saved.dictationPython ?? p.whisperPython,
 		dictationModel: saved.dictationModel ?? hfSnapshot(p, PINS.whisper.model),
+		zonosPython: saved.clonePython ?? p.zonosPython,
+		zonosModel: saved.cloneModel ?? p.zonosModel,
 		own: Object.fromEntries(TOOL_ITEMS.map((i) => [i, saved[i] !== undefined])) as Record<ToolItem, boolean>,
 	};
 }

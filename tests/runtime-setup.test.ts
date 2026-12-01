@@ -7,7 +7,7 @@ import { subscribe } from "../src/core/events.ts";
 import type { Piece, PieceId } from "../src/server/runtime/manifest.ts";
 import { refreshRuntimeStatus, requestFeature, retryRuntimeSetup, runtimeSetupIdle, runtimeStatus, startRuntimeSetup, type SetupOptions } from "../src/server/runtime/setup.ts";
 
-const IDS: PieceId[] = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model"];
+const IDS: PieceId[] = ["tex", "uv", "python", "video-env", "kokoro", "ffmpeg", "whisper-env", "whisper-model", "zonos-env", "zonos-model"];
 
 beforeEach(() => {
 	delete (globalThis as { __jltRuntime?: unknown }).__jltRuntime;
@@ -80,10 +80,10 @@ test("first open installs only TeX", async () => {
 	await runtimeSetupIdle();
 	assert.deepEqual(calls, { tex: 1 });
 	const s = runtimeStatus();
-	assert.deepEqual(s.wanted, { practice: true, videos: false, dictation: false });
+	assert.deepEqual(s.wanted, { practice: true, videos: false, dictation: false, voice: false });
 	assert.equal(s.skipped, false);
-	assert.deepEqual(s.ready, { practice: true, videos: false, dictation: false });
-	assert.deepEqual(Object.fromEntries(s.pieces.map((p) => [p.id, p.state])), { tex: "ready", uv: "missing", python: "missing", "video-env": "missing", kokoro: "missing", ffmpeg: "missing", "whisper-env": "missing", "whisper-model": "missing" });
+	assert.deepEqual(s.ready, { practice: true, videos: false, dictation: false, voice: false });
+	assert.deepEqual(Object.fromEntries(s.pieces.map((p) => [p.id, p.state])), { tex: "ready", uv: "missing", python: "missing", "video-env": "missing", kokoro: "missing", ffmpeg: "missing", "whisper-env": "missing", "whisper-model": "missing", "zonos-env": "missing", "zonos-model": "missing" });
 });
 
 test("first open counts only TeX's bytes, and the sidebar line clears once TeX is ready", async () => {
@@ -101,7 +101,7 @@ test("first open counts only TeX's bytes, and the sidebar line clears once TeX i
 	assert.equal(done.percent.practice, 100);
 	assert.equal(done.percent.videos, 0);
 	assert.ok(done.pieces.some((p) => p.id === "video-env" && p.state === "missing"));
-	assert.deepEqual(done.stage, { practice: "ready", videos: "needs-choice", dictation: "needs-choice" }, "nothing wanted is missing");
+	assert.deepEqual(done.stage, { practice: "ready", videos: "needs-choice", dictation: "needs-choice", voice: "needs-choice" }, "nothing wanted is missing");
 });
 
 test("requesting videos installs the video pieces once and persists the request", async () => {
@@ -117,7 +117,7 @@ test("requesting videos installs the video pieces once and persists the request"
 	assert.deepEqual(calls, VIDEO_INSTALLS);
 	assert.deepEqual(JSON.parse(fs.readFileSync(requestedFile(env), "utf8")), { features: ["videos"] });
 	let s = runtimeStatus();
-	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: false });
+	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: false, voice: false });
 	assert.equal(s.ready.videos, true);
 	assert.equal(s.totalBytes, 600);
 
@@ -125,7 +125,7 @@ test("requesting videos installs the video pieces once and persists the request"
 	startRuntimeSetup(opts(env, fakePieces(calls)));
 	await runtimeSetupIdle();
 	s = runtimeStatus();
-	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: false });
+	assert.deepEqual(s.wanted, { practice: true, videos: true, dictation: false, voice: false });
 	assert.equal(s.ready.videos, true);
 	assert.deepEqual(calls, VIDEO_INSTALLS, "nothing is reinstalled");
 });
@@ -171,7 +171,7 @@ test("a feature whose pieces are already installed counts as wanted without a re
 	const calls: Record<string, number> = {};
 	startRuntimeSetup(opts(env, fakePieces(calls)));
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: true, dictation: false });
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: true, dictation: false, voice: false });
 	assert.deepEqual(calls, { uv: 1, python: 1, "video-env": 1, ffmpeg: 1 });
 	assert.equal(runtimeStatus().ready.videos, true);
 	assert.equal(fs.existsSync(requestedFile(env)), false, "nothing is recorded");
@@ -188,8 +188,38 @@ test("installing dictation's pieces doesn't make videos wanted on the next start
 	restart();
 	startRuntimeSetup(opts(env, fakePieces(calls)));
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true });
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true, voice: false });
 	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, "whisper-env": 1, "whisper-model": 1 }, "no video piece");
+});
+
+test("requesting voice installs only what it lacks, and needBytes counts only that", async () => {
+	const env = tempEnv();
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	requestFeature("dictation");
+	await runtimeSetupIdle();
+	assert.equal(runtimeStatus().needBytes.voice, 300, "ffmpeg and the voice clone env and model");
+	for (const id of Object.keys(calls)) delete calls[id];
+	requestFeature("voice");
+	await runtimeSetupIdle();
+	assert.deepEqual(calls, { ffmpeg: 1, "zonos-env": 1, "zonos-model": 1 });
+	const s = runtimeStatus();
+	assert.equal(s.ready.voice, true);
+	assert.equal(s.needBytes.voice, 0);
+	assert.deepEqual(JSON.parse(fs.readFileSync(requestedFile(env), "utf8")), { features: ["dictation", "voice"] });
+});
+
+test("installing voice (with the shared ffmpeg and Whisper model) doesn't make videos or dictation wanted on the next start", async () => {
+	const env = tempEnv();
+	const calls: Record<string, number> = {};
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	requestFeature("voice");
+	await runtimeSetupIdle();
+	restart();
+	startRuntimeSetup(opts(env, fakePieces(calls)));
+	await runtimeSetupIdle();
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: false, voice: true });
+	assert.deepEqual(calls, { tex: 1, uv: 1, python: 1, ffmpeg: 1, "whisper-model": 1, "zonos-env": 1, "zonos-model": 1 });
 });
 
 test("whisper split: dictation installs its env, then its model", async () => {
@@ -210,7 +240,7 @@ test("a runtime with the old whisper piece installed wants dictation and downloa
 	const pieces = fakePieces(calls).map((p) => (p.id.startsWith("whisper-") ? { ...p, legacy: (s: Record<string, unknown>) => s.whisper === "old" } : p));
 	startRuntimeSetup(opts(env, pieces));
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true });
+	assert.deepEqual(runtimeStatus().wanted, { practice: true, videos: false, dictation: true, voice: false });
 	assert.equal(runtimeStatus().ready.dictation, true);
 	assert.deepEqual(calls, {});
 	restart();
@@ -239,7 +269,7 @@ test("pointed items are never installed, and uv and Python aren't wanted when bo
 	await runtimeSetupIdle();
 	assert.deepEqual(installs, ["tex", "kokoro", "ffmpeg", "whisper-model"]);
 	const s = runtimeStatus();
-	assert.deepEqual(s.ready, { practice: true, videos: true, dictation: true });
+	assert.deepEqual(s.ready, { practice: true, videos: true, dictation: true, voice: false });
 	assert.equal(s.totalBytes, 400, "uv and Python aren't counted either");
 	assert.deepEqual(s.pieces.filter((p) => p.id === "uv" || p.id === "python").map((p) => p.state), ["missing", "missing"]);
 });
@@ -257,7 +287,7 @@ test("stage: needs-choice until something will download it, setting-up while it 
 	const kokoro = gate();
 	startRuntimeSetup({ ...opts(tempEnv(), fakePieces({}, new Set(["ffmpeg"]), { kokoro: kokoro.promise })), ownCopies: own([["whisper-env", null]]) });
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().stage, { practice: "ready", videos: "needs-choice", dictation: "needs-choice" }, "your own Dictation Python alone downloads no model");
+	assert.deepEqual(runtimeStatus().stage, { practice: "ready", videos: "needs-choice", dictation: "needs-choice", voice: "needs-choice" }, "your own Dictation Python alone downloads no model");
 	requestFeature("videos");
 	await until(() => runtimeStatus().pieces.find((p) => p.id === "kokoro")?.state === "installing");
 	assert.equal(runtimeStatus().stage.videos, "setting-up");
@@ -281,12 +311,12 @@ test("failure names the first failed wanted piece; Videos count TeX's failure as
 	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(["kokoro"]))));
 	requestFeature("videos");
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().failure, { practice: null, videos: "Couldn't install Voice model.", dictation: null });
+	assert.deepEqual(runtimeStatus().failure, { practice: null, videos: "Couldn't install Voice model.", dictation: null, voice: null });
 	restart();
 	startRuntimeSetup(opts(tempEnv(), fakePieces({}, new Set(["tex"]))));
 	requestFeature("videos");
 	await runtimeSetupIdle();
-	assert.deepEqual(runtimeStatus().failure, { practice: "Couldn't install LaTeX.", videos: "Couldn't install LaTeX.", dictation: null });
+	assert.deepEqual(runtimeStatus().failure, { practice: "Couldn't install LaTeX.", videos: "Couldn't install LaTeX.", dictation: null, voice: null });
 });
 
 /** The fakes, with the real pieces' env needs: each model downloads with its feature's Python. */
@@ -387,7 +417,7 @@ test("a request on an unsupported machine records nothing and starts nothing", a
 	assert.equal(fs.existsSync(requestedFile(env)), false);
 	const s = runtimeStatus();
 	assert.equal(s.skipped, false);
-	assert.deepEqual(s.wanted, { practice: false, videos: false, dictation: false });
+	assert.deepEqual(s.wanted, { practice: false, videos: false, dictation: false, voice: false });
 });
 
 test("the signal handler releases the lock before re-raising", async () => {

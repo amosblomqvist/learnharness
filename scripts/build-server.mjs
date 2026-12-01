@@ -141,6 +141,7 @@ for (const asset of [
 	path.join("python", "video_utils", "manim_helpers.py"),
 	path.join("python", "video-requirements.lock"),
 	path.join("python", "whisper-requirements.lock"),
+	path.join("python", "zonos-requirements.lock"),
 ]) {
 	if (!exists(path.join(STANDALONE, asset))) {
 		console.error(`[build-server] runtime asset missing from the trace: ${asset}`);

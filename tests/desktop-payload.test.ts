@@ -12,7 +12,7 @@ import { seedAuthoringReferenceFixture } from "./helpers/plugin-authoring-fixtur
 const source = fs.readFileSync(new URL("../scripts/build-server.mjs", import.meta.url), "utf8");
 const STANDALONE = path.join(".next", "standalone");
 const PROMPT = path.join("src", "agent", "system-prompt.md");
-const RUNTIME_ASSETS = [path.join("python", "video_utils", "manim_helpers.py"), path.join("python", "video-requirements.lock"), path.join("python", "whisper-requirements.lock")];
+const RUNTIME_ASSETS = [path.join("python", "video_utils", "manim_helpers.py"), path.join("python", "video-requirements.lock"), path.join("python", "whisper-requirements.lock"), path.join("python", "zonos-requirements.lock")];
 const AUTHORING_DOCS = [
 	"plugin-authoring.md", "plugin-architecture.md", "plugin-question-contract.md",
 	"plugin-problem-contract.md", "plugin-session-extension-contract.md", "plugin-tree-contract.md",
@@ -232,7 +232,7 @@ describe("desktop standalone payload", () => {
 		});
 	});
 
-	it("refuses a payload without video_utils, the video env lock or the whisper env lock", () => {
+	it("refuses a payload without video_utils or any env lock (video, whisper, voice clone)", () => {
 		for (const asset of RUNTIME_ASSETS) withPayload(({ root, run }) => {
 			fs.rmSync(path.join(root, STANDALONE, asset));
 			const result = run();

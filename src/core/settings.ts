@@ -344,7 +344,7 @@ export interface GeneralSettings {
 }
 
 /** The downloads the user can point at their own copy instead (Settings → Tools). */
-export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel"] as const;
+export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel", "clonePython", "cloneModel"] as const;
 export type ToolItem = (typeof TOOL_ITEMS)[number];
 /** A Settings → Tools row (`GET /api/tools`): downloaded, your own copy (`ok`: its last check
  *  passed, else `problem`), or not set up; `feature` is what its Download requests, and
@@ -352,7 +352,7 @@ export type ToolItem = (typeof TOOL_ITEMS)[number];
 export type ToolView = {
 	item: ToolItem;
 	label: string;
-	feature: "practice" | "videos" | "dictation";
+	feature: "practice" | "videos" | "dictation" | "voice";
 	state: "downloaded" | "yours" | "not-set-up";
 	path?: string;
 	ok?: boolean;

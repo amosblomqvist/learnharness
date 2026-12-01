@@ -39,7 +39,7 @@ describe("vendored video_utils", () => {
 });
 
 describe("python lock files", () => {
-	for (const lock of ["video-requirements.lock", "whisper-requirements.lock"]) {
+	for (const lock of ["video-requirements.lock", "whisper-requirements.lock", "zonos-requirements.lock"]) {
 		it(`${lock} exists and every requirement carries a hash`, () => {
 			const entries = requirementLines(lock);
 			assert.ok(entries.length > 0);

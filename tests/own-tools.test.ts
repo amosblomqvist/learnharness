@@ -113,6 +113,13 @@ test("Dictation Python imports mlx_whisper; Dictation model is config.json plus 
 	assert.deepEqual(await checkOwnCopy("dictationModel", fakeVoice(tmp("wmodel"), ["README.md"])), { ok: false, problem: "missing config.json, weights.safetensors" });
 });
 
+test("Voice clone Python imports zonos3_mlx and mlx_whisper; Voice clone model is a folder with the three GGUFs", async () => {
+	assert.deepEqual(await checkOwnCopy("clonePython", fakePython(tmp("zenv"))), { ok: true });
+	assert.deepEqual(await checkOwnCopy("clonePython", fakePython(tmp("zenv"), { bad: ["zonos3_mlx"] })), { ok: false, problem: "can't import zonos3_mlx" });
+	assert.deepEqual(await checkOwnCopy("cloneModel", fakeVoice(tmp("zmodel"), ["backbone-ptq.gguf", "spk-encoder.gguf", "zac-keep2.gguf"])), { ok: true });
+	assert.deepEqual(await checkOwnCopy("cloneModel", fakeVoice(tmp("zmodel"), ["backbone-ptq.gguf", "spk-encoder.gguf"])), { ok: false, problem: "missing zac-keep2.gguf" });
+});
+
 test("Video Python: the import check includes spaCy's English model, so narration never installs it into your env", async () => {
 	// Reports every module it was asked about as failing.
 	const python = exe(path.join(tmp("venv"), "bin", "python3"), 'shift 3; list=""; for m in "$@"; do list="$list${list:+,}\\"$m\\""; done; echo "{\\"bad\\": [$list], \\"prefix\\": \\"/x\\", \\"base\\": \\"/x\\"}"');
@@ -191,13 +198,14 @@ test("toolPaths() returns your own copies when set, the runtime's otherwise", ()
 	assert.deepEqual(none, {
 		latexBin: p.texBin, videoPython: p.videoPython, ffmpeg: p.ffmpeg, ffprobe: p.ffprobe,
 		voiceModel: hfSnapshot(p, PINS.kokoro), dictationPython: p.whisperPython, dictationModel: hfSnapshot(p, PINS.whisper.model),
-		own: { latex: false, videoPython: false, ffmpeg: false, voiceModel: false, dictationPython: false, dictationModel: false },
+		zonosPython: p.zonosPython, zonosModel: p.zonosModel,
+		own: { latex: false, videoPython: false, ffmpeg: false, voiceModel: false, dictationPython: false, dictationModel: false, clonePython: false, cloneModel: false },
 	});
-	writeSettings({ version: 1, tools: { latex: "/t/bin", videoPython: "/v/bin/python", ffmpeg: "/f/bin/ffmpeg", voiceModel: "/k", dictationPython: "/w/bin/python", dictationModel: "/m" } });
+	writeSettings({ version: 1, tools: { latex: "/t/bin", videoPython: "/v/bin/python", ffmpeg: "/f/bin/ffmpeg", voiceModel: "/k", dictationPython: "/w/bin/python", dictationModel: "/m", clonePython: "/z/bin/python", cloneModel: "/zm" } });
 	assert.deepEqual(toolPaths(), {
 		latexBin: "/t/bin", videoPython: "/v/bin/python", ffmpeg: "/f/bin/ffmpeg", ffprobe: "/f/bin/ffprobe",
-		voiceModel: "/k", dictationPython: "/w/bin/python", dictationModel: "/m",
-		own: { latex: true, videoPython: true, ffmpeg: true, voiceModel: true, dictationPython: true, dictationModel: true },
+		voiceModel: "/k", dictationPython: "/w/bin/python", dictationModel: "/m", zonosPython: "/z/bin/python", zonosModel: "/zm",
+		own: { latex: true, videoPython: true, ffmpeg: true, voiceModel: true, dictationPython: true, dictationModel: true, clonePython: true, cloneModel: true },
 	});
 	assert.equal(whisperDeps.python(), "/w/bin/python");
 	assert.equal(whisperDeps.modelPath(), "/m");
@@ -294,15 +302,17 @@ test("own copies that stopped passing their check block their features with the 
 
 const req = (method: string, body?: unknown) => new Request("http://x/api/tools", { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "content-type": "application/json" } });
 
-test("GET lists the six items: downloaded, yours (with path and check) or not set up", async () => {
+test("GET lists the eight items: downloaded, yours (with path and check) or not set up", async () => {
 	const voice = fakeVoice(tmp("voice"));
 	writeSettings({ version: 1, tools: { voiceModel: voice, dictationModel: path.join(tmp("gone"), "x") } });
 	statusJob();
 	const res = await route.GET();
-	const { items } = (await res.json()) as { items: { item: string; label: string; state: string; path?: string; ok?: boolean }[] };
+	const { items } = (await res.json()) as { items: { item: string; label: string; feature: string; state: string; path?: string; ok?: boolean }[] };
 	assert.deepEqual(items.map((i) => [i.item, i.label]), [
 		["latex", "LaTeX"], ["videoPython", "Video Python"], ["ffmpeg", "ffmpeg"], ["voiceModel", "Voice model"], ["dictationPython", "Dictation Python"], ["dictationModel", "Dictation model"],
+		["clonePython", "Voice clone Python"], ["cloneModel", "Voice clone model"],
 	]);
+	assert.equal(items.find((i) => i.item === "cloneModel")?.feature, "voice");
 	assert.deepEqual(items.find((i) => i.item === "voiceModel"), { item: "voiceModel", label: "Voice model", feature: "videos", state: "yours", path: voice, ok: true, failure: null });
 	assert.equal(items.find((i) => i.item === "dictationModel")?.ok, false);
 	assert.deepEqual(items.find((i) => i.item === "latex"), { item: "latex", label: "LaTeX", feature: "practice", state: "not-set-up", failure: null });

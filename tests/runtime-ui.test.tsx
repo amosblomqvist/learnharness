@@ -26,14 +26,15 @@ Object.assign(globalThis, {
 type Stages = Partial<Record<"practice" | "videos" | "dictation", FeatureStage>>;
 const status = (stage: Stages = {}, over: Partial<RuntimeStatus> = {}): RuntimeStatus => ({
 	supported: true, skipped: false, checked: true, doneBytes: 1.2e9, totalBytes: 3.5e9, pieces: [],
-	wanted: { practice: true, videos: true, dictation: true },
-	ready: { practice: false, videos: false, dictation: false },
-	percent: { practice: 40, videos: 40, dictation: 5 },
-	failure: { practice: null, videos: null, dictation: null },
-	stage: { practice: "ready", videos: "needs-choice", dictation: "needs-choice", ...stage },
+	wanted: { practice: true, videos: true, dictation: true, voice: false },
+	ready: { practice: false, videos: false, dictation: false, voice: false },
+	percent: { practice: 40, videos: 40, dictation: 5, voice: 0 },
+	failure: { practice: null, videos: null, dictation: null, voice: null },
+	stage: { practice: "ready", videos: "needs-choice", dictation: "needs-choice", voice: "needs-choice", ...stage },
+	needBytes: { practice: 0, videos: 0, dictation: 0, voice: 0 },
 	...over,
 });
-const failed = (feature: "practice" | "videos" | "dictation", reason: string) => status({ [feature]: "failed" }, { failure: { practice: null, videos: null, dictation: null, [feature]: reason } });
+const failed = (feature: "practice" | "videos" | "dictation", reason: string) => status({ [feature]: "failed" }, { failure: { practice: null, videos: null, dictation: null, voice: null, [feature]: reason } });
 const READY = status({ videos: "ready", dictation: "ready" });
 const html = (el: React.ReactElement) => renderToStaticMarkup(el);
 const text = (el: React.ReactElement) => html(el).replace(/<[^>]*>/g, "");
@@ -146,7 +147,7 @@ test("dictation's first click requests its setup, then the label and aria-label 
 	const events: Record<string, (raw: string) => void> = {};
 	const source: NotifySource = { close() {}, onOpen() {}, onEvent: (name, cb) => { events[name] = cb; } };
 	await withFetch((async (url: string, init?: RequestInit) => {
-		if (init?.method === "POST") { posts.push(`${url} ${init.body as string}`); rt = status({ dictation: "setting-up" }, { percent: { practice: 100, videos: 0, dictation: 7 } }); return json(rt); }
+		if (init?.method === "POST") { posts.push(`${url} ${init.body as string}`); rt = status({ dictation: "setting-up" }, { percent: { practice: 100, videos: 0, dictation: 7, voice: 0 } }); return json(rt); }
 		return json(String(url).startsWith("/api/runtime") ? rt : { model: "m", state: "setting-up", percent: 0 });
 	}) as never, async () => {
 		const m = await mount(<ServerEventsProvider connect={() => source}><InteractionLayersProvider><DictationBar dictation={dictationStub} /></InteractionLayersProvider></ServerEventsProvider>);
@@ -276,8 +277,8 @@ test("an older status response never replaces a newer one", async () => {
 		const m = await mount(<ServerEventsProvider connect={() => source}><Probe /></ServerEventsProvider>);
 		await act(async () => { open(); }); // a reconnect refetches while the first is in flight
 		assert.equal(n, 2);
-		await act(async () => { gates[1]!.resolve(json(status({}, { percent: { practice: 0, videos: 80, dictation: 0 } }))); await gates[1]!.promise; await new Promise((r) => setTimeout(r, 0)); });
-		await act(async () => { gates[0]!.resolve(json(status({}, { percent: { practice: 0, videos: 10, dictation: 0 } }))); await gates[0]!.promise; await new Promise((r) => setTimeout(r, 0)); });
+		await act(async () => { gates[1]!.resolve(json(status({}, { percent: { practice: 0, videos: 80, dictation: 0, voice: 0 } }))); await gates[1]!.promise; await new Promise((r) => setTimeout(r, 0)); });
+		await act(async () => { gates[0]!.resolve(json(status({}, { percent: { practice: 0, videos: 10, dictation: 0, voice: 0 } }))); await gates[0]!.promise; await new Promise((r) => setTimeout(r, 0)); });
 		assert.equal(m.host.querySelector("[data-testid=p]")!.textContent, "80");
 		await m.unmount();
 	});

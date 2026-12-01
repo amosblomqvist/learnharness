@@ -7,10 +7,11 @@ import { texPiece } from "./pieces/tex.ts";
 import { uvPiece } from "./pieces/uv.ts";
 import { videoEnvPiece } from "./pieces/video-env.ts";
 import { whisperEnvPiece, whisperModelPiece } from "./pieces/whisper.ts";
+import { zonosEnvPiece, zonosModelPiece } from "./pieces/zonos.ts";
 
 /** What the runtime folder holds: each piece is one tool, pinned and verified. */
 
-export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper-env" | "whisper-model";
+export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper-env" | "whisper-model" | "zonos-env" | "zonos-model";
 
 /** What a piece's `install` gets from the engine. */
 export type InstallCtx = {
@@ -63,6 +64,8 @@ export const REASON_LABELS: Record<PieceId, string> = {
 	ffmpeg: "ffmpeg",
 	"whisper-env": "Dictation Python",
 	"whisper-model": "Dictation model",
+	"zonos-env": "Voice clone Python",
+	"zonos-model": "Voice clone model",
 };
 
 /** `state.json` as the pieces read it: a piece with no entry of its own whose older
@@ -85,4 +88,6 @@ export const PIECES: Piece[] = [
 	ffmpegPiece(PINS.ffmpeg),
 	whisperEnvPiece(PINS.whisper),
 	whisperModelPiece(PINS.whisper),
+	zonosEnvPiece(PINS.zonos),
+	zonosModelPiece(PINS.zonos.model),
 ];

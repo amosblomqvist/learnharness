@@ -103,8 +103,8 @@ const nextConfig: NextConfig = {
 			"node_modules/@earendil-works/pi-ai/dist/auth/oauth/{load,github-copilot,xai,device-code,trusted-url}.js",
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",
 			"node_modules/@earendil-works/pi-agent-core/dist/**/*.json",
-			// Self-contained runtime: video_utils, the hash-pinned Python locks and the
-			// wheels the video env installs (with their libraries' licenses) are read from disk at run time
+			// Self-contained runtime: video_utils, the hash-pinned Python locks (video, whisper, zonos) and the
+			// wheels the video and voice clone envs install (with their licenses) are read from disk at run time
 			// (installer + render), never imported.
 			"python/video_utils/**/*.py",
 			"python/*.lock",
