@@ -7,9 +7,10 @@
  *   persistTurn        — the canonical state write (Wave B: native history;
  *                        id stamping, placeholder filtering, plan-block
  *                        emission, abort-partial persistence)
- *   triggerExtraction  — the graph write channel: fires the extraction
- *                        pipeline (the sole graph writer) once a chat
- *                        crosses the token-budget threshold.
+ *   trigger*Extraction — the graph write channel: the extraction pipeline
+ *                        (the sole graph writer) follows the lesson plan —
+ *                        a passed step check adds that step's prose; the
+ *                        lesson's end adds the leftovers.
  *
  * Logs are the minimal-observability baseline: one line per failure, tagged
  * [chat <id>] — structured logging lands behind these seams later.
@@ -21,7 +22,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { newMessageId } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
-import { coverageOf } from "../core/coverage.ts";
+import { coveredSet, coverageOf, goalPassedAt, passedChecks, stepSlots, type CoverageSlot } from "../core/coverage.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
@@ -92,48 +93,106 @@ export function persistTurn(
 	}
 }
 
-/**
- * The graph write channel (vision §1 construction): the extraction pipeline
- * (extractor → auditor → merger — the sole graph writer) runs ASYNC once a
- * chat's UNCOVERED transcript tokens reach the chunk budget
- * (vision-extraction-coverage.md, 2026-09-15). Coverage reads through the
- * projection (the record is native history; the extraction view stays
- * client-shaped until Wave D). Fire-and-forget — never blocks the turn;
- * failures are logged by the pipeline and leave coverage untouched, so the
- * next trigger (or the manual extract button) re-runs what's left.
- *
- * Deliberately isolated in this one seam — the pipeline is
- * trigger-agnostic. Skipped under tests: scripted chats are fixtures, not
- * knowledge (the pipeline itself is tested directly with mock models).
- */
-export function triggerExtraction(
-	deps: { chatStore: ChatStore; graphStore: GraphStore },
+type ExtractionDeps = { chatStore: ChatStore; graphStore: GraphStore };
+
+/** Per-chat FIFO of plan-triggered runs. runExtraction is single-flight per
+ *  chat (a second call while one runs is a no-op), so two steps passed in
+ *  quick succession would lose the second — queued, each run starts after
+ *  the previous one and reads coverage fresh. globalThis for the same
+ *  module-instance reason as the extraction run registries; the cache of
+ *  the last chat a learner submitted to rides along. */
+interface LhPlanExtractionGlobal {
+	__lhPlanExtraction?: { queues: Map<string, Promise<void>>; lastLearnerChat?: string };
+}
+function planExtraction(): NonNullable<LhPlanExtractionGlobal["__lhPlanExtraction"]> {
+	const g = globalThis as typeof globalThis & LhPlanExtractionGlobal;
+	return (g.__lhPlanExtraction ??= { queues: new Map() });
+}
+
+/** Queue one run over the uncovered slots `pick` selects (null = every
+ *  uncovered slot), evaluated when the run starts. Practice never adds. */
+function enqueueExtraction(
+	deps: ExtractionDeps,
 	extraction: ExtractionPipeline,
 	chatId: string,
-	chunkTokens: number,
+	pick: (messages: LhMessage[]) => CoverageSlot[] | null,
 ): void {
-	if (process.env.NODE_ENV === "test") return;
+	const run = async () => {
+		const record = deps.chatStore.getChat(chatId);
+		if (!record || record.kind === "practice") return;
+		const entries = deps.graphStore.readCoverage();
+		const picked = pick(record.messages);
+		const covered = coveredSet(entries, chatId);
+		const slots = picked ?? coverageOf(record.messages, entries, chatId).slots;
+		const ids = new Set(slots.filter((slot) => slot.tokens > 0 && !covered.has(slot.fp)).map((slot) => slot.message.id));
+		if (ids.size === 0) return;
+		await extraction.runExtraction(chatId, { messageIds: ids });
+	};
+	const queues = planExtraction().queues;
+	const next = (queues.get(chatId) ?? Promise.resolve()).then(run).catch((err) => {
+		// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
+		// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
+		// coverage ledger keeps the messages uncovered — the lesson's end or
+		// the manual extract button retries); only real failures log.
+		if (err instanceof ModelsNotConfiguredError) {
+			console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
+			return;
+		}
+		if (err instanceof ProviderKeyMissingError) {
+			console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
+			return;
+		}
+		console.error(`[chat ${chatId}] extraction pipeline failed:`, err);
+	});
+	queues.set(chatId, next);
+	void next.finally(() => {
+		if (queues.get(chatId) === next) queues.delete(chatId);
+	});
+}
+
+/** A plan step's check was passed: add that step's prose (core/coverage.ts
+ *  stepSlots — the attribution rule) to the graph. Fire-and-forget. */
+export function triggerStepExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string, nodeId: string): void {
+	enqueueExtraction(deps, extraction, chatId, (messages) => stepSlots(messages, nodeId));
+}
+
+/** The lesson ended: add every uncovered teacher-prose message — the
+ *  teaching no passed check claimed. Fire-and-forget. */
+export function triggerLessonEndExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string): void {
+	enqueueExtraction(deps, extraction, chatId, () => null);
+}
+
+/** After a turn that carried check answers: every passed step adds its
+ *  prose (already-covered steps are no-ops — a step passed twice is added
+ *  once; sibling answers saved without a turn are caught here too), and
+ *  the turn that FIRST reaches the plan's goal ends the lesson — the goal
+ *  pass sits at or after `turnStart` (the first message index this turn's
+ *  answers can occupy). Later turns, e.g. a wrong answer after the goal,
+ *  never re-fire the lesson end. */
+export function triggerCheckExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string, turnStart = 0): void {
 	try {
 		const record = deps.chatStore.getChat(chatId);
-		if (!record) return;
-		const covered = coverageOf(record.messages, deps.graphStore.readCoverage(), chatId);
-		if (covered.uncoveredTokens < chunkTokens) return;
-		void extraction.runExtraction(chatId).catch((err) => {
-			// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
-			// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
-			// coverage ledger keeps the messages uncovered — the next trigger
-			// retries once slots/keys are set); only real failures log.
-			if (err instanceof ModelsNotConfiguredError) {
-				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
-				return;
-			}
-			if (err instanceof ProviderKeyMissingError) {
-				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
-				return;
-			}
-			console.error(`[chat ${chatId}] extraction pipeline failed:`, err);
-		});
+		if (!record || record.kind === "practice") return;
+		for (const nodeId of new Set(passedChecks(record.messages).map((check) => check.nodeId))) {
+			triggerStepExtraction(deps, extraction, chatId, nodeId);
+		}
+		if (goalPassedAt(record.tree, record.messages) >= turnStart) triggerLessonEndExtraction(deps, extraction, chatId);
 	} catch (err) {
 		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
+	}
+}
+
+/** A learner submission in `chatId`: when it is not the chat the learner
+ *  last submitted to, they started a different lesson or practice — the
+ *  previous lesson ends. The previous chat is remembered per process;
+ *  after a restart it is the most recently active other session. */
+export function triggerLessonSwitchExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string): void {
+	try {
+		const state = planExtraction();
+		const previous = state.lastLearnerChat ?? deps.chatStore.listChats().find((chat) => chat.id !== chatId)?.id;
+		state.lastLearnerChat = chatId;
+		if (previous && previous !== chatId) triggerLessonEndExtraction(deps, extraction, previous);
+	} catch (err) {
+		console.error(`[chat ${chatId}] lesson-switch extraction trigger failed:`, err);
 	}
 }

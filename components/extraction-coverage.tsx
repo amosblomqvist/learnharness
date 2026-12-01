@@ -1,13 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity } from "@/components/activity-dock";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { formatTokens } from "@/components/usage-format";
-import { Hint } from "@/components/ui/hint";
-import { timeAgo } from "@/components/sidebar";
 import { resolveSettings } from "@/src/core";
 
 /**
@@ -18,12 +17,12 @@ import { resolveSettings } from "@/src/core";
  * with this wave). Coverage is the SAME derivation, scoped to one session:
  * GET /api/chats/[id] now carries `coverage` (Platform's eed4b4e).
  *
- * The ring fills with uncoveredTokens / extractionChunkTokens — the chunk
- * budget the threshold setting (Graph ▸ extractionChunkTokens) pins: the
- * meter is "how close this session is to firing its next extraction run".
- * It DRAINS as a run folds (coverage re-derives per request), pulses while
- * a run is in flight, and vanishes entirely when the graph is off (the
- * master kill-switch means no extraction, so no meter).
+ * The ring shows the PLAN (graph-follows-plan, 2026-11-30): it fills with
+ * steps in your graph / total steps, reads "{n} of {total} in your graph",
+ * and its popover lists each step (in graph, or "pass its check to add")
+ * with an Open graph link. A session with no plan has no ring. It pulses
+ * while a run is in flight and vanishes when the graph is off (the master
+ * kill-switch means no extraction, so no meter).
  *
  * The manual affordance stays POST /api/graph/coverage/extract {chatId}
  * (409 = already running, BENIGN — the trigger raced us; the dock's
@@ -40,6 +39,8 @@ export interface SessionCoverage {
 	uncoveredTokens: number;
 	running: boolean;
 	lastFoldedAt: string | null;
+	/** The plan's steps in order; empty when the session has no plan. */
+	steps: { slug: string; title: string; inGraph: boolean }[];
 }
 
 /** One session's coverage read — null on transport/404 (callers render
@@ -55,15 +56,10 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
 	}
 }
 
-/** The ring's denominator + visibility, resolved through the SAME core
- *  resolver the server's effective settings use (fix, 2026-10-02): the
- *  meter denominates at exactly the number the extraction trigger waits
- *  for — the old hand-rolled `?? 4096` fallback drifted from the factory
- *  default (8192) and the ring filled at half the truth. Null on fetch
- *  failure → no ring. */
+/** The ring's visibility, resolved through the SAME core resolver the
+ *  server's effective settings use. Null on fetch failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
-	chunkTokens: number;
 }
 
 /** Exported for the render pin (the ringFill precedent): resolves the
@@ -74,7 +70,7 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 		if (!res.ok) return null;
 		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
+		return { enabled: graph.enabled };
 	} catch {
 		return null;
 	}
@@ -220,26 +216,21 @@ export function CoverageMenuBody({
 
 // ─── The chat top bar's ring meter ──────────────────────────────────────────
 
-/** The donut's geometry (pure, exported for tests): the fill fraction
- *  uncovered/chunk, clamped to [0,1] — at 1 the next run fires. */
-export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
-	if (!(chunkTokens > 0)) return 0;
-	return Math.min(1, Math.max(0, uncoveredTokens / chunkTokens));
+/** The donut's geometry (pure, exported for tests): steps in graph over
+ *  total steps, clamped to [0,1]. */
+export function ringFill(inGraph: number, total: number): number {
+	if (!(total > 0)) return 0;
+	return Math.min(1, Math.max(0, inGraph / total));
 }
 
 /**
- * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
- * close this session is to its next extraction run. Click → the exact
- * numbers (covered/uncovered tokens, messages, the threshold, the last
- * fold). Vanishes entirely while the graph is disabled or before the
- * first successful read. While a run is in flight the ring PULSES (the
- * implementer's visual call per the dispatch — motion is the honest
- * state signal in this app's quiet register; no new chrome).
+ * The ring meter (a donut next to the PhaseChip): how many of the plan's
+ * steps are in your graph. Click → the step list. Vanishes while the graph
+ * is disabled, before the first read, or when the session has no plan.
+ * Pulses while a run is in flight.
  *
- * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
- * settle, riding the existing refetch chains) + a 2s poll while running
- * (resets as the fold drains coverage) + the settings signal (the
- * threshold/kill-switch re-read live).
+ * Refresh chains: mount + `refreshKey` (turn settle) + a 2s poll while
+ * running + the dock's feed + the settings signal.
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
@@ -255,7 +246,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	// tab) — no turn-settle bump announces those to this page. The dock's
 	// feed knows; a run for THIS session appearing or settling in it
 	// re-reads coverage (same runs-empty-transition the graph view rides).
-	const feed = useActivity().feed;
+	const { feed, refresh: refreshActivity } = useActivity();
 	const runHere = feed.extractions.some((run) => run.chatId === chatId);
 
 	useSettingsSaved((section) => {
@@ -294,30 +285,35 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 		return () => clearInterval(timer);
 	}, [chatId, coverage?.running]);
 
-	// Vanishes entirely when the graph is off, or before the first honest
-	// read (no fake zeros — the doctrine).
-	if (graph === null || !graph.enabled || coverage === null) return null;
+	// Vanishes when the graph is off, before the first honest read, or for a
+	// session with no plan (nothing to count — no "0 of 0").
+	if (graph === null || !graph.enabled || coverage === null || coverage.steps.length === 0) return null;
 
-	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
+	const total = coverage.steps.length;
+	const inGraph = coverage.steps.filter((step) => step.inGraph).length;
+	const fill = ringFill(inGraph, total);
+	const label = coverage.running ? "Adding to your graph…" : `${inGraph} of ${total} in your graph`;
+	const onExtract = async () => {
+		refreshActivity();
+		await requestExtract(chatId);
+		setNonce((n) => n + 1);
+	};
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
-			<Hint
-				// Trimmed (owner, subtlety round 2026-09-25).
-				label="How much of this session isn't mapped yet"
-				side="bottom"
+			<button
+				type="button"
+				data-testid="coverage-ring"
+				onClick={() => setOpen((o) => !o)}
+				aria-expanded={open}
+				className="relative flex h-5 cursor-pointer items-center justify-center gap-1.5 transition-opacity hover:opacity-80"
 			>
-				<button
-					type="button"
-					data-testid="coverage-ring"
-					onClick={() => setOpen((o) => !o)}
-					aria-expanded={open}
-					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
-				>
-					{/* The donut: track + fill. The whole ring pulses while a run
-					    is in flight (motion = the working-state signal). */}
+				{/* The donut: track + fill. The whole ring pulses while a run
+				    is in flight (motion = the working-state signal). */}
+				<span className="flex size-5 items-center justify-center">
 					<CoverageRingGlyph fill={fill} running={coverage.running} />
-				</button>
-			</Hint>
+				</span>
+				<span className="font-ui text-xs text-jlt-mute">{label}</span>
+			</button>
 			{open && (
 				<div
 					ref={panelRef}
@@ -325,7 +321,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 					className="absolute top-full right-0 mt-1.5 w-64 rounded-xl border bg-card p-3 text-xs shadow-xl"
 				>
-					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
+					<CoverageRingDetail coverage={coverage} onExtract={() => void onExtract()} />
 				</div>
 			)}
 		</div>
@@ -333,7 +329,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 }
 
 /** The donut itself (exported for static-render tests): a hairline track
- *  plus the fill arc — uncovered/chunk of the circumference, starting at
+ *  plus the fill arc — the filled share of the circumference, starting at
  *  12 o'clock. The whole ring pulses while a run is in flight. */
 export function CoverageRingGlyph({ fill, running }: { fill: number; running: boolean }) {
 	const C = 2 * Math.PI * 6; // r=6 in the 16px viewBox
@@ -359,52 +355,42 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
 	);
 }
 
-/** The popover body (exported for static-render tests): the exact numbers —
- *  covered/uncovered tokens, message coverage, the threshold, the last
- *  fold's age. */
-export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+/** The popover body (exported for static-render tests): the plan's steps
+ *  (in graph, or waiting on their check), Open graph, and the manual
+ *  Extract for any messages not yet covered. */
+export function CoverageRingDetail({ coverage, onExtract }: { coverage: SessionCoverage; onExtract: () => void }) {
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-				Extraction coverage
+				In your graph
 			</div>
-			<div className="flex flex-col gap-1 text-muted-foreground">
-				<div className="flex justify-between gap-2">
-					<span>Uncovered</span>
-					<span className="tabular-nums text-card-foreground">
-						{formatTokens(coverage.uncoveredTokens)} tokens
-					</span>
-				</div>
-				<div className="flex justify-between gap-2">
-					<span>Covered</span>
-					<span className="tabular-nums text-card-foreground">
-						{formatTokens(coverage.coveredTokens)} tokens
-					</span>
-				</div>
-				<div className="flex justify-between gap-2">
-					<span>Messages</span>
-					<span className="tabular-nums text-card-foreground">
-						{coverage.coveredCount} / {coverage.totalMessages}
-					</span>
-				</div>
-				<div className="flex justify-between gap-2">
-					<span>Chunk threshold</span>
-					<span className="tabular-nums text-card-foreground">
-						{formatTokens(chunkTokens)} tokens
-					</span>
-				</div>
-				<div className="flex justify-between gap-2">
-					<span>Last extraction</span>
-					<span className="tabular-nums text-card-foreground">
-						{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}
-					</span>
-				</div>
-				{coverage.running && (
-					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
-						<span>Status</span>
-						<span className="text-card-foreground">extracting…</span>
-					</div>
-				)}
+			<ul className="flex flex-col gap-1 text-muted-foreground">
+				{coverage.steps.map((step) => (
+					<li key={step.slug} className="flex gap-2">
+						<span aria-hidden>{step.inGraph ? "✓" : "○"}</span>
+						<span className={step.inGraph ? "text-card-foreground" : undefined}>
+							{step.title}
+							{!step.inGraph && " — pass its check to add"}
+						</span>
+					</li>
+				))}
+			</ul>
+			<div className="mt-3 flex gap-2">
+				<Link
+					href="/graph"
+					className="flex flex-1 items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+				>
+					Open graph
+				</Link>
+				<button
+					type="button"
+					data-testid="coverage-ring-extract"
+					onClick={onExtract}
+					disabled={coverage.running || coverage.uncoveredCount === 0}
+					className="flex flex-1 items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
+				>
+					{coverage.running ? "Running" : "Extract"}
+				</button>
 			</div>
 		</>
 	);

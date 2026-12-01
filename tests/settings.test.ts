@@ -22,11 +22,9 @@ describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 		assert.equal(CURRENT_SETTINGS_VERSION, 1);
 		assert.deepEqual(FACTORY_SETTINGS.general, { autoUpdate: true });
 		assert.deepEqual(FACTORY_SETTINGS.agent, { workerRequestConcurrency: 8 });
-		// wave 7 collapse: the master switch ONLY + the extraction-UX
-		// redesign's chunk budget (2026-09-24); doubled to 8192 with the
-		// digest-aware redesign (2026-09-30), then HALVED BACK to 4096
-		// with the message anchors (owner, 2026-10-13)
-		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true, extractionChunkTokens: 4096 });
+		// wave 7 collapse: the master switch + rendering (the chunk budget
+		// died with the token trigger, 2026-11-30)
+		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true });
 		const a = FACTORY_SETTINGS.appearance;
 		assert.equal(a.theme, "default");
 		assert.equal(a.background, null); // the theme's own background, not a factory hex
@@ -122,21 +120,6 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(out.agent, {});
 		assert.deepEqual(out.appearance, {});
 		assert.deepEqual(out.graph, {});
-
-		// extractionChunkTokens (extraction-UX redesign, 2026-09-24):
-		// clamp-never-reject — a finite positive value survives (fractions
-		// floor), below-floor values clamp UP to the cost floor, junk drops
-		// (the factory default resolves at read time).
-		const budget = sanitizeUserSettings({ version: 1, graph: { enabled: true, extractionChunkTokens: 2048 } });
-		assert.deepEqual(budget?.graph, { enabled: true, extractionChunkTokens: 2048 });
-		const fraction = sanitizeUserSettings({ version: 1, graph: { extractionChunkTokens: 1024.9 } });
-		assert.equal(fraction?.graph?.extractionChunkTokens, 1024, "fractions floor to whole tokens");
-		const tiny = sanitizeUserSettings({ version: 1, graph: { extractionChunkTokens: 10 } });
-		assert.equal(tiny?.graph?.extractionChunkTokens, 500, "below the floor clamps UP — penny-batches are a cost bug, not a preference");
-		for (const junk of [0, -1000, NaN, Infinity, "4096", null, true]) {
-			const dropped = sanitizeUserSettings({ version: 1, graph: { extractionChunkTokens: junk } });
-			assert.equal(dropped?.graph?.extractionChunkTokens, undefined, `junk ${String(junk)} drops`);
-		}
 	});
 
 	it("out-of-range numbers CLAMP (proseFontSize, headingWeight)", () => {

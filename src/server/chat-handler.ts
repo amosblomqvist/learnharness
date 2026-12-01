@@ -54,7 +54,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { persistTurn, triggerCheckExtraction, triggerLessonSwitchExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
@@ -609,6 +609,12 @@ export async function handleChatInput(
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}
+	// LESSON END (owner, 2026-11-30): a learner submission in another
+	// session — a new lesson or practice — ends the previous lesson; its
+	// teaching no passed check claimed is added to the graph.
+	if (freshSubmission && extractionEnabled(effective.graph) && process.env.NODE_ENV !== "test") {
+		triggerLessonSwitchExtraction(stores, extraction, chatId);
+	}
 	// Visibility bookkeeping is not the canonical save. Its failure must
 	// neither misreport a saved input as lost nor prevent the turn running.
 	try {
@@ -884,11 +890,14 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
-					// Fresh per-turn read of the graph section's chunk budget
-					// (extraction-UX redesign, 2026-09-24): the trigger compares
-					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+				// THE GRAPH FOLLOWS THE PLAN (owner, 2026-11-30): a turn carrying a
+				// check answer (or the teacher's pass_step) adds each passed step's prose (and the turn that
+				// first passes the goal ends the lesson — this turn's answers sit
+				// after the pre-turn record's last assistant message, siblings
+				// saved without a turn included). Skipped under tests: scripted
+				// chats are fixtures, not knowledge (the triggers are tested directly).
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph) && (input.type === "answer" || stamped.some((m) => m.role === "toolResult" && m.toolName === "pass_step")) && process.env.NODE_ENV !== "test") {
+					triggerCheckExtraction(stores, extraction, chatId, record.messages.findLastIndex((m) => m.role === "assistant") + 1);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that

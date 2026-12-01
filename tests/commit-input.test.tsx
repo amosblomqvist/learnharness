@@ -236,16 +236,6 @@ it("all built-in number adapters preserve normalization and empty/unset acknowle
 	assert.equal(appearance.at(-1)?.mdRendering?.headingWeight, 900);
 	await f.type(input, ""); await f.blur(input);
 	assert.equal(appearance.at(-1)?.mdRendering?.headingWeight, undefined);
-	const graph: GraphSettings[] = [];
-	function Graph() {
-		const [value, setValue] = React.useState<GraphSettings>({});
-		return <GraphSection graph={value} onSectionChange={next => { graph.push(next); setValue(next); return true; }} />;
-	}
-	await f.render(<Graph />);
-	input = f.input('[data-testid="input-chunk-tokens"]');
-	await f.type(input, "1"); await f.blur(input); assert.equal(graph.at(-1)?.extractionChunkTokens, 500);
-	await f.type(input, "0"); await f.blur(input); assert.equal(graph.length, 1); assert.equal(input.value, "0");
-	await f.type(input, ""); await f.blur(input); assert.equal(graph.at(-1)?.extractionChunkTokens, undefined);
 }));
 
 it("worker/compaction adapters acknowledge invalid, accepted and unset outcomes", async () => fixture(async f => {
