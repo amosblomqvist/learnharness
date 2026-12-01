@@ -43,6 +43,7 @@ import {
 	type CustomModel,
 	type CustomModelOverride,
 	type GraphSettings,
+	type MemorySettings,
 	type ModelSlot,
 	type ModelSlotName,
 	type RoleModelOverride,
@@ -107,6 +108,8 @@ export interface EffectiveSettings {
 	/** Compaction (owner round 14): resolved concrete — absent record
 	 *  section resolves to the factory 150k. */
 	compaction: Required<CompactionSettings>;
+	/** Personal memory: every knob concrete over its factory default. */
+	memory: Required<MemorySettings>;
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
@@ -258,6 +261,13 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,
 			includeReasoning: record?.compaction?.includeReasoning ?? FACTORY_SETTINGS.compaction.includeReasoning,
 		},
+		memory: {
+			enabled: record?.memory?.enabled ?? FACTORY_SETTINGS.memory.enabled,
+			autoUpdate: record?.memory?.autoUpdate ?? FACTORY_SETTINGS.memory.autoUpdate,
+			updateChunkTokens: record?.memory?.updateChunkTokens ?? FACTORY_SETTINGS.memory.updateChunkTokens,
+			capacityTokens: record?.memory?.capacityTokens ?? FACTORY_SETTINGS.memory.capacityTokens,
+			intakeDismissed: record?.memory?.intakeDismissed ?? FACTORY_SETTINGS.memory.intakeDismissed,
+		},
 		customProvider: {
 			baseUrl: record?.customProvider?.baseUrl ?? "",
 			models: record?.customProvider?.models ?? [],
@@ -301,4 +311,10 @@ export function graphToolsEnabled(effective: {
 	return effective.graph.enabled && (effective.agent.graphTools.enabled ?? true);
 }
 
-
+/**
+ * The MEMORY WORKER gate: the after-session maintenance run needs the master
+ * switch and its own switch. Used by the chat-handler's post-turn trigger.
+ */
+export function memoryAutoUpdateEnabled(memory: { enabled: boolean; autoUpdate: boolean }): boolean {
+	return memory.enabled && memory.autoUpdate;
+}

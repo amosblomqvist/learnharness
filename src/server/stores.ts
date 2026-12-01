@@ -11,6 +11,7 @@ import { graphStore } from "../store/graph.ts";
 import { sourceOrganizationStore } from "../store/source-organization.ts";
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
+import { memoryStore } from "../store/memory.ts";
 import { themeStore } from "../store/themes.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
@@ -23,6 +24,7 @@ export const stores = {
 	jobStore,
 	settingsStore,
 	themeStore,
+	memoryStore,
 };
 
 export type Stores = typeof stores;

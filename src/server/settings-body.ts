@@ -30,11 +30,13 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, isUiStyle, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM, UI_STYLES } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, isUiStyle, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM, UI_STYLES } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
+import { MEMORY_CAPACITY_TOKENS_FLOOR } from "../core/memory.ts";
+import type { MemorySettings } from "../core/settings.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
 export type SettingsBodyResult<T> =
@@ -482,6 +484,31 @@ export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<C
 	return { ok: true, settings };
 }
 
+/** memory: the master switch, the worker switch, the worker's chunk budget,
+ *  the capacity and the dismissed-invitation flag. Strict write side: a
+ *  present number must be at or above its floor (the read side clamps).
+ *  Replace-whole, like every section. */
+export function parseMemorySettingsBody(body: unknown): SettingsBodyResult<MemorySettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: MemorySettings = {};
+	for (const key of ["enabled", "autoUpdate", "intakeDismissed"] as const) {
+		if (raw[key] === undefined) continue;
+		if (typeof raw[key] !== "boolean") return { ok: false, error: `${key} must be a boolean` };
+		settings[key] = raw[key];
+	}
+	const floors = { updateChunkTokens: MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, capacityTokens: MEMORY_CAPACITY_TOKENS_FLOOR } as const;
+	for (const key of ["updateChunkTokens", "capacityTokens"] as const) {
+		const value = raw[key];
+		if (value === undefined) continue;
+		if (typeof value !== "number" || !Number.isFinite(value)) return { ok: false, error: `${key} must be a number` };
+		const floored = Math.floor(value);
+		if (floored < floors[key]) return { ok: false, error: `${key} must be at least ${floors[key]}` };
+		settings[key] = floored;
+	}
+	return { ok: true, settings };
+}
+
 /** dictation: { language?: one of Nova-3's supported language codes } */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
 	const raw = asRecord(body);
@@ -560,6 +587,7 @@ export const SETTINGS_SECTIONS = {
 	appearance: parseAppearanceSettingsBody,
 	graph: parseGraphSettingsBody,
 	compaction: parseCompactionSettingsBody,
+	memory: parseMemorySettingsBody,
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,

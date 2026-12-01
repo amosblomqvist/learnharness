@@ -39,6 +39,7 @@ import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
+import { MEMORY_CAPACITY_TOKENS_DEFAULT, MEMORY_CAPACITY_TOKENS_FLOOR } from "./memory.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -57,6 +58,10 @@ export const BACKGROUND_MODEL_ROLES = [
 	// (agent.models.sideQuestion). The role itself runs in the foreground,
 	// despite the list's name.
 	"sideQuestion",
+	// Personal memory. The manager answers one learner instruction in the
+	// foreground (like sideQuestion); the worker maintains memory after turns.
+	"memoryManager",
+	"memoryWorker",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
@@ -334,6 +339,8 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	visualMaker: "vision",
 	pdfReader: "vision",
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
+	memoryManager: "strong", // the learner's own instruction: judgment over cost
+	memoryWorker: "cheap", // runs after every few thousand tokens of session
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login
@@ -545,6 +552,30 @@ export interface CompactionSettings {
 	includeReasoning?: boolean;
 }
 
+/**
+ * PERSONAL MEMORY (src/core/memory.ts): durable notes about the learner,
+ * built by an intake session and maintained by a background worker.
+ */
+export interface MemorySettings {
+	/** MASTER. Off = new sessions get no memory snapshot, existing snapshots
+	 *  stop composing into the prompt, tutoring agents lose memory_read, the
+	 *  worker does not run and home does not invite. Data stays stored. */
+	enabled?: boolean;
+	/** The after-session maintenance worker only. Off keeps the snapshot. */
+	autoUpdate?: boolean;
+	/** The worker's trigger and batch budget: it runs once a session's
+	 *  unprocessed transcript reaches this many tokens, in batches of at most
+	 *  this many. FLOOR 500 for the same penny-batch reason as
+	 *  graph.extractionChunkTokens; no ceiling. */
+	updateChunkTokens?: number;
+	/** The whole memory's size limit, in estimated tokens (characters ÷ 4).
+	 *  FLOOR 10_000; no ceiling. Lowering it below the current size deletes
+	 *  nothing: it only refuses further growth. */
+	capacityTokens?: number;
+	/** The learner chose "Not now" on home's intake invitation. */
+	intakeDismissed?: boolean;
+}
+
 /** The model menu's shortlist: the models the user ticked in the shared
  *  model menu. VIEW ONLY — it narrows what the menu lists and changes
  *  nothing about which models exist or can run. Stored here, not in
@@ -573,6 +604,7 @@ export interface UserSettings {
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
+	memory?: MemorySettings;
 	/** The model menu's ticked models (a view filter only). */
 	modelShortlist?: ModelShortlistSettings;
 	[key: string]: unknown;
@@ -610,6 +642,7 @@ export interface FactorySettings {
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
+	memory: Required<MemorySettings>;
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -636,7 +669,17 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	memory: {
+		enabled: true,
+		autoUpdate: true,
+		updateChunkTokens: 4096,
+		capacityTokens: MEMORY_CAPACITY_TOKENS_DEFAULT,
+		intakeDismissed: false,
+	},
 };
+
+/** The memory worker's chunk floor (MemorySettings.updateChunkTokens). */
+export const MEMORY_UPDATE_CHUNK_TOKENS_FLOOR = 500;
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
  *  — see its doc for the penny-batch rationale; the settings PUT names this
@@ -950,6 +993,26 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	return out;
 }
 
+/** clamp-never-reject, like the graph and compaction budgets. */
+function sanitizeMemory(raw: Record<string, unknown>): MemorySettings {
+	const out: MemorySettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	const autoUpdate = boolOrDrop(raw.autoUpdate);
+	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const intakeDismissed = boolOrDrop(raw.intakeDismissed);
+	if (intakeDismissed !== undefined) out.intakeDismissed = intakeDismissed;
+	const chunk = raw.updateChunkTokens;
+	if (typeof chunk === "number" && Number.isFinite(chunk) && chunk > 0) {
+		out.updateChunkTokens = Math.max(MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, Math.floor(chunk));
+	}
+	const capacity = raw.capacityTokens;
+	if (typeof capacity === "number" && Number.isFinite(capacity) && capacity > 0) {
+		out.capacityTokens = Math.max(MEMORY_CAPACITY_TOKENS_FLOOR, Math.floor(capacity));
+	}
+	return out;
+}
+
 /** The modelShortlist section: well-formed {provider, id} entries only (both
  *  non-empty strings), duplicates dropped, order kept. An empty list drops
  *  the key (absent = nothing ticked). */
@@ -1017,6 +1080,9 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
+	}
+	if (r.memory !== null && typeof r.memory === "object" && !Array.isArray(r.memory)) {
+		out.memory = sanitizeMemory(r.memory as Record<string, unknown>);
 	}
 	// A malformed section resolves to {} (nothing ticked) instead of riding
 	// along raw — readers index into it.

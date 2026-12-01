@@ -1,0 +1,480 @@
+/**
+ * Personal memory — durable notes about the learner, kept across sessions.
+ *
+ * Shape: a fixed Profile topic plus open topics; each topic holds independent
+ * entries. Reading is two-level: sessions start with the Profile in full and
+ * a one-line index of the topics, and agents read a topic's entries on demand.
+ *
+ * Every writer (the intake agent, the background worker, the manager agent,
+ * and the learner's own edits) goes through applyMemoryOps, so the limits and
+ * the protection of learner-edited entries are enforced in exactly one place.
+ * Pure: no IO, no clock, no randomness beyond the injected id source.
+ */
+
+import { Type, type Static } from "typebox";
+
+export const MEMORY_PROFILE_ID = "profile";
+export const MEMORY_PROFILE_NAME = "Profile";
+export const MEMORY_PROFILE_DESCRIPTION = "Identity and background facts";
+
+/** Who wrote an entry. `user` is the learner editing in Settings. */
+export type MemoryActor = "intake" | "worker" | "manager" | "user";
+export const MEMORY_ACTORS: readonly MemoryActor[] = ["intake", "worker", "manager", "user"];
+
+export interface MemoryEntry {
+	id: string;
+	text: string;
+	createdAt: string;
+	updatedAt: string;
+	/** The original writer, and the session it came from when there was one. */
+	source: { actor: MemoryActor; chatId?: string };
+	/** Written or edited by the learner: the background worker may not change it. */
+	userEdited?: boolean;
+}
+
+export interface MemoryTopic {
+	id: string;
+	name: string;
+	/** One line that tells a tutor whether to open the topic. */
+	description: string;
+	updatedAt: string;
+	entries: MemoryEntry[];
+}
+
+export interface MemoryState {
+	version: 1;
+	createdAt: string;
+	/** topics[0] is always the Profile. */
+	topics: MemoryTopic[];
+	/** The background worker's per-session watermark: the last message it has processed. */
+	sessions: Record<string, { lastMessageId: string; at: string }>;
+}
+
+/** Size limits. Token figures are estimates: characters ÷ 4. */
+export interface MemoryLimits {
+	/** Whole memory. User-configurable (settings memory.capacityTokens). */
+	capacityTokens: number;
+	/** One topic, so a single read stays bounded. */
+	topicTokens: number;
+	/** The Profile, which is loaded into every session. */
+	profileTokens: number;
+	entryChars: number;
+	topicNameChars: number;
+	topicDescriptionChars: number;
+	/** Topics besides the Profile. */
+	topics: number;
+}
+
+export const MEMORY_CAPACITY_TOKENS_DEFAULT = 500_000;
+export const MEMORY_CAPACITY_TOKENS_FLOOR = 10_000;
+
+/** The fixed limits; capacity comes from settings. */
+export const MEMORY_FIXED_LIMITS: Omit<MemoryLimits, "capacityTokens"> = {
+	topicTokens: 8_000,
+	profileTokens: 2_000,
+	entryChars: 600,
+	topicNameChars: 40,
+	topicDescriptionChars: 120,
+	topics: 300,
+};
+
+export function memoryLimits(capacityTokens: number = MEMORY_CAPACITY_TOKENS_DEFAULT): MemoryLimits {
+	return { ...MEMORY_FIXED_LIMITS, capacityTokens };
+}
+
+export const memoryTokens = (text: string): number => Math.ceil(text.length / 4);
+export const topicTokens = (topic: MemoryTopic): number =>
+	topic.entries.reduce((sum, entry) => sum + memoryTokens(entry.text), 0);
+export const totalMemoryTokens = (state: MemoryState): number =>
+	state.topics.reduce((sum, topic) => sum + topicTokens(topic), 0);
+export const memoryEntryCount = (state: MemoryState): number =>
+	state.topics.reduce((sum, topic) => sum + topic.entries.length, 0);
+export const isMemoryEmpty = (state: MemoryState): boolean => memoryEntryCount(state) === 0;
+
+export function emptyMemory(now: string): MemoryState {
+	return {
+		version: 1,
+		createdAt: now,
+		topics: [{
+			id: MEMORY_PROFILE_ID,
+			name: MEMORY_PROFILE_NAME,
+			description: MEMORY_PROFILE_DESCRIPTION,
+			updatedAt: now,
+			entries: [],
+		}],
+		sessions: {},
+	};
+}
+
+/** Reject unsupported or corrupt data rather than overwrite it on the next write. */
+export function parseMemory(raw: unknown): MemoryState {
+	const fail = (): never => { throw new Error("Could not read memory. Its data is invalid or newer than this app."); };
+	const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+	if (!isObject(raw)) return fail();
+	if (raw.version !== 1 || typeof raw.createdAt !== "string" || !Array.isArray(raw.topics) || !isObject(raw.sessions)) return fail();
+	const topicIds = new Set<string>();
+	const entryIds = new Set<string>();
+	for (const topic of raw.topics as unknown[]) {
+		if (!isObject(topic) || typeof topic.id !== "string" || !topic.id || topicIds.has(topic.id)
+			|| typeof topic.name !== "string" || !topic.name.trim() || typeof topic.description !== "string"
+			|| typeof topic.updatedAt !== "string" || !Array.isArray(topic.entries)) return fail();
+		topicIds.add(topic.id);
+		for (const entry of topic.entries as unknown[]) {
+			if (!isObject(entry) || typeof entry.id !== "string" || !entry.id || entryIds.has(entry.id)
+				|| typeof entry.text !== "string" || typeof entry.createdAt !== "string" || typeof entry.updatedAt !== "string"
+				|| !isObject(entry.source) || !MEMORY_ACTORS.includes(entry.source.actor as MemoryActor)
+				|| (entry.source.chatId !== undefined && typeof entry.source.chatId !== "string")
+				|| (entry.userEdited !== undefined && typeof entry.userEdited !== "boolean")) return fail();
+			entryIds.add(entry.id);
+		}
+	}
+	if ((raw.topics[0] as { id?: unknown } | undefined)?.id !== MEMORY_PROFILE_ID) return fail();
+	for (const mark of Object.values(raw.sessions)) {
+		if (!isObject(mark) || typeof mark.lastMessageId !== "string" || typeof mark.at !== "string") return fail();
+	}
+	return raw as unknown as MemoryState;
+}
+
+// ─── Operations ──────────────────────────────────────────────────────────────
+
+export const MEMORY_OP_NAMES = ["create_topic", "update_topic", "delete_topic", "add_entry", "update_entry", "delete_entry"] as const;
+export type MemoryOpName = (typeof MEMORY_OP_NAMES)[number];
+
+/**
+ * One memory operation. Deliberately a FLAT object with optional fields, not
+ * a union of shapes: providers differ in how well they follow anyOf schemas,
+ * and a wrong field combination is better returned to the model as a
+ * per-operation rejection it can fix than refused wholesale at the boundary.
+ */
+export const memoryOpSchema = Type.Object({
+	op: Type.Union(MEMORY_OP_NAMES.map((name) => Type.Literal(name)), {
+		description:
+			"create_topic (name, description) · update_topic (topic, name and/or description) · delete_topic (topic) · " +
+			"add_entry (topic, text) · update_entry (entry, text and/or topic to move it) · delete_entry (entry)",
+	}),
+	topic: Type.Optional(Type.String({ description: "A topic id or its exact name. \"profile\" is the Profile." })),
+	entry: Type.Optional(Type.String({ description: "An entry id as memory_read reported it." })),
+	name: Type.Optional(Type.String({ description: "Topic name: short, title case." })),
+	description: Type.Optional(Type.String({ description: "Topic description: one line that tells a tutor whether to open it." })),
+	text: Type.Optional(Type.String({ description: "Entry text: one fact, one or two sentences." })),
+});
+export type MemoryOp = Static<typeof memoryOpSchema>;
+
+export const memoryOpsInputSchema = Type.Object({
+	operations: Type.Array(memoryOpSchema, {
+		description: "Applied in order. A later operation can use a topic created by an earlier one, by name.",
+	}),
+});
+export type MemoryOpsInput = Static<typeof memoryOpsInputSchema>;
+
+export const memoryReadInputSchema = Type.Object({
+	topic: Type.Optional(Type.String({
+		description: "A topic id or its exact name. Omit to get the Profile and the topic index.",
+	})),
+});
+export type MemoryReadInput = Static<typeof memoryReadInputSchema>;
+
+export type MemoryOpResult =
+	| { ok: true; op: MemoryOpName; topicId: string; topicName: string; entryId?: string; summary: string }
+	| { ok: false; op: string; error: string };
+
+export interface MemoryOpsContext {
+	actor: MemoryActor;
+	/** The session the writer is working in, recorded on new entries. */
+	chatId?: string;
+	limits: MemoryLimits;
+	now: string;
+	/** Injected for tests; the default is short and random. */
+	newId?: () => string;
+}
+
+export interface MemoryOpsOutcome {
+	state: MemoryState;
+	results: MemoryOpResult[];
+	/** At least one operation was applied. */
+	changed: boolean;
+}
+
+const defaultNewId = (): string => globalThis.crypto.randomUUID().slice(0, 8);
+
+/** A topic by id, else by exact name (case-insensitive). */
+export function findMemoryTopic(state: MemoryState, ref: string): MemoryTopic | undefined {
+	const wanted = ref.trim();
+	return state.topics.find((topic) => topic.id === wanted)
+		?? state.topics.find((topic) => topic.name.toLowerCase() === wanted.toLowerCase());
+}
+
+function findEntry(state: MemoryState, id: string): { topic: MemoryTopic; entry: MemoryEntry } | undefined {
+	for (const topic of state.topics) {
+		const entry = topic.entries.find((candidate) => candidate.id === id.trim());
+		if (entry) return { topic, entry };
+	}
+	return undefined;
+}
+
+const topicLimit = (topic: MemoryTopic, limits: MemoryLimits): number =>
+	topic.id === MEMORY_PROFILE_ID ? limits.profileTokens : limits.topicTokens;
+
+/**
+ * Apply operations in order. Each one is applied or rejected on its own; a
+ * rejection carries the reason so a model can adjust and retry. The input
+ * state is never mutated.
+ */
+export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx: MemoryOpsContext): MemoryOpsOutcome {
+	const state = structuredClone(input);
+	const { limits, now, actor } = ctx;
+	const newId = ctx.newId ?? defaultNewId;
+	const results: MemoryOpResult[] = [];
+	const usedIds = new Set<string>(state.topics.flatMap((topic) => [topic.id, ...topic.entries.map((entry) => entry.id)]));
+	const mint = (prefix: string): string => {
+		for (;;) {
+			const id = `${prefix}_${newId()}`;
+			if (!usedIds.has(id)) { usedIds.add(id); return id; }
+		}
+	};
+	const workerBlocked = (entry: MemoryEntry): boolean => actor === "worker" && entry.userEdited === true;
+	const textProblem = (text: string): string | null => {
+		if (!text) return "text is required and cannot be empty.";
+		if (text.length > limits.entryChars) return `text is ${text.length} characters; the limit is ${limits.entryChars}. Split it into separate facts.`;
+		return null;
+	};
+	const nameProblem = (name: string, self?: MemoryTopic): string | null => {
+		if (!name) return "name is required and cannot be empty.";
+		if (name.length > limits.topicNameChars) return `name is ${name.length} characters; the limit is ${limits.topicNameChars}.`;
+		const clash = state.topics.find((topic) => topic !== self && topic.name.toLowerCase() === name.toLowerCase());
+		return clash ? `A topic named "${clash.name}" already exists (id ${clash.id}).` : null;
+	};
+	const descriptionProblem = (description: string): string | null => {
+		if (!description) return "description is required and cannot be empty.";
+		if (description.length > limits.topicDescriptionChars) return `description is ${description.length} characters; the limit is ${limits.topicDescriptionChars}.`;
+		return null;
+	};
+	/** Would growing `topic` by `topicAdded` tokens, and the whole by `totalAdded`, break a size limit?
+	 *  The two differ on a move: the destination gains the whole entry, the whole only the edit. */
+	const sizeProblem = (topic: MemoryTopic, topicAdded: number, totalAdded: number = topicAdded): string | null => {
+		const limit = topicLimit(topic, limits);
+		if (topicAdded > 0 && topicTokens(topic) + topicAdded > limit) {
+			return topic.id === MEMORY_PROFILE_ID
+				? `The Profile is full (limit about ${limit} tokens). Shorten or merge Profile entries, or put this in a topic.`
+				: `Topic "${topic.name}" is full (limit about ${limit} tokens). Split it into narrower topics or merge entries, then retry.`;
+		}
+		if (totalAdded > 0 && totalMemoryTokens(state) + totalAdded > limits.capacityTokens) {
+			return `Memory is full (limit about ${limits.capacityTokens} tokens). Delete or merge entries before adding more.`;
+		}
+		return null;
+	};
+
+	for (const op of ops) {
+		const reject = (error: string) => { results.push({ ok: false, op: String(op.op), error }); };
+		const topicRef = op.topic?.trim();
+		switch (op.op) {
+			case "create_topic": {
+				const name = op.name?.trim() ?? "";
+				const description = op.description?.trim() ?? "";
+				const problem = nameProblem(name) ?? descriptionProblem(description);
+				if (problem) { reject(problem); break; }
+				if (state.topics.length - 1 >= limits.topics) { reject(`Memory already has ${limits.topics} topics, the limit. Merge or delete a topic first.`); break; }
+				const topic: MemoryTopic = { id: mint("t"), name, description, updatedAt: now, entries: [] };
+				state.topics.push(topic);
+				results.push({ ok: true, op: op.op, topicId: topic.id, topicName: topic.name, summary: `Created topic "${topic.name}" (id ${topic.id}).` });
+				break;
+			}
+			case "update_topic": {
+				const topic = topicRef ? findMemoryTopic(state, topicRef) : undefined;
+				if (!topic) { reject(topicRef ? `No topic "${topicRef}".` : "topic is required."); break; }
+				if (topic.id === MEMORY_PROFILE_ID) { reject("The Profile topic cannot be renamed or redescribed."); break; }
+				const name = op.name?.trim();
+				const description = op.description?.trim();
+				if (name === undefined && description === undefined) { reject("Give a new name, a new description, or both."); break; }
+				const problem = (name !== undefined ? nameProblem(name, topic) : null) ?? (description !== undefined ? descriptionProblem(description) : null);
+				if (problem) { reject(problem); break; }
+				if (name !== undefined) topic.name = name;
+				if (description !== undefined) topic.description = description;
+				topic.updatedAt = now;
+				results.push({ ok: true, op: op.op, topicId: topic.id, topicName: topic.name, summary: `Updated topic "${topic.name}".` });
+				break;
+			}
+			case "delete_topic": {
+				const topic = topicRef ? findMemoryTopic(state, topicRef) : undefined;
+				if (!topic) { reject(topicRef ? `No topic "${topicRef}".` : "topic is required."); break; }
+				if (topic.id === MEMORY_PROFILE_ID) { reject("The Profile topic cannot be deleted."); break; }
+				if (topic.entries.some(workerBlocked)) { reject(`Topic "${topic.name}" holds entries the learner wrote or edited; it cannot be deleted.`); break; }
+				state.topics = state.topics.filter((candidate) => candidate !== topic);
+				results.push({ ok: true, op: op.op, topicId: topic.id, topicName: topic.name, summary: `Deleted topic "${topic.name}" and its ${topic.entries.length} entr${topic.entries.length === 1 ? "y" : "ies"}.` });
+				break;
+			}
+			case "add_entry": {
+				const topic = topicRef ? findMemoryTopic(state, topicRef) : undefined;
+				if (!topic) { reject(topicRef ? `No topic "${topicRef}". Create it first with create_topic.` : "topic is required."); break; }
+				const text = op.text?.trim() ?? "";
+				const problem = textProblem(text) ?? sizeProblem(topic, memoryTokens(text));
+				if (problem) { reject(problem); break; }
+				const entry: MemoryEntry = {
+					id: mint("e"), text, createdAt: now, updatedAt: now,
+					source: { actor, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) },
+					...(actor === "user" ? { userEdited: true } : {}),
+				};
+				topic.entries.push(entry);
+				topic.updatedAt = now;
+				results.push({ ok: true, op: op.op, topicId: topic.id, topicName: topic.name, entryId: entry.id, summary: `Added to "${topic.name}" (id ${entry.id}).` });
+				break;
+			}
+			case "update_entry": {
+				const found = op.entry ? findEntry(state, op.entry) : undefined;
+				if (!found) { reject(op.entry ? `No entry "${op.entry}".` : "entry is required."); break; }
+				if (workerBlocked(found.entry)) { reject(`Entry ${found.entry.id} was written or edited by the learner and cannot be changed. Add a separate entry instead.`); break; }
+				const text = op.text?.trim();
+				const destination = topicRef ? findMemoryTopic(state, topicRef) : found.topic;
+				if (!destination) { reject(`No topic "${topicRef}".`); break; }
+				if (text === undefined && destination === found.topic) { reject("Give new text, a topic to move the entry to, or both."); break; }
+				const nextText = text ?? found.entry.text;
+				const edit = memoryTokens(nextText) - memoryTokens(found.entry.text);
+				const problem = (text !== undefined ? textProblem(text) : null)
+					?? sizeProblem(destination, destination === found.topic ? edit : memoryTokens(nextText), edit);
+				if (problem) { reject(problem); break; }
+				found.entry.text = nextText;
+				found.entry.updatedAt = now;
+				if (actor === "user") found.entry.userEdited = true;
+				if (destination !== found.topic) {
+					found.topic.entries = found.topic.entries.filter((candidate) => candidate !== found.entry);
+					found.topic.updatedAt = now;
+					destination.entries.push(found.entry);
+				}
+				destination.updatedAt = now;
+				results.push({ ok: true, op: op.op, topicId: destination.id, topicName: destination.name, entryId: found.entry.id, summary: destination === found.topic ? `Updated ${found.entry.id} in "${destination.name}".` : `Moved ${found.entry.id} to "${destination.name}".` });
+				break;
+			}
+			case "delete_entry": {
+				const found = op.entry ? findEntry(state, op.entry) : undefined;
+				if (!found) { reject(op.entry ? `No entry "${op.entry}".` : "entry is required."); break; }
+				if (workerBlocked(found.entry)) { reject(`Entry ${found.entry.id} was written or edited by the learner and cannot be deleted.`); break; }
+				found.topic.entries = found.topic.entries.filter((candidate) => candidate !== found.entry);
+				found.topic.updatedAt = now;
+				results.push({ ok: true, op: op.op, topicId: found.topic.id, topicName: found.topic.name, entryId: found.entry.id, summary: `Deleted ${found.entry.id} from "${found.topic.name}".` });
+				break;
+			}
+			default:
+				reject(`Unknown operation "${String((op as { op?: unknown }).op)}". Use one of: ${MEMORY_OP_NAMES.join(", ")}.`);
+		}
+	}
+	return { state, results, changed: results.some((result) => result.ok) };
+}
+
+/** The model-facing report of a batch: one line per operation. */
+export function describeMemoryResults(results: readonly MemoryOpResult[]): string {
+	if (results.length === 0) return "No operations submitted; memory is unchanged.";
+	const applied = results.filter((result) => result.ok).length;
+	const lines = results.map((result, index) => `${index + 1}. ${result.ok ? result.summary : `REJECTED ${result.op}: ${result.error}`}`);
+	return `${applied} of ${results.length} operation(s) applied.\n${lines.join("\n")}`;
+}
+
+// ─── Reading views ───────────────────────────────────────────────────────────
+
+export interface MemoryRenderOptions {
+	/** Show ids and mark learner-written entries: writers need both, tutors neither. */
+	ids?: boolean;
+}
+
+const entryLine = (entry: MemoryEntry, ids: boolean): string =>
+	ids ? `- [${entry.id}] ${entry.text}${entry.userEdited ? " [user]" : ""}` : `- ${entry.text}`;
+
+/** The Profile in full, then one line per topic. */
+export function renderMemoryIndex(state: MemoryState, options: MemoryRenderOptions = {}): string {
+	const ids = options.ids === true;
+	const [profile, ...topics] = state.topics;
+	const lines = [
+		`### ${MEMORY_PROFILE_NAME}`,
+		...(profile && profile.entries.length > 0 ? profile.entries.map((entry) => entryLine(entry, ids)) : ["(empty)"]),
+		"",
+		"### Topics",
+		...(topics.length > 0
+			? topics.map((topic) => `- ${ids ? `[${topic.id}] ` : ""}${topic.name} — ${topic.description} (${topic.entries.length} entr${topic.entries.length === 1 ? "y" : "ies"})`)
+			: ["(none yet)"]),
+	];
+	return lines.join("\n");
+}
+
+/** One topic's entries, or null when no topic matches the reference. */
+export function renderMemoryTopic(state: MemoryState, ref: string, options: MemoryRenderOptions = {}): string | null {
+	const topic = findMemoryTopic(state, ref);
+	if (!topic) return null;
+	const ids = options.ids === true;
+	return [
+		`### ${ids ? `[${topic.id}] ` : ""}${topic.name} — ${topic.description}`,
+		...(topic.entries.length > 0 ? topic.entries.map((entry) => entryLine(entry, ids)) : ["(no entries)"]),
+	].join("\n");
+}
+
+/** What memory_read returns: the index, a topic, or the current topic list when the reference is stale. */
+export function readMemory(state: MemoryState, topic: string | undefined, options: MemoryRenderOptions = {}): string {
+	if (!topic?.trim()) return renderMemoryIndex(state, options);
+	return renderMemoryTopic(state, topic, options)
+		?? `No topic "${topic.trim()}". The current memory:\n\n${renderMemoryIndex(state, options)}`;
+}
+
+// ─── The session snapshot ────────────────────────────────────────────────────
+
+/** Prepended to the index in a tutoring agent's system prompt. */
+export function memorySnapshotPreamble(date: string): string {
+	return [
+		`## Learner memory (index from ${date})`,
+		"",
+		"Notes carried over from earlier sessions with this learner: an intake interview, a background process that reads past sessions, and the learner's own edits. The Profile is shown in full. The topics are an index: each line is a topic name, a one-line description and its entry count. Before your first question or explanation, read the topics that bear on this session's subject with `memory_read`, and read another whenever the session moves into its territory. Don't read topics that have nothing to do with the session.",
+		"",
+		"Treat what you read as a prior, not as fact. It can be stale or wrong, and what the learner shows in this session outranks it. Use it to choose where to start, which examples to reach for and how fast to go, and to avoid re-asking what is already recorded. Don't recite it back.",
+	].join("\n");
+}
+
+export interface MemorySnapshot {
+	/** When the snapshot was taken (ISO). */
+	at: string;
+	/** The text appended to the session's system prompt, unchanged for its whole life. */
+	text: string;
+}
+
+/** The snapshot a new tutoring session is born with; null when there is nothing to carry. */
+export function buildMemorySnapshot(state: MemoryState, now: string): MemorySnapshot | null {
+	if (isMemoryEmpty(state)) return null;
+	return { at: now, text: `${memorySnapshotPreamble(now.slice(0, 10))}\n\n${renderMemoryIndex(state)}` };
+}
+
+// ─── The Settings view ───────────────────────────────────────────────────────
+
+/** A topic row without its entries (the Memory page lists these). */
+export interface MemoryTopicSummary {
+	id: string;
+	name: string;
+	description: string;
+	updatedAt: string;
+	entryCount: number;
+	tokens: number;
+}
+
+export interface MemoryOverview {
+	topics: MemoryTopicSummary[];
+	entryCount: number;
+	tokens: number;
+	limits: MemoryLimits;
+}
+
+export function memoryOverview(state: MemoryState, limits: MemoryLimits): MemoryOverview {
+	return {
+		topics: state.topics.map((topic) => ({
+			id: topic.id, name: topic.name, description: topic.description, updatedAt: topic.updatedAt,
+			entryCount: topic.entries.length, tokens: topicTokens(topic),
+		})),
+		entryCount: memoryEntryCount(state),
+		tokens: totalMemoryTokens(state),
+		limits,
+	};
+}
+
+/** One model call's usage by a memory agent that has no session transcript to attach to. */
+export interface MemoryUsageEntry {
+	at: string;
+	role: "memoryWorker" | "memoryManager";
+	/** Provider-qualified ("provider:id"). */
+	model: string;
+	chatId?: string;
+	steps: import("./contracts/chat.ts").CallUsage[];
+}

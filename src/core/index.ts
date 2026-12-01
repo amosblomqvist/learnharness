@@ -20,6 +20,9 @@ export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
 export * from "./source-organization.ts";
+// memory.ts (personal memory): types, limits, the operation reducer and the
+// reading views. Pure, browser-safe.
+export * from "./memory.ts";
 export * from "./source-selection.ts";
 export * from "./session-folders.ts";
 export * from "./source-label.ts";

@@ -168,6 +168,22 @@ export interface SourceOrganizationStore {
 	write(state: import("./source-organization.ts").SourceOrganization): void;
 }
 
+// ─── MemoryStore — the learner's personal memory (data/memory) ──────────────
+
+/** One JSON file, replace-whole, plus an append-only usage log. Writers
+ *  read, apply operations and write in one synchronous step, so concurrent
+ *  agents never lose each other's changes within a server process. */
+export interface MemoryStore {
+	/** The stored memory; an empty one when none exists yet. Throws on
+	 *  invalid or newer data rather than letting a write replace it. */
+	read(): import("./memory.ts").MemoryState;
+	write(state: import("./memory.ts").MemoryState): void;
+	/** Record one memory-agent model run (worker or manager). */
+	appendUsage(entry: import("./memory.ts").MemoryUsageEntry): void;
+	/** Every recorded run; unreadable lines are skipped. */
+	readUsage(): import("./memory.ts").MemoryUsageEntry[];
+}
+
 // ─── JobStore — background sub-agent jobs (data/jobs) ─────────────────────────
 
 export interface CreateJobInit {

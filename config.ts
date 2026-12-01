@@ -56,7 +56,11 @@ export type ModelRole =
 	| "pdfReader"
 	| "extractor"
 	| "auditor"
-	| "sideQuestion";
+	| "sideQuestion"
+	// Personal memory: the one-instruction manager (foreground, strong slot)
+	// and the after-session maintenance worker (background, cheap slot).
+	| "memoryManager"
+	| "memoryWorker";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction
@@ -98,6 +102,15 @@ export const RENDER_SETTINGS_FILE = path.join(/* turbopackIgnore: true */ PATHS.
  *  graph-family write creates it. positions.json is REBUILDABLE and rides
  *  along unversioned by design (owner ruling). */
 export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "format.json");
+
+/**
+ * Personal memory (src/core/memory.ts): the learner's Profile and topics in
+ * one JSON file, read-modify-write, plus an append-only usage log for the
+ * memory agents that run outside any session transcript.
+ */
+export const MEMORY_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "memory");
+export const MEMORY_FILE = path.join(/* turbopackIgnore: true */ MEMORY_DIR, "memory.json");
+export const MEMORY_USAGE_FILE = path.join(/* turbopackIgnore: true */ MEMORY_DIR, "usage.jsonl");
 
 /**
  * THE USER SETTINGS RECORD (settings-storage wave, 2026-09-19): one
