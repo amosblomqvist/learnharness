@@ -74,13 +74,6 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		assert.deepEqual(read, { enabled: true, chunkTokens: 4096 });
 	});
 
-	it("a custom budget rides through verbatim", async () => {
-		const restore = stub({ settings: { version: 1, graph: { enabled: true, extractionChunkTokens: 2000 } } });
-		const read = await fetchGraphRead();
-		restore();
-		assert.equal(read?.chunkTokens, 2000);
-	});
-
 	it("fetch failure → null → no ring", async () => {
 		const restore = stub({}, false);
 		const read = await fetchGraphRead();

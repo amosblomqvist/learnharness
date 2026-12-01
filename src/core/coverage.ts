@@ -22,6 +22,8 @@
 import { createHash } from "node:crypto";
 
 import type { CoverageEntry } from "./contracts/graph.ts";
+import type { PlanTree } from "./contracts/plan.ts";
+import { normalizeQuizType } from "./question-core.ts";
 import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
 
 export type { CoverageEntry };
@@ -189,4 +191,103 @@ export function batchTag(batch: ReadonlyArray<CoverageSlot>): string {
 	const h = createHash("sha256");
 	for (const slot of batch) h.update(slot.fp);
 	return h.digest("hex").slice(0, 12);
+}
+
+// ─── plan steps (the graph follows the lesson plan, owner 2026-11-30) ───────
+
+/**
+ * A plan check the learner PASSED: a teach `quiz` call tagged with a plan
+ * `nodeId` whose recorded answer (newAnswerResult's `details`, graded by
+ * buildAnswer) has `correct: true`. A `predict` question precedes the
+ * step's teaching, so it never passes a step; untyped (older) quiz calls
+ * read as checks, the reveal law's standing default. `explain` answers
+ * carry no verdict (the model grades them in prose), so they never pass a
+ * step — their prose is added when the lesson ends.
+ * `index` is the answer message's position in the transcript.
+ */
+export interface PassedCheck {
+	nodeId: string;
+	index: number;
+}
+
+export function passedChecks(messages: ReadonlyArray<LhMessage>): PassedCheck[] {
+	const checks = new Map<string, string>(); // quiz call id → nodeId
+	const out: PassedCheck[] = [];
+	for (const [index, message] of messages.entries()) {
+		if (message.role === "assistant") {
+			for (const block of message.content) {
+				if (block.type !== "toolCall" || block.name !== "quiz") continue;
+				const args = block.arguments as { nodeId?: unknown; type?: unknown } | undefined;
+				if (typeof args?.nodeId !== "string" || !args.nodeId || normalizeQuizType(args.type) === "predict") continue;
+				checks.set(block.id, args.nodeId);
+			}
+		} else if (message.role === "toolResult" && message.toolName === "quiz" && !message.isError) {
+			const nodeId = checks.get(message.toolCallId);
+			if (nodeId && (message.details as { correct?: unknown } | undefined)?.correct === true) out.push({ nodeId, index });
+		}
+	}
+	return out;
+}
+
+/** Index of the plan's presentation: the first successful plan_init
+ *  result; -1 when the session has no plan. */
+function planPresentationIndex(messages: ReadonlyArray<LhMessage>): number {
+	return messages.findIndex(
+		(m) => m.role === "toolResult" && m.toolName === "plan_init" && !m.isError && (m.details as { ok?: unknown } | undefined)?.ok === true,
+	);
+}
+
+/**
+ * THE ATTRIBUTION RULE (Task 2, graph-follows-plan): every passed check
+ * closes a segment of the transcript — the teacher prose after the previous
+ * passed check (of any step), or after the plan's presentation for the
+ * first one, up to that check's answer. The segment belongs to the step the
+ * check was about. A step passed several times owns every segment its
+ * passes closed. Wrong answers close nothing: re-teaching after a miss joins
+ * the segment the eventual pass closes. Prose no passed check closes (the
+ * probe, the plan presentation, teaching after the last pass) is the
+ * lesson-end leftover. Only visible prose slots (tokens > 0) are returned.
+ */
+function stepSegments(messages: ReadonlyArray<LhMessage>, slots: ReadonlyArray<CoverageSlot>): Map<string, CoverageSlot[]> {
+	const out = new Map<string, CoverageSlot[]>();
+	let from = planPresentationIndex(messages) + 1;
+	for (const check of passedChecks(messages)) {
+		const segment = slots.slice(from, check.index).filter((slot) => slot.tokens > 0);
+		out.set(check.nodeId, [...(out.get(check.nodeId) ?? []), ...segment]);
+		from = Math.max(from, check.index + 1);
+	}
+	return out;
+}
+
+/** The teacher prose slots attributed to one plan step (see stepSegments). */
+export function stepSlots(messages: ReadonlyArray<LhMessage>, nodeId: string): CoverageSlot[] {
+	return stepSegments(messages, coverageSlots(messages)).get(nodeId) ?? [];
+}
+
+/** The lesson's goal is reached: every sink of the plan (a node no edge
+ *  leaves — the goal sits at the sink) has a passed check. */
+export function goalPassed(tree: PlanTree | undefined, messages: ReadonlyArray<LhMessage>): boolean {
+	if (!tree) return false;
+	const leaves = new Set(tree.edges.map((edge) => edge.from));
+	const sinks = tree.nodes.filter((node) => !leaves.has(node.id));
+	const passed = new Set(passedChecks(messages).map((check) => check.nodeId));
+	return sinks.length > 0 && sinks.every((node) => passed.has(node.id));
+}
+
+/** The plan's steps for the coverage block: a step is in the graph when
+ *  its check was passed and every prose slot attributed to it is covered
+ *  (its extraction completed). No plan → no steps. */
+export function planSteps(
+	tree: PlanTree | undefined,
+	messages: ReadonlyArray<LhMessage>,
+	entries: ReadonlyArray<CoverageEntry>,
+	chatId: string,
+): { slug: string; title: string; inGraph: boolean }[] {
+	if (!tree) return [];
+	const covered = coveredSet(entries, chatId);
+	const segments = stepSegments(messages, coverageSlots(messages));
+	return tree.nodes.map((node) => {
+		const segment = segments.get(node.id);
+		return { slug: node.id, title: node.title, inGraph: segment !== undefined && segment.every((slot) => covered.has(slot.fp)) };
+	});
 }

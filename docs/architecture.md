@@ -109,7 +109,7 @@ Core extractor/auditor/research/demo/visual/PDF requests and all detached `ctx.w
 
 ## Knowledge graph and imports
 
-The graph records objective propositions and jointly-entailing reasoning chains, not learner understanding levels. Construction is post-hoc and independent of the lesson plan:
+The graph records objective propositions and jointly-entailing reasoning chains, not learner understanding levels. Construction is post-hoc; its timing follows the lesson plan:
 
 ```mermaid
 flowchart LR
@@ -120,9 +120,9 @@ flowchart LR
     LEDGERS --> VIEW[Canvas and chains view]
 ```
 
-[`coverage.ts`](../src/core/coverage.ts) fingerprints teacher prose, including successful `send_to_user` text, by actual message ID. Learner text, thinking, questions, other tool results, and markers do not count. Automatic extraction is gated by `graph.enabled` and an uncovered-token threshold (default **4096**, minimum **500**). Rendering is a separate switch. Manual extraction/import routes do not themselves check the automatic-extraction switch.
+[`coverage.ts`](../src/core/coverage.ts) fingerprints teacher prose, including successful `send_to_user` text, by actual message ID. Learner text, thinking, questions, other tool results, and markers do not count. Automatic extraction is gated by `graph.enabled` and follows the lesson plan: when the learner answers a step's check (a `quiz` tagged with the step's `nodeId`) correctly, that step's teacher prose is extracted — the prose after the previous passed check (or the plan's presentation) up to that answer ([`stepSlots`](../src/core/coverage.ts)). Prose no passed check claims is extracted when the lesson ends: the plan's goal (sink) step is passed, or the learner submits in a different session. Practice never extracts. Rendering is a separate switch. Manual extraction/import routes do not themselves check the automatic-extraction switch.
 
-The pipeline batches oldest uncovered messages without splitting one message. Trigger and batch budgets are distinct: current app wiring does not inject the configurable trigger value as the batch budget. Each source's batches run serially; cross-source work can overlap under the shared request-level admission gate. A process-wide FIFO lock serializes audit through merge. These registries survive module entries through `globalThis`, not separate server processes.
+The pipeline batches oldest uncovered messages without splitting one message. The batch budget is a fixed 4096 tokens. Each source's batches run serially; cross-source work can overlap under the shared request-level admission gate. A process-wide FIFO lock serializes audit through merge. These registries survive module entries through `globalThis`, not separate server processes.
 
 The [extractor](../src/agent/subagents/extraction.ts) reads source text and proposes anchored propositions/chains. The auditor sees propositions and the current graph, not source passages or chains, and submits identity links. The deterministic merger resolves identities/endpoints, unions provenance, deduplicates arguments, simplifies redundant chains, and checkpoints coverage after graph writes. Failed stages leave material uncovered; completed chunks and usage survive later failure/abort. Ordered ledger operations are not an atomic multi-file transaction.
 

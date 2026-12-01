@@ -74,7 +74,9 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 		if (!res.ok) return null;
 		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
+		// The token-budget setting is gone (graph-follows-plan, 2026-11-30);
+		// the ring keeps the old factory denominator until it shows plan steps.
+		return { enabled: graph.enabled, chunkTokens: 4096 };
 	} catch {
 		return null;
 	}
