@@ -9,7 +9,7 @@ const words = (n: number, cue = "") => `${cue ? `{${cue}} ` : ""}${Array.from({ 
 const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
 	kind: "full", sources: [{ kind: "claims", label: "SGD", claimIds: ["c1"] }], minutes: 5, voice: "am_puck", review: true, concept: "", ...over,
 });
-// 5 min × 158 = 790 words: 2 scenes × 4 segments × ~99 words.
+// 5 min × 150 = 750 words: 2 scenes × 4 segments × ~99 words (within 15 %).
 const script = (segWords = 99, segsPerScene = 4, scenes = 2): VideoScript => ({
 	title: "Gradient descent", slug: "gd", check: "x1 = 1.8", claims: ["c1"],
 	scenes: Array.from({ length: scenes }, (_, s) => ({
@@ -21,10 +21,10 @@ const script = (segWords = 99, segsPerScene = 4, scenes = 2): VideoScript => ({
 test("the time split and the word target follow the skill", () => {
 	assert.deepEqual(allocation(12), { motivation: 2, concepts: 5, example: 4, wrap: 1 });
 	assert.deepEqual(allocation(5), { motivation: 1, concepts: 1, example: 2, wrap: 1 });
-	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "am_puck" }), 1896);
-	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "af_heart" }), 1968);
-	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "am_puck" }), 155);
-	assert.equal(estimateSeconds(158, "am_puck"), 60);
+	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "am_puck" }), 1800);
+	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "af_heart" }), 1800);
+	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "am_puck" }), 142);
+	assert.equal(estimateSeconds(150, "am_puck"), 60);
 });
 
 test("cue markers don't count as words", () => {
@@ -49,17 +49,17 @@ test("script validation names the first problem", () => {
 	const claim = script();
 	claim.claims = ["nope"];
 	assert.match(validateScript(claim, s, known)!, /unknown claim id nope/);
-	assert.match(validateScript(script(75, 4, 2), s, known)!, /600 words.*790/, "20 % under the target");
+	assert.match(validateScript(script(75, 4, 2), s, known)!, /600 words.*750/, "20 % under the target");
 	const edited = script();
 	edited.scenes[0]!.segments[1] = { ...edited.scenes[0]!.segments[1]!, text: words(30), edited: true };
 	assert.equal(validateScript(edited, s, known), null, "the owner's edits are exempt from segment limits");
 });
 
-test("shorts: 20–50 word segments, at most 160 words", () => {
+test("shorts: 20–50 word segments, at most 147 words", () => {
 	const s = settings({ kind: "short", minutes: 1 });
-	const ok = script(38, 4, 1);
+	const ok = script(36, 4, 1);
 	assert.equal(validateScript(ok, s, new Set(["c1"])), null);
-	assert.match(validateScript(script(45, 4, 1), s, new Set(["c1"]))!, /180 words.*160/);
+	assert.match(validateScript(script(45, 4, 1), s, new Set(["c1"]))!, /180 words.*147/);
 	assert.match(validateScript(script(15, 4, 1), s, new Set(["c1"]))!, /15 words.*20–50/);
 });
 
@@ -106,7 +106,7 @@ test("settings parsing", () => {
 	assert.equal(short.settings.review, false);
 });
 
-test("clone voices: parsing keeps clone:<id> (a valid id only); 160 words a minute", () => {
+test("clone voices: parsing keeps clone:<id> (a valid id only); 150 words a minute", () => {
 	const src = [{ kind: "lesson", label: "GD", chatId: "chat_1" }];
 	const ok = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:noah-a1b2c3" });
 	assert.ok(ok.ok);
@@ -114,8 +114,8 @@ test("clone voices: parsing keeps clone:<id> (a valid id only); 160 words a minu
 	const bad = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:../x" });
 	assert.ok(bad.ok);
 	assert.equal(bad.settings.voice, "am_puck");
-	assert.equal(wordTarget({ kind: "full", minutes: 5, voice: "clone:noah-a1b2c3" }), 800);
-	assert.equal(estimateSeconds(160, "clone:noah-a1b2c3"), 60);
+	assert.equal(wordTarget({ kind: "full", minutes: 5, voice: "clone:noah-a1b2c3" }), 750);
+	assert.equal(estimateSeconds(150, "clone:noah-a1b2c3"), 60);
 });
 
 test("slugs", () => {
@@ -159,5 +159,5 @@ test("inParallel lets the others finish before it rethrows the first error", asy
 
 test("a short's rewrite target fits the voice's measured pace into a minute", () => {
 	assert.equal(shortRewriteTarget(139), 132);
-	assert.equal(shortRewriteTarget(170), 155);
+	assert.equal(shortRewriteTarget(170), 142);
 });

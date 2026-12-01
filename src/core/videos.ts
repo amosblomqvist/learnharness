@@ -16,10 +16,8 @@ export type KokoroVoice = "am_puck" | "af_heart";
 export type VideoVoice = KokoroVoice | `clone:${string}`;
 export const VIDEO_VOICES: readonly KokoroVoice[] = ["am_puck", "af_heart"];
 export const VOICE_LABEL: Record<KokoroVoice, string> = { am_puck: "Kokoro, male", af_heart: "Kokoro, female" };
-/** Words per minute including gaps (the skill's Step 2a table). */
-export const VOICE_WPM: Record<KokoroVoice, number> = { am_puck: 158, af_heart: 164 };
-/** Cloned voices: about 160 words a minute; the post-narration calibration corrects drift. */
-const CLONE_WPM = 160;
+/** Every voice narrates at 150 words a minute, gaps included: narration is paced to it after TTS (video_utils/pace.py). */
+export const NARRATION_WPM = 150;
 const CLONE_VOICE = /^clone:([a-z0-9-]{1,64})$/;
 
 /** The voice id of a cloned voice (`clone:<id>`); null for a Kokoro voice. */
@@ -28,7 +26,6 @@ export function cloneVoiceId(voice: string): string | null {
 }
 /** The refusal for a cloned voice that no longer exists. */
 export const deletedVoiceMessage = (name?: string): string => (name ? `The voice "${name}" was deleted. Pick another voice.` : "That voice was deleted. Pick another voice.");
-const voiceWpm = (voice: VideoVoice): number => VOICE_WPM[voice as KokoroVoice] ?? CLONE_WPM;
 /** A saved cloned voice as the browser sees it (the fingerprint stays on the server). */
 export type VoiceSummary = { id: string; name: string; createdAt: string };
 /** What a video's voice is called: Kokoro's label, or a cloned voice's name (null if it has none stored). */
@@ -40,8 +37,8 @@ export function voiceLabel(s: { voice: VideoVoice; voiceName?: string }): string
 export const VIDEO_FPS = 30;
 export const LENGTH_PRESETS = [5, 8, 12, 15, 20, 25, 30] as const;
 /** The skill's short: under a minute, about 150–160 words. */
-export const SHORT_WORD_TARGET = 155;
-export const SHORT_MAX_WORDS = 160;
+export const SHORT_WORD_TARGET = 142;
+export const SHORT_MAX_WORDS = 147;
 export const LAYOUT_ROUNDS = 6;
 
 /** How many scenes to render at once (owner: "use whatever's fastest").
@@ -196,7 +193,7 @@ export function shortRewriteTarget(measuredWpm: number): number {
 	return Math.min(SHORT_WORD_TARGET, Math.floor((57 * measuredWpm) / 60));
 }
 export function wordTarget(s: Pick<VideoSettings, "kind" | "minutes" | "voice">): number {
-	return s.kind === "short" ? SHORT_WORD_TARGET : Math.round(s.minutes * voiceWpm(s.voice));
+	return s.kind === "short" ? SHORT_WORD_TARGET : Math.round(s.minutes * NARRATION_WPM);
 }
 
 const CUE = /\{([^{}]*)\}/g;
@@ -210,8 +207,9 @@ export function scriptWords(script: Pick<VideoScript, "scenes">): number {
 	return script.scenes.reduce((n, sc) => n + sc.segments.reduce((m, sg) => m + segmentWords(sg.text), 0), 0);
 }
 
-export function estimateSeconds(words: number, voice: VideoVoice): number {
-	return Math.round((words / voiceWpm(voice)) * 60);
+/** Seconds of narration for `words`; every voice runs at NARRATION_WPM (`_voice` kept for callers). */
+export function estimateSeconds(words: number, _voice: VideoVoice): number {
+	return Math.round((words / NARRATION_WPM) * 60);
 }
 
 const SCENE_NAME = /^Scene\d+_[A-Za-z0-9_]+$/;
