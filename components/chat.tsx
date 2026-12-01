@@ -688,7 +688,7 @@ export function Chat({
 		const expected = JSON.stringify(occurrence);
 		void runSend(() => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(sendLive.current.nativeMessages)) === expected, release => {
 			const captured = capture();
-			if (!captured.trim()) throw new Error("Thinking text or images are required. Your input has been kept.");
+			if (!captured.trim()) throw new Error("Thinking text is required. Your input has been kept.");
 			return send({ type: "thinking", problemCallId: occurrence.toolCallId, occurrence, text: captured }, () => clear(captured), undefined, release);
 		});
 	};
@@ -701,7 +701,7 @@ export function Chat({
 		return runSend(() => sendLive.current.ready && !pendingQuestionOf(sendLive.current.nativeMessages) && !activeProblemOf(sendLive.current.nativeMessages), release => {
 			const capturedRevision = composerEditRevision.current;
 			const captured = supplied ?? textRef.current.trim();
-			if (!captured.trim()) throw new Error("Message text or images are required. Your input has been kept.");
+			if (!captured.trim()) throw new Error("Message text is required. Your input has been kept.");
 			if (beforePost && !beforePost(captured)) return false;
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); };
