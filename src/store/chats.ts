@@ -69,10 +69,10 @@ function writeChat(record: ChatRecord): void {
 	const stamped = { ...withOrganization(record, organization.entry(record.id)), version: CURRENT_CHAT_VERSION }; // FORK: the record keeps current flags for older builds
 	const previous = recordCache.get(record.id)?.record;
 	// FORK: a cached chat with big (image) messages reuses their bytes; the file's bytes are the same (store/chat-json.ts).
-	const reused = previous ? serializeChat(stamped) : undefined;
+	const reused = previous && Array.isArray(previous.messages) ? serializeChat(stamped, previous.messages) : undefined;
 	const json = reused ? "" : JSON.stringify(stamped, null, "\t");
 	forgetRecord(record.id);
-	writeFileAtomicSync(file, reused?.bytes ?? json, { allowInPlaceFallback: true });
+	writeFileAtomicSync(file, reused ?? json, { allowInPlaceFallback: true });
 	let stat: fs.Stats;
 	try {
 		stat = fs.statSync(file);
@@ -80,9 +80,7 @@ function writeChat(record: ChatRecord): void {
 		return; // the next getChat reads the file
 	}
 	if (stat.size > RECORD_CACHE_BYTES) return;
-	const written = writtenRecord(stamped, json, previous);
-	rememberRecord(record.id, signatureOf(stat), stat.size, written);
-	reused?.keep(written.messages);
+	rememberRecord(record.id, signatureOf(stat), stat.size, writtenRecord(stamped, json, previous));
 }
 
 /** What a fresh parse of the file writeChat just wrote returns, without
