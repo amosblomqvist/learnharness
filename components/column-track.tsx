@@ -95,13 +95,23 @@ export interface ScrollbarBox {
 	scrollWidth: number;
 	scrollHeight: number;
 	getBoundingClientRect(): { left: number; top: number };
+	/** Fragment boxes, when the caller has them. A multicol-fragmented element
+	 *  has no single scrollport (see `scrollbarAxisAt`). */
+	getClientRects?: () => ArrayLike<unknown>;
 }
 
 /** Returns `"y"` or `"x"` if `(clientX, clientY)` lies over `el`'s classic
  *  scrollbar gutter (`offset - client`), or `null` over content. Used by the
  *  wheel handler so vertical wheel gestures over a horizontal scrollbar scroll
- *  that bar rather than panning the track. */
+ *  that bar rather than panning the track.
+ *
+ *  A block fragmented across board columns is never a scrollbar host, whatever
+ *  its metrics say: Blink reports `offsetWidth` as the width of ALL fragments
+ *  (2784 for a 896px column) while `clientWidth` is one column, so the
+ *  difference looks like a 1888px gutter. Grabbing it scrolled nothing and
+ *  swallowed the wheel, freezing the board over any full-height message. */
 export function scrollbarAxisAt(el: ScrollbarBox, clientX: number, clientY: number): "x" | "y" | null {
+	if ((el.getClientRects?.().length ?? 1) > 1) return null;
 	const rect = el.getBoundingClientRect();
 	const inWidth = clientX >= rect.left && clientX <= rect.left + el.offsetWidth;
 	const inHeight = clientY >= rect.top && clientY <= rect.top + el.offsetHeight;

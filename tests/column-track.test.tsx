@@ -26,6 +26,7 @@ import {
 	scrollbarAxisAt,
 	verticalScrollerAt,
 	type ColumnGroup,
+	type ScrollbarBox,
 } from "../components/column-track.tsx";
 import { Chat } from "../components/chat.tsx";
 import { ActivityProvider } from "../components/activity-dock.tsx";
@@ -328,7 +329,7 @@ describe("the board appears at 2.5 columns of the learner's measure", () => {
 describe("a wheel on a scrollbar belongs to that bar", () => {
 	// A 400x300 box whose 8px bars take layout room: content box 392x292,
 	// scrolled in both directions.
-	const box = (over: Partial<Record<string, number>> = {}) => ({
+	const box = (over: Partial<ScrollbarBox> = {}): ScrollbarBox => ({
 		offsetWidth: 400, offsetHeight: 300,
 		clientWidth: 392, clientHeight: 292,
 		scrollWidth: 1200, scrollHeight: 900,
@@ -410,6 +411,24 @@ describe("a wheel on a scrollbar belongs to that bar", () => {
 	it("the track itself is never the answer", () => {
 		const track = scroller({ scrollTop: 0, scrollHeight: 5000, clientHeight: 400 });
 		assert.equal(verticalScrollerAt(track, track, 120), null);
+	});
+	it("a block fragmented across columns is never a scrollbar host", () => {
+		// The freeze over a full-height message: Blink reports offsetWidth as the
+		// width of ALL fragments (2784) against one column's clientWidth (896), so
+		// `offset - client` looks like an 1888px gutter reaching across the column.
+		// Grabbing it scrolled nothing (scrollTop is not writable on a fragment) and
+		// swallowed the wheel, so the board looked frozen over that column.
+		const fragmented = box({
+			offsetWidth: 2784, clientWidth: 896,
+			offsetHeight: 1417, clientHeight: 2030,
+			scrollHeight: 2036,
+			getClientRects: () => ({ length: 3 }),
+		});
+		assert.equal(scrollbarAxisAt(fragmented, 100 + 896 + 600, 50 + 100), null);
+		assert.equal(scrollbarAxisAt(fragmented, 100 + 896 + 600, 50 + 1417 + 4), null);
+		// A single-fragment box keeps both bars: that is a real scroller.
+		const single = box({ getClientRects: () => ({ length: 1 }) });
+		assert.equal(scrollbarAxisAt(single, 100 + 392 + 4, 50 + 100), "y");
 	});
 	it("a bar that only scrolls sideways is still an x bar", () => {
 		// A formula's box: horizontal overflow only, so a vertical bar is absent.
