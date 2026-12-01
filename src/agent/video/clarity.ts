@@ -21,7 +21,7 @@ export function topRule(): string {
 	return text.slice(start, end > start ? end : undefined).trim();
 }
 
-/** The short format's narration rules, word for word from writer.md's shorts-only section. */
+/** The short format's narration rules (including "never read a symbol aloud"), word for word from writer.md's shorts-only section. */
 function shortNarrationRules(): string {
 	const text = readPrompt("writer.md");
 	const start = text.indexOf("**2. Narration: a clear story that scales up.**");
@@ -29,18 +29,11 @@ function shortNarrationRules(): string {
 	return start < 0 ? "" : text.slice(start, end > start ? end : undefined).trim();
 }
 
-/** The owner's ruling for shorts, overriding the skill's "the math must be in the short": the end of writer.md. */
-export function shortClarityRuling(): string {
-	const text = readPrompt("writer.md");
-	const start = text.indexOf("# Clarity wins in shorts");
-	return start < 0 ? "" : text.slice(start).trim();
-}
-
 export function claritySystem(kind: VideoKind): string {
 	return [
 		"You are the clarity editor for a narrated explainer video. The script was written for a learner; a voice will read it aloud. Your one job is the owner's top rule, below: every sentence must be clear to a friend with no background, on first hearing.",
 		topRule(),
-		...(kind === "short" ? [shortNarrationRules(), shortClarityRuling(), "In this short, also report any symbol, variable name or formula read aloud, even if it was explained: the owner's ruling above forbids it."] : []),
+		...(kind === "short" ? [shortNarrationRules(), "In this short, also report any symbol, variable name or formula read aloud, even if it was explained: the narration rules above forbid it."] : []),
 		"Read the narration aloud in your head as that viewer. For every sentence that breaks the rule, report it: a symbol, formula or term used before it's explained in words; a number said without what it means; a sentence that doesn't follow from the one before; a missing \"why\"; cramming several new ideas into one sentence; a segment that starts cold; a definition or formula before a concrete case; a jump to a harder case without the simpler one first; a scene that doesn't connect back to what came before. Quote the sentence exactly, say why a listener would get lost, and say how to fix it in plain words.",
 		"Don't report style preferences, and don't report sentences that are already clear. If the whole script reads clearly, submit an empty list.",
 		"Submit with one submit_review call.",

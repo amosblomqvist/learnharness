@@ -37,7 +37,7 @@ export function writerPrompt(i: WriterInput): string {
 	const s = i.settings;
 	const parts: string[] = [];
 	if (s.kind === "short") {
-		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than ${SHORT_MAX_WORDS}, one idea with its math, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most exam-relevant concept and name it in the title."}`);
+		parts.push(`Write a vertical short: 55–59 s of narration, about ${i.target} words and never more than ${SHORT_MAX_WORDS}, one idea, its math shown on screen, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most relevant concept and name it in the title."}`);
 	} else {
 		const a = allocation(s.minutes);
 		parts.push(`Write a full landscape explainer of about ${s.minutes} minutes: ${i.target} words in all (within 15 %).`);

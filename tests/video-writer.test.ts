@@ -29,10 +29,10 @@ const payload = (per: number, scenes: number, editedText?: string) => ({
 
 test("the prompts carry the skill's rules verbatim and the targets", () => {
 	const sys = writerSystem("full");
-	assert.match(sys, /Teach it the way 3Blue1Brown does \(TOP RULE, owner\)/);
-	assert.match(sys, /Video Structure: Simple to Complex \(MANDATORY\)/);
-	assert.doesNotMatch(sys, /The user's short format/);
-	assert.match(writerSystem("short"), /The user's short format/);
+	assert.match(sys, /Teach it the way 3Blue1Brown does\.\*\* Above everything else/);
+	assert.match(sys, /Structure: simple to complex \(MANDATORY\)/);
+	assert.doesNotMatch(sys, /Short format \(MANDATORY for every short\)/);
+	assert.match(writerSystem("short"), /Short format \(MANDATORY for every short\)/);
 	const p = writerPrompt({ settings: settings(), sources, target: 1896 });
 	assert.match(p, /1896 words/);
 	assert.match(p, /~12 min: 2 opening question → 5 epitome and elaborations → 4 fullest worked case → 1 synthesis/);
