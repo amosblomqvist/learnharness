@@ -31,7 +31,7 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 - **One object that evolves continuously** and fills the safe zone: a point cloud, a graph, a grid of cells, a number line, a polytope, a tree. Every link is one transformation *of that object*: points move, regions fill, edges light up, a layer stacks on top. Never `FadeOut(Group(*self.mobjects))`, and never cut to a new screen.
 - **Compose by shrinking finished constructs into blocks.** When a construct is complete (a neuron, a network, a model), shrink it and park it in a corner while the next construct grows beside it. Then turn it into a labeled block (`RoundedRectangle` + one-word label + **a tiny live thumbnail of its own visual inside**, e.g. the network drawn small in the "MLP" box), and combine blocks into the next level. The camera starts zoomed in on the atomic unit and pulls out as the scale grows (`self.camera.frame.animate.scale(…)`).
 - **Concrete values live inside the visual:** real numbers in the nodes and cells (0.8, −0.6, p = 0.9), and real words or names on the example items ("the cat sat on the mat", Jane / Alice). Take them from the Python check.
-- **Make it clean.** Thin strokes (1.5–3 px), a faint grey grid or frame, white points, and **one categorical palette** (`CATEGORICAL` = blue `#58C4DD`, orange `#F5A05A`, green `#83C167`; `CAT_RED` `#FC6255` only for "bad/greedy"; `GRID_COLOR`, `POINT_COLOR`, all from `manim_helpers`). Colors mean the same thing all the way through. Leave generous empty space, have one focal point per moment, and don't let elements overlap.
+- **Make it clean.** Thin strokes (1.5–3 px), a faint grey grid or frame, white points, and **the video's colour legend** (`legend`): each category or symbol keeps its legend colour all the way through (e.g. the clusters BLUE, ORANGE, GREEN; RED only for "bad/greedy"). YELLOW only for "look here"; everything else white or grey. Leave generous empty space, have one focal point per moment, and don't let elements overlap.
 - **Keep it alive.** The camera is never fully still. Use slow drift, zoom, or 3D tilt (`ThreeDScene` + `self.move_camera(phi=…, theta=…)` or `begin_ambient_camera_rotation(rate=0.03)`, or `MovingCameraScene` + `self.camera.frame.animate`) running under the narration. Use 3D when it adds information, for example **stacking iterations as layers** so the history stays visible, or showing a value as height.
 - **Show the process, not just the result.** Iterations, assignments, and comparisons are animated as motion, such as centroids drifting through the stacked layers or greedy picks lighting up and then the optimal ones replacing them.
 
@@ -49,6 +49,13 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 
 **6. Coherence (user preference).** Never a blank or near-empty frame. The visualization is always on screen and the header always holds the title or a formula.
 - **Move, don't swap:** after a `Transform(a, b)` into part of a group, hand over with `self.remove(a); self.add(b)` so no ghost copy stays behind.
-- Each visual change fires on its link's cue word, so picture and sentence change together.
+- Each visual change has its own cue and beat, so picture and sentence change together.
 - **Format:** call `vertical()` after the imports (1080×1920, 30 fps, frame 9 × 16 units).
 - **Safe zone:** `safe_bounds()` = x ∈ [-4.1, 3.6], y ∈ [-4.0, 5.76] — clear of the top 14% (account name), the bottom 25% (captions + platform UI), and the right 10% (like/share buttons). The validator enforces it. Position with `park(m, UL / UP / ...)`, never `to_corner` / `to_edge`.
+
+### The script for a short
+
+- **One scene**, `part: "build"`. Its `visual` is the one continuous visualization the whole short evolves.
+- **Beats as in a full video**, but at most 20 spoken words between beats, so the picture changes every few seconds. Each link of the chain is a cue and a beat that says how the visualization changes.
+- **A colour legend** as in a full video. It is usually small: the categories or the two or three symbols the header formula uses.
+- **No `{PAUSE}`** in a short: there is no time to wait.

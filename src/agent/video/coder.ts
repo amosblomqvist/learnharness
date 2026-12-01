@@ -7,7 +7,7 @@ import { ROOT } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { toToolResult } from "../tool-execute.ts";
-import { LAYOUT_ROUNDS, VIDEO_FPS, type ProjectPaths, type VideoKind, type VideoRecord } from "../../core/videos.ts";
+import { LAYOUT_ROUNDS, PAUSE_CUE, PAUSE_SECONDS, VIDEO_FPS, segmentCues, type ProjectPaths, type VideoKind, type VideoRecord, type VideoSegment } from "../../core/videos.ts";
 import { plainFileInside } from "../../store/videos.ts";
 
 /** The scene coder (videos, project 3): writes the Manim classes for an
@@ -40,7 +40,8 @@ export interface CoderTools {
 	loadCheck(): Promise<string | null>;
 }
 
-/** The fixed top of every scene file (the skill's Step 4a). */
+/** The fixed top of every scene file: the helpers (the beat API's names win), the
+ *  narration timing, and the video's colour legend (legend.json beside durations.json). */
 export function sceneHeader(o: { toolsRoot: string; durations: string; kind: VideoKind }): string {
 	return [
 		"import sys, os",
@@ -48,27 +49,34 @@ export function sceneHeader(o: { toolsRoot: string; durations: string; kind: Vid
 		"from pathlib import Path",
 		"from video_utils.manim_helpers import *",
 		"from video_utils.manim_helpers import make_sync_helpers",
+		"from video_utils.beats import *",
 		...(o.kind === "short" ? ["vertical()"] : []),
 		"",
 		`DURATIONS_FILE = Path(${JSON.stringify(o.durations)})`,
 		"seg_dur, cue_t, until, sync, fill = make_sync_helpers(DURATIONS_FILE)",
+		"use_durations(DURATIONS_FILE)",
+		'LEGEND = load_legend(DURATIONS_FILE.with_name("legend.json"))',
 		"",
 		"",
 	].join("\n");
 }
 
 const STR = String.raw`"(?:[^"\\\n]|\\.)*"`;
-/** sceneHeader()'s block, with any tools folder, durations file and kind, plus the blank lines after it. */
+/** sceneHeader()'s block, today's or an older one (without the beat API lines), with any
+ *  tools folder, durations file and kind, plus the blank lines after it. */
 const HEADER_BLOCK = new RegExp([
 	String.raw`^import sys, os\n`,
 	String.raw`sys\.path\.insert\(0, ${STR}\)\n`,
 	String.raw`from pathlib import Path\n`,
 	String.raw`from video_utils\.manim_helpers import \*\n`,
 	String.raw`from video_utils\.manim_helpers import make_sync_helpers\n`,
+	String.raw`(?:from video_utils\.beats import \*\n)?`,
 	String.raw`(?:vertical\(\)\n)?`,
 	String.raw`\n`,
 	String.raw`DURATIONS_FILE = Path\(${STR}\)\n`,
 	String.raw`seg_dur, cue_t, until, sync, fill = make_sync_helpers\(DURATIONS_FILE\)\n`,
+	String.raw`(?:use_durations\(DURATIONS_FILE\)\n)?`,
+	String.raw`(?:LEGEND = load_legend\(DURATIONS_FILE\.with_name\("legend\.json"\)\)\n)?`,
 	String.raw`(?:[ \t]*\n)*`,
 ].join(""));
 
@@ -105,7 +113,25 @@ export function rewriteSceneHeader(file: string, header: string, dir = path.dirn
 	}
 }
 
-type Timing = Record<string, { scene_duration?: number; segments?: Record<string, { duration?: number; cues?: Record<string, number> }> }>;
+type SegmentTiming = { duration?: number; cues?: Record<string, number> };
+type Timing = Record<string, { scene_duration?: number; segments?: Record<string, SegmentTiming> }>;
+
+/** A segment's beats as the coder reads them, in the text's cue order, each at its cue's time
+ *  (seconds from the segment's start). After a learner's edit a beat can lose its cue, and a cue
+ *  can be new. */
+function beatLines(sg: VideoSegment, st: SegmentTiming | undefined): string[] {
+	const beats = sg.beats ?? [];
+	const cues = segmentCues(sg.text);
+	const byCue = new Map(beats.map((b) => [b.cue, b]));
+	const at = (cue: string) => (typeof st?.cues?.[cue] === "number" ? ` at ${st.cues[cue]} s` : "");
+	const lines = cues.map((cue) => {
+		const b = byCue.get(cue);
+		const hold = cue === PAUSE_CUE ? ` (a silent hold of ${PAUSE_SECONDS} s)` : "";
+		return `{${cue}}${at(cue)}${hold}: ${b ? b.show : "(no planned beat: the learner added this cue; show what the narration names there)"}`;
+	});
+	for (const b of beats) if (!cues.includes(b.cue)) lines.push(`{${b.cue}} (cue removed by the learner's edit — skip)`);
+	return lines;
+}
 
 export function coderPrompt(o: { record: VideoRecord; durations: unknown; repair?: { scene: string; error: string } }): string {
 	const script = o.record.script!;
@@ -114,14 +140,23 @@ export function coderPrompt(o: { record: VideoRecord; durations: unknown; repair
 	parts.push(o.record.kind === "short"
 		? "A vertical short: 1080×1920 at 30 fps (vertical() is already called). Captions are burned in."
 		: `A full landscape video: 1920×1080 at ${VIDEO_FPS} fps. Captions are burned in at the bottom: keep everything above y ≈ −2.9.`);
+	if (script.legend?.length) {
+		const example = JSON.stringify(script.legend[0]!.name);
+		parts.push(`THE COLOUR LEGEND (use LEGEND[${example}] and so on: each keeps its colour for the whole video)\n${script.legend.map((e) => `${e.name}: ${e.color} (${e.meaning})`).join("\n")}`);
+	}
 	parts.push(`THE SCRIPT: "${script.title}"`);
 	for (const sc of script.scenes) {
 		const timing = t[sc.name];
-		parts.push(`class ${sc.name} — "${sc.title}" (${sc.part}${timing?.scene_duration ? `, ${timing.scene_duration} s` : ""})`);
+		parts.push(`class ${sc.name} — "${sc.title}" (${sc.part}${timing?.scene_duration ? `, ${timing.scene_duration} s` : ""})${sc.visual ? `\n  visual: ${sc.visual}` : ""}`);
 		for (const sg of sc.segments) {
 			const st = timing?.segments?.[sg.key];
+			if (sg.beats) {
+				parts.push(`  ${sg.key}${st?.duration ? ` (${st.duration} s)` : ""}\n    narration: ${sg.text}\n${beatLines(sg, st).map((l) => `    ${l}`).join("\n")}`);
+				continue;
+			}
+			// Older scripts: one on-screen note per segment, with the cue times.
 			const cues = Object.entries(st?.cues ?? {}).map(([k, v]) => `${k} at ${v} s`).join(", ");
-			parts.push(`  ${sg.key}${st?.duration ? ` (${st.duration} s${cues ? `; ${cues}` : ""})` : ""}\n    narration: ${sg.text}\n    on screen: ${sg.onScreen}`);
+			parts.push(`  ${sg.key}${st?.duration ? ` (${st.duration} s${cues ? `; ${cues}` : ""})` : ""}\n    narration: ${sg.text}${sg.onScreen ? `\n    on screen: ${sg.onScreen}` : ""}`);
 		}
 	}
 	if (script.check) parts.push(`THE PYTHON CHECK (use exactly these numbers on screen)\n${script.check}`);
@@ -172,7 +207,7 @@ export async function codeScenes(o: {
 			reviewed = false;
 			return { written: true };
 		}),
-		validate: tool("validate", "Run the fast layout check: overlaps, overflow, line-cross, out of bounds.", Type.Object({}), async () => {
+		validate: tool("validate", "Run the fast check: layout (overlaps, overflow, line-cross, out of bounds), each beat against its cue time, and mid-scene clears.", Type.Object({}), async () => {
 			const r = await o.tools.validate();
 			lastClean = r.issues === 0;
 			if (!lastClean) {
@@ -182,7 +217,7 @@ export async function codeScenes(o: {
 			}
 			return { issues: r.issues, report: r.report.slice(-6000), roundsLeft: Math.max(0, LAYOUT_ROUNDS - failing) };
 		}),
-		screenshots: tool("screenshots", "Capture each segment's last frame and get a reviewer's notes on them.", Type.Object({}), async () => { const review = await o.tools.screenshots(); reviewed = true; return { review }; }),
+		screenshots: tool("screenshots", "Capture each beat's resting frame with the narration spoken over it, and get a reviewer's notes on layout, sync and clarity.", Type.Object({}), async () => { const review = await o.tools.screenshots(); reviewed = true; return { review }; }),
 		render_check: tool("render_check", "Render one scene at low resolution to catch runtime errors.", Type.Object({ scene: Type.String() }), async ({ scene }: { scene: string }) => o.tools.renderCheck(scene)),
 		list_assets: tool("list_assets", "List the images available to ImageMobject (paths relative to the src folder).", Type.Object({}), async () => ({ assets: await o.tools.listAssets() })),
 		crop_pdf_figure: tool("crop_pdf_figure", "Render part of a source PDF page into the assets folder (clip as fractions of the page).", Type.Object({

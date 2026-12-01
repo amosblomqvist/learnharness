@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createButtonLabel, currentSentence, makingSteps, reviewLength, segmentTags } from "../components/videos/video-view-model.ts";
-import type { VideoRecord } from "../src/core/videos.ts";
+import { ScriptReview } from "../components/videos/script-review.tsx";
+import { LengthSplit } from "../components/videos/create-form.tsx";
+import type { VideoRecord, VideoScript } from "../src/core/videos.ts";
 
 test("narration splits into words and cue tags", () => {
 	assert.deepEqual(segmentTags("So {SLOPE}that feeling has a name: {ARROW} the gradient."), [
@@ -61,4 +65,62 @@ test("the making list marks finished, running and waiting steps", () => {
 	assert.notEqual(auto[0]!.note, "approved");
 	const failed = makingSteps(rec({ status: "failed", step: "layout", error: { message: "overlaps", step: "layout" }, steps: {} }));
 	assert.equal(failed.find((s) => s.label === "Layout check")!.state, "failed");
+});
+
+const reviewHtml = (script: VideoScript) => renderToStaticMarkup(createElement(ScriptReview, { video: rec({ status: "review", step: "review", script }), onChange: () => {} }));
+const plain = (html: string) => html.replace(/<[^>]*>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+/** The outline's group names, in order. */
+const groups = (html: string) => [...html.matchAll(/data-testid="outline-group"[^>]*><div[^>]*>([^<]*)<\/div>/g)].map((m) => m[1]);
+
+test("the review outline groups scenes by part, in the order they play, skipping empty groups", () => {
+	const scene = (n: number, part: VideoScript["scenes"][number]["part"]) => ({ name: `Scene${n}_S`, title: `Scene ${n}`, part, visual: "v", segments: [{ key: `s${n}_seg1`, text: "Hi {A} there.", beats: [{ cue: "A", show: "a" }] }] });
+	const html = reviewHtml({ title: "t", slug: "t", check: "", claims: [], legend: [{ name: "x", color: "BLUE", meaning: "m" }], scenes: [scene(1, "question"), scene(2, "build"), scene(3, "build"), scene(4, "example"), scene(5, "wrap")] });
+	assert.deepEqual(groups(html), ["Question", "Build", "Worked example", "Wrap"]);
+	const noWrap = reviewHtml({ title: "t", slug: "t", check: "", claims: [], scenes: [scene(1, "question"), scene(2, "build"), scene(3, "example")] });
+	assert.deepEqual(groups(noWrap), ["Question", "Build", "Worked example"]);
+});
+
+test("the review shows each beat with its cue tag, the scene's visual, and the legend once", () => {
+	const html = reviewHtml({
+		title: "t", slug: "t", check: "", claims: [],
+		legend: [{ name: "x", color: "BLUE", meaning: "the guess" }, { name: "the slope", color: "ORANGE", meaning: "how steep" }],
+		scenes: [
+			{ name: "Scene1_Ask", title: "Which way?", part: "question", visual: "a ball on a hill", segments: [
+				{ key: "s1_seg1", text: "Which way? {PAUSE} It rolls {ROLL} down.", beats: [{ cue: "PAUSE", show: "hold: the ball waits" }, { cue: "ROLL", show: "the ball rolls left" }] },
+			] },
+			{ name: "Scene2_Build", title: "Build", part: "build", visual: "the slope", segments: [{ key: "s2_seg1", text: "So {A} this.", beats: [{ cue: "A", show: "a" }] }] },
+		],
+	});
+	const text = plain(html);
+	assert.match(text, /Visual: a ball on a hill/);
+	assert.doesNotMatch(text, /Visual: the slope/, "only the open scene");
+	const beats = /<ul aria-label="Beats in s1_seg1"[^>]*>(.*?)<\/ul>/.exec(html)![1]!;
+	assert.deepEqual([...beats.matchAll(/<li>(.*?)<\/li>/g)].map((m) => plain(m[1]!)), ["PAUSE hold: the ball waits", "ROLL the ball rolls left"]);
+	assert.match(beats, /<span class="[^"]*font-mono[^"]*">ROLL<\/span>/, "the cue in the narration's cue-tag style");
+	assert.equal(text.match(/Colour legend/g)?.length, 1);
+	assert.match(text, /x — blue \(the guess\)/);
+	assert.match(text, /the slope — orange \(how steep\)/);
+	assert.doesNotMatch(text, /On screen:/);
+});
+
+test("an older script still reviews: its concepts and worked example groups, its on-screen notes, no visual or legend", () => {
+	const html = reviewHtml({
+		title: "t", slug: "t", check: "x1 = 1.8", claims: [],
+		scenes: [
+			{ name: "Scene1_A", title: "Why", part: "concepts", segments: [{ key: "s1_seg1", text: "Here's {EQ} the idea.", onScreen: "the curve" }] },
+			{ name: "Scene2_B", title: "Example", part: "example", segments: [{ key: "s2_seg1", text: "c", onScreen: "" }] },
+		],
+	});
+	assert.deepEqual(groups(html), ["Concepts", "Worked example"]);
+	const text = plain(html);
+	assert.match(text, /On screen: the curve/);
+	assert.doesNotMatch(text, /Visual:|Colour legend|Python check/);
+	assert.doesNotMatch(html, /Beats in/);
+	const exampleFirst = reviewHtml({ title: "t", slug: "t", check: "x1 = 1.8", claims: [], scenes: [{ name: "Scene1_B", title: "Example", part: "example", segments: [{ key: "s1_seg1", text: "c" }] }] });
+	assert.match(plain(exampleFirst), /Python check:\s*x1 = 1\.8/, "the check shows on the first worked example scene");
+});
+
+test("the create form shows the split in minutes and seconds", () => {
+	assert.equal(plain(renderToStaticMarkup(createElement(LengthSplit, { minutes: 5, words: 790 }))), "~5 min: 0:30 question → 3:00 build → 1:15 worked example → 0:15 wrap. About 790 words.");
+	assert.equal(plain(renderToStaticMarkup(createElement(LengthSplit, { minutes: 12, words: 1896 }))), "~12 min: 1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap. About 1,896 words.");
 });

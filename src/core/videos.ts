@@ -75,12 +75,39 @@ export interface VideoSettings {
 	concept: string;
 }
 
+/** A full video's parts, in the order they play (3b1b: the question first, name it last). */
+export type ScenePart = "question" | "build" | "example" | "wrap";
+export const SCENE_PARTS: readonly ScenePart[] = ["question", "build", "example", "wrap"];
+
+/** The legend's colours (3b1b's palette). YELLOW is kept for "look here" highlights. */
+export const LEGEND_COLORS = ["BLUE", "TEAL", "GREEN", "RED", "PINK", "ORANGE", "PURPLE"] as const;
+export type LegendColor = (typeof LEGEND_COLORS)[number];
+export const LEGEND_HEX: Record<LegendColor, string> = {
+	BLUE: "#58C4DD", TEAL: "#5CD0B3", GREEN: "#83C167", RED: "#FC6255", PINK: "#D147BD", ORANGE: "#FF862F", PURPLE: "#9A72AC",
+};
+/** One symbol or concept and the colour it has for the whole video. */
+export interface LegendEntry { name: string; color: LegendColor; meaning: string }
+
+/** The reserved cue for a thinking pause: Kokoro adds 2.5 s of silence there (full videos only). */
+export const PAUSE_CUE = "PAUSE";
+export const PAUSE_SECONDS = 2.5;
+
+/** One planned visual action, fired at its cue. */
+export interface VideoBeat {
+	/** The cue's name, as in the text without braces. */
+	cue: string;
+	/** What happens on screen at that cue. */
+	show: string;
+}
+
 export interface VideoSegment {
 	key: string;
 	/** Narration with {CUE} markers. */
 	text: string;
-	/** What the picture does during this segment. */
-	onScreen: string;
+	/** One per cue in the text, in the same order. */
+	beats?: VideoBeat[];
+	/** Older scripts: what the picture does during this segment. */
+	onScreen?: string;
 	/** The owner changed it: kept word for word from now on. */
 	edited?: boolean;
 }
@@ -89,13 +116,18 @@ export interface VideoScene {
 	/** The Manim class name (Scene1_Why). */
 	name: string;
 	title: string;
-	part: "concepts" | "example";
+	/** "concepts": older scripts. */
+	part: ScenePart | "concepts";
+	/** The core visual this scene builds and keeps. */
+	visual?: string;
 	segments: VideoSegment[];
 }
 
 export interface VideoScript {
 	title: string;
 	slug: string;
+	/** Symbol or concept → colour, for the whole video. */
+	legend?: LegendEntry[];
 	scenes: VideoScene[];
 	/** The Python check's output for the worked example's numbers. */
 	check: string;
@@ -162,12 +194,25 @@ export interface VideoSummary {
 	updatedAt: string;
 }
 
-/** The skill's split: ~15 % motivation, ~33 % worked example, 1 min wrap, concepts the rest. */
-export function allocation(minutes: number): { motivation: number; concepts: number; example: number; wrap: number } {
-	const motivation = Math.max(1, Math.round(minutes * 0.15));
-	const example = Math.round(minutes * 0.33);
-	const wrap = 1;
-	return { motivation, concepts: Math.max(1, minutes - motivation - example - wrap), example, wrap };
+const round15 = (seconds: number) => Math.round(seconds / 15) * 15;
+
+/** A full video's split, in seconds rounded to 15 s: ~10 % question, ~25 % worked example,
+ *  ~5 % wrap, the build the rest. */
+export function allocation(minutes: number): { question: number; build: number; example: number; wrap: number } {
+	const total = minutes * 60;
+	const question = Math.max(15, round15(total * 0.1));
+	const example = round15(total * 0.25);
+	const wrap = Math.max(15, round15(total * 0.05));
+	return { question, build: total - question - example - wrap, example, wrap };
+}
+
+/** 75 → "1:15". */
+const mss = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+
+/** The split as people read it: "0:30 question → 3:00 build → 1:15 worked example → 0:15 wrap". */
+export function allocationText(minutes: number): string {
+	const a = allocation(minutes);
+	return `${mss(a.question)} question → ${mss(a.build)} build → ${mss(a.example)} worked example → ${mss(a.wrap)} wrap`;
 }
 
 export function wordTarget(s: Pick<VideoSettings, "kind" | "minutes" | "voice">): number {
@@ -181,6 +226,11 @@ export function segmentWords(text: string): number {
 	return text.replace(CUE, " ").split(/\s+/).filter(Boolean).length;
 }
 
+/** The {CUE} names in a narration line, in order. */
+export function segmentCues(text: string): string[] {
+	return [...text.matchAll(CUE)].map((m) => m[1]!);
+}
+
 export function scriptWords(script: Pick<VideoScript, "scenes">): number {
 	return script.scenes.reduce((n, sc) => n + sc.segments.reduce((m, sg) => m + segmentWords(sg.text), 0), 0);
 }
@@ -190,32 +240,120 @@ export function estimateSeconds(words: number, voice: VideoVoice): number {
 }
 
 const SCENE_NAME = /^Scene\d+_[A-Za-z0-9_]+$/;
+/** Where each part may come; older scripts' "concepts" stands where the build does. */
+const PART_RANK: Record<VideoScene["part"], number> = { question: 0, build: 1, concepts: 1, example: 2, wrap: 3 };
+/** Most spoken words between two beats (counting the segment's start and end): about 11 s full, 7 s short. */
+export const BEAT_GAP_WORDS = { full: 30, short: 20 } as const;
+
+/** Full videos: a question scene first, then build, example and an optional wrap, in that order. */
+function checkParts(scenes: readonly VideoScene[]): string | null {
+	const order = "parts go question → build → example → wrap (the wrap is optional)";
+	for (const sc of scenes) if (!Object.hasOwn(PART_RANK, sc.part)) return `${sc.name}: part "${sc.part}" must be question, build, example or wrap.`;
+	const first = scenes[0]!;
+	if (first.part !== "question") return `A full video starts with a question scene (a concrete question or instance); ${first.name} is "${first.part}".`;
+	for (let i = 1; i < scenes.length; i++) {
+		const sc = scenes[i]!;
+		const prev = scenes[i - 1]!;
+		if (PART_RANK[sc.part] < PART_RANK[prev.part]) return `${sc.name} ("${sc.part}") comes after ${prev.name} ("${prev.part}"); ${order}.`;
+	}
+	if (!scenes.some((sc) => sc.part === "build" || sc.part === "concepts")) return `Add a build scene after the question: ${order}.`;
+	if (!scenes.some((sc) => sc.part === "example")) return `Add a worked example scene after the build: ${order}.`;
+	return null;
+}
+
+function checkLegend(legend: readonly LegendEntry[] | undefined): string | null {
+	const colors = LEGEND_COLORS.join(", ");
+	if (!legend?.length) return `Give the video a legend: 1–7 entries, each a symbol or concept, its colour (one of ${colors}) and what it means.`;
+	if (legend.length > LEGEND_COLORS.length) return `The legend has ${legend.length} entries; use at most ${LEGEND_COLORS.length} (one colour each).`;
+	const names = new Set<string>();
+	const used = new Map<string, string>();
+	for (const [i, e] of legend.entries()) {
+		const name = e.name.trim();
+		if (!name) return `Legend entry ${i + 1} has no name; name the symbol or concept it colours.`;
+		if (names.has(name)) return `The legend lists "${name}" twice; list each name once.`;
+		names.add(name);
+		if (!(LEGEND_COLORS as readonly string[]).includes(e.color)) return `Legend "${name}": colour ${e.color} isn't one of ${colors} (yellow is kept for highlights).`;
+		if (used.has(e.color)) return `The legend gives ${e.color} to both "${used.get(e.color)}" and "${name}"; use each colour once.`;
+		used.set(e.color, name);
+		if (!e.meaning.trim()) return `Legend "${name}" has no meaning; say what it stands for.`;
+	}
+	return null;
+}
+
+/** A segment's beats against its text: one per cue, same order, each with a show, never too far apart. */
+function checkBeats(sg: VideoSegment, cues: readonly string[], short: boolean): string | null {
+	if (cues.length === 0) return `${sg.key} has no {CUE} markers; put a cue at each visual moment (about one per sentence or clause) and give each one a beat.`;
+	const beats = sg.beats ?? [];
+	if (beats.length === 0) return `${sg.key} has no beats; give one beat per {CUE} in its text (${cues.join(", ")}), in order, each saying what happens on screen.`;
+	const planned = beats.map((b) => b.cue);
+	const missing = cues.find((c) => !planned.includes(c));
+	if (missing !== undefined) return `${sg.key}: cue {${missing}} has no beat; add one saying what happens on screen at it.`;
+	const extra = planned.find((c) => !cues.includes(c));
+	if (extra !== undefined) return `${sg.key}: beat "${extra}" has no {${extra}} in the text; beats use the text's cue names (${cues.join(", ")}), without braces.`;
+	const twice = planned.find((c, i) => planned.indexOf(c) !== i);
+	if (twice !== undefined) return `${sg.key}: cue {${twice}} has more than one beat; give each cue exactly one.`;
+	if (planned.some((c, i) => c !== cues[i])) return `${sg.key}: the beats must follow the cues' order in the text: ${cues.join(", ")}.`;
+	const empty = beats.find((b) => !b.show.trim());
+	if (empty) return `${sg.key}: beat {${empty.cue}} has no show; say what happens on screen at that cue.`;
+	const max = short ? BEAT_GAP_WORDS.short : BEAT_GAP_WORDS.full;
+	const chunks = sg.text.split(/\{[^{}]*\}/);
+	for (const [i, chunk] of chunks.entries()) {
+		const n = segmentWords(chunk);
+		if (n <= max) continue;
+		const where = i === 0 ? `from the segment's start to {${cues[0]}}` : i === cues.length ? `from {${cues[i - 1]}} to the segment's end` : `between {${cues[i - 1]}} and {${cues[i]}}`;
+		return `${sg.key}: ${n} spoken words run ${where} with no beat; ${short ? "shorts" : "full videos"} keep it to ${max}. Add a {CUE} and its beat in between.`;
+	}
+	return null;
+}
 
 /** Checks a script against the skill's rules; null when it fits. */
 export function validateScript(script: VideoScript, s: VideoSettings, knownClaims: ReadonlySet<string>): string | null {
 	if (!script.title.trim()) return "Give the video a title.";
 	if (script.scenes.length === 0) return "Write at least one scene.";
 	const short = s.kind === "short";
+	if (!short) {
+		const parts = checkParts(script.scenes);
+		if (parts) return parts;
+	}
+	const legend = checkLegend(script.legend);
+	if (legend) return legend;
 	const keys = new Set<string>();
 	const names = new Set<string>();
 	for (const sc of script.scenes) {
 		if (!SCENE_NAME.test(sc.name)) return `Scene name "${sc.name}" must look like Scene1_Name (a Python class name).`;
 		if (names.has(sc.name)) return `Scene name ${sc.name} is used twice.`;
 		names.add(sc.name);
-		if (!short && (sc.segments.length < 3 || sc.segments.length > 5)) return `${sc.name} has ${sc.segments.length} segments; full videos use 3–5 per scene.`;
+		if (!sc.visual?.trim()) return `${sc.name} has no visual; name the core visual this scene builds and keeps.`;
+		if (!short) {
+			const [lo, hi] = sc.part === "question" || sc.part === "wrap" ? [1, 3] : [3, 5];
+			if (sc.segments.length < lo || sc.segments.length > hi) return `${sc.name} has ${sc.segments.length} segments; ${sc.part} scenes use ${lo}–${hi}.`;
+		}
+		let pauses = 0;
+		let pauseIn: string | null = null;
 		for (const sg of sc.segments) {
 			if (keys.has(sg.key)) return `Segment key ${sg.key} is used twice.`;
 			keys.add(sg.key);
-			const cues = [...sg.text.matchAll(CUE)].map((m) => m[1]!);
+			const cues = segmentCues(sg.text);
 			const bad = cues.find((c) => !/^[A-Z0-9_]+$/.test(c));
 			if (bad !== undefined) return `${sg.key}: cue {${bad}} must be capital letters, digits and underscores.`;
 			const dup = cues.find((c, i) => cues.indexOf(c) !== i);
 			if (dup) return `${sg.key}: cue ${dup} appears twice; each cue name is used once per segment.`;
+			const hasPause = cues.includes(PAUSE_CUE);
+			if (hasPause) pauses++;
 			if (sg.edited) continue; // the owner's words are theirs
 			const n = segmentWords(sg.text);
 			const [lo, hi] = short ? [20, 50] : [60, 100];
 			if (n < lo || n > hi) return `${sg.key} has ${n} words; ${short ? "short" : "full-video"} segments are ${lo}–${hi}.`;
+			if (hasPause) {
+				if (short) return `${sg.key}: {${PAUSE_CUE}} is for full videos only; remove it and its beat.`;
+				const at = sg.text.indexOf(`{${PAUSE_CUE}}`);
+				if (!sg.text.slice(0, at).trimEnd().endsWith("?")) return `${sg.key}: {${PAUSE_CUE}} must come right after a question mark ("…which way does it roll? {${PAUSE_CUE}}"); move it there or remove it.`;
+				pauseIn ??= sg.key;
+			}
+			const beats = checkBeats(sg, cues, short);
+			if (beats) return beats;
 		}
+		if (pauses > 1 && pauseIn) return `${sc.name} has ${pauses} {${PAUSE_CUE}} cues; use at most one per scene: remove the one in ${pauseIn} (and its beat).`;
 	}
 	const unknown = script.claims.find((c) => !knownClaims.has(c));
 	if (unknown) return `unknown claim id ${unknown}; use only ids from the claim list.`;

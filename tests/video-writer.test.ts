@@ -15,38 +15,77 @@ const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
 	kind: "full", sources: [{ kind: "claims", label: "Optimization", claimIds: ["c1"] }], minutes: 12, voice: "am_puck", review: true, concept: "", ...over,
 });
 const sources = { text: [{ name: "Claims: Optimization", body: "- Gradient: points uphill" }], claims: [{ id: "c1", name: "Gradient", statement: "points uphill" }], assets: [] };
-const w = (n: number, cue = "A") => `{${cue}} ${Array.from({ length: n }, (_, i) => `w${i}`).join(" ")}.`;
-/** A submit_script payload of `scenes` × 4 segments × `per` words. */
-const payload = (per: number, scenes: number, editedText?: string) => ({
+/** `n` words with a cue before every 25 (cues C0, C1, …). */
+const w = (n: number) => Array.from({ length: Math.ceil(n / 25) }, (_, c) => `{C${c}} ${Array.from({ length: Math.min(25, n - c * 25) }, (_, i) => `w${c * 25 + i}`).join(" ")}`).join(" ") + ".";
+const beatsFor = (n: number) => Array.from({ length: Math.ceil(n / 25) }, (_, c) => ({ cue: `C${c}`, show: `step ${c}` }));
+/** 12 min: 20 segments. */
+const PARTS: [string, number][] = [["question", 2], ["build", 4], ["build", 4], ["build", 4], ["example", 4], ["wrap", 2]];
+/** A submit_script payload with `per` words in every segment. */
+const payload = (per: number) => ({
 	title: "Gradient descent, explained",
+	legend: [{ name: " x ", color: "BLUE", meaning: " the guess " }, { name: "the slope", color: "ORANGE", meaning: "how steep it is" }],
 	check: "x1 = 1.8",
 	claims: ["c1"],
-	scenes: Array.from({ length: scenes }, (_, s) => ({
-		name: `Scene${s + 1}_Part`, title: `Part ${s + 1}`, part: s === 0 ? "concepts" : "example",
-		segments: Array.from({ length: 4 }, (_, g) => ({ key: `s${s + 1}_seg${g + 1}`, text: s === 0 && g === 0 && editedText ? editedText : w(per), on_screen: "a curve" })),
+	scenes: PARTS.map(([part, n], s) => ({
+		name: `Scene${s + 1}_Part`, title: `Part ${s + 1}`, part, visual: " a hill with a ball on it ",
+		segments: Array.from({ length: n }, (_, g) => ({ key: `s${s + 1}_seg${g + 1}`, text: w(per), beats: beatsFor(per) })),
 	})),
 });
 
 test("the prompts carry the skill's rules verbatim and the targets", () => {
 	const sys = writerSystem("full");
 	assert.match(sys, /Explain it like a normal person explaining it to a friend \(TOP RULE, user preference\)/);
-	assert.match(sys, /Concepts First, Then a Worked Example/);
+	assert.match(sys, /## Video structure: question first, name it last \(MANDATORY\)/);
 	assert.doesNotMatch(sys, /The user's short format/);
 	assert.match(writerSystem("short"), /The user's short format/);
 	const p = writerPrompt({ settings: settings(), sources, target: 1896 });
 	assert.match(p, /1896 words/);
-	assert.match(p, /~12 min: 2 motivation → 5 concepts → 4 worked example → 1 wrap/);
+	assert.match(p, /Time split: ~12 min: 1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap\./);
 	assert.match(p, /\[c1\] Gradient: points uphill/);
 	const short = writerPrompt({ settings: settings({ kind: "short", minutes: 1, concept: "step size" }), sources, target: 155 });
 	assert.match(short, /55–59 s/);
 	assert.match(short, /step size/);
+	assert.doesNotMatch(short, /Time split/);
 });
 
-test("the owner's edited lines survive a rewrite word for word", () => {
-	const previous: VideoScript = { title: "t", slug: "t", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "My own words.", onScreen: "x", edited: true }, { key: "s1_seg2", text: "old", onScreen: "y" }] }] };
-	const next: VideoScript = { ...previous, scenes: [{ ...previous.scenes[0]!, segments: [{ key: "s1_seg1", text: "The model's rewrite.", onScreen: "x2" }, { key: "s1_seg2", text: "new", onScreen: "y2" }] }] };
+test("a revision shows the current script with its legend, visuals and beats", () => {
+	const previous: VideoScript = {
+		title: "t", slug: "t", check: "", claims: [], legend: [{ name: "x", color: "BLUE", meaning: "the guess" }],
+		scenes: [{ name: "Scene1_A", title: "A", part: "question", visual: "a hill", segments: [{ key: "s1_seg1", text: "Which way {DOWN}?", beats: [{ cue: "DOWN", show: "the ball rolls" }], edited: true }] }],
+	};
+	const p = writerPrompt({ settings: settings(), sources, target: 1896, previous });
+	assert.match(p, /"legend": \[/);
+	assert.match(p, /"visual": "a hill"/);
+	assert.match(p, /"show": "the ball rolls"/);
+	assert.match(p, /keep them word for word: s1_seg1/);
+});
+
+test("the owner's edited lines survive a rewrite word for word, with the beats they had", () => {
+	const previous: VideoScript = {
+		title: "t", slug: "t", check: "", claims: [],
+		scenes: [{ name: "Scene1_A", title: "A", part: "build", visual: "v", segments: [
+			{ key: "s1_seg1", text: "My own {A} words.", beats: [{ cue: "A", show: "mine" }], edited: true },
+			{ key: "s1_seg2", text: "old {B}", beats: [{ cue: "B", show: "old" }] },
+		] }],
+	};
+	const next: VideoScript = { ...previous, scenes: [{ ...previous.scenes[0]!, segments: [
+		{ key: "s1_seg1", text: "The model's {C} rewrite.", beats: [{ cue: "C", show: "new" }] },
+		{ key: "s1_seg2", text: "new {D}", beats: [{ cue: "D", show: "new" }] },
+	] }] };
 	const kept = keepEdits(next, previous);
-	assert.deepEqual(kept.scenes[0]!.segments.map((s) => [s.text, s.edited ?? false]), [["My own words.", true], ["new", false]]);
+	assert.deepEqual(kept.scenes[0]!.segments, [
+		{ key: "s1_seg1", text: "My own {A} words.", beats: [{ cue: "A", show: "mine" }], edited: true },
+		{ key: "s1_seg2", text: "new {D}", beats: [{ cue: "D", show: "new" }] },
+	]);
+	assert.equal(keepEdits(next, undefined), next);
+});
+
+test("an older script's edited line keeps its on-screen note, and no beats it never had", () => {
+	const previous: VideoScript = { title: "t", slug: "t", check: "", claims: [], scenes: [{ name: "Scene1_A", title: "A", part: "concepts", segments: [{ key: "s1_seg1", text: "My own words.", onScreen: "x", edited: true }, { key: "s1_seg2", text: "old", onScreen: "y" }] }] };
+	const next: VideoScript = { ...previous, scenes: [{ name: "Scene1_A", title: "A", part: "build", visual: "v", segments: [{ key: "s1_seg1", text: "The model's {A} rewrite.", beats: [{ cue: "A", show: "a" }] }, { key: "s1_seg2", text: "new {B}", beats: [{ cue: "B", show: "b" }] }] }] };
+	const kept = keepEdits(next, previous);
+	assert.deepEqual(kept.scenes[0]!.segments[0], { key: "s1_seg1", text: "My own words.", onScreen: "x", edited: true });
+	assert.deepEqual(kept.scenes[0]!.segments[1], { key: "s1_seg2", text: "new {B}", beats: [{ cue: "B", show: "b" }] });
 });
 
 test("a submit that breaks the rules is sent back; the corrected one is kept; feedback and edits reach the model", async () => {
@@ -56,10 +95,10 @@ test("a submit that breaks the rules is sent back; the corrected one is kept; fe
 			seen.push(JSON.stringify(ctx.messages));
 			return fauxAssistantMessage([fauxToolCall("run_python", { code: "print(3 - 0.1*12)" }, { id: "p1" })], { stopReason: "toolUse" });
 		},
-		fauxAssistantMessage([fauxToolCall("submit_script", payload(40, 3), { id: "s1" })], { stopReason: "toolUse" }),
+		fauxAssistantMessage([fauxToolCall("submit_script", payload(40), { id: "s1" })], { stopReason: "toolUse" }),
 		(ctx) => {
 			seen.push(JSON.stringify(ctx.messages));
-			return fauxAssistantMessage([fauxToolCall("submit_script", payload(80, 6), { id: "s2" })], { stopReason: "toolUse" });
+			return fauxAssistantMessage([fauxToolCall("submit_script", payload(95), { id: "s2" })], { stopReason: "toolUse" });
 		},
 	]);
 	const ran: string[] = [];
@@ -74,13 +113,37 @@ test("a submit that breaks the rules is sent back; the corrected one is kept; fe
 	assert.equal(script.title, "Gradient descent, explained");
 	assert.equal(script.slug, "gradient_descent_explain");
 	assert.equal(script.scenes.length, 6);
-	assert.equal(script.scenes[0]!.segments[0]!.onScreen, "a curve");
+	assert.deepEqual(script.scenes.map((s) => s.part), ["question", "build", "build", "build", "example", "wrap"]);
+	assert.equal(script.scenes[0]!.visual, "a hill with a ball on it");
+	assert.deepEqual(script.scenes[0]!.segments[0]!.beats, beatsFor(95));
+	assert.equal(script.scenes[0]!.segments[0]!.onScreen, undefined);
+	assert.deepEqual(script.legend, [{ name: "x", color: "BLUE", meaning: "the guess" }, { name: "the slope", color: "ORANGE", meaning: "how steep it is" }]);
+});
+
+test("the writer's rule checks reach it: a beat out of step with its cues is sent back", async () => {
+	const bad = payload(95);
+	bad.scenes[1]!.segments[0]!.beats = beatsFor(95).slice(1);
+	const seen: string[] = [];
+	const engine = fauxEngine([
+		fauxAssistantMessage([fauxToolCall("submit_script", bad, { id: "s1" })], { stopReason: "toolUse" }),
+		(ctx) => { seen.push(JSON.stringify(ctx.messages.at(-1))); return fauxAssistantMessage([fauxToolCall("submit_script", payload(95), { id: "s2" })], { stopReason: "toolUse" }); },
+	]);
+	await writeScript({ settings: settings(), sources, target: 1896, engine, runPython: async () => "" });
+	assert.match(seen[0]!, /s2_seg1: cue \{C0\} has no beat/);
+});
+
+test("a beat's cue written with braces is read as the cue's name", async () => {
+	const body = payload(95);
+	body.scenes[0]!.segments[0]!.beats = beatsFor(95).map((b) => ({ ...b, cue: ` {${b.cue}} ` }));
+	const engine = fauxEngine([fauxAssistantMessage([fauxToolCall("submit_script", body, { id: "s1" })], { stopReason: "toolUse" })]);
+	const script = await writeScript({ settings: settings(), sources, target: 1896, engine, runPython: async () => "" });
+	assert.deepEqual(script.scenes[0]!.segments[0]!.beats!.map((b) => b.cue), ["C0", "C1", "C2", "C3"]);
 });
 
 test("the writer can say how hard words sound; respellings for words it never uses are dropped", async () => {
 	const sys = writerSystem("full");
 	assert.match(sys, /pronunciations/);
-	const body = { ...payload(80, 6), pronunciations: [{ word: "w1", sounds_like: "double you one" }, { word: "Nakamura", sounds_like: "nah kah moo rah" }] };
+	const body = { ...payload(95), pronunciations: [{ word: "w1", sounds_like: "double you one" }, { word: "Nakamura", sounds_like: "nah kah moo rah" }] };
 	const engine = fauxEngine([fauxAssistantMessage([fauxToolCall("submit_script", body, { id: "s1" })], { stopReason: "toolUse" })]);
 	const script = await writeScript({ settings: settings(), sources, target: 1896, engine, runPython: async () => "" });
 	assert.deepEqual(script.pronunciations, [{ word: "w1", sayLike: "double you one" }]);

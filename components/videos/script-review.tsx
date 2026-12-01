@@ -1,9 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatClock, scriptWords, segmentWords, wordTarget, type VideoRecord } from "@/src/core";
+import { formatClock, scriptWords, segmentWords, wordTarget, type VideoRecord, type VideoScene } from "@/src/core";
 import { reviewLength, segmentTags } from "./video-view-model";
 import { videoActions, type VideoResponse } from "./video-api";
+
+/** The outline's groups, in the order a video plays; "concepts" is older scripts'. */
+const GROUPS: [VideoScene["part"], string][] = [["question", "Question"], ["build", "Build"], ["concepts", "Concepts"], ["example", "Worked example"], ["wrap", "Wrap"]];
+const CUE_TAG = "mx-0.5 rounded-[3px] border border-border px-1 align-[2px] font-mono text-[10.5px] text-jlt-mute";
 
 /** Review the script: outline on the left, the scene's narration on the right. Click a line to edit it. */
 export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange: (next: Partial<VideoResponse> & { video: VideoRecord }) => void }) {
@@ -32,9 +36,9 @@ export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange
 		<div className="flex min-h-0 flex-1 flex-col">
 			<div className="flex min-h-0 flex-1">
 				<nav aria-label="Outline" className="w-[18rem] shrink-0 overflow-auto border-r border-border px-2.5 py-4">
-					{(["concepts", "example"] as const).map((part) => (
-						<div key={part}>
-							<div className="mx-2.5 mt-3.5 mb-1.5 font-ui text-xs text-jlt-faint first:mt-0">{part === "concepts" ? "Concepts" : "Worked example"}</div>
+					{GROUPS.filter(([part]) => script.scenes.some((s) => s.part === part)).map(([part, name]) => (
+						<div key={part} data-testid="outline-group" className="mt-3.5 first:mt-0">
+							<div className="mx-2.5 mb-1.5 font-ui text-xs text-jlt-faint">{name}</div>
 							{script.scenes.map((s, i) => s.part !== part ? null : (
 								<button key={s.name} type="button" aria-current={i === scene} onClick={() => setScene(i)}
 									className={`flex w-full items-baseline justify-between gap-2.5 rounded-sm px-2.5 py-2 text-left font-ui text-[13px] ${i === scene ? "bg-jlt-active text-foreground" : "text-jlt-strong hover:bg-jlt-hover"}`}>
@@ -44,10 +48,19 @@ export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange
 							))}
 						</div>
 					))}
+					{script.legend?.length ? (
+						<div data-testid="script-legend" className="mt-3.5 border-t border-border px-2.5 pt-3.5">
+							<div className="mb-1.5 font-ui text-xs text-jlt-faint">Colour legend</div>
+							{script.legend.map((e, i) => (
+								<p key={`${e.name}:${i}`} className="py-0.5 font-ui text-[12.5px] text-jlt-strong">{`${e.name} — ${e.color.toLowerCase()} (${e.meaning})`}</p>
+							))}
+						</div>
+					) : null}
 				</nav>
 				<section data-testid="script-scene" className="min-w-0 flex-1 overflow-auto px-10 pt-6 pb-8">
 					<h2 className="mb-1 font-ui text-xl tracking-[-0.3px] text-foreground">{`${scene + 1}. ${sc.title}`}</h2>
-					<p className="mb-4 font-ui text-[12.5px] text-jlt-faint">{`${sc.segments.length} segments · ${sceneWords} words · ~${formatClock(reviewLength(sceneWords, 1, video.settings.voice).seconds * 1000)}`}</p>
+					<p className={`${sc.visual ? "mb-1" : "mb-4"} font-ui text-[12.5px] text-jlt-faint`}>{`${sc.segments.length} segments · ${sceneWords} words · ~${formatClock(reviewLength(sceneWords, 1, video.settings.voice).seconds * 1000)}`}</p>
+					{sc.visual && <p className="mb-4 font-ui text-[12.5px] text-jlt-mute">{`Visual: ${sc.visual}`}</p>}
 					{sc.segments.map((sg) => {
 						const words = segmentWords(sg.text);
 						return (
@@ -64,11 +77,15 @@ export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange
 									<p role="button" tabIndex={0} onClick={() => { setEditing(sg.key); setDraft(sg.text); }} onKeyDown={(e) => { if (e.key === "Enter") { setEditing(sg.key); setDraft(sg.text); } }}
 										className="cursor-text rounded-sm font-prose text-[17px] leading-7 text-jlt-strong hover:bg-jlt-hover">
 										{segmentTags(sg.text).map((p, i) => p.kind === "cue"
-											? <span key={i} className="mx-0.5 rounded-[3px] border border-border px-1 align-[2px] font-mono text-[10.5px] text-jlt-mute">{p.value}</span>
+											? <span key={i} className={CUE_TAG}>{p.value}</span>
 											: <span key={i}>{p.value}</span>)}
 									</p>
 								)}
-								{sg.onScreen && <p className="mt-2 border-l border-jlt-track pl-3 font-ui text-[12.5px] text-jlt-mute">{`On screen: ${sg.onScreen}`}</p>}
+								{sg.beats?.length ? (
+									<ul aria-label={`Beats in ${sg.key}`} className="mt-2 flex flex-col gap-1 border-l border-jlt-track pl-3 font-ui text-[12.5px] text-jlt-mute">
+										{sg.beats.map((b, i) => <li key={`${b.cue}:${i}`}><span className={CUE_TAG}>{b.cue}</span>{` ${b.show}`}</li>)}
+									</ul>
+								) : sg.onScreen ? <p className="mt-2 border-l border-jlt-track pl-3 font-ui text-[12.5px] text-jlt-mute">{`On screen: ${sg.onScreen}`}</p> : null}
 							</div>
 						);
 					})}

@@ -10,7 +10,7 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
 import { FileDrop, FileRow } from "@/components/practice/file-drop";
 import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/components/practice/topic-suggestions";
-import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocation, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource } from "@/src/core";
+import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, allocationText, wordTarget, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
 import type { RuntimeStatus } from "@/src/server/runtime/setup";
@@ -103,6 +103,13 @@ export function VideoCreateAction({ runtime, hasSources, busy, label, hint }: { 
 	);
 }
 
+/** A full video's time split and word count, under the length choice. */
+export function LengthSplit({ minutes, words }: { minutes: number; words: number }) {
+	return (
+		<p className="mt-2 font-ui text-[12.5px] text-jlt-mute"><b className="font-medium text-jlt-strong">{`~${minutes} min:`}</b>{` ${allocationText(minutes)}. About ${words.toLocaleString()} words.`}</p>
+	);
+}
+
 export function VideoCreate() {
 	const router = useRouter();
 	const suggestions = useSourceSuggestions();
@@ -124,7 +131,6 @@ export function VideoCreate() {
 	}, []);
 	const set = <K extends keyof VideoSettings>(k: K, v: VideoSettings[K]) => setS((c) => ({ ...c, [k]: v }));
 	const files = s.sources.filter((x) => x.kind === "file");
-	const a = allocation(s.minutes);
 	const blocked = s.sources.length === 0 || videosBlocked(runtime);
 	const go = async () => {
 		if (blocked || busy) return;
@@ -164,7 +170,7 @@ export function VideoCreate() {
 							<div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Length">
 								{LENGTH_PRESETS.map((m) => <button key={m} type="button" role="radio" aria-checked={s.minutes === m} onClick={() => set("minutes", m)} className={pick(s.minutes === m)}>{`${m} min`}</button>)}
 							</div>
-							<p className="mt-2 font-ui text-[12.5px] text-jlt-mute"><b className="font-medium text-jlt-strong">{`~${s.minutes} min:`}</b>{` ${a.motivation} motivation → ${a.concepts} concepts → ${a.example} worked example → ${a.wrap} wrap. About ${wordTarget(s).toLocaleString()} words.`}</p>
+							<LengthSplit minutes={s.minutes} words={wordTarget(s)} />
 							<p className="mt-1 font-ui text-xs text-jlt-faint">1080p at 30 fps, captions burned in, .srt alongside.</p>
 						</>
 					) : (

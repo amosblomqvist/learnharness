@@ -40,7 +40,7 @@ export const SHORT_CLARITY_RULING = [
 	"This overrides the short format's \"If the topic has math, the math must be in the short\" and its spoken-model steps. A short has about 155 words: spend them on making the idea clear, not on reciting the model.",
 	"- The narration never reads a symbol, a variable name or a formula aloud (no \"x i j\", \"eta\", \"f of x\", \"sum of p times x\"), and never derives anything.",
 	"- Say what things are and do in everyday words: \"the step size\", \"how far off the guess is\", \"the chance she stays housed\". Every number is said with its unit and meaning.",
-	"- The math still appears on screen: the header can carry the formula as it builds up (describe it in on_screen), so a viewer who wants it sees it while the voice explains the idea.",
+	"- The math still appears on screen: the header can carry the formula as it builds up (plan it in the segment's beats), so a viewer who wants it sees it while the voice explains the idea.",
 	"- Name the method at the end, as before.",
 ].join("\n");
 

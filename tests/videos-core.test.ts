@@ -1,70 +1,199 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	allocation, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentWords, slugify, transcriptFrom, ttsScenes, validateScript, wordTarget,
-	type VideoScript, type VideoSettings,
+	BEAT_GAP_WORDS, LEGEND_COLORS, allocation, allocationText, chaptersFrom, estimateSeconds, inParallel, parseVideoSettings, renderSlots, scriptWords, segmentCues, segmentWords, slugify,
+	transcriptFrom, ttsScenes, validateScript, wordTarget,
+	type ScenePart, type VideoScene, type VideoScript, type VideoSegment, type VideoSettings,
 } from "../src/core/videos.ts";
 
-const words = (n: number, cue = "") => `${cue ? `{${cue}} ` : ""}${Array.from({ length: n }, (_, i) => `w${i}`).join(" ")}.`;
 const settings = (over: Partial<VideoSettings> = {}): VideoSettings => ({
 	kind: "full", sources: [{ kind: "claims", label: "SGD", claimIds: ["c1"] }], minutes: 5, voice: "am_puck", review: true, concept: "", ...over,
 });
-// 5 min × 158 = 790 words: 2 scenes × 4 segments × ~99 words.
-const script = (segWords = 99, segsPerScene = 4, scenes = 2): VideoScript => ({
+/** A segment of `n` words with a cue (and its beat) before every `per` words. */
+const seg = (key: string, n: number, per = 25): VideoSegment => {
+	const cues: string[] = [];
+	const chunks: string[] = [];
+	for (let i = 0; i < n; i += per) {
+		const cue = `C${i / per}`;
+		cues.push(cue);
+		chunks.push(`{${cue}} ${Array.from({ length: Math.min(per, n - i) }, (_, j) => `w${i + j}`).join(" ")}`);
+	}
+	return { key, text: `${chunks.join(" ")}.`, beats: cues.map((cue) => ({ cue, show: `show ${cue}` })) };
+};
+/** A script with one scene per part, each with that many segments of `per` words. */
+const script = (parts: [ScenePart, number][] = [["question", 2], ["build", 3], ["example", 3]], per = 99, every = 25): VideoScript => ({
 	title: "Gradient descent", slug: "gd", check: "x1 = 1.8", claims: ["c1"],
-	scenes: Array.from({ length: scenes }, (_, s) => ({
-		name: `Scene${s + 1}_Part`, title: `Part ${s + 1}`, part: s === 0 ? "concepts" : "example",
-		segments: Array.from({ length: segsPerScene }, (_, g) => ({ key: `s${s + 1}_seg${g + 1}`, text: words(segWords, `CUE${g}`), onScreen: "a curve" })),
+	legend: [{ name: "x", color: "BLUE", meaning: "the guess" }, { name: "the slope", color: "ORANGE", meaning: "how steep it is" }],
+	scenes: parts.map(([part, n], s) => ({
+		name: `Scene${s + 1}_Part`, title: `Part ${s + 1}`, part, visual: "a curve with a ball on it",
+		segments: Array.from({ length: n }, (_, g) => seg(`s${s + 1}_seg${g + 1}`, per, every)),
 	})),
 });
+const known = new Set(["c1"]);
+const check = (sc: VideoScript, over: Partial<VideoSettings> = {}) => validateScript(sc, settings(over), known);
+/** The script with its scene `s`, segment `g` changed. */
+const withSegment = (sc: VideoScript, s: number, g: number, change: Partial<VideoSegment>) => {
+	sc.scenes[s]!.segments[g] = { ...sc.scenes[s]!.segments[g]!, ...change };
+	return sc;
+};
 
-test("the time split and the word target follow the skill", () => {
-	assert.deepEqual(allocation(12), { motivation: 2, concepts: 5, example: 4, wrap: 1 });
-	assert.deepEqual(allocation(5), { motivation: 1, concepts: 1, example: 2, wrap: 1 });
+test("the time split: ~10 % question, ~25 % worked example, ~5 % wrap, the build the rest, in 15 s steps", () => {
+	assert.deepEqual(allocation(5), { question: 30, build: 180, example: 75, wrap: 15 });
+	assert.deepEqual(allocation(8), { question: 45, build: 285, example: 120, wrap: 30 });
+	assert.deepEqual(allocation(12), { question: 75, build: 435, example: 180, wrap: 30 });
+	assert.deepEqual(allocation(30), { question: 180, build: 1080, example: 450, wrap: 90 });
+	for (const m of [5, 8, 12, 15, 20, 25, 30]) {
+		const a = allocation(m);
+		assert.equal(a.question + a.build + a.example + a.wrap, m * 60, `${m} min adds up`);
+		assert.ok(a.question >= 15 && a.wrap >= 15);
+	}
+	assert.deepEqual(allocation(1), { question: 15, build: 15, example: 15, wrap: 15 }, "never under 15 s for the question and the wrap");
+	assert.equal(allocationText(5), "0:30 question → 3:00 build → 1:15 worked example → 0:15 wrap");
+	assert.equal(allocationText(12), "1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap");
+});
+
+test("the word target follows the voice", () => {
 	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "am_puck" }), 1896);
 	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "af_heart" }), 1968);
 	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "am_puck" }), 155);
 	assert.equal(estimateSeconds(158, "am_puck"), 60);
 });
 
-test("cue markers don't count as words", () => {
+test("cue markers don't count as words; cues come out in order", () => {
 	assert.equal(segmentWords("Here's {EQ} the idea."), 3);
-	assert.equal(scriptWords(script(99, 4, 2)), 8 * 99);
+	assert.equal(scriptWords(script([["question", 2], ["build", 3], ["example", 3]], 99)), 8 * 99);
+	assert.deepEqual(segmentCues("Which way? {PAUSE} It rolls {DOWN} downhill {ARROW}."), ["PAUSE", "DOWN", "ARROW"]);
+	assert.deepEqual(segmentCues("no cues"), []);
 });
 
 test("script validation names the first problem", () => {
-	const s = settings();
-	const known = new Set(["c1"]);
-	assert.equal(validateScript(script(), s, known), null);
-	const short40 = script();
-	short40.scenes[0]!.segments[1]!.text = words(40);
-	assert.match(validateScript(short40, s, known)!, /s1_seg2.*40 words.*60–100/);
-	assert.match(validateScript(script(99, 2, 4), s, known)!, /Scene1_Part.*2 segments.*3–5/);
-	const dupCue = script();
-	dupCue.scenes[0]!.segments[0]!.text = `{EQ} one {EQ} ${words(70)}`;
-	assert.match(validateScript(dupCue, s, known)!, /s1_seg1.*EQ.*twice/);
-	const lower = script();
-	lower.scenes[0]!.segments[0]!.text = `{eq} ${words(80)}`;
-	assert.match(validateScript(lower, s, known)!, /s1_seg1.*\{eq\}/);
+	assert.equal(check(script()), null);
+	assert.match(check(withSegment(script(), 1, 1, seg("s2_seg2", 40)))!, /s2_seg2.*40 words.*60–100/);
+	const dupCue = withSegment(script(), 0, 0, { text: `{EQ} one {EQ} ${"w ".repeat(70)}` });
+	assert.match(check(dupCue)!, /s1_seg1.*EQ.*twice/);
+	const lower = withSegment(script(), 0, 0, { text: `{eq} ${"w ".repeat(80)}` });
+	assert.match(check(lower)!, /s1_seg1.*\{eq\}/);
 	const claim = script();
 	claim.claims = ["nope"];
-	assert.match(validateScript(claim, s, known)!, /unknown claim id nope/);
-	assert.match(validateScript(script(75, 4, 2), s, known)!, /600 words.*790/, "20 % under the target");
-	const edited = script();
-	edited.scenes[0]!.segments[1] = { ...edited.scenes[0]!.segments[1]!, text: words(30), edited: true };
-	assert.equal(validateScript(edited, s, known), null, "the owner's edits are exempt from segment limits");
+	assert.match(check(claim)!, /unknown claim id nope/);
+	assert.match(check(script(undefined, 75))!, /600 words.*790/, "20 % under the target");
+	const edited = withSegment(script(), 1, 1, { text: "My own short words.", beats: [], edited: true });
+	assert.equal(check(edited), null, "the owner's edits are exempt from segment limits and the beat rules");
+});
+
+test("full videos: a question first, then build, example and an optional wrap, in that order", () => {
+	assert.equal(check(script([["question", 2], ["build", 3], ["build", 3], ["example", 3], ["wrap", 1]], 66)), null, "several builds and a wrap");
+	assert.match(check(script([["build", 3], ["question", 2], ["example", 3]]))!, /A full video starts with a question scene .*Scene1_Part is "build"/);
+	assert.match(check(script([["question", 2], ["example", 3], ["build", 3]]))!, /Scene3_Part \("build"\) comes after Scene2_Part \("example"\); parts go question → build → example → wrap/);
+	assert.match(check(script([["question", 2], ["build", 3], ["wrap", 1], ["example", 3]], 88))!, /Scene4_Part \("example"\) comes after Scene3_Part \("wrap"\)/);
+	assert.match(check(script([["question", 2], ["example", 6]]))!, /Add a build scene/);
+	assert.match(check(script([["question", 2], ["build", 6]]))!, /Add a worked example scene/);
+	const legacy = script();
+	legacy.scenes[1]!.part = "concepts";
+	assert.equal(check(legacy), null, "an older script's concepts stand where the build does");
+	const odd = script();
+	(odd.scenes[1] as { part: string }).part = "motivation";
+	assert.match(check(odd)!, /Scene2_Part: part "motivation" must be question, build, example or wrap/);
+	assert.equal(check(script([["build", 4]], 38, 20), { kind: "short", minutes: 1 }), null, "shorts have no part order");
+});
+
+test("full videos: question and wrap scenes have 1–3 segments; build and example scenes 3–5", () => {
+	assert.equal(check(script([["question", 1], ["build", 4], ["example", 3], ["wrap", 1]], 88)), null);
+	assert.match(check(script([["question", 4], ["build", 3], ["example", 3]], 79))!, /Scene1_Part has 4 segments; question scenes use 1–3/);
+	assert.match(check(script([["question", 2], ["build", 2], ["build", 3], ["example", 3]], 79))!, /Scene2_Part has 2 segments; build scenes use 3–5/);
+	assert.match(check(script([["question", 1], ["build", 4], ["example", 6]], 72))!, /Scene3_Part has 6 segments; example scenes use 3–5/);
+	assert.match(check(script([["question", 1], ["build", 3], ["example", 3], ["wrap", 4]], 72))!, /Scene4_Part has 4 segments; wrap scenes use 1–3/);
+	const legacy = script([["question", 2], ["build", 2], ["example", 4]]);
+	legacy.scenes[1]!.part = "concepts";
+	assert.match(check(legacy)!, /Scene2_Part has 2 segments; concepts scenes use 3–5/);
+});
+
+test("the legend: 1–7 entries, each named once, a legend colour used once, with a meaning", () => {
+	const legend = (l: VideoScript["legend"]) => { const sc = script(); sc.legend = l; return check(sc); };
+	assert.match(legend(undefined)!, /Give the video a legend: 1–7 entries.*BLUE, TEAL, GREEN, RED, PINK, ORANGE, PURPLE/);
+	assert.match(legend([])!, /Give the video a legend/);
+	assert.equal(legend(LEGEND_COLORS.map((color, i) => ({ name: `n${i}`, color, meaning: "m" }))), null, "all seven");
+	assert.match(legend([...LEGEND_COLORS, "BLUE" as const].map((color, i) => ({ name: `n${i}`, color, meaning: "m" })))!, /8 entries; use at most 7/);
+	assert.match(legend([{ name: " ", color: "BLUE", meaning: "m" }])!, /Legend entry 1 has no name/);
+	assert.match(legend([{ name: "x", color: "BLUE", meaning: "m" }, { name: "x", color: "RED", meaning: "m" }])!, /lists "x" twice/);
+	assert.match(legend([{ name: "x", color: "YELLOW" as never, meaning: "m" }])!, /Legend "x": colour YELLOW isn't one of .*yellow is kept for highlights/);
+	assert.match(legend([{ name: "x", color: "BLUE", meaning: "m" }, { name: "y", color: "BLUE", meaning: "m" }])!, /gives BLUE to both "x" and "y"; use each colour once/);
+	assert.match(legend([{ name: "x", color: "BLUE", meaning: "" }])!, /Legend "x" has no meaning/);
+	const short = script([["build", 4]], 38, 20);
+	short.legend = undefined;
+	assert.match(check(short, { kind: "short", minutes: 1 })!, /Give the video a legend/, "shorts too");
+});
+
+test("every scene names its core visual", () => {
+	const sc = script();
+	sc.scenes[2]!.visual = "  ";
+	assert.match(check(sc)!, /Scene3_Part has no visual; name the core visual/);
+	delete sc.scenes[2]!.visual;
+	assert.match(check(sc)!, /Scene3_Part has no visual/);
+});
+
+test("beats: one per cue, in the text's order, each with a show", () => {
+	const text = `{A} ${"w ".repeat(25)}{B} ${"w ".repeat(25)}{C} ${"w ".repeat(25)}end.`;
+	const at = (beats: VideoSegment["beats"], t = text) => check(withSegment(script(), 1, 0, { text: t, beats }));
+	const ok = [{ cue: "A", show: "a" }, { cue: "B", show: "b" }, { cue: "C", show: "c" }];
+	assert.equal(at(ok), null);
+	assert.match(at(undefined)!, /s2_seg1 has no beats; give one beat per \{CUE\} in its text \(A, B, C\)/);
+	assert.match(at([])!, /s2_seg1 has no beats/);
+	assert.match(at([ok[0]!, ok[2]!])!, /s2_seg1: cue \{B\} has no beat/);
+	assert.match(at([...ok, { cue: "D", show: "d" }])!, /s2_seg1: beat "D" has no \{D\} in the text/);
+	assert.match(at([...ok, { cue: "B", show: "again" }])!, /s2_seg1: cue \{B\} has more than one beat/);
+	assert.match(at([ok[1]!, ok[0]!, ok[2]!])!, /s2_seg1: the beats must follow the cues' order in the text: A, B, C/);
+	assert.match(at([ok[0]!, { cue: "B", show: " " }, ok[2]!])!, /s2_seg1: beat \{B\} has no show/);
+	assert.match(at([], `${"w ".repeat(80)}end.`)!, /s2_seg1 has no \{CUE\} markers/);
+});
+
+test("beat density: at most 30 spoken words (full) or 20 (short) between beats, counting the segment's start and end", () => {
+	assert.equal(BEAT_GAP_WORDS.full, 30);
+	assert.equal(BEAT_GAP_WORDS.short, 20);
+	const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+	const at = (text: string, cues: string[]) => check(withSegment(script(), 1, 0, { text, beats: cues.map((cue) => ({ cue, show: "s" })) }));
+	assert.equal(at(`${words(30)} {A} ${words(30)} {B} ${words(30)}.`, ["A", "B"]), null, "30 is the limit");
+	assert.match(at(`${words(31)} {A} ${words(30)} {B} ${words(30)}.`, ["A", "B"])!, /s2_seg1: 31 spoken words run from the segment's start to \{A\} with no beat; full videos keep it to 30/);
+	assert.match(at(`{A} ${words(20)} {B} ${words(40)} {C} ${words(20)}.`, ["A", "B", "C"])!, /40 spoken words run between \{B\} and \{C\}/);
+	assert.match(at(`{A} ${words(29)} {B} ${words(31)}.`, ["A", "B"])!, /31 spoken words run from \{B\} to the segment's end/);
+	const short = script([["build", 4]], 38, 20);
+	assert.equal(check(short, { kind: "short", minutes: 1 }), null);
+	const tooSparse = withSegment(script([["build", 4]], 38, 20), 0, 0, { text: `{A} ${words(21)} {B} ${words(17)}.`, beats: [{ cue: "A", show: "a" }, { cue: "B", show: "b" }] });
+	assert.match(check(tooSparse, { kind: "short", minutes: 1 })!, /s1_seg1: 21 spoken words run between \{A\} and \{B\} with no beat; shorts keep it to 20/);
+});
+
+test("{PAUSE}: full videos only, right after a question mark, at most one per scene", () => {
+	const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
+	const beats = (cues: string[]) => cues.map((cue) => ({ cue, show: cue === "PAUSE" ? "hold: the question stays up" : "s" }));
+	const paused = (t: string, cues: string[]) => withSegment(script(), 1, 0, { text: t, beats: beats(cues) });
+	assert.equal(check(paused(`{A} ${words(20)} which way does it roll? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"])), null);
+	assert.equal(check(paused(`{A} ${words(20)} which way does it roll?{PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"])), null, "no space is fine too");
+	assert.match(check(paused(`{A} ${words(20)} it rolls. {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]))!, /s2_seg1: \{PAUSE\} must come right after a question mark/);
+	const twice = paused(`{A} ${words(20)} which way? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]);
+	withSegment(twice, 1, 1, { text: `{A} ${words(20)} and now? {PAUSE} ${words(20)} {B} ${words(20)}.`, beats: beats(["A", "PAUSE", "B"]) });
+	assert.match(check(twice)!, /Scene2_Part has 2 \{PAUSE\} cues; use at most one per scene: remove the one in s2_seg1/);
+	const other = paused(`{A} ${words(20)} which way? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]);
+	withSegment(other, 2, 0, { text: `{A} ${words(20)} and now? {PAUSE} ${words(20)} {B} ${words(20)}.`, beats: beats(["A", "PAUSE", "B"]) });
+	assert.equal(check(other), null, "one in each of two scenes is fine");
+	const learner = paused(`{A} ${words(20)} which way? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]);
+	withSegment(learner, 1, 1, { text: "My own words. {PAUSE} more.", edited: true });
+	assert.match(check(learner)!, /2 \{PAUSE\} cues.*remove the one in s2_seg1/, "the learner's pause counts; the model removes its own");
+	const onlyLearner = withSegment(script(), 1, 1, { text: `${words(95)} so. {PAUSE} more.`, edited: true });
+	withSegment(onlyLearner, 1, 2, { text: `${words(95)} then. {PAUSE} more.`, edited: true });
+	assert.equal(check(onlyLearner), null, "the learner's own lines are never checked");
+	const short = withSegment(script([["build", 4]], 38, 20), 0, 0, { text: `{A} ${words(18)} right? {PAUSE} ${words(19)}.`, beats: beats(["A", "PAUSE"]) });
+	assert.match(check(short, { kind: "short", minutes: 1 })!, /s1_seg1: \{PAUSE\} is for full videos only/);
 });
 
 test("shorts: 20–50 word segments, at most 160 words", () => {
-	const s = settings({ kind: "short", minutes: 1 });
-	const ok = script(38, 4, 1);
-	assert.equal(validateScript(ok, s, new Set(["c1"])), null);
-	assert.match(validateScript(script(45, 4, 1), s, new Set(["c1"]))!, /180 words.*160/);
-	assert.match(validateScript(script(15, 4, 1), s, new Set(["c1"]))!, /15 words.*20–50/);
+	const s = { kind: "short" as const, minutes: 1 };
+	assert.equal(check(script([["build", 4]], 38, 20), s), null);
+	assert.match(check(script([["build", 4]], 45, 20), s)!, /180 words.*160/);
+	assert.match(check(script([["build", 4]], 15, 20), s)!, /15 words.*20–50/);
 });
 
 test("TTS input keeps scene and segment order", () => {
-	const out = ttsScenes(script(99, 3, 2));
+	const out = ttsScenes(script([["question", 3], ["build", 3]]));
 	assert.deepEqual(Object.keys(out), ["Scene1_Part", "Scene2_Part"]);
 	assert.deepEqual(Object.keys(out.Scene1_Part!.segments), ["s1_seg1", "s1_seg2", "s1_seg3"]);
 });

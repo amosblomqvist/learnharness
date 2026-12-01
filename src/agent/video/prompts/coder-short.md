@@ -23,8 +23,8 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 - **One object that evolves continuously** and fills the safe zone: a point cloud, a graph, a grid of cells, a number line, a polytope, a tree. Every link is one transformation *of that object*: points move, regions fill, edges light up, a layer stacks on top. Never `FadeOut(Group(*self.mobjects))`, and never cut to a new screen.
 - **Compose by shrinking finished constructs into blocks.** When a construct is complete (a neuron, a network, a model), shrink it and park it in a corner while the next construct grows beside it. Then turn it into a labeled block (`RoundedRectangle` + one-word label + **a tiny live thumbnail of its own visual inside**, e.g. the network drawn small in the "MLP" box), and combine blocks into the next level. The camera starts zoomed in on the atomic unit and pulls out as the scale grows (`self.camera.frame.animate.scale(…)`).
 - **Concrete values live inside the visual:** real numbers in the nodes and cells (0.8, −0.6, p = 0.9), and real words or names on the example items ("the cat sat on the mat", Jane / Alice). Take them from the Python check.
-- **Make it clean.** Thin strokes (1.5–3 px), a faint grey grid or frame, white points, and **one categorical palette** (`CATEGORICAL` = blue `#58C4DD`, orange `#F5A05A`, green `#83C167`; `CAT_RED` `#FC6255` only for "bad/greedy"; `GRID_COLOR`, `POINT_COLOR`, all from `manim_helpers`). Colors mean the same thing all the way through. Leave generous empty space, have one focal point per moment, and don't let elements overlap.
-- **Keep it alive.** The camera is never fully still. Use slow drift, zoom, or 3D tilt (`ThreeDScene` + `self.move_camera(phi=…, theta=…)` or `begin_ambient_camera_rotation(rate=0.03)`, or `MovingCameraScene` + `self.camera.frame.animate`) running under the narration. Use 3D when it adds information, for example **stacking iterations as layers** so the history stays visible, or showing a value as height.
+- **Make it clean.** Thin strokes (1.5–3 px), a faint grey grid or frame, white points, and **the video's colour legend** (`LEGEND`): each category or symbol keeps its legend colour all the way through (e.g. the clusters BLUE, ORANGE, GREEN; RED only for "bad/greedy"). YELLOW only for "look here"; everything else white or grey (`GREY_B`, `GREY_C` for grids). Leave generous empty space, have one focal point per moment, and don't let elements overlap.
+- **Keep it alive.** The camera is never fully still. Use slow drift, zoom, or 3D tilt (`BeatThreeDScene` + `self.move_camera(phi=…, theta=…)` or `begin_ambient_camera_rotation(rate=0.03)`, or `BeatMovingScene` + `self.camera.frame.animate`) running under the narration. Use 3D when it adds information, for example **stacking iterations as layers** so the history stays visible, or showing a value as height.
 - **Show the process, not just the result.** Iterations, assignments, and comparisons are animated as motion, such as centroids drifting through the stacked layers or greedy picks lighting up and then the optimal ones replacing them.
 
 **4. Title, then a header that tracks each step.**
@@ -41,36 +41,37 @@ Modeled on two reference shorts the user picked (a K-means explainer and a "numb
 
 **6. Coherence (user preference).** Never a blank or near-empty frame. The visualization is always on screen and the header always holds the title or a formula.
 - **Move, don't swap:** after a `Transform(a, b)` into part of a group, hand over with `self.remove(a); self.add(b)` so no ghost copy stays behind.
-- Each visual change fires on its link's cue word, so picture and sentence change together.
+- Each visual change fires on its link's cue with `self.beat()`, so picture and sentence change together.
 - **Format:** call `vertical()` after the imports (1080×1920, 30 fps, frame 9 × 16 units).
 - **Safe zone:** `safe_bounds()` = x ∈ [-4.1, 3.6], y ∈ [-4.0, 5.76] — clear of the top 14% (account name), the bottom 25% (captions + platform UI), and the right 10% (like/share buttons). The validator enforces it. Position with `park(m, UL / UP / ...)`, never `to_corner` / `to_edge`.
 
 ### Short mechanics
 
+- **Zones for a short:** `"top"` (the header), `"stage"` (the visualization), `"upper"` / `"lower"` (halves of the stage), `"ul"` / `"ur"` (parked blocks). `place(m, zone)` fits and moves.
 - **Fill the frame.** It must not look like a shrunken landscape video. Put the header formula at the top and the visualization in the large middle area (roughly y ∈ [-3.8, 4.4]), sized to use the height. Title 56–72, header formula 44–56, labels on the visual ≥ 40 (`min_font_size()`). `fit(m, max_width=7.3)` on the header.
 - **Never shrink math to make it fit.** Equations stay ≥ 44 pt on screen. When a formula or a set of constraints is too wide, **stack it on separate lines** (e.g. two constraints on one row and the third below, or one per line) instead of `fit()`-shrinking a single row. Then move the visualization down or scale it to make room, in the same `play()`.
-- **Pacing:** TTS `speed=1.0, gap_ms=250, segment_gap_ms=400` (Kokoro: `speed=1.05`) — never sped up; segments of 20–50 words, each a few full sentences; animations 0.4–1.0 s; waits ≤ 0.5 s; something changes on screen at least every ~2 s.
+- **Pacing:** TTS `speed=1.05, gap_ms=250, segment_gap_ms=400`, never sped up; segments of 20–50 words. Each link's change starts on its cue with `self.beat()` and runs 0.6–1.2 s with Manim's default `smooth` easing (a beat's default run time is 0.8 s here), then the visual holds while the slow camera drift keeps it alive. Something changes on screen at least every ~2 s.
 - **Captions (always burned in):** `generate_ass_words(DURATIONS, "<project>_short.ass")` → 1–3 words at a time, large bold, current word highlighted, chunks break at punctuation, placed just above the platform UI. Then `burn_captions(video, ass, "final/<project>/<project>_short.mp4")`. Word timing is exact with Fish and Kokoro; other backends fall back to an even split per sentence. Also write the `.srt` for platforms that accept caption uploads.
 - **Build order:** render the scene, which ends just after the last word. Then `add_rewind(rendered, rewound, duration=1.2)`, mux the narration with `apad` + `-shortest`, burn captions, and grab the cover.
 - **Cover:** `ffmpeg -ss <~1 s> -i <short>.mp4 -frames:v 1 final/<project>/<project>_cover.png`, a frame with the title fully visible over the opening visual.
-- **Review frames against the real timing.** The validator's `--screenshots` only fires on `fill()`, so scenes that use their own timing helper get few screenshots. After building, read the absolute segment and cue times from `durations.json` and extract frames at those moments (`ffmpeg -ss <t> … -frames:v 1`, tiled into one contact sheet). Look at every transition: a frame just after each segment boundary must not be blank.
+- **Review frames against the real timing.** `screenshots()` captures the end of every beat with the words spoken while it is up. Look at every transition: a frame just after each segment boundary must not be blank.
 - **Output:** `final/<project>/<project>_short.mp4`, `<project>_short.srt`, `<project>_cover.png`.
 
 ## Conventions
 
 | Setting | Full video | Short |
 |---------|-----------|-------|
-| Format | 1920×1080, 24 fps (`-qh --fps 24`) | 1080×1920, 30 fps (`vertical()`) |
+| Format | 1920×1080, 30 fps | 1080×1920, 30 fps (`vertical()`) |
 | Length | per checkpoint | 55–59 s, never ≥ 60 s (≈150–160 words) |
-| Opening | per plan | title at top from frame 0 over the smallest case; morphs into the header |
+| Opening | a concrete question over the opening visual; the title only on the first frame | title at top from frame 0 over the smallest case; morphs into the header |
 | Narration | super clear, like explaining to a friend; every number with its meaning | same, as one story that scales up (an application only when it helps); method named last; loop line |
-| Screen | equations + diagrams per scene | one clean continuous visualization + a header that tracks each step; no text cards |
-| Ending | takeaway | rewind loop to frame 0 (`video_utils.rewind.add_rewind`) |
-| TTS | per `tts_settings.json`: Kokoro `am_puck` (default) or Fish clone, speed 1.0 | same; Kokoro speed 1.05, Fish 1.0 |
+| Screen | one persistent visual per scene + formulas and labels; no headers, no mid-scene clears | one clean continuous visualization + a header that tracks each step; no text cards |
+| Ending | answer the opening question, then the bigger picture | rewind loop to frame 0 (`video_utils.rewind.add_rewind`) |
+| TTS | Kokoro (`am_puck` or `af_heart`), speed 1.0 | Kokoro, speed 1.05 |
 | Sentence / segment gap | 350 ms / 500 ms | 250 ms / 400 ms |
-| Captions | soft `.srt` (burned on request) | burned-in word captions (`.ass`) + `.srt` |
-| Safe bounds | x ±6.5, y ±3.5 | x [-4.1, 3.6], y [-4.0, 5.76] |
+| Captions | burned in + `.srt` | burned-in word captions (`.ass`) + `.srt` |
+| Safe bounds | x ±6.5, y [−2.9, 3.5] | x [-4.1, 3.6], y [-4.0, 5.76] |
 | Min CText size | 24 | 40 |
-| Reveal duration | 1–2 s | 0.4–1.0 s |
+| Animation length | 1–3 s, `smooth`, then hold | 0.6–1.2 s, `smooth` |
 
-Both: CMU Serif font, `CText()` never `Text()`, `{CUE_NAME}` markers, background `#0c0c0f` (neutral near-black, no blue tint), CPU rendering, concepts before example, clean visuals with one consistent palette.
+Both: CMU Serif font, `CText()` never `Text()`, one `self.beat()` per `{CUE}`, background `#0c0c0f` (neutral near-black, no blue tint), the video's colour legend with yellow only for highlights, clean visuals with one focal point at a time.

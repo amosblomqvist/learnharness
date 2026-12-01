@@ -6,7 +6,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { VIDEOS_DIR } from "../../config.ts";
 import {
 	VIDEO_STEPS, chaptersFrom, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
-	type VideoRecord, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
+	type VideoRecord, type VideoScene, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
 } from "../core/videos.ts";
 import { accumulateJobUsage, piUsageToStep, type JobUsage } from "../core/contracts/jobs.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
@@ -16,7 +16,7 @@ import { clarityFeedback, reviewClarity } from "../agent/video/clarity.ts";
 import { FatalToolError, LayoutCapError, codeScenes, sceneHeader, type CoderTools } from "../agent/video/coder.ts";
 import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
-import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
+import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, plainFileInside, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
 import { gatherSources, type GatheredSources } from "./video-sources.ts";
 import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, refreshSceneHeader, renderScene } from "./video-media.ts";
 import { killTree, runSandboxed, toolsRoot } from "./video-sandbox.ts";
@@ -63,6 +63,8 @@ export const videoDeps = {
 	write: writeScript,
 	clarity: reviewClarity,
 	code: codeScenes,
+	/** The vision reviewer of the coder's screenshots. */
+	review: reviewScreenshots,
 	narrate: generateNarration,
 	render: renderScene,
 	/** Scenes rendered at once: about one per two cores (see renderSlots). */
@@ -271,6 +273,13 @@ function writeFresh(file: string, data: string | Uint8Array): void {
 	fs.writeFileSync(file, data, { flag: "wx" });
 }
 
+/** The script's colour legend beside durations.json, where the scene header loads it
+ *  (`LEGEND = load_legend(...)`). Written before every coder run; narration clears the folder. */
+function writeLegend(paths: ProjectPaths, script: VideoScript | undefined): void {
+	assertPlainTree(paths.intermediate);
+	writeFresh(path.join(path.dirname(paths.durations), "legend.json"), JSON.stringify(script?.legend ?? []));
+}
+
 /** Total narration length from durations.json. */
 export function audioSeconds(durations: unknown, script: Pick<VideoScript, "scenes">): number {
 	const d = (durations ?? {}) as Record<string, { scene_duration?: number }>;
@@ -370,6 +379,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				await holdLock(ctx, step);
 				durations ??= readDurations(paths);
 				begin(id, "code", PROGRESS.code);
+				writeLegend(paths, read(id)!.script);
 				try {
 					await videoDeps.code({
 						record: read(id)!, paths, durations, tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(),
@@ -410,6 +420,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					for (let attempt = 0; ; attempt++) {
 						if (attempt >= 2) throw error;
 						durations ??= readDurations(paths);
+						writeLegend(paths, read(id)!.script);
 						await videoDeps.code({
 							record: read(id)!, paths, durations, repair: { scene: sc.name, error: error instanceof Error ? error.message : String(error) },
 							tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(), engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
@@ -475,6 +486,78 @@ async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promis
 }
 
 // ─── The scene coder's tools, for real ─────────────────────────────────────
+
+/** frames.json limits: the model's scene code can write the review folder, so its contents are untrusted. */
+const FRAMES_MAX_BYTES = 2 * 1024 * 1024;
+const FRAMES_MAX = 1000;
+const NOTE_NARRATION_MAX = 600;
+const NAME = /^[A-Za-z0-9_]{1,128}$/;
+const PNG_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\.png$/;
+
+type Word = { t: number; text: string };
+
+/** Every spoken word of a scene at its time in the scene: segment start (the earlier segments
+ *  plus the pause after each) + sentence start + word start. */
+function sceneWords(durations: unknown, scene: VideoScene): Word[] {
+	const d = (durations ?? {}) as Record<string, { segments?: Record<string, { duration?: unknown; sentences?: unknown }> } | undefined> & { meta?: { segment_gap?: unknown } };
+	const gap = typeof d.meta?.segment_gap === "number" ? d.meta.segment_gap : 0.5;
+	const timing = d[scene.name];
+	const out: Word[] = [];
+	let start = 0;
+	scene.segments.forEach((sg, i) => {
+		if (i > 0) start += gap;
+		const seg = timing?.segments?.[sg.key];
+		for (const s of Array.isArray(seg?.sentences) ? seg.sentences as { start?: unknown; words?: unknown }[] : []) {
+			if (typeof s?.start !== "number" || !Array.isArray(s.words)) continue;
+			for (const w of s.words as { text?: unknown; start?: unknown }[]) {
+				if (typeof w?.text === "string" && typeof w.start === "number") out.push({ t: start + s.start + w.start, text: w.text });
+			}
+		}
+		start += typeof seg?.duration === "number" ? seg.duration : 0;
+	});
+	return out;
+}
+
+/** The validator's per-beat frames (`<review>/frames.json`: {frames: [{file, scene, seg, cue, from, to}]},
+ *  from/to in seconds of the scene), each with a note for the reviewer: the words spoken while it is
+ *  up and the beat the script planned. Entries that don't check out are dropped. */
+export function beatFrames(review: string, script: Pick<VideoScript, "scenes">, durations: unknown): { png: string; note: string }[] {
+	const file = plainFileInside(path.join(review, "frames.json"), review);
+	if (!file) return [];
+	let raw: unknown;
+	try {
+		if (fs.statSync(file).size > FRAMES_MAX_BYTES) return [];
+		raw = JSON.parse(fs.readFileSync(file, "utf8"));
+	} catch { return []; }
+	const list = (raw as { frames?: unknown } | null)?.frames;
+	if (!Array.isArray(list)) return [];
+	const words = new Map<string, Word[]>();
+	const seen = new Set<string>();
+	const out: { png: string; note: string }[] = [];
+	for (const f of list.slice(0, FRAMES_MAX) as Record<string, unknown>[]) {
+		if (!f || typeof f !== "object") continue;
+		const { file: name, scene: sceneName, seg, cue, from, to } = f;
+		if (typeof name !== "string" || !PNG_NAME.test(name) || path.basename(name) !== name || seen.has(name)) continue;
+		if (typeof sceneName !== "string" || !NAME.test(sceneName) || typeof seg !== "string" || !NAME.test(seg)) continue;
+		if (cue !== undefined && cue !== null && (typeof cue !== "string" || !/^[A-Z0-9_]{0,64}$/.test(cue))) continue;
+		if (typeof from !== "number" || typeof to !== "number" || !Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to < from || to > 86_400) continue;
+		const scene = script.scenes.find((sc) => sc.name === sceneName);
+		const segment = scene?.segments.find((sg) => sg.key === seg);
+		if (!scene || !segment) continue;
+		const png = plainFileInside(path.join(review, name), review);
+		if (!png) continue;
+		seen.add(name);
+		if (!words.has(scene.name)) words.set(scene.name, sceneWords(durations, scene));
+		let spoken = words.get(scene.name)!.filter((w) => w.t >= from && w.t < to).map((w) => w.text).join(" ").replace(/\s+([,.;:!?…])/g, "$1").trim();
+		if (spoken.length > NOTE_NARRATION_MAX) spoken = `${spoken.slice(0, NOTE_NARRATION_MAX)}…`;
+		const show = cue ? segment.beats?.find((b) => b.cue === cue)?.show : undefined;
+		out.push({
+			png: path.join(review, name),
+			note: `${seg}${cue ? ` {${cue}}` : ""} (${from.toFixed(1)}–${to.toFixed(1)} s). Narration: ${spoken ? `"${spoken}"` : "(silence)"}.${show ? ` Planned: ${show}` : ""}`,
+		});
+	}
+	return out;
+}
 
 function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
 	const sandbox = async (args: string[], timeoutMs: number) => {
@@ -543,12 +626,16 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			const r = await sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000);
 			if (r.code !== 0) return `Screenshots failed: ${r.stderr.trim().split("\n").at(-1) ?? ""}`;
 			assertPlainTree(paths.review);
+			// Beat scenes: one frame per beat, each with the narration spoken over it (frames.json).
+			const noted = record.script ? beatFrames(paths.review, record.script, readDurations(paths)) : [];
+			const claimed = new Set(noted.map((f) => f.png));
 			let pngs: string[] = [];
-			try { pngs = fs.readdirSync(paths.review).filter((n) => n.endsWith(".png")).sort().map((n) => path.join(paths.review, n)); } catch { /* none */ }
-			if (pngs.length === 0) pngs = await cueFrames();
+			try { pngs = fs.readdirSync(paths.review).filter((n) => n.endsWith(".png")).sort().map((n) => path.join(paths.review, n)).filter((p) => !claimed.has(p)); } catch { /* none */ }
+			let frames: (string | { png: string; note: string })[] = [...noted, ...pngs];
+			if (frames.length === 0) frames = await cueFrames();
 			const vision = videoDeps.engine("pdfReader");
-			if (!vision || !vision.model.input.includes("image")) return `${pngs.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
-			return reviewScreenshots(pngs, { engine: vision, kind: record.kind, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
+			if (!vision || !vision.model.input.includes("image")) return `${frames.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
+			return videoDeps.review(frames, { engine: vision, kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
 		},
 		loadCheck: async () => {
 			const header = sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind: record.kind });
