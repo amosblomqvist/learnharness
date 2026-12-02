@@ -10,7 +10,7 @@ Install:  pip install "kokoro>=0.9.4" soundfile   (Python 3.10-3.12, venv with p
 
 Usage:
     from video_utils.tts_kokoro import generate_and_save
-    timing = generate_and_save(SCENES, AUDIO_DIR, voice="am_puck")
+    timing = generate_and_save(SCENES, AUDIO_DIR, voice="af_heart")
 """
 from __future__ import annotations
 
@@ -20,17 +20,21 @@ from pathlib import Path
 
 import numpy as np
 
+from video_utils.loudness import normalize
+
 # pydub is imported where audio is assembled, so tts_zonos can reuse the sentence and cue
 # helpers below in the Voice clone Python, which has no pydub.
 
-VOICE = "am_puck"    # American English, upbeat. Others: af_heart, af_bella, am_michael, am_fenrir, bm_george (see Kokoro VOICES.md)
+VOICE = "af_heart"   # Kokoro's best-graded voice (A in VOICES.md). Others: af_bella (A-), am_puck, am_michael, am_fenrir (C+)
 SPEED = 1.0
 SR = 24000
-GAP_MS = 350        # silence between sentences
+GAP_MS = 350        # silence between runs of sentences (inside a run, Kokoro's own pauses)
 SCENE_GAP_MS = 500  # silence between segments
 LEAD_MS = 60        # leading silence kept before the first word of each sentence
+TAIL_MS = 150       # silence kept after a sentence's last word timestamp when a run is cut (the word's decay)
+RUN_CHARS = 320     # most characters spoken in one call (~100-200 tokens, where Kokoro's voices are best)
 PAUSE_CUE = "PAUSE" # reserved cue: a thinking pause after the sentence it follows
-PAUSE_MS = 2500     # its silence, on top of the normal gap
+PAUSE_MS = 3000     # its silence, on top of the normal gap
 
 _PIPELINES = {}
 
@@ -159,14 +163,84 @@ def _cue_time(offset: int, sentence: dict) -> float:
     return round(sentence["start"] + ratio * sentence["duration"], 3)
 
 
+def _runs(sentences: list[str], pause_after: list[int | None]) -> list[list[int]]:
+    """Sentence indices spoken in one Kokoro call: consecutive sentences up to a {PAUSE} or
+    RUN_CHARS, so Kokoro hears a passage (its voices are weak on short lines and best at 100-200 tokens)."""
+    runs, cur, size = [], [], 0
+    for i, s in enumerate(sentences):
+        if cur and size + len(s) > RUN_CHARS:
+            runs.append(cur)
+            cur, size = [], 0
+        cur.append(i)
+        size += len(s) + 1
+        if pause_after[i] is not None:
+            runs.append(cur)
+            cur, size = [], 0
+    if cur:
+        runs.append(cur)
+    return runs
+
+
+def _speak_run(texts: list[str], cache: Path, voice: str, speed: float) -> list[tuple] | None:
+    """Speak sentences in one call and cut it at the word timestamps: per sentence (audio, words relative
+    to it, where it starts in the run). Each cut keeps up to LEAD_MS before the first word and TAIL_MS
+    after the last; the rest of the silence between sentences is Kokoro's own pause. The run is cached
+    beside `cache` (reused only for the same text, voice and speed). None when a sentence has no timed
+    word to cut by."""
+    run_text = " ".join(texts)
+    meta = cache.with_suffix(".json")
+    key = {"text": run_text, "voice": voice, "speed": speed}
+    if cache.exists() and meta.exists() and json.loads(meta.read_text()).get("key") == key:
+        audio = _read_wav(cache)
+        words = json.loads(meta.read_text())["words"]
+    else:
+        audio, words = _gen_one(run_text, voice, speed)
+        audio = normalize(audio, SR)
+        _to_segment(audio).export(str(cache), format="wav")
+        meta.write_text(json.dumps({"key": key, "words": words}))
+    pos = _word_char_starts(run_text, words)
+    spans, lo = [], 0  # per sentence: its timed words
+    for t in texts:
+        hi = lo + len(t)
+        inside = [w for w, p in zip(words, pos) if p is not None and lo <= p < hi]
+        if not inside:
+            return None
+        spans.append(inside)
+        lo = hi + 1
+    end = len(audio) / SR
+    cuts = []
+    for j, inside in enumerate(spans):
+        first, last = inside[0]["start"], inside[-1]["end"]
+        a = max(0.0, first - LEAD_MS / 1000.0)
+        if j:  # never before the middle of the silence after the previous sentence
+            a = max(a, (spans[j - 1][-1]["end"] + first) / 2)
+        b = min(end, last + TAIL_MS / 1000.0)
+        if j + 1 < len(spans):
+            b = min(b, (last + spans[j + 1][0]["start"]) / 2)
+        cuts.append((a, max(a, b)))
+    base = cuts[0][0]
+    return [(audio[int(round(a * SR)):int(round(b * SR))],
+             [{"text": w["text"], "start": round(w["start"] - a, 3), "end": round(w["end"] - a, 3)} for w in inside],
+             round(a - base, 3), None)
+            for (a, b), inside in zip(cuts, spans)]
+
+
+def _read_wav(path: Path) -> np.ndarray:
+    import wave
+    with wave.open(str(path), "rb") as w:
+        return np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(np.float32) / 32767
+
+
 def generate_segment(seg_key: str, narration: str, audio_dir: Path,
                      voice: str = VOICE, speed: float = SPEED, gap_ms: int = GAP_MS) -> dict:
     """Generate TTS for one segment with exact cue timing.
 
     Returns {"duration", "sentences": [{"text", "start", "end", "duration", "words"}],
              "cues": {name: s}, "file"}. "words" times are relative to the sentence start.
-    A {PAUSE} cue adds PAUSE_MS of silence after the sentence it follows (on top of the
-    sentence gap; appended at the segment's end); its time is where that silence starts.
+    Sentences are spoken a run at a time (see _runs): inside a run the pause between sentences is
+    Kokoro's own; runs are gap_ms apart. A {PAUSE} cue ends a run and adds PAUSE_MS of silence after
+    it (on top of the gap; appended at the segment's end); its time is where that silence starts.
+    Every run is set to the same loudness (video_utils.loudness).
     """
     from pydub import AudioSegment
     audio_dir = Path(audio_dir)
@@ -188,47 +262,57 @@ def generate_segment(seg_key: str, narration: str, audio_dir: Path,
         seg_audio += pause
         cumulative += PAUSE_MS / 1000.0
 
-    for i, sent in enumerate(sentences):
-        sent_file = audio_dir / f"{seg_key}_s{i}.wav"
-        words_file = audio_dir / f"{seg_key}_s{i}.words.json"
-        if sent_file.exists() and words_file.exists():
-            seg = AudioSegment.from_wav(str(sent_file))
-            words = json.loads(words_file.read_text())
-        else:
-            audio, words = _gen_one(sent, voice, speed)
-            seg = _to_segment(audio)
-            seg.export(str(sent_file), format="wav")
-            words_file.write_text(json.dumps(words))
-        dur = len(seg) / 1000.0
-
-        if i > 0:
+    for r, run in enumerate(_runs(sentences, pause_after)):
+        pieces = _speak_run([sentences[i] for i in run], audio_dir / f"{seg_key}_r{r}.wav", voice, speed)
+        if pieces is None:  # no timed word to cut by: speak each sentence alone
+            pieces = []
+            for i in run:
+                audio, words = _gen_one(sentences[i], voice, speed)
+                audio = normalize(audio, SR)
+                pieces.append((audio, words, None, None))
+        if r > 0:
             seg_audio += gap
             cumulative += gap_ms / 1000.0
+        run_start = cumulative
+        for (audio, words, a, _b), i in zip(pieces, run):
+            sent = sentences[i]
+            if a is not None:  # cut from the run: the silence before it is the run's own
+                cumulative = run_start + a
+            elif i != run[0]:
+                seg_audio += gap
+                cumulative += gap_ms / 1000.0
+            seg = _to_segment(audio)
+            seg.export(str(audio_dir / f"{seg_key}_s{i}.wav"), format="wav")
+            if a is not None:
+                # Keep the run's audio exact: pad up to where this piece starts in it.
+                missing = round((cumulative - len(seg_audio) / 1000.0) * 1000)
+                if missing > 0:
+                    seg_audio += AudioSegment.silent(duration=missing, frame_rate=SR)
+            dur = len(seg) / 1000.0
+            start = cumulative
+            seg_audio += seg
+            cumulative += dur
 
-        start = cumulative
-        seg_audio += seg
-        cumulative += dur
-
-        sent_start = clean_text.find(sent, char_cursor)
-        if sent_start == -1:
-            sent_start = char_cursor
-        sentence_data.append({
-            "text": sent,
-            "start": round(start, 3),
-            "end": round(cumulative, 3),
-            "duration": round(dur, 3),
-            "words": [{"text": w["text"], "start": w["start"], "end": w["end"]} for w in words],
-            "_char_start": sent_start,
-            "_words": words,
-            "_word_pos": _word_char_starts(sent, words),
-        })
-        char_cursor = sent_start + len(sent)
-        print(f"    [{start:5.1f}s-{cumulative:5.1f}s] {sent[:65]}")
-        if pause_after[i] is not None:
-            pause_times[pause_after[i]] = round(cumulative, 3)
-            seg_audio += pause
-            cumulative += PAUSE_MS / 1000.0
-            print(f"    [{cumulative - PAUSE_MS / 1000.0:5.1f}s-{cumulative:5.1f}s] (pause)")
+            sent_start = clean_text.find(sent, char_cursor)
+            if sent_start == -1:
+                sent_start = char_cursor
+            sentence_data.append({
+                "text": sent,
+                "start": round(start, 3),
+                "end": round(cumulative, 3),
+                "duration": round(dur, 3),
+                "words": [{"text": w["text"], "start": w["start"], "end": w["end"]} for w in words],
+                "_char_start": sent_start,
+                "_words": words,
+                "_word_pos": _word_char_starts(sent, words),
+            })
+            char_cursor = sent_start + len(sent)
+            print(f"    [{start:5.1f}s-{cumulative:5.1f}s] {sent[:65]}")
+            if pause_after[i] is not None:
+                pause_times[pause_after[i]] = round(cumulative, 3)
+                seg_audio += pause
+                cumulative += PAUSE_MS / 1000.0
+                print(f"    [{cumulative - PAUSE_MS / 1000.0:5.1f}s-{cumulative:5.1f}s] (pause)")
 
     cue_times = {}
     for cue in cues:
@@ -289,6 +373,39 @@ def generate_scene(scene_name: str, segments: dict[str, str], audio_dir: Path,
         "scene_file": str(scene_file),
         "segments": seg_results,
     }
+
+
+def planned_silence(narration: str, gap_ms: int, per_sentence: bool = False) -> float:
+    """Seconds of silence a segment gets on top of its speech: gaps between runs (between every
+    sentence when per_sentence, as tts_zonos speaks them) and {PAUSE} silences."""
+    clean, cues = _extract_cues(narration)
+    sentences, pause_after, lead = _split_at_pauses(clean, cues)
+    units = len(sentences) if per_sentence else len(_runs(sentences, pause_after))
+    pauses = sum(p is not None for p in pause_after) + (lead is not None)
+    return (max(0, units - 1) * gap_ms + pauses * PAUSE_MS) / 1000.0
+
+
+def pace_speed(scenes: dict, audio_dir: Path, voice: str = VOICE,
+               gap_ms: int = GAP_MS, segment_gap_ms: int = SCENE_GAP_MS) -> float:
+    """Kokoro's `speed` that lands the whole narration near 150 words a minute without stretching:
+    the first segment, spoken at 1.0, gives the voice's rate (its runs are cached, so they're reused
+    when the answer is 1.0). Clamped as video_utils.pace clamps."""
+    from video_utils.pace import pace_factor, spoken_words
+    segs = [(k, t) for sc in scenes.values() for k, t in sc["segments"].items()]
+    if not segs:
+        return SPEED
+    words = sum(spoken_words(_extract_cues(t)[0]) for _, t in segs)
+    silence = sum(planned_silence(t, gap_ms) for _, t in segs)
+    silence += sum(max(0, len(sc["segments"]) - 1) for sc in scenes.values()) * segment_gap_ms / 1000.0
+    key, text = segs[0]
+    first = generate_segment(key, text, audio_dir, voice, 1.0, gap_ms)
+    speech = first["duration"] - planned_silence(text, gap_ms)
+    first_words = spoken_words(_extract_cues(text)[0])
+    if speech <= 0 or first_words <= 0:
+        return SPEED
+    speed = pace_factor(words, words * speech / first_words, silence)
+    print(f"  Pace: speed {speed:.2f} for 150 words a minute ({first_words / speech * 60:.0f} wpm of speech at 1.0)")
+    return round(speed, 2)
 
 
 def generate_and_save(scenes: dict, audio_dir: Path,

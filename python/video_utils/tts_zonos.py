@@ -28,18 +28,25 @@ import numpy as np
 
 if not __package__:  # run as a file (the self-test): import video_utils from the folder above
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from video_utils.tts_kokoro import GAP_MS, LEAD_MS, PAUSE_CUE, PAUSE_MS, SCENE_GAP_MS, _cue_time, _extract_cues, _split_at_pauses, _word_char_starts
+from video_utils.loudness import normalize
+from video_utils.tts_kokoro import GAP_MS, LEAD_MS, PAUSE_CUE, PAUSE_MS, SCENE_GAP_MS, _cue_time, _extract_cues, _split_at_pauses, _word_char_starts, planned_silence
 
 SR = 44100            # zonos3.generation.SAMPLE_RATE
 MATCH = 0.8           # a take this close to the script (difflib ratio over normalized words) is kept
 TRIES = 3
 SHORT_GAP_MS, SHORT_SCENE_GAP_MS = 250, 400   # Kokoro's short pacing (tts.py)
+LOUDNESS = -18.0      # ZONOS3's loudness condition (LUFS): takes come out far closer in level (12 LU -> ~3 apart)
+# speaking_rate -> words a minute of speech, measured on a cloned voice (12/2026): 8 -> 113, 10 -> 138,
+# 12 -> 162 (unset: ~200). A straight line; pace.py stretches what a voice still misses by over 8 %.
+RATE_SLOPE, RATE_AT_0 = 12.25, 15.0
+RATE_RANGE = (6.0, 16.0)
 
 
 # ─── The model and the ear ───────────────────────────────────────────────
 
-def _load(model_dir, embedding, whisper_model):
-    """ZONOS3's engine, loaded once per run, speaking with `embedding`, and Whisper to read takes back.
+def _load(model_dir, embedding, whisper_model, conditions: dict | None = None):
+    """ZONOS3's engine, loaded once per run, speaking with `embedding` (and `conditions`, e.g. loudness and
+    speaking_rate), and Whisper to read takes back.
     Returns (synth(text, seed) -> float pcm at SR, hear(wav_path) -> [{"word", "start", "end"}], close())."""
     import mlx_whisper
     import torch
@@ -57,7 +64,10 @@ def _load(model_dir, embedding, whisper_model):
     speaker = Speaker("embedding", embedding=torch.tensor(embedding, dtype=torch.float32))
 
     def synth(text: str, seed: int) -> np.ndarray:
-        r = scheduler.synthesize({"text": text, "stream": False, "seed": seed, "speaker_mode": "embedding"}, speaker=speaker)
+        req = {"text": text, "stream": False, "seed": seed, "speaker_mode": "embedding"}
+        if conditions:
+            req["condition_values"] = dict(conditions)
+        r = scheduler.synthesize(req, speaker=speaker)
         return np.asarray(r.pcm, dtype=np.float32).reshape(-1)
 
     def hear(wav_path) -> list[dict]:
@@ -212,7 +222,7 @@ def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.
     # ZONOS3 starts a take with about half a second of silence, which Whisper often gives to the first
     # word (it says 0.0), so the cut goes by the audio itself.
     cut = max(0.0, _onset(pcm) - LEAD_MS / 1000.0)
-    pcm = pcm[int(cut * SR):]
+    pcm = normalize(pcm[int(cut * SR):], SR)  # every take at one level
     for w in timed:
         w["start"] = round(max(0.0, w["start"] - cut), 3)
         w["end"] = round(max(0.0, w["end"] - cut), 3)
@@ -285,6 +295,21 @@ def _segment(seg_key: str, narration: str, audio_dir: Path, gap_ms: int, synth, 
     return {"duration": round(len(audio) / SR, 3), "sentences": sentence_data, "cues": cue_times, "file": str(seg_file)}, audio
 
 
+def speaking_rate(scenes: dict, gap_ms: int, segment_gap_ms: int) -> float:
+    """ZONOS3's speaking_rate that lands the narration near 150 words a minute with the planned silences,
+    instead of stretching the speech afterwards (RATE_SLOPE: the measured rate -> words-a-minute line)."""
+    from video_utils.pace import WPM, spoken_words
+    segs = [t for sc in scenes.values() for t in sc["segments"].values()]
+    words = sum(spoken_words(_extract_cues(t)[0]) for t in segs)
+    silence = sum(planned_silence(t, gap_ms, per_sentence=True) for t in segs)
+    silence += sum(max(0, len(sc["segments"]) - 1) for sc in scenes.values()) * segment_gap_ms / 1000.0
+    speech = words * 60.0 / WPM - silence
+    if words <= 0 or speech <= 0:
+        return round(sum(RATE_RANGE) / 2, 1)
+    wpm_of_speech = words / speech * 60.0
+    return round(min(RATE_RANGE[1], max(RATE_RANGE[0], (wpm_of_speech - RATE_AT_0) / RATE_SLOPE)), 1)
+
+
 def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir, embedding, whisper_model,
                       respell: dict | None = None) -> dict:
     """Generate every scene in the cloned voice and save durations.json (tts_kokoro's schema).
@@ -293,7 +318,9 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
     audio_dir = Path(audio_dir)
     audio_dir.mkdir(parents=True, exist_ok=True)
     gap_ms, segment_gap_ms = (SHORT_GAP_MS, SHORT_SCENE_GAP_MS) if short else (GAP_MS, SCENE_GAP_MS)
-    synth, hear, close = _load(model_dir, embedding, whisper_model)
+    rate = speaking_rate(scenes, gap_ms, segment_gap_ms)
+    print(f"  Speaking rate: {rate} for 150 words a minute")
+    synth, hear, close = _load(model_dir, embedding, whisper_model, {"loudness": LOUDNESS, "speaking_rate": rate})
     all_timing, flat_seg = {}, {}
     try:
         for scene_name, scene_data in scenes.items():
@@ -314,7 +341,8 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
     finally:
         close()
     all_timing["segments"] = flat_seg
-    all_timing["meta"] = {"sentence_gap": gap_ms / 1000.0, "segment_gap": segment_gap_ms / 1000.0, "speed": 1.0, "voice": "zonos3"}
+    all_timing["meta"] = {"sentence_gap": gap_ms / 1000.0, "segment_gap": segment_gap_ms / 1000.0, "speed": 1.0, "voice": "zonos3",
+                          "speaking_rate": rate}
     with open(audio_dir / "durations.json", "w") as f:
         json.dump(all_timing, f, indent=2)
     return all_timing
@@ -334,7 +362,7 @@ def _self_test() -> None:
         global _load, _write_mp3
         takes = []
 
-        def fake_load(model_dir, embedding, whisper_model):
+        def fake_load(model_dir, embedding, whisper_model, conditions=None):
             def synth(text, seed):
                 attempt = sum(1 for t, _ in takes if t == text)
                 takes.append((text, seed))
@@ -389,6 +417,12 @@ def _self_test() -> None:
     assert abs(b["start"] - (a["end"] + PAUSE_MS / 1000 + GAP_MS / 1000)) < 1e-3, seg
     assert seg["cues"]["NEXT"] >= b["start"], seg
     assert abs(seg["duration"] - len(audio) / SR) < 1e-3, seg
+
+    # The speaking rate asked of the model: 30 words in two sentences (one 0.35 s gap) should take 12 s, so
+    # 11.65 s of speech, 154.5 words a minute of speech -> (154.5 - 15) / 12.25 on the measured line.
+    words = " ".join(["word"] * 14) + ". " + " ".join(["word"] * 16) + "."
+    rate = speaking_rate({"S": {"segments": {"s1_seg1": words}}}, GAP_MS, SCENE_GAP_MS)
+    assert rate == round((30 / 11.65 * 60 - RATE_AT_0) / RATE_SLOPE, 1), rate
     print("tts_zonos self-test: ok")
 
 

@@ -40,7 +40,10 @@ export type KeyAction =
 	| "toggle-user-thinking"
 	| "toggle-why"
 	| "toggle-agent-thinking"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "previous-part"
+	| "next-part"
+	| "toggle-outline";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
  *  global; a seam that isn't mounted simply no-ops). */
@@ -80,6 +83,12 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
+	// Lesson pages (2026-12-02): flip between the lesson's parts and show
+	// or hide the outline. ⌘[ is the browser's Back, so the dispatcher
+	// claims both chords.
+	{ id: "previous-part", label: "Previous part of the lesson", scope: "chat", binding: "mod+[" },
+	{ id: "next-part", label: "Next part of the lesson", scope: "chat", binding: "mod+]" },
+	{ id: "toggle-outline", label: "Show or hide the lesson outline", scope: "chat", binding: "mod+shift+o" },
 	// Mod+F is surface-scoped: graph node search and session text Find share
 	// one action/binding. Only the currently mounted surface listens.
 	{ id: "find", label: "Find", scope: "global", binding: "mod+f" },

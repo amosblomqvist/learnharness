@@ -10,7 +10,7 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { useModelSetup } from "@/components/setup-cta";
 import { FileDrop, FileRow } from "@/components/practice/file-drop";
 import { matchSuggestions, useTopicSuggestions, type TopicSuggestion } from "@/components/practice/topic-suggestions";
-import { LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, cloneVoiceId, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
+import { DEFAULT_VOICE, LENGTH_PRESETS, VIDEO_VOICES, VOICE_LABEL, cloneVoiceId, type ChatListItem, type TurnUsage, type VideoFile, type VideoKind, type VideoSettings, type VideoSource, type VideoVoice, type VoiceSummary } from "@/src/core";
 import { createButtonLabel } from "./video-view-model";
 import { takeVideoSeed } from "./video-seed";
 import type { RuntimeStatus } from "@/src/core";
@@ -132,7 +132,7 @@ export function VideoCreate() {
 	const [setupOpen, setSetupOpen] = useState(false);
 	const runtime = useRuntimeStatus();
 	const voices = useVoices();
-	const [s, setS] = useState<VideoSettings>({ kind: "full", sources: [], minutes: 12, voice: "am_puck", review: true, concept: "" });
+	const [s, setS] = useState<VideoSettings>({ kind: "full", sources: [], minutes: 12, voice: DEFAULT_VOICE, review: true, concept: "" });
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const seeded = useRef(false);
@@ -146,7 +146,7 @@ export function VideoCreate() {
 	const set = <K extends keyof VideoSettings>(k: K, v: VideoSettings[K]) => setS((c) => ({ ...c, [k]: v }));
 	// A picked cloned voice that was deleted, or whose tools aren't ready, falls back to Kokoro.
 	const clone = cloneVoiceId(s.voice);
-	const voice: VideoVoice = clone && (runtime?.stage.voice !== "ready" || !voices?.some((v) => v.id === clone)) ? "am_puck" : s.voice;
+	const voice: VideoVoice = clone && (runtime?.stage.voice !== "ready" || !voices?.some((v) => v.id === clone)) ? DEFAULT_VOICE : s.voice;
 	const settings: VideoSettings = { ...s, voice };
 	const files = s.sources.filter((x) => x.kind === "file");
 	const blocked = s.sources.length === 0 || videosBlocked(runtime);

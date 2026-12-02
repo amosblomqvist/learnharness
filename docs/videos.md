@@ -34,18 +34,32 @@ or practice what it covers.
 
 The script writer teaches the way 3Blue1Brown does: a question first, intuition before notation, one small worked
 example, and each step as the natural next question. Full videos come in four parts: a concrete **question**, the
-**build** from the simplest complete version up one layer at a time, the fullest **worked example**, and an optional
-**wrap** that answers the question and connects it to the bigger picture. A core idea can get a prediction question
-followed by a short thinking pause. A clarity editor reads every script aloud before anything is recorded and sends
-back any sentence a newcomer couldn't follow.
+**build** from the simplest complete version up one layer at a time, the fullest **worked example**, and a **wrap**
+that asks the opening question again for you to answer from memory, then gives the one-sentence answer. One concrete
+case carries the whole video; a common misconception is named and knocked down; a core idea gets a prediction
+question with two options, followed by a 3-second thinking pause before the answer. Sentences stay short (about 15
+words) and each scene brings in at most one new term.
+
+A short teaches **one idea**: the writer first writes the one sentence you should walk away with and keeps only what
+builds it, with at most one new term and one formula. It opens on a hook question, builds in two or three steps, asks
+you to predict (with a 3-second pause), and ends on the answer, which is that sentence.
+
+A clarity editor reads every script aloud before anything is recorded and sends back any sentence a newcomer couldn't
+follow, any that is too long, any extra term or side fact, and any analogy that isn't matched up part to part.
 
 The writer also plans the picture: each scene has one core visual that stays on screen, every cue in the narration
 has a beat saying what changes on screen at that word (at most about 30 words apart, 20 in shorts), and a colour
 legend keeps each symbol or idea in one colour for the whole video. The animation code fires each beat on its cue
 word, and the layout check reports any beat that comes late.
 
-Narration is paced to **150 words a minute** for every voice, so a short has about 142 words and a full video about
-150 words per minute of length.
+Narration is paced to **150 words a minute** for every voice, so a short has about 125 words (plus its pause) and a
+full video about 150 words per minute of length. The voice reaches that pace with its own speed setting (Kokoro's speed,
+the cloned voice's speaking rate) rather than by stretching the audio afterwards, which keeps its intonation; only a
+miss of more than 8 % is stretched. Kokoro speaks a few sentences at a time instead of one, so a sentence's tone
+follows from the one before it. The default voice is Kokoro's female voice (`af_heart`), its best-rated one.
+
+Every piece of speech is set to the same loudness before the pieces are joined, and the finished narration is brought
+to −16 LUFS, so the volume doesn't jump from sentence to sentence.
 
 The writer's and animator's instructions live in `src/agent/video/prompts/writer.md` and `coder.md`. Everything below
 the `# Shorts only` heading applies to shorts only.

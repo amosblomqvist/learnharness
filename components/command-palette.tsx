@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Command } from "cmdk";
+import { SearchIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { shortAgo } from "@/components/session-time";
@@ -86,6 +87,8 @@ export function CommandPalette() {
 			frame={<div data-testid="command-palette" className="mx-4 w-full max-w-[600px] overflow-hidden rounded-lg border border-border bg-card text-card-foreground" />}
 		>
 			<Command shouldFilter={false} loop label="Command palette">
+				<div className="flex items-center gap-3 border-b border-border px-4">
+				<SearchIcon aria-hidden className="size-4 shrink-0 text-jlt-faint" />
 				<Command.Input
 					ref={inputRef}
 					value={query}
@@ -97,8 +100,9 @@ export function CommandPalette() {
 							startLesson();
 						}
 					}}
-					className="w-full border-0 border-b border-border bg-transparent px-4 py-3.5 font-ui text-base text-foreground outline-none placeholder:text-jlt-faint"
+					className="w-full border-0 bg-transparent py-3.5 font-ui text-base text-foreground outline-none placeholder:text-jlt-faint"
 				/>
+				</div>
 				<Command.List className="max-h-[360px] overflow-y-auto p-1.5">
 					{shown.length === 0 && query.trim() && (
 						<div className="px-3 py-4 font-ui text-sm text-jlt-mute" data-testid="palette-start-lesson">

@@ -3,9 +3,10 @@
     from video_utils.pace import apply_pace
     timing = apply_pace(timing, audio_dir)   # after tts_kokoro / tts_zonos wrote durations.json
 
-Pace = spoken words / (all scene audio, pauses included) x 60, the way the app measures it. Only speech is
-stretched (ffmpeg atempo, pitch kept); pauses keep their length. One factor for the whole narration, clamped
-to 0.80-1.25; within 2 % of the target nothing changes. The per-sentence files <seg>_s<i>.wav are left as
+Pace = spoken words / (all scene audio, pauses included) x 60, the way the app measures it. The voices
+already speak at the rate that aims there (tts.py), because stretching flattens speech; what's left is
+stretched only past STRETCH_BAND (8 %). Only speech is stretched (ffmpeg atempo, pitch kept); pauses keep
+their length. One factor for the whole narration, clamped to 0.80-1.25. The per-sentence files <seg>_s<i>.wav are left as
 they are: stretched copies <seg>_s<i>.paced.wav are what the segment and scene audio are rebuilt from.
 Imports only the standard library at module level (the pure functions are tested without the TTS envs).
 """
@@ -19,8 +20,15 @@ from pathlib import Path
 WPM = 150
 MIN_FACTOR, MAX_FACTOR = 0.80, 1.25
 BAND = 0.02
+# The voice's own rate already aims at WPM (tts.py); stretching flattens speech, so only a bigger miss is stretched.
+STRETCH_BAND = 0.08
 # Kokoro's pronunciation markup: [Word](/sound/) is one spoken word.
 _MARK = re.compile(r"\[([^\]]+)\]\(/[^)]*/\)")
+
+
+def spoken_words(text: str) -> int:
+    """Words a narration speaks (a pronunciation mark is its one word)."""
+    return len(_MARK.sub(r"\1", text).split())
 
 
 def pace_factor(words: int, speech: float, pauses: float, wpm: float = WPM) -> float:
@@ -89,11 +97,14 @@ def apply_pace(timing: dict, audio_dir, wpm: float = WPM) -> dict:
     meta = timing.setdefault("meta", {})
     scenes = _scenes(timing)
     sentences = [s for _, sc in scenes for seg in sc["segments"].values() for s in seg["sentences"]]
-    words = sum(len(_MARK.sub(r"\1", s["text"]).split()) for s in sentences)
+    words = sum(spoken_words(s["text"]) for s in sentences)
     speech = sum(s["duration"] for s in sentences)
     total = sum(sc["scene_duration"] for _, sc in scenes)
     f = pace_factor(words, speech, total - speech, wpm)
+    if abs(f - 1.0) < STRETCH_BAND:
+        f = 1.0
     meta["pace"] = round(f, 3)
+    meta["wpm"] = round(words * 60 / (total + (speech / f - speech)), 1) if total > 0 else 0.0
     if f != 1.0:
         segment_gap = meta.get("segment_gap", 0.0)
         for _, sc in scenes:

@@ -16,8 +16,12 @@ import { fieldBranches, fieldGroupOf, useFieldTags } from "@/components/graph/us
 import { usePracticeLaunch } from "@/components/practice/use-practice-launch";
 import { seedVideo } from "@/components/videos/video-seed";
 import { kbdEventForAction } from "@/src/core";
+import { useElementWidth } from "@/components/use-element-width";
+import { SearchField } from "@/components/ui/search-field";
 
 const PANEL_KEY = "jlt:graph-fields-open";
+/** Below this width the graph shows one side panel at a time. */
+const NARROW_GRAPH = 960;
 
 function readPanelOpen(): boolean {
 	try { return window.localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; }
@@ -89,9 +93,15 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 		return () => window.clearTimeout(t);
 	});
 
+	// A narrow window holds one side panel at a time: while a claim is open
+	// the Fields panel steps aside (your choice to keep it open stands).
+	const screenRef = useRef<HTMLDivElement>(null);
+	const narrow = useElementWidth(screenRef) < NARROW_GRAPH;
+	const fieldsShown = panelOpen && !(narrow && selected);
+
 	const empty = model !== null && model.claims.length === 0;
 	return (
-		<div className="flex h-dvh flex-col">
+		<div ref={screenRef} className="flex h-dvh flex-col">
 			<TopBar>
 				<button type="button" aria-label="Fields panel" aria-pressed={panelOpen} title="Fields panel (⌘⇧F)" onClick={togglePanel}
 					className={`flex size-7 items-center justify-center rounded-sm transition-colors hover:bg-jlt-hover hover:text-foreground ${panelOpen ? "text-foreground" : "text-jlt-mute"}`}>
@@ -112,7 +122,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 				{model && !empty && <FindClaim model={model} onPick={(id) => openClaim(id, true)} />}
 			</TopBar>
 			<div className="relative flex min-h-0 flex-1">
-				{panelOpen && model && !empty && (
+				{fieldsShown && model && !empty && (
 					<div ref={groupRef} className="h-full">
 						<GroupPanel model={model} group={group} title={fields.view ? "Fields" : "Sources"} branches={branches} onSelectGroup={selectGroup} onOpenClaim={(id) => openClaim(id, true)}
 							onPractice={(ids) => launch.openForm(topicFor(ids, group?.name ?? "These claims"), group ? `${group.name} in the Fields panel` : undefined)}
@@ -185,7 +195,8 @@ function FindClaim({ model, onPick }: { model: ReturnType<typeof buildGraphModel
 	const pick = (id: string) => { onPick(id); setOpen(false); setQuery(""); inputRef.current?.blur(); };
 	return (
 		<div ref={rootRef} className="relative">
-			<input ref={inputRef} type="search" value={query} placeholder="Find a claim" aria-label="Find a claim"
+			<SearchField ref={inputRef} type="search" value={query} placeholder="Find a claim" aria-label="Find a claim" shortcut="find" className="w-60"
+				onClear={() => { setQuery(""); setActive(0); inputRef.current?.focus(); }}
 				onChange={(e) => { setQuery(e.target.value); setActive(0); setOpen(true); }}
 				onFocus={() => setOpen(true)}
 				onKeyDown={(e) => {
@@ -193,8 +204,7 @@ function FindClaim({ model, onPick }: { model: ReturnType<typeof buildGraphModel
 					else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
 					else if (e.key === "Enter" && matches[active]) { e.preventDefault(); pick(matches[active]!.id); }
 					else if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); }
-				}}
-				className="h-7 w-56 rounded-sm border border-border bg-jlt-sunk px-2.5 font-ui text-xs text-foreground placeholder:text-jlt-faint focus:border-jlt-faint focus:outline-none" />
+				}} />
 			{open && matches.length > 0 && (
 				<div ref={listRef} role="listbox" aria-label="Matching claims" className="absolute top-full right-0 z-30 mt-1.5 flex w-96 flex-col gap-0.5 rounded-lg border bg-card p-1">
 					{matches.map((m, i) => (

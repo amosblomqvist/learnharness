@@ -70,8 +70,8 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 const QC_QUESTION = "mb-3 font-prose text-[18px] leading-[1.55] text-foreground";
 const QC_CONTEXT = "mb-3 font-prose text-[15px] text-jlt-body";
 const QC_OPTION_LIST = "flex flex-col gap-1.5 pb-2";
-const QC_OPTION_ROW = "flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2 text-left font-prose text-[16.5px] leading-snug text-jlt-strong outline-none transition-colors duration-100";
-const QC_OPTION_MARK = "flex size-[22px] shrink-0 items-center justify-center rounded-sm border font-mono text-xs transition-colors duration-100";
+const QC_OPTION_ROW = "flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2 text-left font-prose text-[16.5px] leading-snug text-jlt-strong outline-none transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.995]";
+const QC_OPTION_MARK = "flex size-[22px] shrink-0 items-center justify-center rounded-sm border font-mono text-xs transition-[color,background-color,border-color,transform] duration-150";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 // The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,

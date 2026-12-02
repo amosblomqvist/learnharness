@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fuzzyScore } from "@/src/core";
+import { SearchField } from "@/components/ui/search-field";
 
 /** The model picker's search, arrow-walk, row styling and scrolling machine.
  * Models and dictation languages supply only their catalog and row content.
@@ -54,7 +55,9 @@ export function SearchMenuList<T>({
 		.map(({ item }) => item);
 
 	return <>
-		<input
+		<SearchField
+			variant="menu"
+			className="mb-1.5"
 			type="text"
 			ref={searchRef}
 			data-testid={searchTestid}
@@ -80,7 +83,6 @@ export function SearchMenuList<T>({
 				}
 			}}
 			placeholder={placeholder}
-			className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 		/>
 		{!items && loading && <div className="px-2 py-3 text-center text-muted-foreground">{loading}</div>}
 		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}</div>}

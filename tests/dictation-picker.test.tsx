@@ -122,7 +122,9 @@ test("the real picker searches by language, chooses with Arrow/Enter, and restor
 		assert.ok(trigger().className.split(" ").includes(token), `shared settings trigger: ${token}`);
 	}
 	await click(trigger());
-	assert.match(input().className, /lh-input/);
+	// The shared search box (2026-12-02): interface type, not the reading font.
+	assert.ok(input().closest('[data-slot="search-field"]'), "the shared search box");
+	assert.doesNotMatch(input().className, /lh-input/);
 	assert.equal(document.activeElement, input());
 	assert.equal(document.querySelector('[data-testid="dictation-language-list"] button')!.textContent, "Detect automatically");
 	await search("Polish");

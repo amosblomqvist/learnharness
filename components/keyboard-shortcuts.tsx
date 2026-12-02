@@ -141,6 +141,14 @@ export function KeyboardShortcuts() {
 					e.preventDefault();
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;
+				case "previous-part":
+				case "next-part":
+				case "toggle-outline":
+					// The lesson owns them; claim the chord so the browser's
+					// own ⌘[ (Back) never fires too.
+					e.preventDefault();
+					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
+					break;
 				case "toggle-fields-panel":
 					// The graph screen listens; claim the chord either way.
 					e.preventDefault();

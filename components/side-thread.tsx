@@ -279,5 +279,5 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 	</div>;
 }
 export function SideThreadPanel({ children }: { children: ReactNode }) {
-	return <aside aria-label="Side question" data-testid="side-thread-panel" className="jlt-slide-in flex w-[22rem] shrink-0 flex-col border-l border-border bg-background p-3">{children}</aside>;
+	return <aside aria-label="Side question" data-testid="side-thread-panel" className="jlt-slide-in flex w-[min(22rem,45vw)] shrink-0 flex-col border-l border-border bg-background p-3">{children}</aside>;
 }

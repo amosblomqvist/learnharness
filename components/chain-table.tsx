@@ -63,7 +63,6 @@ import {
 	FolderPlusIcon,
 	Trash2Icon,
 	ListTreeIcon,
-	SearchIcon,
 	XIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
@@ -72,6 +71,7 @@ import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree,
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
 import { TopBar } from "@/components/top-bar";
+import { SearchField } from "@/components/ui/search-field";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
@@ -323,19 +323,17 @@ export function ChainTableBody({
 				</span>
 				{onOrganizationChange && <button type="button" aria-label="Add folder" data-testid="add-source-folder"
 					onClick={() => setCreatingFolder(true)} className="lh-no-drag rounded-lg p-2 text-muted-foreground hover:bg-accent"><FolderPlusIcon className="size-4" /></button>}
-				<div className="relative shrink-0">
-					<SearchIcon className="absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-					<input
-						ref={searchRef}
-						value={query}
-						data-testid="chain-table-search"
-						onChange={(e) => onQuery(e.target.value)}
-						placeholder="Search nodes…"
-						aria-label="Search nodes"
-						spellCheck={false}
-						className="lh-no-drag h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
-					/>
-				</div>
+				<SearchField
+					ref={searchRef}
+					value={query}
+					data-testid="chain-table-search"
+					onChange={(e) => onQuery(e.target.value)}
+					onClear={() => { onQuery(""); searchRef.current?.focus(); }}
+					placeholder="Search nodes…"
+					aria-label="Search nodes"
+					shortcut="find"
+					className="lh-no-drag w-56 shrink-0"
+				/>
 			<button
 					type="button"
 					data-testid="chain-table-close"

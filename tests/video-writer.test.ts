@@ -28,7 +28,10 @@ const payload = (per: number) => ({
 	claims: ["c1"],
 	scenes: PARTS.map(([part, n], s) => ({
 		name: `Scene${s + 1}_Part`, title: `Part ${s + 1}`, part, visual: " a hill with a ball on it ",
-		segments: Array.from({ length: n }, (_, g) => ({ key: `s${s + 1}_seg${g + 1}`, text: w(per), beats: beatsFor(per) })),
+		// The wrap's first segment ends on its recall question: "…? {PAUSE}" (same words).
+		segments: Array.from({ length: n }, (_, g) => (part === "wrap" && g === 0
+			? { key: `s${s + 1}_seg${g + 1}`, text: `${w(per).replace(/\.$/, "")}? {PAUSE}`, beats: [...beatsFor(per), { cue: "PAUSE", show: "hold: the question stays up" }] }
+			: { key: `s${s + 1}_seg${g + 1}`, text: w(per), beats: beatsFor(per) })),
 	})),
 });
 
@@ -43,7 +46,9 @@ test("the prompts carry the skill's rules verbatim and the targets", () => {
 	assert.match(p, /Time split: ~12 min: 1:15 question → 7:15 build → 3:00 worked example → 0:30 wrap\./);
 	assert.match(p, /\[c1\] Gradient: points uphill/);
 	const short = writerPrompt({ settings: settings({ kind: "short", minutes: 1, concept: "step size" }), sources, target: 155 });
-	assert.match(short, /55–59 s/);
+	assert.match(short, /under a minute/);
+	assert.match(short, /one 3 s prediction pause/);
+	assert.match(short, /write the one takeaway sentence/);
 	assert.match(short, /step size/);
 	assert.doesNotMatch(short, /Time split/);
 	assert.match(short, new RegExp(`never more than ${SHORT_MAX_WORDS}`));
