@@ -2948,6 +2948,46 @@ export function DockOverlay({
 	// Teach-phase mount (session reload with a pending check): the dock starts
 	// as the collapsed invitation too — the check must not pop open on reload.
 	const [expanded, setExpanded] = useState(!requiresReveal);
+	// The exit keeps the EXPANDED card mounted (owner + oracle, 2026-12-02). A
+	// fold to `hidden` used to swap the rendered content to the collapsed bar on
+	// frame 0 — React unmounted the options, slider and field — while the shell
+	// was still 300-470px tall, so the learner watched a giant empty beige box
+	// with a stranded one-line header, and the bar's own fade-in fought the
+	// wrapper's fade-out. `renderedExpanded` is what the CONTENT and the geometry
+	// read; `expanded` stays the learner's intent (input handling, the machine,
+	// the board lock). The latch clears when the exit animation finishes, or
+	// immediately if something interrupts it.
+	const [exitingExpanded, setExitingExpanded] = useState(false);
+	const [nearEdge, setNearEdge] = useState(true);
+	const [focusInside, setFocusInside] = useState(false);
+	// The dock's ONE visual state (owner + oracle review, 2026-12-02). The
+	// upstream dock had a single axis — `expanded` — and one engine: WAAPI, from
+	// layout effects. Board mode added a second axis (`dockAway`) driven by a CSS
+	// transition, then two timers (`folding`, 260ms; `parked`, cleared on
+	// `mousemove`) whose only job was to stop a percentage translate from riding
+	// a shrinking height. Two engines on nested elements is what made the fold
+	// look like a cut and then like a cut followed by a separate slide, and a
+	// missed event left a latch disagreeing with `expanded`.
+	//
+	// So: derive ONE state on render, and animate it with ONE controller below.
+	//   expanded  a question card or the composer owns the dock
+	//   collapsed the fold's bar, at rest
+	//   hidden    the bar below the window edge (the macOS-style auto-hide)
+	// `expanded` is the whole of the first term, not `ownsDock && expanded`,
+	// because the composer between turns is expanded too and must not slide away.
+	const visualState: "expanded" | "collapsed" | "hidden" = expanded
+		? "expanded"
+		: hideWhenAway && !nearEdge && !focusInside
+			? "hidden"
+			: "collapsed";
+	// `prevVisualStateRef` still holds the last COMMITTED state while this render
+	// runs, so the fold's own commit already knows it is an exit. Doing this in
+	// the controller's layout effect instead left one commit rendering the bar:
+	// the height morph saw the collapsed key and snapped 474 -> 97, then the latch
+	// re-render animated it back. That was the flash of empty box.
+	const prevVisualStateRef = useRef(visualState);
+	const beganExit = prevVisualStateRef.current === "expanded" && visualState === "hidden";
+	const renderedExpanded = expanded || exitingExpanded || beganExit;
 	// Reveal state (W5): false until the learner clicks the invitation. While
 	// false, the scroll machine must NOT auto-expand at the bottom — the
 	// learner reads the teaching first and opens the check when ready. Once
@@ -3128,7 +3168,7 @@ export function DockOverlay({
 		[adaptive, blockW, containerMax, fontKey, geometry.chrome, geometry.base, geometry.floor],
 	);
 	const [questionLayout, setQuestionLayout] = useState<QuestionLayout | null>(null);
-	const adaptedW = adaptive && expanded && !revealPending && questionLayout && questionLayout.width + geometry.chrome > DOCK_W
+	const adaptedW = adaptive && renderedExpanded && !revealPending && questionLayout && questionLayout.width + geometry.chrome > DOCK_W
 		? questionLayout.width + geometry.chrome
 		: null;
 	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
@@ -3161,7 +3201,7 @@ export function DockOverlay({
 	// effect below. Short windows scroll the reading/question/answer body;
 	// the stats/model toolbar remains outside that overflow viewport.
 	const [sbInset, setSbInset] = useState(0);
-	const stateKey = dockStateKey(mode, ownsDock, expanded);
+	const stateKey = dockStateKey(mode, ownsDock, renderedExpanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
 	const retargetOpening = useCallback(() => heightMorphRef.current?.retarget(stateKey), [stateKey]);
@@ -3175,7 +3215,7 @@ export function DockOverlay({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
+		expanded: renderedExpanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: setSbInset, onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 
@@ -3205,13 +3245,14 @@ export function DockOverlay({
 	// Auto-hide the dock when idle in board mode and reveal when the pointer
 	// approaches the bottom-center edge (owner, 2026-11-29: "can you dynamically
 	// hide it like macos dock ? so if mouse near bottom middle it shows up ?").
-	const [nearEdge, setNearEdge] = useState(true);
+	// `nearEdge` itself is declared with `expanded`: the visual state is derived on
+	// render and everything above reads it.
 	/* Keyboard focus is a second reason to stay (oracle review, 2026-11-29): the
 	   dock used to slide away with the composer still in the tab order, so Tab
 	   moved focus into a box nobody could see. While anything inside is focused,
 	/* Keep the dock visible whenever a descendant holds keyboard focus so Tab
-	   navigation never moves focus off-screen (oracle review, 2026-11-29). */
-	const [focusInside, setFocusInside] = useState(false);
+	   navigation never moves focus off-screen (oracle review, 2026-11-29).
+	   `focusInside` is declared with `expanded`, above the visual state. */
 	useEffect(() => {
 		if (!hideWhenAway) return;
 		const root = blockRef.current;
@@ -3229,26 +3270,6 @@ export function DockOverlay({
 		};
 	}, [hideWhenAway]);
 
-	// The dock's ONE visual state (owner + oracle review, 2026-12-02). The
-	// upstream dock had a single axis — `expanded` — and one engine: WAAPI, from
-	// layout effects. Board mode added a second axis (`dockAway`) driven by a CSS
-	// transition, then two timers (`folding`, 260ms; `parked`, cleared on
-	// `mousemove`) whose only job was to stop a percentage translate from riding
-	// a shrinking height. Two engines on nested elements is what made the fold
-	// look like a cut and then like a cut followed by a separate slide, and a
-	// missed event left a latch disagreeing with `expanded`.
-	//
-	// So: derive ONE state on render, and animate it with ONE controller below.
-	//   expanded  a question card or the composer owns the dock
-	//   collapsed the fold's bar, at rest
-	//   hidden    the bar below the window edge (the macOS-style auto-hide)
-	// `expanded` is the whole of the first term, not `ownsDock && expanded`,
-	// because the composer between turns is expanded too and must not slide away.
-	const visualState: "expanded" | "collapsed" | "hidden" = expanded
-		? "expanded"
-		: hideWhenAway && !nearEdge && !focusInside
-			? "hidden"
-			: "collapsed";
 	const dockAway = visualState === "hidden";
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
@@ -3260,7 +3281,7 @@ export function DockOverlay({
 	// touch longer than the morph so one motion covers it, and the arrival longer
 	// again so it reads as the sheet rising into place.
 	const outerRef = useRef<HTMLDivElement>(null);
-	const prevVisualStateRef = useRef(visualState);
+	const exitTokenRef = useRef(0);
 	useIsoLayoutEffect(() => {
 		const outer = outerRef.current;
 		if (!outer) return;
@@ -3269,6 +3290,11 @@ export function DockOverlay({
 		// The vertical layout keeps the upstream machine untouched: no second
 		// axis, nothing to translate.
 		if (!hideWhenAway || previous === visualState) return;
+		// Leaving the window: keep the expanded card rendered for the whole slide,
+		// and let the content swap to the bar once it is offscreen.
+		const exitToken = ++exitTokenRef.current;
+		const exiting = previous === "expanded" && visualState === "hidden";
+		setExitingExpanded(exiting);
 		const reduced = typeof window.matchMedia === "function"
 			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 		// Read the painted offset first: cancelling drops a `forwards` fill, so a
@@ -3285,14 +3311,44 @@ export function DockOverlay({
 		if (duration === 0) {
 			outer.style.translate = `0 ${toY}px`;
 			outer.style.opacity = String(toOpacity);
+			setExitingExpanded(false);
+			return;
+		}
+		const easing = "cubic-bezier(0.2, 0.8, 0.2, 1)";
+		const slide = outer.animate(
+			[{ translate: `0 ${from.y}px` }, { translate: `0 ${toY}px` }],
+			{ duration, easing, fill: "forwards" },
+		);
+		if (exiting) {
+			void slide.finished.then(() => {
+				// Only the exit that is still current may swap the content; an
+				// interruption has already cleared the latch.
+				if (exitTokenRef.current === exitToken) setExitingExpanded(false);
+			}).catch(() => {});
+		}
+		if (visualState === "hidden") {
+			// The exit holds its opacity for the first 40% and fades over the tail
+			// (owner + oracle, 2026-12-02: comparing the vertical and board collapses
+			// at 33ms steps showed the board card "effectively vanishes in 33ms" while
+			// the vertical shell contracts at full opacity). The ease-out above is
+			// right for the MOTION — a fast first snap reads as a crisp contraction —
+			// but it is wrong for the DISAPPEARANCE: on opacity it burned ~70% of the
+			// fade in frame 1, erasing the card before the eye could track the shrink
+			// or the slide. Same engine, same layout effect; the two properties simply
+			// stop sharing one curve.
+			outer.animate(
+				[
+					{ opacity: from.opacity, offset: 0 },
+					{ opacity: from.opacity, offset: 0.4 },
+					{ opacity: toOpacity, offset: 1 },
+				],
+				{ duration, easing: "ease-in", fill: "forwards" },
+			);
 			return;
 		}
 		outer.animate(
-			[
-				{ translate: `0 ${from.y}px`, opacity: from.opacity },
-				{ translate: `0 ${toY}px`, opacity: toOpacity },
-			],
-			{ duration, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" },
+			[{ opacity: from.opacity }, { opacity: toOpacity }],
+			{ duration, easing, fill: "forwards" },
 		);
 	}, [visualState, hideWhenAway]);
 
@@ -3610,7 +3666,7 @@ export function DockOverlay({
 						toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
 						toolCallId={pending.toolCallId}
 						input={pending.input as never}
-						expanded={expanded}
+						expanded={renderedExpanded}
 						reveal={revealPending}
 						phase={phase}
 						onExpand={expandAndReveal}
@@ -3639,15 +3695,15 @@ export function DockOverlay({
 	// The fold's CONTENT fade (owner round, 2026-10-05): the shell height
 	// morphs, but the bar↔form content used to hard-swap. A WAAPI fade/rise
 	// on the toggle — no remount, so the question form's state survives.
-	const prevExpandedForFadeRef = useRef(expanded);
+	const prevExpandedForFadeRef = useRef(renderedExpanded);
 	useIsoLayoutEffect(() => {
-		if (prevExpandedForFadeRef.current === expanded) return;
-		prevExpandedForFadeRef.current = expanded;
+		if (prevExpandedForFadeRef.current === renderedExpanded) return;
+		prevExpandedForFadeRef.current = renderedExpanded;
 		contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
 			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
-	}, [expanded]);
+	}, [renderedExpanded]);
 	// The height-morph key (components/dock-state-key.ts): the expanded
 	// term (the fold) belongs to EVERY docked variant — question AND
 	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
@@ -3658,7 +3714,13 @@ export function DockOverlay({
 		// The private controller owns only this shell's height animation. Late
 		// child layout can retarget an opening over its remaining original time;
 		// closing and ordinary typing retain their existing behavior.
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock);
+		// Offscreen (the tail of an exit): no height may animate — the swap from
+		// the expanded card to the bar happens behind an opacity-0 wrapper.
+		if (visualState === "hidden") {
+			heightMorphRef.current?.snap(el, stateKey, measureBlock);
+			return;
+		}
+		heightMorphRef.current?.layout(el, stateKey, ownsDock && renderedExpanded, measureBlock);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
@@ -3700,7 +3762,7 @@ export function DockOverlay({
 				   state we animated and perfected"). It used to key off "expanded" alone,
 				   which is true for every expanded dock, so a full-width sheet appeared
 				   in states that have no question in them. */
-				className={cn("relative pb-5", expanded && ownsDock && "bg-background")}
+				className={cn("relative pb-5", renderedExpanded && ownsDock && "bg-background")}
 				/* The white stops abruptly at the top otherwise (owner, 2026-11-29: "top
 				   of background stop abruptly just add a grad there"): the block's own
 				   background starts transparent and reaches the page colour within the
@@ -3712,12 +3774,12 @@ export function DockOverlay({
 				   error and must not look like one. It is the same plate at the
 				   bottom centre as everything else; a full-width sheet of page colour
 				   with a fade above it belongs to a question taking the screen. */
-				style={overBoard && expanded && ownsDock ? { background: "var(--background)" } : undefined}
+				style={overBoard && renderedExpanded && ownsDock ? { background: "var(--background)" } : undefined}
 			>
 				{/* The fade lives ABOVE the block so the opaque frontier sits OPAQUE_LIFT
 				   higher up the page than the block's own top edge ("move opaque frontier
 				   up"). Its lower half is solid over the block's solid top: one surface. */}
-				{overBoard && expanded && ownsDock && (
+				{overBoard && renderedExpanded && ownsDock && (
 					<div
 						aria-hidden="true"
 						className="pointer-events-none absolute inset-x-0 mx-auto w-full"
@@ -3748,8 +3810,11 @@ export function DockOverlay({
 					   morph down, and the collapsed bar keeps it (vertical unchanged). */
 					className={cn(
 						"pointer-events-none absolute inset-0 mx-auto w-full rounded-2xl bg-background",
-						overBoard && !expanded && "opacity-0",
-						overBoard && "transition-opacity duration-150 ease-out motion-reduce:transition-none",
+						overBoard && !renderedExpanded && "opacity-0",
+						/* In the tail of the exit, not in frame 1 (same reasoning as the
+						   wrapper's opacity: the backdrop must stay while the card contracts,
+						   and go as it leaves). */
+						overBoard && "transition-opacity delay-100 duration-100 ease-in motion-reduce:transition-none",
 					)}
 					style={{
 						maxWidth: (adaptedW ?? DOCK_W) - 32,
@@ -3810,7 +3875,7 @@ export function DockOverlay({
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
 							{pluginQuestion && pluginDraft ? (
-								<PluginQuestionDock viewReader={customViewReader} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
+								<PluginQuestionDock viewReader={customViewReader} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={renderedExpanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
 									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
@@ -3819,13 +3884,13 @@ export function DockOverlay({
 							) : pending ? (
 								boardQuestionCard
 							) : pluginPractice ? (
-								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
+								<PluginProblemDock {...pluginPractice} viewReader={customViewReader} expanded={renderedExpanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
 								<PracticeDock
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
 									input={practice.input as { statement: string }}
-									expanded={expanded}
+									expanded={renderedExpanded}
 									onExpand={() => {
 										setExpanded(true);
 										void suppressFoldDuringReveal();

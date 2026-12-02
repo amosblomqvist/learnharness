@@ -51,6 +51,17 @@ export function createDockMorph() {
 			}
 			previous = { shell, key, height };
 		},
+		/** Record the natural height WITHOUT animating. The content swap that ends
+		 * an exit happens behind an opacity-0 wrapper, and animating 474 -> 97
+		 * there is invisible work that also pushes a dozen measurements through
+		 * `onNaturalLayout`. Snap keeps `previous` honest so the next opening
+		 * still starts from the bar's height. */
+		snap(shell: HTMLElement, key: string, onNaturalLayout: () => void) {
+			cancel();
+			const height = shell.getBoundingClientRect().height;
+			onNaturalLayout();
+			previous = { shell, key, height };
+		},
 		/** Called after height constraints, including child-only ResizeObserver
 		 * deliveries. Only an already-running opening may change its target. */
 		retarget(key: string) {
