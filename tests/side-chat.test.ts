@@ -182,6 +182,30 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /LATE-DETAILS/);
 	});
 
+	it("pairs a reused problem call ID's result with its preceding call and marks only the latest open", () => {
+		const id = "call_p";
+		const doc = sideChatLessonDocument([
+			assistant([call(id, "problem", { statement: "Older statement." })]),
+			result(id, "problem", null),
+			assistant([call("c1", "conclude", { outcome: "solved", verdict: "Clean." })]),
+			result("c1", "conclude", null),
+			assistant([call(id, "problem", { statement: "Later statement." })]),
+			result(id, "problem", null),
+		]);
+		assert.match(doc, /### Problem\n\nOlder statement\./);
+		assert.match(doc, /### OPEN problem[^\n]*\n\nLater statement\./);
+		assert.equal(doc.match(/### OPEN problem/g)?.length, 1);
+		assert.doesNotMatch(doc, /OPEN problem[^\n]*\n\nOlder/);
+	});
+
+	it("does not take a problem statement from a call that only appears after its result", () => {
+		const doc = sideChatLessonDocument([
+			result("call_p", "problem", null),
+			assistant([call("call_p", "problem", { statement: "LATE-STATEMENT" })]),
+		]);
+		assert.doesNotMatch(doc, /LATE-STATEMENT/);
+	});
+
 	it("hides the ACTIVE problem's solution, reveals concluded ones", () => {
 		const active = sideChatLessonDocument([
 			assistant([text("Try this."), call("p1", "problem", { statement: "Integrate x dx.", modelSolution: "SECRET-SOLUTION x^2/2" })]),

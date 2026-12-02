@@ -27,6 +27,7 @@ import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import type { LhViewMessage, LhViewPart } from "./view.ts";
 import {
 	activeProblemOf,
+	activeProblemOccurrenceOf,
 	failedOutputCallIds,
 	newMessageId,
 	PRACTICE_CONCLUDE_TOOL,
@@ -457,6 +458,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	}
 	const calls = new Map<string, { name: string; args: Record<string, unknown> | undefined }>();
 	const answeredInputs = new Map<ToolResultMessage, Record<string, unknown>>();
+	const problemInputs = new Map<ToolResultMessage, Record<string, unknown>>();
 	for (const m of messages) {
 		if (m.role === "assistant") {
 			for (const block of (m as AssistantMessage).content) {
@@ -468,6 +470,9 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			// predate the compaction cut even when the answer is retained.
 			const call = calls.get(m.toolCallId);
 			if (call?.name === m.toolName && call.args) answeredInputs.set(m, call.args);
+		} else if (m.role === "toolResult" && !m.isError && m.toolName === PRACTICE_PROBLEM_TOOL) {
+			const call = calls.get(m.toolCallId);
+			if (call?.name === m.toolName && call.args) problemInputs.set(m, call.args);
 		}
 	}
 	const pluginQuestions = sidePluginQuestions(messages);
@@ -482,7 +487,11 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		return result ? [[result, snapshot] as const] : [];
 	})));
 	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
-	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
+	// Identify the active result by message, not by call ID: a reused ID must
+	// not mark an earlier problem's result as the open one.
+	const activeOccurrence = activeProblemOccurrenceOf(messages);
+	const activeAt = activeOccurrence ? messages.findIndex((m) => m.id === activeOccurrence.messageId) : -1;
+	const activeResult = activeAt < 0 ? null : messages.slice(activeAt + 1).find((m) => m.role === "toolResult" && !m.isError && m.toolCallId === activeOccurrence!.toolCallId) ?? null;
 	const failedOutputs = failedOutputCallIds(messages);
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
@@ -499,8 +508,8 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				if (open) blocks.push(open);
 			}
 		}
-		if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
-			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true);
+		if (m === activeResult) {
+			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? problemInputs.get(m as ToolResultMessage), true);
 			if (problem) blocks.push(problem);
 		}
 	}
@@ -530,13 +539,13 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				const md = sidePluginQuestionMarkdown(pluginQuestion);
 				if (md) blocks.push(md);
 			} else if (pluginProblem) {
-				const md = problemMarkdown(pluginProblem.input, result.toolCallId === activeProblem);
+				const md = problemMarkdown(pluginProblem.input, m === activeResult);
 				if (md) blocks.push(md);
 			} else if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
 				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
 				if (md) blocks.push(md);
 			} else if (result.toolName === PRACTICE_PROBLEM_TOOL) {
-				const md = problemMarkdown(calls.get(result.toolCallId)?.args, result.toolCallId === activeProblem);
+				const md = problemMarkdown(problemInputs.get(result), m === activeResult);
 				if (md) blocks.push(md);
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
 				// Concluded: the shared engine reveals the committed solution.
