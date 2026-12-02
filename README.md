@@ -17,7 +17,7 @@
 </p>
 
 > [!NOTE]
-> ### LearnHarness Fork (v0.7.1)
+> ### LearnHarness Fork (v0.8.0)
 > This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/learnharness).
 >
 > **Why this fork?**
