@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { standardFontsDir } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
+import { captureDemoView, prepareDemoView, unavailableDemoView, type DemoView } from "./demo-view";
 
 /**
  * Verification engines for sub-agents: demos use the app's own Electron
@@ -29,7 +30,9 @@ export interface DemoRunResult {
 	failedRequests: string[];
 	/** Value of the optional probe expression, when requested and successful. */
 	probeResult?: unknown;
-	/** True when nothing above recorded anything. */
+	/** How the demo looks in the lesson — present only when `view` was asked for. */
+	view?: DemoView;
+	/** True when nothing above recorded anything (the view never counts). */
 	ok: boolean;
 }
 
@@ -39,6 +42,10 @@ export interface RunDemoOptions {
 	/** Optional JS expression evaluated in the page after settling; its value
 	 * is returned to the builder so it can assert on internal state. */
 	probe?: string;
+	/** Lay the demo out at the lesson's width and report its layout (plan §5),
+	 * plus a screenshot when asked; taken after the probe. Without it the run
+	 * keeps the plain window and the result has no `view`. */
+	view?: { screenshot: boolean };
 }
 
 export interface RenderSvgOptions {
@@ -373,11 +380,13 @@ async function runDemo(html: string, opts: RunDemoOptions = {}): Promise<DemoRun
  * function with its explicitly scratch-profiled helper target. */
 export async function runDemoOnPage(page: import("puppeteer-core").Page, html: string, opts: RunDemoOptions = {}): Promise<DemoRunResult> {
 	const settleMs = opts.settleMs ?? 2000;
+	const startedAt = Date.now();
 	const consoleErrors: string[] = [];
 	const pageErrors: string[] = [];
 	const failedRequests: string[] = [];
 	let probeResult: unknown;
 	let probed = false;
+	let view: DemoView | undefined;
 
 	const onConsole = (msg: import("puppeteer-core").ConsoleMessage) => {
 		if (msg.type() === "error") consoleErrors.push(msg.text());
@@ -390,6 +399,7 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	try {
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
+			const viewportError = opts.view ? await prepareDemoView(page) : null;
 			cleanup = await loadIsolatedPage(page, html);
 			await new Promise((resolve) => setTimeout(resolve, settleMs));
 			if (opts.probe) {
@@ -400,12 +410,17 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 				}
 				probed = true;
 			}
+			if (opts.view) view = await captureDemoView(page, { screenshot: opts.view.screenshot, startedAt, viewportError });
 		} catch (err) {
 			if (err instanceof IsolatedPageCleanupError) throw err;
 			pageErrors.push(err instanceof Error ? err.message : String(err));
 		} finally {
 			await cleanup?.();
+			// The helper's page is reused: later runs get the plain window back.
+			if (opts.view) await page.setViewport(null).catch(() => {});
 		}
+		if (opts.view && !view) view = unavailableDemoView("the demo did not finish loading");
+		if (view?.screenshot) view.screenshot = providerSafePng(view.screenshot);
 	} finally {
 		page.off("console", onConsole);
 		page.off("pageerror", onError);
@@ -417,6 +432,7 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 		pageErrors,
 		failedRequests,
 		...(probed ? { probeResult } : {}),
+		...(view ? { view } : {}),
 		ok: consoleErrors.length === 0 && pageErrors.length === 0 && failedRequests.length === 0,
 	};
 }

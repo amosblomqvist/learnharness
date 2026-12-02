@@ -27,10 +27,10 @@ import React from "react";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { after, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { Value } from "typebox/value";
-import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type Message, type ToolCall } from "@earendil-works/pi-ai";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PATHS } from "../config.ts";
 import {
@@ -51,7 +51,9 @@ import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
-import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
+import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi, type RunDemoOptions } from "../src/agent/subagents/headless.ts";
+import type { DemoLayout, DemoView } from "../src/agent/subagents/demo-view.ts";
+import { composeDemoDocument, injectBeforeBodyEnd, loadDemoMathRuntime } from "../lib/demo-document.ts";
 import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { buildAbortSteer, buildSubagentSteer, isSubagentFailure, setSteerUiInverted, type SteerMessage } from "../src/core/contracts.ts";
@@ -100,6 +102,14 @@ const JOBS_DIR = path.join(PATHS.data, "jobs");
 const createdChats: string[] = [];
 const createdJobs: string[] = [];
 
+// The demo card waits for the formula runtime before it fills the iframe;
+// loaded once here, static renders include it like a warm app session.
+let MATH_RUNTIME = "";
+before(async () => {
+	MATH_RUNTIME = (await loadDemoMathRuntime()) ?? "";
+	assert.ok(MATH_RUNTIME.includes("data-lh-math"));
+});
+
 after(() => {
 	for (const id of createdChats) {
 		try {
@@ -123,8 +133,16 @@ after(() => {
 /** A scripted pi engine (faux provider): the response queue replaces the old
  *  doGenerate turn counter — one queued response per model call (tool-call
  *  turn or final text), consumed in order. */
-function scriptedModel(turns: Array<{ toolCalls?: Array<{ toolCallId: string; toolName: string; input: unknown }>; text?: string }>): PiEngine {
+type ScriptedTurn =
+	| { toolCalls?: Array<{ toolCallId: string; toolName: string; input: unknown }>; text?: string }
+	| ((messages: Message[]) => ReturnType<typeof fauxAssistantMessage>);
+
+function scriptedModel(
+	turns: ScriptedTurn[],
+	model: { provider?: string; input?: ("text" | "image")[] } = {},
+): PiEngine {
 	const steps: FauxResponseStep[] = turns.map((step) => {
+		if (typeof step === "function") return (context) => step(context.messages);
 		if (step.toolCalls) {
 			return fauxAssistantMessage(
 				step.toolCalls.map((c) => fauxToolCall(c.toolName, c.input as ToolCall["arguments"], { id: c.toolCallId })),
@@ -133,10 +151,28 @@ function scriptedModel(turns: Array<{ toolCalls?: Array<{ toolCallId: string; to
 		}
 		return fauxAssistantMessage(step.text ?? "");
 	});
-	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
+	const faux = createFauxCore({
+		tokenSize: { min: 64, max: 64 },
+		...(model.provider ? { provider: model.provider } : {}),
+		...(model.input ? { models: [{ id: "faux-demo-builder", input: model.input }] } : {}),
+	});
 	faux.setResponses(steps);
 	return { model: faux.getModel(), streamFn: faux.streamSimple };
 }
+
+/** Message helpers for scripted turns that inspect what the builder saw. */
+const textOf = (message: Message | undefined): string => {
+	if (!message) return "";
+	const content = (message as { content: unknown }).content;
+	if (typeof content === "string") return content;
+	return (content as Array<{ type: string; text?: string }>).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+};
+const imagesIn = (message: Message | undefined): number =>
+	message && Array.isArray((message as { content: unknown }).content)
+		? ((message as { content: Array<{ type: string }> }).content).filter((part) => part.type === "image").length
+		: 0;
+const lastToolResult = (messages: Message[]) => [...messages].reverse().find((m) => m.role === "toolResult");
+const systemPrompt = (messages: Message[]) => textOf(messages.find((m) => m.role === "system"));
 
 // ─── fake headless ───────────────────────────────────────────────────────────
 
@@ -148,14 +184,31 @@ const BROKEN_RUN: DemoRunResult = {
 	ok: false,
 };
 
+const FAKE_LAYOUT: DemoLayout = {
+	controls: [{ kind: "slider", id: "rate", label: "Rate $r$", box: { x: 16, y: 40, width: 300, height: 20 } }],
+	visualizations: [{ kind: "canvas", id: "plot", label: "", box: { x: 16, y: 70, width: 1030, height: 300 } }],
+	rawMath: [],
+};
+
+function onePixelPng(): Buffer {
+	const canvas = createCanvas(1, 1);
+	canvas.getContext("2d").fillRect(0, 0, 1, 1);
+	return canvas.toBuffer("image/png");
+}
+
 function fakeHeadless(opts: {
 	/** Return BROKEN_RUN for html matching this substring, else CLEAN_RUN. */
 	brokenWhenIncludes?: string;
 	/** Throw for the first N renderSvg calls (then succeed). */
 	renderFailures?: number;
-} = {}): HeadlessApi & { demoRuns: string[]; svgRenders: string[] } {
+	/** View runs: the screenshot fails (timeout) instead of returning a PNG. */
+	screenshotFails?: boolean;
+	/** View runs: the layout report fails too. */
+	layoutFails?: boolean;
+} = {}): HeadlessApi & { demoRuns: string[]; demoOptions: Array<RunDemoOptions | undefined>; svgRenders: string[] } {
 	const api = {
 		demoRuns: [] as string[],
+		demoOptions: [] as Array<RunDemoOptions | undefined>,
 		svgRenders: [] as string[],
 		available() {
 			return true;
@@ -163,9 +216,19 @@ function fakeHeadless(opts: {
 		unavailableReason() {
 			return null;
 		},
-		async runDemo(html: string): Promise<DemoRunResult> {
+		async runDemo(html: string, runOpts?: RunDemoOptions): Promise<DemoRunResult> {
 			api.demoRuns.push(html);
-			return opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : CLEAN_RUN;
+			api.demoOptions.push(runOpts);
+			const run = opts.brokenWhenIncludes && html.includes(opts.brokenWhenIncludes) ? BROKEN_RUN : CLEAN_RUN;
+			if (!runOpts?.view) return run;
+			const view: DemoView = { width: 1062, documentHeight: 420 };
+			if (opts.layoutFails) view.layoutError = "layout probe failed";
+			else view.layout = FAKE_LAYOUT;
+			if (runOpts.view.screenshot) {
+				if (opts.screenshotFails) view.screenshotError = "timed out after 4 s";
+				else view.screenshot = onePixelPng();
+			}
+			return { ...run, view };
 		},
 		async renderSvg(svg: string): Promise<Buffer> {
 			api.svgRenders.push(svg);
@@ -179,7 +242,7 @@ function fakeHeadless(opts: {
 			return canvas.toBuffer("image/png");
 		},
 	};
-	return api as HeadlessApi & { demoRuns: string[]; svgRenders: string[] };
+	return api as HeadlessApi & { demoRuns: string[]; demoOptions: Array<RunDemoOptions | undefined>; svgRenders: string[] };
 }
 
 function noChromeHeadless(): HeadlessApi {
@@ -217,6 +280,47 @@ describe("demo bridge", () => {
 		assert.match(srcDoc, /demo-resize/);
 		assert.ok(srcDoc.endsWith("</script>"));
 		assert.match(srcDoc, /fragment demo/);
+	});
+
+	it("injects the formula runtime ahead of the bridge, inside the body (plan §5)", () => {
+		const html = "<!doctype html><html><body><p>$x$</p></body></html>";
+		const srcDoc = buildDemoSrcDoc(html, MATH_RUNTIME);
+		const runtimeAt = srcDoc.indexOf("<style data-lh-math>");
+		assert.ok(runtimeAt > srcDoc.indexOf("<p>$x$</p>"), "after the demo's own content and scripts");
+		assert.ok(runtimeAt < srcDoc.indexOf("demo-resize"), "before the bridge");
+		assert.ok(srcDoc.indexOf("demo-resize") < srcDoc.lastIndexOf("</body>"));
+		assert.equal(buildDemoSrcDoc(html, null), buildDemoSrcDoc(html), "no runtime: the bridge alone");
+	});
+
+	it("skips the runtime when the demo loads its own KaTeX, MathJax or Temml (§5.2)", () => {
+		for (const own of [
+			'<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">',
+			"<script src='https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js'></script>",
+			'<script type="module">import temml from "https://esm.sh/temml@0.11";</script>',
+		]) {
+			const html = `<!doctype html><html><head>${own}</head><body><p>$x$</p></body></html>`;
+			assert.ok(!buildDemoSrcDoc(html, MATH_RUNTIME).includes("data-lh-math"), own);
+			assert.equal(composeDemoDocument(html, MATH_RUNTIME), html);
+		}
+		const prose = "<!doctype html><html><body><p>Rendered like KaTeX would.</p></body></html>";
+		assert.ok(buildDemoSrcDoc(prose, MATH_RUNTIME).includes("data-lh-math"), "a mention is not a typesetter");
+		const config = "<!doctype html><html><body><script>window.MathJax = { tex: {} };</script><p>$x$</p></body></html>";
+		assert.ok(buildDemoSrcDoc(config, MATH_RUNTIME).includes("data-lh-math"), "a config object alone loads no typesetter");
+	});
+
+	it("injects before the LAST </body>, so a script string mentioning it stays intact", () => {
+		const html = '<html><body><script>const tail = "</body>";</script></body></html>';
+		const out = injectBeforeBodyEnd(html, "<i>x</i>");
+		assert.ok(out.includes('const tail = "</body>";'));
+		assert.ok(out.endsWith("<i>x</i></body></html>"));
+	});
+
+	it("the download is the demo with the runtime and without the bridge (§5.4)", () => {
+		const html = "<!doctype html><html><body><p>$x$</p></body></html>";
+		const file = composeDemoDocument(html, MATH_RUNTIME);
+		assert.ok(file.includes("data-lh-math"));
+		assert.ok(!file.includes("demo-resize"));
+		assert.equal(composeDemoDocument(html, null), html, "without a runtime: the stored demo");
 	});
 
 	it("reduceDemoBridgeState handles resize, error, and garbage", () => {
@@ -362,6 +466,7 @@ describe("steer card rendering (the delivered artifact)", () => {
 		assert.ok(!html.includes("allow-same-origin"), "never allow-same-origin");
 		assert.match(html, /demo-resize/);
 		assert.match(html, /demo-error/);
+		assert.match(html, /data-lh-math/, "the formula runtime rides the srcdoc");
 		assert.match(html, /Damped oscillator/);
 		assert.match(html, /interactive demo/i);
 		// the model-facing protocol text never renders for the learner
@@ -608,11 +713,12 @@ describe("demo builder (fake model + fake headless)", () => {
 		const headless = fakeHeadless();
 		const engine = scriptedModel([
 			...Array.from({ length: 25 }, (_, index) => ({ toolCalls: [{ toolCallId: `write_${index}`, toolName: "write_demo", input: { html: GOOD_HTML } }] })),
+			{ text: "Not looked at yet." },
 			{ text: "Final notes after all edits." },
 		]);
 		let calls = 0;
 		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine, headless, onUsage: () => calls++ });
-		assert.equal(calls, 26);
+		assert.equal(calls, 27, "26 turns, then one after the forced look");
 		assert.equal(result.html, GOOD_HTML);
 		assert.equal(result.notes, "Final notes after all edits.");
 		assert.equal(headless.demoRuns.length, 1, "the completion gate still verifies the artifact");
@@ -643,16 +749,28 @@ describe("demo builder (fake model + fake headless)", () => {
 		assert.ok(activities.includes("run_demo: clean"), "clean run recorded in activity");
 	});
 
-	it("verifies headlessly even when the model forgets run_demo before finishing", async () => {
+	it("verifies headlessly even when the model forgets run_demo before finishing — the forced look is that run", async () => {
 		const headless = fakeHeadless();
+		const activities: string[] = [];
+		let shown: Message | undefined;
 		const model = scriptedModel([
 			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
 			{ text: "Done." },
+			(messages) => {
+				shown = messages[messages.length - 1];
+				return fauxAssistantMessage("Looked — the slider sits above its chart.");
+			},
 		]);
-		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless, onActivity: (line) => activities.push(line) });
 		assert.equal(result.html, GOOD_HTML);
 		assert.equal(result.tested, true, "tested by the final verification gate");
+		assert.equal(result.notes, "Looked — the slider sits above its chart.");
 		assert.equal(headless.demoRuns.length, 1, "the gate ran the demo once itself");
+		assert.equal(shown?.role, "user");
+		assert.match(textOf(shown), /^You finished without looking at the final version of your demo\. Here is its run_demo result and screenshot\./);
+		assert.match(textOf(shown), /PASSED/);
+		assert.equal(imagesIn(shown), 1, "the screenshot rides the message");
+		assert.ok(activities.includes("run_demo: showing the final version"));
 	});
 
 	it("fails (empty html + FAILED notes) when the demo never passes verification", async () => {
@@ -660,12 +778,14 @@ describe("demo builder (fake model + fake headless)", () => {
 		const model = scriptedModel([
 			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
 			{ text: "It works, trust me." },
+			{ text: "Still works." },
 		]);
 		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
 		assert.equal(result.html, "");
 		assert.equal(result.tested, true, "the loop ran");
 		assert.match(result.notes ?? "", /^FAILED:/);
 		assert.match(result.notes ?? "", /ReferenceError/);
+		assert.equal(headless.demoRuns.length, 1, "the forced look was the verification run");
 	});
 
 	it("fails fast with a clear message when no Chrome is available (never skips testing)", async () => {
@@ -680,6 +800,182 @@ describe("demo builder (fake model + fake headless)", () => {
 		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: fakeHeadless() });
 		assert.equal(result.html, "");
 		assert.match(result.notes ?? "", /^FAILED: the builder never wrote a demo/);
+	});
+});
+
+describe("demo builder — seeing the layout (plan §5)", () => {
+	const write = (id: string, html = GOOD_HTML) => ({ toolCalls: [{ toolCallId: id, toolName: "write_demo", input: { html } }] });
+	const run = (id: string) => ({ toolCalls: [{ toolCallId: id, toolName: "run_demo", input: {} }] });
+
+	it("run_demo runs the demo with the formula runtime at the lesson's width and returns a screenshot image", async () => {
+		const headless = fakeHeadless();
+		let result: Message | undefined;
+		let system = "";
+		const model = scriptedModel([
+			write("w1"),
+			run("r1"),
+			(messages) => {
+				result = lastToolResult(messages);
+				system = systemPrompt(messages);
+				return fauxAssistantMessage("A rate slider above the growth curve.");
+			},
+		]);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(out.html, GOOD_HTML, "the stored demo stays the raw document");
+		assert.equal(headless.demoRuns.length, 1, "looked at its final version: no forced look, no second run");
+		assert.ok(headless.demoRuns[0]!.includes("data-lh-math"), "the run sees what the card shows");
+		assert.deepEqual(headless.demoOptions[0]?.view, { screenshot: true });
+		assert.equal(imagesIn(result), 1);
+		assert.match(textOf(result), /^PASSED: .* The screenshot shows the demo 1062 px wide and 420 px tall; the learner sees about 600 px at a time\. Look at it/);
+		assert.match(system, /Never load a math-typesetting library \(KaTeX, MathJax\)/);
+		assert.match(system, /about 1062 px wide/);
+		assert.match(system, /Put every control directly above the visualization it drives/);
+		assert.match(system, /\$\.\.\.\$\s+inline, \$\$\.\.\.\$\$ for a displayed equation/);
+		assert.ok(system.includes("In HTML markup write \\lt and \\gt (or &lt;) for < and > inside formulas"));
+		assert.ok(system.includes("A literal dollar sign is \\$ in HTML and String.raw`\\$` in JS."));
+		assert.ok(system.includes("returns a SCREENSHOT of the whole demo"));
+	});
+
+	it("a model that cannot see images gets the text layout report (§5.6)", async () => {
+		const headless = fakeHeadless();
+		let result: Message | undefined;
+		let system = "";
+		const model = scriptedModel(
+			[
+				write("w1"),
+				run("r1"),
+				(messages) => {
+					result = lastToolResult(messages);
+					system = systemPrompt(messages);
+					return fauxAssistantMessage("Read the report.");
+				},
+			],
+			{ input: ["text"] },
+		);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(out.html, GOOD_HTML);
+		assert.deepEqual(headless.demoOptions[0]?.view, { screenshot: false }, "no screenshot is taken");
+		assert.equal(imagesIn(result), 0);
+		const text = textOf(result);
+		assert.match(text, /LAYOUT REPORT \(1062 px wide, 420 px tall; the learner sees about 600 px at a time\):/);
+		assert.match(text, /- slider #rate "Rate \$r\$" at x 16, y 40, 300×20 px/);
+		assert.match(text, /- canvas #plot at x 16, y 70, 1030×300 px/);
+		assert.match(text, /Text still showing math delimiters:\n\(none\)/);
+		assert.ok(system.includes("returns a LAYOUT REPORT"));
+		assert.ok(system.includes("READ the layout report before finishing"));
+		assert.ok(system.includes("a PASSED run_demo whose layout report you checked"));
+	});
+
+	it("a failed screenshot falls back to the layout report, which counts as the look", async () => {
+		const headless = fakeHeadless({ screenshotFails: true });
+		let result: Message | undefined;
+		const model = scriptedModel([
+			write("w1"),
+			run("r1"),
+			(messages) => {
+				result = lastToolResult(messages);
+				return fauxAssistantMessage("Checked the report.");
+			},
+		]);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(out.html, GOOD_HTML);
+		assert.equal(headless.demoRuns.length, 1, "no forced look");
+		assert.equal(imagesIn(result), 0);
+		assert.match(textOf(result), /SCREENSHOT UNAVAILABLE \(timed out after 4 s\) — the layout report below stands in for it\./);
+		assert.match(textOf(result), /LAYOUT REPORT/);
+	});
+
+	it("does not deliver when neither a screenshot nor a layout report is possible", async () => {
+		const headless = fakeHeadless({ screenshotFails: true, layoutFails: true });
+		const model = scriptedModel([write("w1"), { text: "Done." }]);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(out.html, "");
+		assert.match(out.notes ?? "", /^FAILED: the layout of the final demo could not be checked \(timed out after 4 s\)/);
+	});
+
+	it("forces at most two looks, then verifies the final version without one", async () => {
+		const headless = fakeHeadless();
+		const v = (n: number) => GOOD_HTML.replace("<canvas", `<canvas data-v="${n}"`);
+		const model = scriptedModel([
+			write("w1", v(1)),
+			{ text: "Done." },
+			write("w2", v(2)),
+			{ text: "Done again." },
+			write("w3", v(3)),
+			{ text: "Final." },
+		]);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless });
+		assert.equal(out.html, v(3));
+		assert.equal(out.notes, "Final.");
+		assert.equal(headless.demoRuns.length, 3, "two forced looks, then the plain verification");
+		assert.ok(headless.demoOptions[0]?.view && headless.demoOptions[1]?.view);
+		assert.equal(headless.demoOptions[2]?.view, undefined);
+		assert.ok(headless.demoRuns[2]!.includes('data-v="3"'));
+	});
+
+	it("a custom endpoint that refuses the screenshot is retried without it, on layout reports (§5.6)", async () => {
+		const headless = fakeHeadless();
+		const activities: string[] = [];
+		let retried: Message[] = [];
+		const model = scriptedModel(
+			[
+				write("w1"),
+				run("r1"),
+				(messages) =>
+					messages.some((m) => imagesIn(m) > 0)
+						? fauxAssistantMessage("", { stopReason: "error", errorMessage: "400 image input is not supported" })
+						: fauxAssistantMessage("unexpected"),
+				(messages) => {
+					retried = messages;
+					return fauxAssistantMessage("Read the layout report — fine.");
+				},
+			],
+			{ provider: "custom" },
+		);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless, onActivity: (line) => activities.push(line) });
+		assert.equal(out.html, GOOD_HTML);
+		assert.equal(out.notes, "Read the layout report — fine.");
+		assert.ok(retried.every((m) => imagesIn(m) === 0), "no image is sent again");
+		assert.match(textOf(lastToolResult(retried)), /LAYOUT REPORT \(1062 px wide/);
+		assert.ok(systemPrompt(retried).includes("returns a LAYOUT REPORT"), "the rest of the run uses the report variant");
+		assert.ok(activities.includes("run_demo: the model refused the screenshot — using layout reports"));
+		assert.equal(headless.demoRuns.length, 1);
+	});
+
+	it("a custom endpoint's rate limit is not mistaken for an image refusal", async () => {
+		const model = scriptedModel(
+			[
+				write("w1"),
+				run("r1"),
+				() => fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" }),
+			],
+			{ provider: "custom" },
+		);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: fakeHeadless() });
+		assert.equal(out.html, "");
+		assert.match(out.notes ?? "", /^FAILED: the builder crashed — 429 rate limit/);
+	});
+
+	it("a built-in vision model's provider error is not mistaken for an image refusal", async () => {
+		const model = scriptedModel([
+			write("w1"),
+			run("r1"),
+			() => fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }),
+		]);
+		const out = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: fakeHeadless() });
+		assert.equal(out.html, "");
+		assert.match(out.notes ?? "", /^FAILED: the builder crashed — overloaded/);
+	});
+});
+
+describe("teacher guidance for demos (plan §5)", () => {
+	it("50-demos.md and the demo brief ask which visualization each control drives, and formulas in LaTeX", () => {
+		const segment = fs.readFileSync("src/agent/prompts/teacher/50-demos.md", "utf8");
+		assert.ok(segment.includes("every parameter/control, what it does and which visualization(s) it drives"));
+		assert.ok(segment.includes("any formulas (in LaTeX, `$...$` — demos render math like the chat)"));
+		const brief = (demoInputSchema.properties.brief as { description?: string }).description ?? "";
+		assert.ok(brief.includes("what each does and which visualization(s) it drives"));
+		assert.ok(brief.includes("necessary formulas (in LaTeX, $...$) and constants"));
 	});
 });
 

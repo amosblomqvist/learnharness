@@ -217,6 +217,14 @@ async function browserProbe(puppeteer) {
 			assert.ok(broken.consoleErrors.some(value => value.includes("owned console failure")));
 			assert.ok(broken.pageErrors.some(value => value.includes("owned page failure")));
 			assert.ok(broken.pageErrors.some(value => value.includes("owned probe failure")));
+			// Plan §5.9: run_demo's view on the hidden helper window. The layout report
+			// needs no painting and must work; the screenshot and rAF are measured, not
+			// asserted — they decide whether the helper needs backgroundThrottling:false.
+			const viewStarted = Date.now();
+			const viewed = await runDemoOnPage(page, '<!doctype html><body><p id="t">view</p><canvas id="c" width="300" height="100"></canvas><script>requestAnimationFrame(() => { document.getElementById("c").getContext("2d").fillRect(0, 0, 300, 100); window.painted = true; });</script></body>', { settleMs: 200, probe: "window.painted === true", view: { screenshot: true } });
+			assert.ok(viewed.view?.layout, `run_demo layout report on the helper: ${viewed.view?.layoutError}`);
+			assert.equal(viewed.view.layout.visualizations.length, 1, "the canvas is reported");
+			console.log(`[smoke-demo-runtime] run_demo view on the hidden helper: ${Date.now() - viewStarted} ms, requestAnimationFrame ran: ${viewed.probeResult === true}, screenshot: ${viewed.view.screenshot ? `${viewed.view.screenshot.length} bytes` : `unavailable (${viewed.view.screenshotError})`}`);
 			const failing = new Proxy(page, { get(target, key) {
 				if (key === "setContent") return async () => { throw new Error("owned load failure"); };
 				const value = Reflect.get(target, key, target); return typeof value === "function" ? value.bind(target) : value;

@@ -7,6 +7,16 @@ import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
+import {
+	composeDemoDocument,
+	DEMO_INITIAL_HEIGHT,
+	DEMO_MAX_HEIGHT,
+	DEMO_MIN_HEIGHT,
+	demoOwnsMath,
+	injectBeforeBodyEnd,
+	loadDemoMathRuntime,
+	loadedDemoMathRuntime,
+} from "@/lib/demo-document";
 import type { ArtifactPartProps, DemoResult } from "@/src/core";
 
 /**
@@ -21,6 +31,10 @@ import type { ArtifactPartProps, DemoResult } from "@/src/core";
  * window.onerror → {type:"demo-error",message} (error chip on the card, with
  * a "Send to teacher" button that feeds the error back into the lesson — the
  * fix loop).
+ *
+ * Formulas (plan §5): the offline KaTeX runtime (lib/demo-document.ts) joins
+ * the document at display time, ahead of the bridge — skipped when the demo
+ * loads its own typesetter. The stored html is never rewritten.
  *
  * Bridge message handling is a pure function (reduceDemoBridgeState) so
  * tests cover it without a DOM.
@@ -46,10 +60,10 @@ setTimeout(post,50);
 setTimeout(post,400);
 })();</script>`;
 
-/** Inject the bridge before </body> (or at the end of a body-less document). */
-export function buildDemoSrcDoc(html: string): string {
-	if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, `${DEMO_BRIDGE_SCRIPT}</body>`);
-	return `${html}${DEMO_BRIDGE_SCRIPT}`;
+/** Inject the formula runtime (when given) and then the bridge before the
+ *  last </body> (or at the end of a body-less document). */
+export function buildDemoSrcDoc(html: string, mathRuntime: string | null = null): string {
+	return injectBeforeBodyEnd(composeDemoDocument(html, mathRuntime), DEMO_BRIDGE_SCRIPT);
 }
 
 export interface DemoBridgeState {
@@ -59,16 +73,13 @@ export interface DemoBridgeState {
 
 export const INITIAL_DEMO_BRIDGE_STATE: DemoBridgeState = { height: null, error: null };
 
-const MIN_HEIGHT = 80;
-const MAX_HEIGHT = 2400;
-
 /** Pure reducer over incoming postMessage data (contracts.ts DemoBridgeMessage). */
 export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): DemoBridgeState {
 	if (typeof data !== "object" || data === null) return state;
 	const message = data as { type?: unknown; height?: unknown; message?: unknown };
 	if (message.type === "demo-resize") {
 		if (typeof message.height !== "number" || !Number.isFinite(message.height) || message.height <= 0) return state;
-		const height = Math.min(Math.max(Math.round(message.height), MIN_HEIGHT), MAX_HEIGHT);
+		const height = Math.min(Math.max(Math.round(message.height), DEMO_MIN_HEIGHT), DEMO_MAX_HEIGHT);
 		return height === state.height ? state : { ...state, height };
 	}
 	if (message.type === "demo-error") {
@@ -156,7 +167,27 @@ function DemoFrame({
 			body: JSON.stringify({ input: { messageId, inverted: next } }),
 		}).catch(() => {});
 	};
-	const srcDoc = useMemo(() => buildDemoSrcDoc(html), [html]);
+	// The formula runtime loads lazily, once per app session. The frame stays
+	// empty until it is settled, so the demo starts once, with its math; a
+	// failed load runs the demo without math, and the next mount retries.
+	// undefined = still loading, null = none (own typesetter, or failed).
+	const [mathRuntime, setMathRuntime] = useState<string | null | undefined>(() =>
+		demoOwnsMath(html) ? null : loadedDemoMathRuntime(),
+	);
+	useEffect(() => {
+		if (mathRuntime !== undefined) return;
+		let live = true;
+		void loadDemoMathRuntime().then((runtime) => {
+			if (live) setMathRuntime(runtime);
+		});
+		return () => {
+			live = false;
+		};
+	}, [mathRuntime]);
+	const srcDoc = useMemo(
+		() => (mathRuntime === undefined ? undefined : buildDemoSrcDoc(html, mathRuntime)),
+		[html, mathRuntime],
+	);
 
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
@@ -193,7 +224,13 @@ function DemoFrame({
 						type="button"
 						aria-label="Download demo as HTML"
 						title="Download as HTML"
-						onClick={() => downloadFile(`${slugFilename(title)}.html`, html, "text/html")}
+						// The file carries the formula runtime (no bridge): its math
+						// renders offline, like the card.
+						onClick={async () => {
+								// Still loading (or a failed load): wait for the runtime.
+								const runtime = mathRuntime ?? (await loadDemoMathRuntime());
+								downloadFile(`${slugFilename(title)}.html`, composeDemoDocument(html, runtime), "text/html");
+							}}
 						data-testid="demo-download"
 						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
@@ -226,7 +263,7 @@ function DemoFrame({
 				// preflight's border-box the 2px border would eat into it and clip
 				// the bottom of the demo (smoke finding, 2026-10-07).
 				style={{
-					height: state.height ?? 360,
+					height: state.height ?? DEMO_INITIAL_HEIGHT,
 					boxSizing: "content-box",
 					filter: inverted ? "invert(1) hue-rotate(180deg)" : undefined,
 				}}

@@ -47,8 +47,8 @@ export const demoInputSchema = Type.Object({
 	title: Type.String({ description: "Short title for the demo card, e.g. 'Damped harmonic oscillator'." }),
 	brief: Type.String({
 		description:
-			"Precise brief for the builder: the concept, the parameters/controls and what each does, the interactions, and the visual style. " +
-			"The builder sees NOTHING else of the lesson — include everything it needs, including necessary formulas and constants.",
+			"Precise brief for the builder: the concept, the parameters/controls, what each does and which visualization(s) it drives, the interactions, and the visual style. " +
+			"The builder sees NOTHING else of the lesson — include everything it needs, including necessary formulas (in LaTeX, $...$) and constants.",
 	}),
 });
 
