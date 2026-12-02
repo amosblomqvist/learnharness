@@ -8,6 +8,10 @@
  * left alone; an installed v1 copy is upgraded in place (its pinned edits are reversed, then v2 is
  * applied); any other text means Pi changed, and the script fails so the upgrade gets reviewed.
  *
+ * A second, independent patch (REFUSAL_MARKER, its own pinned edit and version) keeps a classifier
+ * refusal's `stop_details` on the message as `lhRefusal`; Pi reduces a refusal to its explanation
+ * text. Each patch is checked and applied on its own, so either can change without the other.
+ *
  *   node scripts/patch-pi.mjs            patch the installed pi-ai
  *   node scripts/patch-pi.mjs <file...>  patch the given copies (tests) */
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -16,6 +20,7 @@ import { fileURLToPath } from "node:url";
 
 export const MARKER = "[learnharness patch-pi: mid-output-fallback v2]";
 export const MARKER_V1 = "[learnharness patch-pi: mid-output-fallback v1]";
+export const REFUSAL_MARKER = "[learnharness patch-pi: refusal-details v1]";
 export const PI_ADAPTER = path.join("node_modules", "@earendil-works", "pi-ai", "dist", "api", "anthropic-messages.js");
 
 // Anthropic's protocol for a mid-output fallback (a `fallback` content block after output began): the
@@ -317,7 +322,42 @@ function lhDeclinedCost(model, attempts) {
 	},
 ]);
 
+// The refusal-details patch. Anthropic reports a classifier refusal as `stop_reason: "refusal"` with
+// `stop_details: { category, explanation, recommended_model? }` on the closing message_delta. Pi keeps
+// only the explanation (as errorMessage). This edit also records, on the message:
+//   message.lhRefusal   { category, explanation, recommendedModel }, each a string or null
+// A refused message ends with stopReason "error", which Pi never sends back to a provider; the app's
+// toLlmMessages strips `lhRefusal` as well.
+export const REFUSAL_REPLACEMENTS = normalize([
+	{
+		name: "refusal details",
+		original: `                        const stopReasonResult = mapStopReason(event.delta.stop_reason, event.delta.stop_details);
+                        output.stopReason = stopReasonResult.stopReason;
+                        if (stopReasonResult.errorMessage) {
+                            output.errorMessage = stopReasonResult.errorMessage;
+                        }
+`,
+		patched: `                        const stopReasonResult = mapStopReason(event.delta.stop_reason, event.delta.stop_details);
+                        output.stopReason = stopReasonResult.stopReason;
+                        if (stopReasonResult.errorMessage) {
+                            output.errorMessage = stopReasonResult.errorMessage;
+                        }
+                        // ${REFUSAL_MARKER} Applied by LearnHarness scripts/patch-pi.mjs:
+                        // keep the refusal's classifier details, which mapStopReason reduces to the explanation.
+                        if (event.delta.stop_reason === "refusal") {
+                            const details = event.delta.stop_details;
+                            output.lhRefusal = {
+                                category: typeof details?.category === "string" ? details.category : null,
+                                explanation: typeof details?.explanation === "string" ? details.explanation : null,
+                                recommendedModel: typeof details?.recommended_model === "string" ? details.recommended_model : null,
+                            };
+                        }
+`,
+	},
+]);
+
 const REVIEW = "review the Pi upgrade: check whether Pi now handles mid-output model fallbacks itself, then update or remove scripts/patch-pi.mjs";
+const REFUSAL_REVIEW = "review the Pi upgrade: check whether Pi now keeps a refusal's stop_details itself, then update or remove the refusal-details patch in scripts/patch-pi.mjs";
 
 function count(text, part) {
 	let n = 0;
@@ -374,6 +414,29 @@ export function patchPiFile(file) {
 	return "patched";
 }
 
+/** Apply the refusal-details patch to one adapter source. Returns the new text, or `undefined` when it
+ *  is already applied; throws when the text is neither the pinned original nor this patch's output. */
+export function patchRefusalSource(source) {
+	if (source.includes(REFUSAL_MARKER)) {
+		const off = REFUSAL_REPLACEMENTS.filter(r => count(source, r.patched) !== 1).map(r => r.name);
+		if (off.length) throw new Error(`marked as patched, but these edits differ: ${off.join(", ")}`);
+		return undefined;
+	}
+	const off = REFUSAL_REPLACEMENTS.filter(r => count(source, r.original) !== 1).map(r => r.name);
+	if (off.length) throw new Error(`the pinned source text was not found for: ${off.join(", ")}`);
+	let text = source;
+	for (const r of REFUSAL_REPLACEMENTS) text = text.replace(r.original, () => r.patched);
+	return text;
+}
+
+export function patchRefusalFile(file) {
+	if (!existsSync(file)) throw new Error("file not found");
+	const next = patchRefusalSource(readFileSync(file, "utf8"));
+	if (next === undefined) return "already patched";
+	writeFileSync(file, next);
+	return "patched";
+}
+
 /** Run as a script, not imported. Node realpaths the main module's URL, so without `import.meta.main`
  *  compare real paths: a checkout reached through a junction or symlink must not turn postinstall
  *  into a silent no-op. */
@@ -390,13 +453,19 @@ function invokedAsScript() {
 if (invokedAsScript()) {
 	const root = path.resolve(import.meta.dirname, "..");
 	const files = process.argv.length > 2 ? process.argv.slice(2).map(file => path.resolve(file)) : [path.join(root, PI_ADAPTER)];
+	const patches = [
+		{ label: "mid-output model fallback", apply: patchPiFile, review: REVIEW },
+		{ label: "refusal details", apply: patchRefusalFile, review: REFUSAL_REVIEW },
+	];
 	for (const file of files) {
 		const shown = path.relative(root, file) || file;
-		try {
-			console.log(`[patch-pi] ${shown}: ${patchPiFile(file)} (mid-output model fallback)`);
-		} catch (error) {
-			console.error(`[patch-pi] ${shown}: ${error instanceof Error ? error.message : String(error)}; ${REVIEW}.`);
-			process.exitCode = 1;
+		for (const patch of patches) {
+			try {
+				console.log(`[patch-pi] ${shown}: ${patch.apply(file)} (${patch.label})`);
+			} catch (error) {
+				console.error(`[patch-pi] ${shown}: ${error instanceof Error ? error.message : String(error)}; ${patch.review}.`);
+				process.exitCode = 1;
+			}
 		}
 	}
 }

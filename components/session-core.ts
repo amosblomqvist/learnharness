@@ -283,7 +283,9 @@ export interface SessionState {
 	evaluating: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
 	pluginQuestionAvailability?: PluginQuestionAvailability;
-	error: { message: string } | null;
+	/** `refusalLabel`: set when the failure is a classifier refusal — its category, or "refusal" when the
+	 *  API named none (the message's lhRefusal, scripts/patch-pi.mjs). */
+	error: { message: string; refusalLabel?: string } | null;
 	/** Steers sent but not yet drained (composer steering, 2026-10-03):
 	 *  the queued indicator's truth. An entry dies when its id lands in
 	 *  the messages (the drain's verbatim events upsert the real card) —
@@ -443,7 +445,10 @@ export class SessionModel {
 		const providerError =
 			latest !== undefined &&
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
-				? { message: latest.errorMessage ?? "An error occurred." }
+				? {
+					message: latest.errorMessage ?? "An error occurred.",
+					...(latest.lhRefusal ? { refusalLabel: latest.lhRefusal.category ?? "refusal" } : {}),
+				}
 				: null;
 		return {
 			messages: projectView(messages, live),
