@@ -252,6 +252,24 @@ describe("the CR padding shapes — weak-model argument padding", () => {
 		assert.equal(healed.question, matrix);
 	});
 
+	it("strips the literal pair when the letters form no TeX command, keeping the content letter", () => {
+		// the neural-network incident: padding abutting the variable —
+		// "\rh=σ" must leave "h", the variable, behind.
+		const healed = healEncodedArguments(
+			{ question: String.raw`每一层的计算是 \rh=σ(Wx+b)` },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, String.raw`每一层的计算是 h=σ(Wx+b)`);
+	});
+
+	it("gates a real CR on the same command table; other letters lose the CR", () => {
+		const stripped = healEncodedArguments(
+			{ question: "计算\rh=σ(Wx+b)" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(stripped.question, "计算h=σ(Wx+b)");
+	});
+
 	it("END-TO-END: parseQuizInput renders the padded record with clean labels", () => {
 		const parsed = parseQuizInput(paddedQuiz(REAL_CR_LABEL));
 		assert.ok(parsed, "the CR-padded record must parse");
