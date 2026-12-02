@@ -114,8 +114,43 @@ export function healOverescapedCommands(text: string): string {
 	return text.includes("\\\\") ? mapMathContent(text, recoverCommandRuns) : text;
 }
 
+/** Over-escaped inline math DELIMITERS (the weak-model dollar wobble): a
+ * span authored as `\$$…\$` is prose to every span reader — escaped
+ * dollars are not openers — so its TeX renders as raw text. Un-escape a
+ * `\$…\$` PAIR only when the content between carries a known TeX
+ * command: literal-dollar prose ("会员价 \$5 和 \$10") carries none and
+ * stays escaped. Inline only — no newline may sit inside the pair — and
+ * code is isolated by the shared reader before this runs. Presentation
+ * only: shape parsing and saved identities keep the escaped source. */
+function healOverescapedDollarDelimiters(text: string): string {
+	if (!text.includes("\\$")) return text;
+	const heal = (raw: string): string => {
+		let out = "", i = 0;
+		while (i < raw.length) {
+			if (raw[i] === "\\" && raw[i + 1] === "$" && !escaped(raw, i)) {
+				let close = -1, j = i + 2;
+				while (j < raw.length) {
+					if (raw[j] === "\n" || (raw[j] === "$" && !escaped(raw, j))) break;
+					if (raw[j] === "\\" && raw[j + 1] === "$" && !escaped(raw, j)) { close = j; break; }
+					j++;
+				}
+				const inner = close > i ? raw.slice(i + 2, close) : "";
+				const evidence = [...inner.matchAll(/\\([A-Za-z]+)/g)].some(m => knownTexCommand(m[1]!));
+				if (close > i && evidence) {
+					out += "$" + inner + "$";
+					i = close + 2;
+					continue;
+				}
+			}
+			out += raw[i++];
+		}
+		return out;
+	};
+	return readContentSpans(text).map(span => span.kind === "prose" ? heal(span.raw) : span.raw).join("");
+}
+
 /** Presentation-only, language-independent recovery. Shape parsing, saved
  * identities, grading and model history must use the unprojected source. */
 export function repairMathForDisplay(text: string): string {
-	return healOverescapedCommands(restoreMathEscapes(recoverDocumentLayout(text)));
+	return healOverescapedCommands(restoreMathEscapes(healOverescapedDollarDelimiters(recoverDocumentLayout(text))));
 }
