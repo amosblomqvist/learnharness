@@ -6,19 +6,24 @@
  * within, descendant folders) live in src/core/graph-filter.ts.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDownIcon, ChevronRightIcon, FunnelIcon } from "lucide-react";
 import {
-	NOTES_FOLDER_ID,
-	UNASSIGNED_TOPIC_ID,
+	GRAPH_FILTER_NOTES_FOLDER_ID,
+	GRAPH_FILTER_UNASSIGNED_TOPIC_ID,
+	EMPTY_GRAPH_FILTER,
+	computeGraphFilterVisibleIds,
 	isGraphFilterActive,
+	sanitizeGraphFilter,
 	type ChatFolder,
 	type GraphFilter,
+	type GraphFilterSnapshot,
+	type GraphFilterTopics,
 	type GraphNodeKind,
 	type GraphSourceKind,
 	type TopicOrganization,
 } from "@/src/core";
-import { useNotifyHub } from "@/components/server-events";
+import { useNotifyHub, useOptionalServerEvent } from "@/components/server-events";
 import { cn } from "@/lib/utils";
 
 export interface GraphFilterChat {
@@ -63,29 +68,57 @@ export interface GraphFilterData {
 	/** True once the respective fetch succeeded (pruning needs real lists). */
 	orgLoaded: boolean;
 	topicsLoaded: boolean;
+	/** True once the respective fetch has finished, successfully or not. */
+	orgTried: boolean;
+	topicsTried: boolean;
 	/** True once both fetches finished, successfully or not. */
 	settled: boolean;
 	topicOrg: TopicOrganization | null;
 	placements: Record<string, { folderId: string | null }>;
+	retryOrg: () => void;
+	retryTopics: () => void;
 }
 
+interface OrgState {
+	folders: ChatFolder[];
+	chats: GraphFilterChat[];
+	placements: Record<string, { folderId: string | null }>;
+}
+
+const NO_FOLDERS: ChatFolder[] = Object.freeze([]) as unknown as ChatFolder[];
+const NO_CHATS: GraphFilterChat[] = Object.freeze([]) as unknown as GraphFilterChat[];
+const NO_TOPICS: GraphFilterTopic[] = Object.freeze([]) as unknown as GraphFilterTopic[];
+const NO_PLACEMENTS: Record<string, { folderId: string | null }> = Object.freeze({}) as Record<
+	string,
+	{ folderId: string | null }
+>;
+const NO_TOPIC_ORG: GraphFilterTopics = Object.freeze({ topics: [], unassigned: [] });
+
 /** Lazily loads chat folders/placements/titles and topics once `enabled`;
- *  refreshes on 'topics-changed' and chat-organization changes. Failures
- *  leave empty lists. */
+ *  refreshes on the server's organization/topic events and on resync.
+ *  Failures leave the lists unloaded (the filter then skips those criteria). */
 export function useGraphFilterData(enabled: boolean): GraphFilterData {
-	const [org, setOrg] = useState<{
-		folders: ChatFolder[];
-		chats: GraphFilterChat[];
-		placements: Record<string, { folderId: string | null }>;
-	} | null>(null);
+	const [org, setOrg] = useState<OrgState | null>(null);
 	const [topicOrg, setTopicOrg] = useState<TopicOrganization | null>(null);
 	const [orgTried, setOrgTried] = useState(false);
 	const [topicsTried, setTopicsTried] = useState(false);
+	const orgSeq = useRef(0);
+	const topicsSeq = useRef(0);
+	const alive = useRef(true);
+	useEffect(() => {
+		alive.current = true;
+		return () => {
+			alive.current = false;
+		};
+	}, []);
 
 	const fetchOrg = useCallback(() => {
+		const seq = ++orgSeq.current;
+		const current = () => alive.current && seq === orgSeq.current;
 		fetch("/api/chats/organization?includeArchived=true")
 			.then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
 			.then((raw) => {
+				if (!current()) return;
 				const r = raw as {
 					organization?: { folders?: ChatFolder[]; placements?: Record<string, { folderId: string | null }> };
 					chats?: GraphFilterChat[];
@@ -93,7 +126,7 @@ export function useGraphFilterData(enabled: boolean): GraphFilterData {
 				if (r && Array.isArray(r.organization?.folders) && Array.isArray(r.chats)) {
 					setOrg({
 						folders: r.organization.folders,
-						placements: r.organization.placements ?? {},
+						placements: r.organization.placements ?? NO_PLACEMENTS,
 						chats: r.chats.map((c) => ({
 							id: c.id,
 							title: c.title,
@@ -104,17 +137,23 @@ export function useGraphFilterData(enabled: boolean): GraphFilterData {
 				}
 			})
 			.catch(() => {})
-			.finally(() => setOrgTried(true));
+			.finally(() => {
+				if (current()) setOrgTried(true);
+			});
 	}, []);
 
 	const fetchTopics = useCallback(() => {
+		const seq = ++topicsSeq.current;
+		const current = () => alive.current && seq === topicsSeq.current;
 		fetch("/api/graph/topics")
 			.then((res) => (res.ok ? (res.json() as Promise<TopicOrganization>) : null))
 			.then((data) => {
-				if (data && Array.isArray(data.topics) && Array.isArray(data.unassigned)) setTopicOrg(data);
+				if (current() && data && Array.isArray(data.topics) && Array.isArray(data.unassigned)) setTopicOrg(data);
 			})
 			.catch(() => {})
-			.finally(() => setTopicsTried(true));
+			.finally(() => {
+				if (current()) setTopicsTried(true);
+			});
 	}, []);
 
 	useEffect(() => {
@@ -123,31 +162,130 @@ export function useGraphFilterData(enabled: boolean): GraphFilterData {
 		fetchTopics();
 	}, [enabled, fetchOrg, fetchTopics]);
 
+	const refreshOrg = useCallback(() => {
+		if (enabled) fetchOrg();
+	}, [enabled, fetchOrg]);
+	const refreshTopics = useCallback(() => {
+		if (enabled) fetchTopics();
+	}, [enabled, fetchTopics]);
+	useOptionalServerEvent("topics-changed", refreshTopics);
+	useOptionalServerEvent("chat-organization-changed", refreshOrg);
+	useOptionalServerEvent("chats-changed", refreshOrg);
 	const hub = useNotifyHub();
 	useEffect(() => {
 		if (!enabled || !hub) return;
-		const off = hub.subscribe("topics-changed", fetchTopics);
+		const off = hub.onResync(() => {
+			fetchOrg();
+			fetchTopics();
+		});
 		return () => {
 			off();
 		};
-	}, [enabled, hub, fetchTopics]);
-
+	}, [enabled, hub, fetchOrg, fetchTopics]);
 	useEffect(() => {
 		if (!enabled) return;
 		window.addEventListener("lh:chat-organization-changed", fetchOrg);
 		return () => window.removeEventListener("lh:chat-organization-changed", fetchOrg);
 	}, [enabled, fetchOrg]);
 
-	return {
-		folders: org?.folders ?? [],
-		chats: org?.chats ?? [],
-		placements: org?.placements ?? {},
-		topics: (topicOrg?.topics ?? []).map((t) => ({ id: t.id, label: t.label })),
-		topicOrg,
-		orgLoaded: org !== null,
-		topicsLoaded: topicOrg !== null,
-		settled: orgTried && topicsTried,
-	};
+	const topics = useMemo(
+		() => (topicOrg ? topicOrg.topics.map((t) => ({ id: t.id, label: t.label })) : NO_TOPICS),
+		[topicOrg],
+	);
+
+	return useMemo(
+		() => ({
+			folders: org?.folders ?? NO_FOLDERS,
+			chats: org?.chats ?? NO_CHATS,
+			placements: org?.placements ?? NO_PLACEMENTS,
+			topics,
+			topicOrg,
+			orgLoaded: org !== null,
+			topicsLoaded: topicOrg !== null,
+			orgTried,
+			topicsTried,
+			settled: orgTried && topicsTried,
+			retryOrg: fetchOrg,
+			retryTopics: fetchTopics,
+		}),
+		[org, topicOrg, topics, orgTried, topicsTried, fetchOrg, fetchTopics],
+	);
+}
+
+/** Filter state + persistence + pruning + visibility, kept out of GraphView. */
+export function useGraphFilter(snapshot: GraphFilterSnapshot | null) {
+	const [filter, setFilter] = useState<GraphFilter>(EMPTY_GRAPH_FILTER);
+	const [filterLoaded, setFilterLoaded] = useState(false);
+	const [panelOpened, setPanelOpened] = useState(false);
+	const filterActive = isGraphFilterActive(filter);
+	const data = useGraphFilterData(filterActive || panelOpened);
+	useEffect(() => {
+		try {
+			const stored = localStorage.getItem(GRAPH_FILTER_STORAGE_KEY);
+			if (stored) setFilter(sanitizeGraphFilter(JSON.parse(stored)));
+		} catch {
+			// Corrupt or blocked storage → no filter.
+		}
+		setFilterLoaded(true);
+	}, []);
+	useEffect(() => {
+		if (!filterLoaded) return;
+		try {
+			if (isGraphFilterActive(filter)) localStorage.setItem(GRAPH_FILTER_STORAGE_KEY, JSON.stringify(filter));
+			else localStorage.removeItem(GRAPH_FILTER_STORAGE_KEY);
+		} catch {
+			// Best-effort persistence.
+		}
+	}, [filter, filterLoaded]);
+	// Prune stale ids once the respective lists are really known.
+	const { orgLoaded, topicsLoaded, folders, chats, topics } = data;
+	useEffect(() => {
+		if (!orgLoaded && !topicsLoaded) return;
+		setFilter((cur) => {
+			const clean = sanitizeGraphFilter(cur, {
+				folders: folders.map((f) => f.id),
+				chats: chats.map((c) => c.id),
+				topics: topics.map((t) => t.id),
+			});
+			const next: GraphFilter = {
+				...cur,
+				folders: orgLoaded ? clean.folders : cur.folders,
+				chats: orgLoaded ? clean.chats : cur.chats,
+				topics: topicsLoaded ? clean.topics : cur.topics,
+			};
+			return JSON.stringify(next) === JSON.stringify(cur) ? cur : next;
+		});
+	}, [orgLoaded, topicsLoaded, folders, chats, topics]);
+	const clear = useCallback(() => setFilter({ ...EMPTY_GRAPH_FILTER }), []);
+	const onOpen = useCallback(() => setPanelOpened(true), []);
+	const organization = useMemo(
+		() => ({ folders: data.folders, placements: data.placements }),
+		[data.folders, data.placements],
+	);
+	const available = useMemo(() => ({ folders: orgLoaded, chats: orgLoaded, topics: topicsLoaded }), [orgLoaded, topicsLoaded]);
+	const filterVisible = useMemo(
+		() =>
+			snapshot
+				? computeGraphFilterVisibleIds(snapshot, filter, organization, data.topicOrg ?? NO_TOPIC_ORG, available)
+				: null,
+		[snapshot, filter, organization, data.topicOrg, available],
+	);
+	const total = snapshot?.nodes.length ?? 0;
+	const controls = useMemo<GraphFilterControls>(
+		() => ({
+			filter,
+			onChange: setFilter,
+			onClear: clear,
+			data,
+			shown: filterVisible ? filterVisible.size : total,
+			total,
+			onOpen,
+		}),
+		[filter, clear, data, filterVisible, total, onOpen],
+	);
+	/** True only when the filter alone (on loaded data) hides every node. */
+	const filterEmpty = snapshot !== null && filterVisible !== null && filterVisible.size === 0;
+	return { filter, filterVisible, filterEmpty, clear, controls };
 }
 
 function CriterionSection({
@@ -163,11 +301,13 @@ function CriterionSection({
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+	const panelId = useId();
 	return (
 		<div data-testid={`graph-filter-${title.toLowerCase().replace(/\s+/g, "-")}`} className="border-t border-border/60 pt-1.5 first:border-t-0 first:pt-0">
 			<button
 				type="button"
 				aria-expanded={open}
+				aria-controls={panelId}
 				onClick={() => setOpen((o) => !o)}
 				className="flex w-full items-center gap-1 rounded-md px-0.5 py-0.5 text-left text-xs text-foreground hover:bg-accent"
 			>
@@ -182,7 +322,9 @@ function CriterionSection({
 					</span>
 				)}
 			</button>
-			{open && <div className="mt-1 flex flex-col gap-0.5 pl-1">{children}</div>}
+			<div id={panelId} hidden={!open} className={cn("mt-1 flex-col gap-0.5 pl-1", open ? "flex" : "hidden")}>
+				{open && children}
+			</div>
 		</div>
 	);
 }
@@ -284,6 +426,12 @@ function ChatList({
 	);
 }
 
+export type GraphFilterListStatus = "loading" | "failed" | "ready";
+
+export function listStatus(loaded: boolean, tried: boolean): GraphFilterListStatus {
+	return loaded ? "ready" : tried ? "failed" : "loading";
+}
+
 export function GraphFilterSection({
 	filter,
 	onChange,
@@ -294,6 +442,8 @@ export function GraphFilterSection({
 	shown,
 	total,
 	now,
+	status,
+	onRetry,
 }: {
 	filter: GraphFilter;
 	onChange: (next: GraphFilter) => void;
@@ -304,9 +454,35 @@ export function GraphFilterSection({
 	shown: number;
 	total: number;
 	now?: number;
+	/** Per-list load state; absent = everything loaded. */
+	status?: { org: GraphFilterListStatus; topics: GraphFilterListStatus };
+	onRetry?: (list: "org" | "topics") => void;
 }) {
 	const active = isGraphFilterActive(filter);
 	const clock = now ?? Date.now();
+	const notices: Array<{ list: "org" | "topics"; message: string; failed: boolean }> = [];
+	if (status) {
+		const orgUsed = filter.folders.length > 0 || filter.chats.length > 0;
+		const topicsUsed = filter.topics.length > 0;
+		if (orgUsed && status.org !== "ready")
+			notices.push({
+				list: "org",
+				failed: status.org === "failed",
+				message:
+					status.org === "failed"
+						? "Couldn't load folders/chats \u2014 filter not applied"
+						: "Loading folders/chats \u2014 filter not applied yet",
+			});
+		if (topicsUsed && status.topics !== "ready")
+			notices.push({
+				list: "topics",
+				failed: status.topics === "failed",
+				message:
+					status.topics === "failed"
+						? "Couldn't load topics \u2014 filter not applied"
+						: "Loading topics \u2014 filter not applied yet",
+			});
+	}
 	const toggleFolder = (id: string) => onChange({ ...filter, folders: toggleInList(filter.folders, id) });
 	const sinceRows = SINCE_PRESETS.map((p) => ({
 		label: p.label,
@@ -316,7 +492,7 @@ export function GraphFilterSection({
 	return (
 		<div data-testid="graph-filter" className="flex flex-col gap-1.5">
 			<div className="flex items-center gap-1.5">
-				<FunnelIcon className="size-3.5 shrink-0 text-muted-foreground" />
+				<FunnelIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 				<span className="min-w-0 flex-1 text-xs font-medium">Filter</span>
 				{active && (
 					<button
@@ -329,6 +505,25 @@ export function GraphFilterSection({
 					</button>
 				)}
 			</div>
+			{notices.map((n) => (
+				<div
+					key={n.list}
+					role="status"
+					data-testid={`graph-filter-unavailable-${n.list}`}
+					className="flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-[11px] text-muted-foreground"
+				>
+					<span className="min-w-0 flex-1">{n.message}</span>
+					{n.failed && (
+						<button
+							type="button"
+							onClick={() => onRetry?.(n.list)}
+							className="rounded-md border px-1.5 py-0.5 text-foreground hover:bg-accent"
+						>
+							Retry
+						</button>
+					)}
+				</div>
+			))}
 			{active && (
 				<p data-testid="graph-filter-summary" className="text-[11px] tabular-nums text-muted-foreground">
 					{shown} of {total} nodes shown
@@ -342,8 +537,8 @@ export function GraphFilterSection({
 			<CriterionSection title="Folders" count={filter.folders.length}>
 				<CheckRow
 					label="Notes"
-					checked={filter.folders.includes(NOTES_FOLDER_ID)}
-					onChange={() => toggleFolder(NOTES_FOLDER_ID)}
+					checked={filter.folders.includes(GRAPH_FILTER_NOTES_FOLDER_ID)}
+					onChange={() => toggleFolder(GRAPH_FILTER_NOTES_FOLDER_ID)}
 				/>
 				<div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
 					{folderRows(folders, null, 0, filter, toggleFolder, new Set())}
@@ -360,8 +555,8 @@ export function GraphFilterSection({
 				<div className="flex max-h-40 flex-col gap-0.5 overflow-y-auto">
 					<CheckRow
 						label="Unassigned"
-						checked={filter.topics.includes(UNASSIGNED_TOPIC_ID)}
-						onChange={() => onChange({ ...filter, topics: toggleInList(filter.topics, UNASSIGNED_TOPIC_ID) })}
+						checked={filter.topics.includes(GRAPH_FILTER_UNASSIGNED_TOPIC_ID)}
+						onChange={() => onChange({ ...filter, topics: toggleInList(filter.topics, GRAPH_FILTER_UNASSIGNED_TOPIC_ID) })}
 					/>
 					{topics.map((t) => (
 						<CheckRow
@@ -394,6 +589,8 @@ export function GraphFilterSection({
 				))}
 			</CriterionSection>
 			<CriterionSection title="Created" count={filter.since !== null ? 1 : 0}>
+				<fieldset className="m-0 flex min-w-0 flex-col gap-0.5 border-0 p-0">
+				<legend className="sr-only">Created</legend>
 				{sinceRows.map((r) => (
 					<label key={r.label} className="flex cursor-pointer items-center gap-1.5 py-0.5 text-xs">
 						<input
@@ -412,6 +609,7 @@ export function GraphFilterSection({
 						Since {new Date(customSince).toLocaleDateString()}
 					</label>
 				)}
+				</fieldset>
 			</CriterionSection>
 		</div>
 	);

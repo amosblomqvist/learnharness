@@ -1,8 +1,8 @@
 import type { GraphChain, GraphNode } from "./contracts.ts";
 import { attachImpToTopicClusters } from "./session-clusters.ts";
 
-export const NOTES_FOLDER_ID = "__notes__";
-export const UNASSIGNED_TOPIC_ID = "__unassigned__";
+export const GRAPH_FILTER_NOTES_FOLDER_ID = "__notes__";
+export const GRAPH_FILTER_UNASSIGNED_TOPIC_ID = "__unassigned__";
 
 export type GraphSourceKind = "chat" | "notes";
 export type GraphNodeKind = "proposition" | "implication";
@@ -42,6 +42,30 @@ export interface GraphFilterTopics {
 	unassigned: ReadonlyArray<string>;
 }
 
+/** Which backing lists are loaded. A criterion whose list is unavailable is
+ *  not applied (the graph is never blanked by missing data). */
+export interface GraphFilterAvailability {
+	folders: boolean;
+	chats: boolean;
+	topics: boolean;
+}
+
+export const ALL_GRAPH_FILTER_DATA_AVAILABLE: GraphFilterAvailability = Object.freeze({
+	folders: true,
+	chats: true,
+	topics: true,
+});
+
+/** The filter with criteria whose backing data is unavailable cleared. */
+export function applyGraphFilterAvailability(filter: GraphFilter, available: GraphFilterAvailability): GraphFilter {
+	return {
+		...filter,
+		folders: available.folders ? filter.folders : [],
+		chats: available.chats ? filter.chats : [],
+		topics: available.topics ? filter.topics : [],
+	};
+}
+
 export interface GraphFilterKnownIds {
 	folders: Iterable<string>;
 	chats: Iterable<string>;
@@ -73,9 +97,9 @@ function strings(raw: unknown, allowed?: ReadonlySet<string>): string[] {
 export function sanitizeGraphFilter(raw: unknown, known?: GraphFilterKnownIds): GraphFilter {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...EMPTY_GRAPH_FILTER };
 	const r = raw as Record<string, unknown>;
-	const knownFolders = known ? new Set([...known.folders, NOTES_FOLDER_ID]) : undefined;
+	const knownFolders = known ? new Set([...known.folders, GRAPH_FILTER_NOTES_FOLDER_ID]) : undefined;
 	const knownChats = known ? new Set(known.chats) : undefined;
-	const knownTopics = known ? new Set([...known.topics, UNASSIGNED_TOPIC_ID]) : undefined;
+	const knownTopics = known ? new Set([...known.topics, GRAPH_FILTER_UNASSIGNED_TOPIC_ID]) : undefined;
 	return {
 		folders: strings(r.folders, knownFolders),
 		chats: strings(r.chats, knownChats),
@@ -87,32 +111,46 @@ export function sanitizeGraphFilter(raw: unknown, known?: GraphFilterKnownIds): 
 }
 
 function expandFolders(selected: ReadonlyArray<string>, org: GraphFilterOrganization): Set<string> {
+	const childrenOf = new Map<string, string[]>();
+	for (const f of org.folders) {
+		if (f.parentId === null) continue;
+		const list = childrenOf.get(f.parentId);
+		if (list) list.push(f.id);
+		else childrenOf.set(f.parentId, [f.id]);
+	}
 	const result = new Set<string>();
-	const queue = selected.filter((id) => id !== NOTES_FOLDER_ID);
-	for (const id of queue) result.add(id);
-	while (queue.length > 0) {
-		const current = queue.shift()!;
-		for (const f of org.folders) {
-			if (f.parentId === current && !result.has(f.id)) {
-				result.add(f.id);
-				queue.push(f.id);
+	const stack: string[] = [];
+	for (const id of selected) {
+		if (id !== GRAPH_FILTER_NOTES_FOLDER_ID && !result.has(id)) {
+			result.add(id);
+			stack.push(id);
+		}
+	}
+	while (stack.length > 0) {
+		for (const child of childrenOf.get(stack.pop()!) ?? []) {
+			if (!result.has(child)) {
+				result.add(child);
+				stack.push(child);
 			}
 		}
 	}
 	return result;
 }
 
-/** Visible node ids under the filter, or null when the filter is inactive. */
+/** Visible node ids under the filter, or null when the filter is inactive
+ *  (criteria whose data is unavailable do not count toward activity). */
 export function computeGraphFilterVisibleIds(
 	snapshot: GraphFilterSnapshot,
 	filter: GraphFilter,
 	organization: GraphFilterOrganization,
 	topicOrganization: GraphFilterTopics,
+	available: GraphFilterAvailability = ALL_GRAPH_FILTER_DATA_AVAILABLE,
 ): Set<string> | null {
+	filter = applyGraphFilterAvailability(filter, available);
 	if (!isGraphFilterActive(filter)) return null;
 
 	const folderIds = expandFolders(filter.folders, organization);
-	const includeNotes = filter.folders.includes(NOTES_FOLDER_ID);
+	const includeNotes = filter.folders.includes(GRAPH_FILTER_NOTES_FOLDER_ID);
 	const chatIds = new Set(filter.chats);
 	const sourceKinds = new Set(filter.sourceKinds);
 	const nodeKinds = new Set(filter.nodeKinds);
@@ -141,7 +179,7 @@ export function computeGraphFilterVisibleIds(
 		for (const node of snapshot.nodes) {
 			const set = topicMembership.get(node.id);
 			const isUnassigned = !set || (unassigned.has(node.id) && !node.id.startsWith("arg_"));
-			if (isUnassigned) topicMembership.set(node.id, set ?? new Set()).get(node.id)!.add(UNASSIGNED_TOPIC_ID);
+			if (isUnassigned) topicMembership.set(node.id, set ?? new Set()).get(node.id)!.add(GRAPH_FILTER_UNASSIGNED_TOPIC_ID);
 		}
 	}
 
@@ -153,7 +191,7 @@ export function computeGraphFilterVisibleIds(
 			const created = Date.parse(node.createdAt);
 			if (!Number.isFinite(created) || created < filter.since) continue;
 		}
-		const sources = snapshot.nodeSessions[node.id] ?? [];
+		const sources = Object.hasOwn(snapshot.nodeSessions, node.id) ? snapshot.nodeSessions[node.id]! : [];
 		if (folderActive && !sources.some(matchesFolder)) continue;
 		if (chatIds.size > 0 && !sources.some((s) => chatIds.has(s))) continue;
 		if (sourceKinds.size > 0 && !sources.some(matchesKind)) continue;

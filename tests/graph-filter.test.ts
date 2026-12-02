@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
 	EMPTY_GRAPH_FILTER,
-	NOTES_FOLDER_ID,
-	UNASSIGNED_TOPIC_ID,
+	GRAPH_FILTER_NOTES_FOLDER_ID,
+	GRAPH_FILTER_UNASSIGNED_TOPIC_ID,
 	computeGraphFilterVisibleIds,
 	isGraphFilterActive,
 	sanitizeGraphFilter,
@@ -69,11 +69,11 @@ describe("graph filter", () => {
 	});
 
 	it("notes pseudo-folder matches notes sources", () => {
-		assert.deepEqual(run({ folders: [NOTES_FOLDER_ID] }), ["arg_2", "n_3", "n_4"]);
+		assert.deepEqual(run({ folders: [GRAPH_FILTER_NOTES_FOLDER_ID] }), ["arg_2", "n_3", "n_4"]);
 	});
 
 	it("ORs within folders including the notes pseudo-folder", () => {
-		assert.deepEqual(run({ folders: ["f_other", NOTES_FOLDER_ID] }), ["arg_2", "n_2", "n_3", "n_4"]);
+		assert.deepEqual(run({ folders: ["f_other", GRAPH_FILTER_NOTES_FOLDER_ID] }), ["arg_2", "n_2", "n_3", "n_4"]);
 	});
 
 	it("chat criterion matches specific chats; unplaced chats only via chats", () => {
@@ -100,20 +100,20 @@ describe("graph filter", () => {
 
 	it("topic criterion matches members and unassigned", () => {
 		assert.deepEqual(run({ topics: ["tp_b"] }), ["arg_2", "n_3"]);
-		assert.deepEqual(run({ topics: [UNASSIGNED_TOPIC_ID] }), ["n_4"]);
-		assert.deepEqual(run({ topics: ["tp_b", UNASSIGNED_TOPIC_ID], nodeKinds: ["proposition"] }), ["n_3", "n_4"]);
+		assert.deepEqual(run({ topics: [GRAPH_FILTER_UNASSIGNED_TOPIC_ID] }), ["n_4"]);
+		assert.deepEqual(run({ topics: ["tp_b", GRAPH_FILTER_UNASSIGNED_TOPIC_ID], nodeKinds: ["proposition"] }), ["n_3", "n_4"]);
 	});
 
 	it("implication nodes follow their cluster attachment, else are unassigned", () => {
 		assert.deepEqual(run({ topics: ["tp_a"] }), ["arg_1", "n_1", "n_2"]);
 		assert.deepEqual(run({ topics: ["tp_b"], nodeKinds: ["implication"] }), ["arg_2"]);
-		assert.deepEqual(run({ topics: [UNASSIGNED_TOPIC_ID], nodeKinds: ["implication"] }), []);
+		assert.deepEqual(run({ topics: [GRAPH_FILTER_UNASSIGNED_TOPIC_ID], nodeKinds: ["implication"] }), []);
 	});
 
 	it("an implication with no topic-assigned premises is unassigned", () => {
 		const out = computeGraphFilterVisibleIds(
 			snapshot,
-			{ ...EMPTY_GRAPH_FILTER, topics: [UNASSIGNED_TOPIC_ID], nodeKinds: ["implication"] },
+			{ ...EMPTY_GRAPH_FILTER, topics: [GRAPH_FILTER_UNASSIGNED_TOPIC_ID], nodeKinds: ["implication"] },
 			org,
 			{ topics: [{ id: "tp_x", members: ["n_4"] }], unassigned: [] },
 		);
@@ -123,7 +123,7 @@ describe("graph filter", () => {
 	it("nodes in no topic count as unassigned", () => {
 		const out = computeGraphFilterVisibleIds(
 			snapshot,
-			{ ...EMPTY_GRAPH_FILTER, topics: [UNASSIGNED_TOPIC_ID], nodeKinds: ["proposition"] },
+			{ ...EMPTY_GRAPH_FILTER, topics: [GRAPH_FILTER_UNASSIGNED_TOPIC_ID], nodeKinds: ["proposition"] },
 			org,
 			{ topics: [{ id: "tp_a", members: ["n_1"] }], unassigned: [] },
 		);
@@ -169,9 +169,9 @@ describe("sanitizeGraphFilter", () => {
 
 	it("keeps well-formed input", () => {
 		const f: GraphFilter = {
-			folders: ["f1", NOTES_FOLDER_ID],
+			folders: ["f1", GRAPH_FILTER_NOTES_FOLDER_ID],
 			chats: ["c1"],
-			topics: ["tp_a", UNASSIGNED_TOPIC_ID],
+			topics: ["tp_a", GRAPH_FILTER_UNASSIGNED_TOPIC_ID],
 			sourceKinds: ["notes"],
 			nodeKinds: ["proposition"],
 			since: 1000,
@@ -182,19 +182,60 @@ describe("sanitizeGraphFilter", () => {
 	it("prunes stale ids but keeps pseudo entries", () => {
 		const out = sanitizeGraphFilter(
 			{
-				folders: ["f1", "gone", NOTES_FOLDER_ID],
+				folders: ["f1", "gone", GRAPH_FILTER_NOTES_FOLDER_ID],
 				chats: ["c1", "gone"],
-				topics: ["tp_a", "gone", UNASSIGNED_TOPIC_ID],
+				topics: ["tp_a", "gone", GRAPH_FILTER_UNASSIGNED_TOPIC_ID],
 				since: 5,
 			},
 			{ folders: ["f1"], chats: ["c1"], topics: ["tp_a"] },
 		);
 		assert.deepEqual(out, {
 			...EMPTY_GRAPH_FILTER,
-			folders: ["f1", NOTES_FOLDER_ID],
+			folders: ["f1", GRAPH_FILTER_NOTES_FOLDER_ID],
 			chats: ["c1"],
-			topics: ["tp_a", UNASSIGNED_TOPIC_ID],
+			topics: ["tp_a", GRAPH_FILTER_UNASSIGNED_TOPIC_ID],
 			since: 5,
 		});
+	});
+
+	it("skips criteria whose backing data is unavailable", () => {
+		const f = { ...EMPTY_GRAPH_FILTER, folders: ["f_root"], topics: ["tp_a"], nodeKinds: ["proposition" as const] };
+		const none = { folders: false, chats: false, topics: false };
+		const out = (a: typeof none) => {
+			const v = computeGraphFilterVisibleIds(snapshot, f, org, topics, a);
+			return v === null ? null : [...v].sort();
+		};
+		assert.deepEqual(out(none), ["n_1", "n_2", "n_3", "n_4"]);
+		assert.deepEqual(out({ ...none, folders: true }), ["n_1", "n_3"]);
+		assert.deepEqual(out({ ...none, topics: true }), ["n_1", "n_2"]);
+		const onlyData = { ...EMPTY_GRAPH_FILTER, chats: ["chatA"], folders: ["f_root"] };
+		assert.equal(computeGraphFilterVisibleIds(snapshot, onlyData, org, topics, none), null);
+	});
+
+	it("reads nodeSessions and placements by own property", () => {
+		const snap = { nodes: [node("constructor"), node("n_1")], nodeSessions: { n_1: ["chatA"] }, chains: [] };
+		const out = computeGraphFilterVisibleIds(snap, { ...EMPTY_GRAPH_FILTER, chats: ["chatA"] }, org, topics);
+		assert.deepEqual([...out!], ["n_1"]);
+		const o2 = { folders: org.folders, placements: { chatA: { folderId: "f_root" } } };
+		const s2 = { nodes: [node("n_1")], nodeSessions: { n_1: ["toString"] }, chains: [] };
+		assert.deepEqual([...computeGraphFilterVisibleIds(s2, { ...EMPTY_GRAPH_FILTER, folders: ["f_root"] }, o2, topics)!], []);
+	});
+
+	it("expands folders linearly and terminates on cycles", () => {
+		const cyc = {
+			folders: [
+				{ id: "a", parentId: "b" },
+				{ id: "b", parentId: "a" },
+				{ id: "c", parentId: "b" },
+			],
+			placements: { chatA: { folderId: "c" } },
+		};
+		const out = computeGraphFilterVisibleIds(snapshot, { ...EMPTY_GRAPH_FILTER, folders: ["a"] }, cyc, topics);
+		assert.deepEqual([...out!].sort(), ["arg_1", "n_1", "n_3"]);
+	});
+
+	it("keeps the persisted pseudo-id values", () => {
+		assert.equal(GRAPH_FILTER_NOTES_FOLDER_ID, "__notes__");
+		assert.equal(GRAPH_FILTER_UNASSIGNED_TOPIC_ID, "__unassigned__");
 	});
 });

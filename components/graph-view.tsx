@@ -66,10 +66,10 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import {
-	GRAPH_FILTER_STORAGE_KEY,
 	GraphFilterEmptyState,
 	GraphFilterSection,
-	useGraphFilterData,
+	listStatus,
+	useGraphFilter,
 	type GraphFilterControls,
 } from "@/components/graph-filter-panel.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
@@ -108,11 +108,6 @@ import {
 	LINK_DISTANCE_RANGE,
 	LINK_STRENGTH_RANGE,
 	NODE_SIZE_LADDER,
-	EMPTY_GRAPH_FILTER,
-	computeGraphFilterVisibleIds,
-	isGraphFilterActive,
-	sanitizeGraphFilter,
-	type GraphFilter,
 	REGION_BITMAP_OPTIONS,
 	REGION_BLUR_LADDER,
 	fromLadderPosition,
@@ -128,6 +123,7 @@ import {
 	toOffSliderPosition,
 	toSliderPosition,
 } from "@/src/core";
+import { isGraphFilterActive } from "@/src/core";
 
 /** The uniform node look (no state classes — canvas wants hex, not oklch):
  *  the accent color, until the state model lands. */
@@ -517,6 +513,11 @@ function GraphSettingsControl({
 										topics={filterControls.data.topics}
 										shown={filterControls.shown}
 										total={filterControls.total}
+										status={{
+											org: listStatus(filterControls.data.orgLoaded, filterControls.data.orgTried),
+											topics: listStatus(filterControls.data.topicsLoaded, filterControls.data.topicsTried),
+										}}
+										onRetry={(l) => (l === "org" ? filterControls.data.retryOrg() : filterControls.data.retryTopics())}
 									/>
 									<div className="border-t border-border/60" />
 								</>
@@ -1111,74 +1112,11 @@ export function GraphView({
 
 	// The id set that survives the current search — consumed by the
 	// visibility feed and the "no matches" hint.
-	const [filter, setFilter] = useState<GraphFilter>(EMPTY_GRAPH_FILTER);
-	const [filterLoaded, setFilterLoaded] = useState(false);
-	const [filterPanelOpened, setFilterPanelOpened] = useState(false);
-	const filterActive = isGraphFilterActive(filter);
-	const filterData = useGraphFilterData(filterActive || filterPanelOpened);
-	useEffect(() => {
-		try {
-			const stored = localStorage.getItem(GRAPH_FILTER_STORAGE_KEY);
-			if (stored) setFilter(sanitizeGraphFilter(JSON.parse(stored)));
-		} catch {
-			// Corrupt or blocked storage → no filter.
-		}
-		setFilterLoaded(true);
-	}, []);
-	useEffect(() => {
-		if (!filterLoaded) return;
-		try {
-			if (isGraphFilterActive(filter)) localStorage.setItem(GRAPH_FILTER_STORAGE_KEY, JSON.stringify(filter));
-			else localStorage.removeItem(GRAPH_FILTER_STORAGE_KEY);
-		} catch {
-			// Best-effort persistence.
-		}
-	}, [filter, filterLoaded]);
-	// Prune stale ids once the respective lists are really known.
-	useEffect(() => {
-		if (!filterData.orgLoaded && !filterData.topicsLoaded) return;
-		setFilter((cur) => {
-			const clean = sanitizeGraphFilter(cur, {
-				folders: filterData.folders.map((f) => f.id),
-				chats: filterData.chats.map((c) => c.id),
-				topics: filterData.topics.map((t) => t.id),
-			});
-			const next: GraphFilter = {
-				...cur,
-				folders: filterData.orgLoaded ? clean.folders : cur.folders,
-				chats: filterData.orgLoaded ? clean.chats : cur.chats,
-				topics: filterData.topicsLoaded ? clean.topics : cur.topics,
-			};
-			return JSON.stringify(next) === JSON.stringify(cur) ? cur : next;
-		});
-	}, [filterData.orgLoaded, filterData.topicsLoaded, filterData.folders, filterData.chats, filterData.topics]);
-	const clearFilter = useCallback(() => setFilter({ ...EMPTY_GRAPH_FILTER }), []);
-	const openFilterPanel = useCallback(() => setFilterPanelOpened(true), []);
-	const filterVisible = useMemo(
-		() =>
-			snapshot
-				? computeGraphFilterVisibleIds(
-						snapshot,
-						filter,
-						{ folders: filterData.folders, placements: filterData.placements },
-						filterData.topicOrg ?? { topics: [], unassigned: [] },
-					)
-				: null,
-		[snapshot, filter, filterData.folders, filterData.placements, filterData.topicOrg],
-	);
+	const { filterVisible, filterEmpty, clear: clearFilter, controls: filterControls } = useGraphFilter(snapshot);
 	const visibleIds = useMemo(
 		() => combineNodeVisibility(snapshot?.nodes ?? [], query, filterVisible),
 		[snapshot, query, filterVisible],
 	);
-	const filterControls: GraphFilterControls = {
-		filter,
-		onChange: setFilter,
-		onClear: clearFilter,
-		data: filterData,
-		shown: visibleIds.size,
-		total: snapshot?.nodes.length ?? 0,
-		onOpen: openFilterPanel,
-	};
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1772,7 +1710,7 @@ export function GraphView({
 			))}
 			</div>
 
-			{!isEmpty && snapshot !== null && filterActive && filterData.settled && filterVisible !== null && filterVisible.size === 0 && (
+			{!isEmpty && filterEmpty && (
 				<GraphFilterEmptyState onClear={clearFilter} />
 			)}
 

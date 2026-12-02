@@ -14,7 +14,7 @@ import { GraphChromeRow, combineNodeVisibility } from "../components/graph-view.
 import { GraphFilterEmptyState, GraphFilterSection, sinceForDays, toggleInList } from "../components/graph-filter-panel.tsx";
 import type { GraphFilterControls } from "../components/graph-filter-panel.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
-import { EMPTY_GRAPH_FILTER, NOTES_FOLDER_ID } from "../src/core/graph-filter.ts";
+import { EMPTY_GRAPH_FILTER, GRAPH_FILTER_NOTES_FOLDER_ID } from "../src/core/graph-filter.ts";
 
 const noop = () => {};
 const BASE = {
@@ -39,7 +39,7 @@ describe("GraphFilterSection", () => {
 	});
 
 	it("shows count badges, the shown/total line and the clear action when active", () => {
-		const filter = { ...EMPTY_GRAPH_FILTER, folders: ["f1", NOTES_FOLDER_ID], nodeKinds: ["proposition" as const] };
+		const filter = { ...EMPTY_GRAPH_FILTER, folders: ["f1", GRAPH_FILTER_NOTES_FOLDER_ID], nodeKinds: ["proposition" as const] };
 		const html = render(createElement(GraphFilterSection, { ...BASE, filter, shown: 2, total: 9 }));
 		assert.equal(html.split('data-testid="graph-filter-count"').length - 1, 2);
 		assert.ok(html.includes("2 of 9 nodes shown") || html.replace(/<!-- -->/g, "").includes("2 of 9 nodes shown"));
@@ -53,6 +53,30 @@ describe("GraphFilterSection", () => {
 		assert.ok(html.includes('data-testid="graph-filter-empty"'));
 		assert.ok(html.includes("Clear filters"));
 		assert.ok(render(createElement(GraphFilterEmptyState, { onClear: noop })).includes("No nodes match"));
+	});
+});
+
+describe("GraphFilterSection availability + a11y", () => {
+	const ready = { org: "ready" as const, topics: "ready" as const };
+	it("shows a retry notice only for an active criterion whose list failed", () => {
+		const filter = { ...EMPTY_GRAPH_FILTER, topics: ["tp_1"] };
+		const failed = render(createElement(GraphFilterSection, { ...BASE, filter, status: { org: "failed", topics: "failed" } }));
+		assert.ok(failed.includes('data-testid="graph-filter-unavailable-topics"'));
+		assert.ok(!failed.includes('data-testid="graph-filter-unavailable-org"'));
+		assert.ok(failed.includes("Retry") && failed.includes("filter not applied"));
+		const loading = render(createElement(GraphFilterSection, { ...BASE, filter, status: { org: "ready", topics: "loading" } }));
+		assert.ok(loading.includes("Loading topics") && !loading.includes("Retry"));
+		const ok = render(createElement(GraphFilterSection, { ...BASE, filter, status: ready }));
+		assert.ok(!ok.includes("graph-filter-unavailable"));
+	});
+
+	it("wires aria-controls, a radio fieldset legend and hides the funnel icon", () => {
+		const html = render(createElement(GraphFilterSection, BASE));
+		const ids = [...html.matchAll(/aria-controls="([^"]+)"/g)].map((m) => m[1]!);
+		assert.equal(ids.length, 6);
+		for (const id of ids) assert.ok(html.includes(`id="${id}"`), id);
+		assert.ok(/<svg[^>]*lucide-funnel[^>]*>/.test(html));
+		assert.ok(/<svg(?=[^>]*lucide-funnel)[^>]*aria-hidden="true"/.test(html));
 	});
 });
 
@@ -75,7 +99,8 @@ describe("gear indicator", () => {
 		onClear: noop,
 		data: {
 			folders: [], chats: [], topics: [], placements: {}, topicOrg: null,
-			orgLoaded: false, topicsLoaded: false, settled: false,
+			orgLoaded: false, topicsLoaded: false, orgTried: false, topicsTried: false, settled: false,
+			retryOrg: noop, retryTopics: noop,
 		},
 		shown: 1,
 		total: 2,
