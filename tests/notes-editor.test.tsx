@@ -227,6 +227,16 @@ describe("notes editor", () => {
 		view.dispatch({ selection: { anchor: 5 } });
 		assert.ok(view.contentDOM.textContent!.includes("```mermaid"), "the cursor in it shows its source");
 	});
+	it("gives two titled mermaid charts in one note distinct svg ids", async () => {
+		const chart = (title: string) => "```mermaid\ngraph TD\n  accTitle: " + title + "\n  accDescr: About " + title + "\n  A-->B\n```\n\n";
+		const { view } = await mount(chart("First chart") + chart("Second chart") + "after");
+		for (let i = 0; i < 100 && view.contentDOM.querySelectorAll(".lh-note-mermaid svg.pele").length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+		const svgs = [...view.contentDOM.querySelectorAll(".lh-note-mermaid svg.pele")];
+		assert.equal(svgs.length, 2, "both charts are drawn");
+		const ids = [...view.contentDOM.querySelectorAll(".lh-note-mermaid [id]")].map((el) => el.id);
+		assert.ok(ids.length >= 2, "the titled charts carry ids");
+		assert.equal(new Set(ids).size, ids.length, "no id is shared between the charts");
+	});
 	it("styles Markdown, with the marks the cursor shows", async () => {
 		const { view } = await mount("**bold** text");
 		await focus(view);

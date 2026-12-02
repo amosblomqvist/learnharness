@@ -155,33 +155,66 @@ function inBlockquote(node: SyntaxNode): boolean {
 	return false;
 }
 
-/** Mermaid charts by source: the svg, or null if it can't be drawn. */
+/** Mermaid charts by source, for the current font epoch: the svg, or null if it can't be drawn. */
 const charts = new Map<string, string | null>();
 /** Charts being drawn, with the editors to redraw when each is done. */
 const drawing = new Map<string, Set<EditorView>>();
 const chartDrawn = StateEffect.define<null>();
+/** Editors showing charts, redrawn when webfonts finish loading since the charts were measured. */
+const chartViews = new Set<EditorView>();
+let fontEpoch = 0;
+let watchingFonts = false;
+
+function watchFonts() {
+	if (watchingFonts || typeof document === "undefined" || !document.fonts?.addEventListener) return;
+	watchingFonts = true;
+	document.fonts.addEventListener("loadingdone", () => {
+		fontEpoch++;
+		charts.clear();
+		for (const v of chartViews) {
+			if (!v.dom.isConnected) chartViews.delete(v);
+			else v.dispatch({ effects: chartDrawn.of(null) });
+		}
+	});
+}
+
+const chartKey = (chart: string) => `${fontEpoch}\0${chart}`;
+
+/** A short deterministic id prefix per chart source, so titled charts in one note never share svg ids. */
+function chartPrefix(chart: string): string {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < chart.length; i++) h = Math.imul(h ^ chart.charCodeAt(i), 0x01000193);
+	return `note-${(h >>> 0).toString(36)}`;
+}
 
 /** Draws a chart with the chat's renderer, then redraws the notes, which measures its new height. */
 function drawChart(view: EditorView, chart: string) {
-	if (charts.has(chart)) return;
-	const views = drawing.get(chart);
+	watchFonts();
+	chartViews.add(view);
+	const key = chartKey(chart);
+	if (charts.has(key)) return;
+	const views = drawing.get(key);
 	if (views) return void views.add(view);
-	drawing.set(chart, new Set([view]));
+	drawing.set(key, new Set([view]));
 	// Loaded on first use. A chart that can't be drawn keeps showing its code.
 	import("@/components/mermaid-render")
 		.then(({ renderMermaid, resolvedChartFont }) => {
-			const { svg, error } = renderMermaid(chart, resolvedChartFont(view.dom) ?? "sans-serif", "note");
+			const { svg, error } = renderMermaid(chart, resolvedChartFont(view.dom) ?? "sans-serif", chartPrefix(chart));
 			if (error !== null) throw new Error(error);
 			return svg;
 		})
 		.then(
 			(svg) => {
-				charts.set(chart, svg);
-				for (const v of drawing.get(chart)!) v.dispatch({ effects: chartDrawn.of(null) });
+				if (key !== chartKey(chart)) {
+					for (const v of drawing.get(key)!) drawChart(v, chart);
+					return;
+				}
+				charts.set(key, svg);
+				for (const v of drawing.get(key)!) v.dispatch({ effects: chartDrawn.of(null) });
 			},
-			() => void charts.set(chart, null),
+			() => void (key === chartKey(chart) && charts.set(key, null)),
 		)
-		.finally(() => drawing.delete(chart));
+		.finally(() => drawing.delete(key));
 }
 
 /** A code block, a mermaid chart or a rule, drawn; in a quote it keeps the quote's bar. */
@@ -194,7 +227,7 @@ class BlockWidget extends WidgetType {
 		readonly quoted: boolean,
 	) {
 		super();
-		this.svg = kind === "mermaid" ? (charts.get(text) ?? null) : null;
+		this.svg = kind === "mermaid" ? (charts.get(chartKey(text)) ?? null) : null;
 	}
 
 	eq(other: BlockWidget): boolean {
