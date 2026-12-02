@@ -150,9 +150,9 @@ export interface CoverageEntry {
 	/** sha256 of the message's view lines — "covered" means exactly this. */
 	fp: string;
 	/** Token estimate of the view `fp` hashes (the run's start-time
-	 *  snapshot) — display + budgeting. CJK-aware since 2026-12-01 (a CJK
-	 *  character is one token, any other character a quarter); older rows
-	 *  hold chars/4. */
+	 *  snapshot) — display + budgeting. CJK-aware (a CJK character is one
+	 *  token, any other character a quarter); rows written before that
+	 *  estimate hold chars/4. */
 	tokens: number;
 	/** ISO — when this message's last extraction run merged. */
 	foldedAt: string;
