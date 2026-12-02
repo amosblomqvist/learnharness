@@ -24,6 +24,7 @@ import type { ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens } from "@/components/usage-format";
 import { SearchMenuList } from "./search-menu-list";
+import { SearchField } from "@/components/ui/search-field";
 import { claudeRank } from "@/components/claude-defaults";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
@@ -180,7 +181,9 @@ export function ProviderMenuList({
 
 	return (
 		<>
-			<input
+			<SearchField
+				variant="menu"
+				className="mb-1.5"
 				ref={searchRef}
 				data-testid="provider-search"
 				value={query}
@@ -208,7 +211,6 @@ export function ProviderMenuList({
 					}
 				}}
 				placeholder="Search providers…"
-				className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 			/>
 			{results.length === 0 && (
 				<div className="px-2 py-3 text-center text-muted-foreground">No providers match.</div>
@@ -310,7 +312,9 @@ export function FontMenuList({
 
 	return (
 		<>
-			<input
+			<SearchField
+				variant="menu"
+				className="mb-1.5"
 				ref={searchRef}
 				data-testid="font-search"
 				value={query}
@@ -338,7 +342,6 @@ export function FontMenuList({
 					}
 				}}
 				placeholder="Search fonts…"
-				className="lh-input mb-1.5 w-full rounded-lg border bg-background px-2 py-1.5 text-foreground outline-none focus:ring-1 focus:ring-ring"
 			/>
 			{!families && <div className="px-2 py-3 text-center text-muted-foreground">Loading fonts…</div>}
 			<ul ref={listRef} data-testid="font-list" className="flex max-h-72 flex-col overflow-y-auto px-1">

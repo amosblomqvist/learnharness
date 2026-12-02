@@ -378,7 +378,7 @@ export function SettingsDialogBody({
 			aria-modal="true"
 			aria-label="Settings"
 			data-testid="settings-dialog"
-			className="settings-dialog-pop flex h-[640px] max-h-[85vh] w-[920px] max-w-[90vw] flex-col overflow-hidden rounded-lg border border-border bg-background"
+			className="settings-dialog-pop flex h-[640px] max-h-[85vh] w-[920px] max-w-[min(90vw,calc(100vw-2rem))] flex-col max-md:max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-background"
 			onClick={(e) => e.stopPropagation()}
 		>
 			{/* Header — the app's quiet CMU title language. */}
@@ -416,7 +416,7 @@ export function SettingsDialogBody({
 				<nav
 					aria-label="Settings sections"
 					data-testid="settings-nav"
-					className="flex min-h-0 w-52 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2"
+					className="flex min-h-0 w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2 md:w-52"
 				>
 					{SETTINGS_SECTIONS.map((s) => (
 						<div key={s.id} className="shrink-0">

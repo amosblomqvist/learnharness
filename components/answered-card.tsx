@@ -38,7 +38,15 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * client — the card reveals his answer, the committed correct answer, and
  * the explanation, with NO verdict chips (owner ruling 2026-09-27).
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
+export function AnsweredCard({ answer: savedAnswer, input, toolCallId, animate = false }: {
+	answer: QuestionAnswerData;
+	input?: unknown;
+	toolCallId?: string;
+	/** Just answered while you watch: the grading plays in (the marks pop,
+	 *  the other options fade, the verdict and explanation follow).
+	 *  History renders still. */
+	animate?: boolean;
+}) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 
@@ -149,7 +157,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		)}
 		<div
 			ref={cardRef}
-			className="rounded-md border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0"
+			className={cn("rounded-md border bg-card p-4 text-card-foreground [&>*:last-child]:mb-0", animate && "jlt-graded")}
 			data-testid="answered-card"
 			data-verdict={verdict ?? undefined}
 			data-question-layout={columns ? "columns" : "stacked"}
@@ -203,8 +211,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 										</ToolContentResponse>
 									)}
 								</span>
-								{key && <span aria-label="Correct answer" className="shrink-0 font-ui text-sm font-medium text-ok">✓</span>}
-								{wrong && <span aria-label="Wrong" className="shrink-0 font-ui text-sm font-medium text-bad">×</span>}
+								{key && <span aria-label="Correct answer" className="jlt-mark shrink-0 font-ui text-sm font-medium text-ok">✓</span>}
+								{wrong && <span aria-label="Wrong" className="jlt-mark shrink-0 font-ui text-sm font-medium text-bad">×</span>}
 							</div>
 						);
 					})}

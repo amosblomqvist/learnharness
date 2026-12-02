@@ -234,6 +234,36 @@ body {
 	font-family: var(--font-ui);
 }
 
+/* Search boxes draw their own clear button (components/ui/search-field.tsx):
+   no native one, no native magnifier. */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+	-webkit-appearance: none;
+	appearance: none;
+}
+
+/* Anything you can click shows the hand (owner, 2026-12-02; Tailwind v4's
+   reset leaves buttons on the arrow). In the base layer, so a control's own
+   cursor-* class (grab, not-allowed, default) still wins. */
+@layer base {
+	button:not(:disabled):not([aria-disabled="true"]),
+	[role="button"]:not([aria-disabled="true"]),
+	[role="menuitem"]:not([aria-disabled="true"]),
+	[role="menuitemradio"]:not([aria-disabled="true"]),
+	[role="menuitemcheckbox"]:not([aria-disabled="true"]),
+	[role="option"]:not([aria-disabled="true"]),
+	[role="tab"]:not([aria-disabled="true"]),
+	[role="switch"]:not([aria-disabled="true"]),
+	[role="radio"]:not([aria-disabled="true"]),
+	[role="checkbox"]:not([aria-disabled="true"]),
+	input[type="checkbox"]:not(:disabled),
+	input[type="radio"]:not(:disabled),
+	select:not(:disabled),
+	summary {
+		cursor: pointer;
+	}
+}
+
 /* Teaching prose (the markdown renderer's container gets .lh-prose):
    Source Sans 3 with the size/leading tokens; emphasis color bound to
    the settings-ready tokens. */
@@ -1133,4 +1163,81 @@ body {
 .jlt-reveal-in { animation: jlt-reveal-in 220ms var(--jlt-ease) both; }
 @media (prefers-reduced-motion: reduce) {
 	.jlt-reveal-in { animation: none; }
+}
+
+/* ── Lesson pages (components/lesson-outline.tsx, chat.tsx) ──────────────
+   A page turn slides a few pixels in the reading direction and fades;
+   going back slides the other way. The heading settles in just after. */
+@keyframes jlt-page-forward {
+	from { opacity: 0; transform: translateX(14px); }
+	to { opacity: 1; transform: none; }
+}
+@keyframes jlt-page-back {
+	from { opacity: 0; transform: translateX(-14px); }
+	to { opacity: 1; transform: none; }
+}
+.jlt-page[data-turn="forward"] { animation: jlt-page-forward 240ms var(--jlt-ease) both; }
+.jlt-page[data-turn="back"] { animation: jlt-page-back 240ms var(--jlt-ease) both; }
+@keyframes jlt-heading-in {
+	from { opacity: 0; transform: translateY(6px); }
+	to { opacity: 1; transform: none; }
+}
+.jlt-page[data-turn] .jlt-part-heading { animation: jlt-heading-in 320ms 60ms var(--jlt-ease) both; }
+
+/* The outline rail slides in from the right like the side panels; its
+   current-part marker is a 2px off-white rule that glides between rows. */
+.jlt-outline-marker {
+	transition: transform 260ms var(--jlt-ease), height 260ms var(--jlt-ease), opacity 160ms ease;
+}
+/* A step finished while you watch: its check mark draws in. */
+@keyframes jlt-check-draw {
+	from { stroke-dashoffset: 24; opacity: 0.4; }
+	to { stroke-dashoffset: 0; opacity: 1; }
+}
+.jlt-check-new path { stroke-dasharray: 24; animation: jlt-check-draw 420ms 120ms var(--jlt-ease-out) both; }
+/* The top bar's segments fill as steps are passed. */
+.jlt-progress-segment { transition: background-color 400ms var(--jlt-ease-out); }
+
+/* Picking an answer: its number badge gives a small pop. */
+@keyframes jlt-mark-pop {
+	0% { transform: scale(1); }
+	40% { transform: scale(1.18); }
+	100% { transform: scale(1); }
+}
+[aria-checked="true"] > [data-option-number] { animation: jlt-mark-pop 220ms var(--jlt-ease-out); }
+
+/* Grading (components/answered-card.tsx, animate): the marks pop in, the
+   options that don't matter fade back, then the verdict and the
+   explanation follow. */
+@keyframes jlt-fade-back {
+	from { opacity: 1; }
+	to { opacity: 0.45; }
+}
+@keyframes jlt-rise-in {
+	from { opacity: 0; transform: translateY(4px); }
+	to { opacity: 1; transform: none; }
+}
+@keyframes jlt-mark-in {
+	0% { opacity: 0; transform: scale(0.4); }
+	60% { opacity: 1; transform: scale(1.25); }
+	100% { opacity: 1; transform: scale(1); }
+}
+.jlt-graded [data-answer-state="other"] { animation: jlt-fade-back 360ms 120ms ease both; }
+.jlt-graded [data-answer-state="correct"],
+.jlt-graded [data-answer-state="wrong"] { transition: border-color 300ms ease; }
+.jlt-graded .jlt-mark { display: inline-block; animation: jlt-mark-in 360ms 160ms var(--jlt-ease-out) both; }
+.jlt-graded [data-testid="answered-verdict"] { animation: jlt-rise-in 280ms 260ms var(--jlt-ease) both; }
+.jlt-graded ~ [data-testid="answered-explanation"],
+.jlt-graded [data-testid="answered-explanation"] { animation: jlt-rise-in 320ms 360ms var(--jlt-ease) both; }
+
+@media (prefers-reduced-motion: reduce) {
+	.jlt-page[data-turn="forward"],
+	.jlt-page[data-turn="back"],
+	.jlt-page[data-turn] .jlt-part-heading,
+	.jlt-graded [data-testid="answered-verdict"],
+	.jlt-graded [data-testid="answered-explanation"] { animation: chrome-fade-in 160ms ease both; }
+	.jlt-graded .jlt-mark,
+	[aria-checked="true"] > [data-option-number] { animation: none; }
+	.jlt-check-new path { animation: none; }
+	.jlt-outline-marker { transition: opacity 160ms ease; }
 }

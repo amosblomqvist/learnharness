@@ -56,9 +56,12 @@ export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
  * keeps the query/reading position; changing sessions resets all local state.
  * The bar lives outside scopeRef, so it never finds its own query or count. */
-export function SessionFind({ scopeRef, scrollContextRef }: {
+export function SessionFind({ scopeRef, scrollContextRef, onOpenChange }: {
 	scopeRef: RefObject<HTMLDivElement | null>;
 	scrollContextRef: RefObject<SessionScrollContext | null>;
+	/** The bar opened or closed; on close, `match` is the node of the
+	 *  current match (a paged lesson opens the page that holds it). */
+	onOpenChange?: (open: boolean, match: Node | null) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [open, setOpen] = useState(false);
@@ -72,9 +75,17 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	const identityRef = useRef<SessionRangeIdentity | null>(null);
 	const lastQueryRef = useRef<string | null>(null);
 
+	const onOpenChangeRef = useRef(onOpenChange);
+	onOpenChangeRef.current = onOpenChange;
+	useEffect(() => {
+		if (open) onOpenChangeRef.current?.(true, null);
+	}, [open]);
+
 	const close = useCallback(() => {
+		const match = rangesRef.current[indexRef.current]?.startContainer ?? null;
 		clearSessionFindHighlights();
 		setOpen(false);
+		onOpenChangeRef.current?.(false, match);
 		if (isInteractionScopeEligible(previousFocus.current, controller)) previousFocus.current!.focus({ preventScroll: true });
 	}, [controller]);
 
@@ -155,13 +166,13 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 	};
 
 	if (!open) return null;
-	const buttonClass = "flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40";
+	const buttonClass = "flex size-6 shrink-0 items-center justify-center rounded-sm text-jlt-mute transition-colors duration-100 hover:bg-jlt-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-40";
 	return (
 		<div
 			role="search"
 			aria-label="Session Find"
 			data-testid="session-find"
-			className="lh-no-drag flex h-10 shrink-0 items-center gap-2 border-b border-border px-6 font-ui text-sm"
+			className="lh-no-drag flex h-10 shrink-0 items-center gap-2 border-b border-border pl-4 pr-3 font-ui text-[13px]"
 			onKeyDown={(event) => {
 				if (event.key === "Enter") {
 					event.stopPropagation(); // NEVER reach question/global Enter submits.
@@ -177,7 +188,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 				}
 			}}
 		>
-			<SearchIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+			<SearchIcon className="size-3.5 shrink-0 text-jlt-mute" aria-hidden />
 			<input
 				ref={inputRef}
 				aria-label="Find in session"
@@ -185,21 +196,21 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 				value={query}
 				onChange={(event) => setQuery(event.target.value)}
 				spellCheck={false}
-				className="lh-input min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+				className="h-full min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-jlt-faint"
 			/>
-			<output aria-live="polite" data-testid="session-find-count" className="shrink-0 text-xs tabular-nums text-muted-foreground">
+			<output aria-live="polite" data-testid="session-find-count" className="shrink-0 pr-1 font-mono text-[11px] tabular-nums text-jlt-mute">
 				{query ? `${result.index + 1}/${result.count}` : ""}
 			</output>
 			<button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" className={buttonClass}
 				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(-1)}>
-				<ChevronUpIcon className="size-4" aria-hidden />
+				<ChevronUpIcon className="size-3.5" aria-hidden />
 			</button>
 			<button type="button" aria-label="Next match" title="Next match (Enter)" className={buttonClass}
 				disabled={!result.count} onMouseDown={(event) => event.preventDefault()} onClick={() => step(1)}>
-				<ChevronDownIcon className="size-4" aria-hidden />
+				<ChevronDownIcon className="size-3.5" aria-hidden />
 			</button>
 			<button type="button" aria-label="Close Find" title="Close Find (Esc)" className={buttonClass} onClick={close}>
-				<XIcon className="size-4" aria-hidden />
+				<XIcon className="size-3.5" aria-hidden />
 			</button>
 		</div>
 	);

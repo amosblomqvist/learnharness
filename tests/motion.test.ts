@@ -23,7 +23,15 @@ test("the graph search results don't pop in while you type", () => {
 test("buttons transition only what changes, never `all`", () => {
 	const button = read("components/ui/button.tsx");
 	assert.doesNotMatch(button, /transition-all/);
-	assert.match(button, /transition-\[color,background-color,border-color,box-shadow,opacity\]/);
+	assert.match(button, /transition-\[color,background-color,border-color,box-shadow,opacity,transform\]/);
+	// The press (2026-12-02): every enabled button gives under the pointer.
+	assert.match(button, /enabled:active:scale-\[0\.97\]/);
+});
+
+test("lesson pages turn, and grading plays in, with the house curves and a reduced-motion fallback", () => {
+	assert.match(css, /\.jlt-page\[data-turn="forward"\] \{ animation: jlt-page-forward 240ms var\(--jlt-ease\) both; \}/);
+	assert.match(css, /\.jlt-graded \.jlt-mark \{[^}]*var\(--jlt-ease-out\)/);
+	assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[^@]*\.jlt-page\[data-turn="forward"\],/);
 });
 
 test("the sidebar slide stops when the system asks for reduced motion", () => {

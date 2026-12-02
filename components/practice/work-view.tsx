@@ -42,7 +42,7 @@ export function WorkView({ set, elapsed, onChange }: { set: PracticeSet; elapsed
 						className="font-ui text-[13px] text-jlt-mute underline-offset-2 transition-colors hover:text-foreground hover:underline">Answer in the app instead</button>
 				</div>
 			</div>
-			<aside className="flex w-[22rem] shrink-0 flex-col gap-2 border-l border-border px-4 py-5">
+			<aside className="flex w-[min(22rem,45vw)] shrink-0 flex-col gap-2 border-l border-border px-4 py-5">
 				<h3 className="mb-1 font-ui text-[13px] text-jlt-mute">Your work</h3>
 				{files.map((f) => (
 					<FileRow key={f.id} file={f} action="Remove" onRemove={grading ? undefined : () => setFiles((list) => list.filter((x) => x.id !== f.id))} />
