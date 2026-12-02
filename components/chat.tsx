@@ -2800,6 +2800,18 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 	return null;
 }
 
+/** The dock wrapper's painted offset, read BEFORE an animation is cancelled.
+ *  A reversal mid-slide (the pointer reaching the bottom edge while the sheet
+ *  leaves) has to continue from where the sheet actually is, not from the next
+ *  state's nominal start. The dock's own animations only ever write pixels, so
+ *  there is no percentage to resolve here. */
+function paintedDockOffset(el: HTMLElement) {
+	const cs = getComputedStyle(el);
+	const y = Number.parseFloat(cs.translate.split(" ")[1] ?? "0");
+	const opacity = Number.parseFloat(cs.opacity);
+	return { y: Number.isFinite(y) ? y : 0, opacity: Number.isFinite(opacity) ? opacity : 1 };
+}
+
 export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence,
 	pending,
@@ -3217,34 +3229,72 @@ export function DockOverlay({
 		};
 	}, [hideWhenAway]);
 
-	// A fold asked for from OUTSIDE the dock (a click on the board, a wheel past
-	// the question's end) must animate like the collapse button does. The morph
-	// is 120ms; holding the dock in place keeps the away-slide from starting on
-	// top of it, which is what made those folds look like a cut.
-	const [folding, setFolding] = useState(false);
-	// A fold parks the bar (owner, 2026-12-02: folding with the pointer over the
-	// question "skips transitioning through the dock", while folding from the
-	// transcript collapsed to the bar and THEN slid the bar out — "in a pretty
-	// jarring way", the first being desirable). Over the question the pointer sits
-	// in the stay box, so that fold simply ends on the bar; from the transcript the
-	// pointer is far away and the away-slide started 260ms after the collapse. So a
-	// fold now counts as a reason to stay, and only a pointer move away from the
-	// dock hands it back to the auto-hide.
-	const [parked, setParked] = useState(false);
-	const foldTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
-	const foldSheet = () => {
-		setFolding(true);
-		setParked(true);
-		clearTimeout(foldTimerRef.current);
-		foldTimerRef.current = setTimeout(() => setFolding(false), 260);
-		stampFoldIntent();
-		setExpanded(false);
-	};
-	useEffect(() => () => clearTimeout(foldTimerRef.current), []);
-
-	const dockAway = !!hideWhenAway && !expanded && !nearEdge && !focusInside && !folding && !parked;
+	// The dock's ONE visual state (owner + oracle review, 2026-12-02). The
+	// upstream dock had a single axis — `expanded` — and one engine: WAAPI, from
+	// layout effects. Board mode added a second axis (`dockAway`) driven by a CSS
+	// transition, then two timers (`folding`, 260ms; `parked`, cleared on
+	// `mousemove`) whose only job was to stop a percentage translate from riding
+	// a shrinking height. Two engines on nested elements is what made the fold
+	// look like a cut and then like a cut followed by a separate slide, and a
+	// missed event left a latch disagreeing with `expanded`.
+	//
+	// So: derive ONE state on render, and animate it with ONE controller below.
+	//   expanded  a question card or the composer owns the dock
+	//   collapsed the fold's bar, at rest
+	//   hidden    the bar below the window edge (the macOS-style auto-hide)
+	// `expanded` is the whole of the first term, not `ownsDock && expanded`,
+	// because the composer between turns is expanded too and must not slide away.
+	const visualState: "expanded" | "collapsed" | "hidden" = expanded
+		? "expanded"
+		: hideWhenAway && !nearEdge && !focusInside
+			? "hidden"
+			: "collapsed";
+	const dockAway = visualState === "hidden";
 	const dockAwayRef = useRef(dockAway);
 	dockAwayRef.current = dockAway;
+
+	// The wrapper's translate/opacity is the ONLY thing that moves the dock out of
+	// the window, and it moves in pixels, never a percentage of a box that is
+	// animating at the same time. Durations follow the upstream morph (the fold
+	// itself stays the 120ms height morph + 160ms content fade): the exit is a
+	// touch longer than the morph so one motion covers it, and the arrival longer
+	// again so it reads as the sheet rising into place.
+	const outerRef = useRef<HTMLDivElement>(null);
+	const prevVisualStateRef = useRef(visualState);
+	useIsoLayoutEffect(() => {
+		const outer = outerRef.current;
+		if (!outer) return;
+		const previous = prevVisualStateRef.current;
+		prevVisualStateRef.current = visualState;
+		// The vertical layout keeps the upstream machine untouched: no second
+		// axis, nothing to translate.
+		if (!hideWhenAway || previous === visualState) return;
+		const reduced = typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		// Read the painted offset first: cancelling drops a `forwards` fill, so a
+		// mid-flight reversal would snap before the new animation starts.
+		const from = paintedDockOffset(outer);
+		for (const animation of outer.getAnimations()) animation.cancel();
+		// Hiding means clearing the wrapper's own box, in pixels, whatever its
+		// height is at this instant.
+		const toY = visualState === "hidden" ? outer.offsetHeight : 0;
+		const toOpacity = visualState === "hidden" ? 0 : 1;
+		const duration = reduced ? 0 : visualState === "expanded" ? 200 : visualState === "hidden" ? 180 : 160;
+		outer.style.translate = "";
+		outer.style.opacity = "";
+		if (duration === 0) {
+			outer.style.translate = `0 ${toY}px`;
+			outer.style.opacity = String(toOpacity);
+			return;
+		}
+		outer.animate(
+			[
+				{ translate: `0 ${from.y}px`, opacity: from.opacity },
+				{ translate: `0 ${toY}px`, opacity: toOpacity },
+			],
+			{ duration, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "forwards" },
+		);
+	}, [visualState, hideWhenAway]);
 
 	useEffect(() => {
 		if (!hideWhenAway) return;
@@ -3280,11 +3330,9 @@ export function DockOverlay({
 					&& event.clientX >= box.left - STAY_MARGIN && event.clientX <= box.right + STAY_MARGIN
 					&& event.clientY >= box.top - STAY_MARGIN && event.clientY <= box.bottom + STAY_MARGIN;
 			});
+			// The boxes alone decide: a fold no longer needs a park, because the
+			// wrapper's slide is derived from this state, not sequenced by a timer.
 			setNearEdge(atEdge || onDock);
-			// Any pointer move ends a fold's park (see foldSheet): from then on the
-			// usual edge/stay boxes decide again, so the bar slides away the moment the
-			// learner moves off it.
-			setParked(false);
 		};
 		window.addEventListener("mousemove", onMove, { passive: true });
 		return () => window.removeEventListener("mousemove", onMove);
@@ -3382,7 +3430,10 @@ export function DockOverlay({
 			// is therefore always an upward intention, never a by-product of reaching
 			// an end.
 			if (delta >= 0) return;
-			foldSheet();
+			// The same two lines the dock's own wheel handler runs (:3327): one
+			// fold, one state change, no sequencing.
+			stampFoldIntent();
+			setExpanded(false);
 		};
 		// A pointer-down on the board folds the sheet too (owner, 2026-12-01:
 		// "if clicking the board whern question is expanded should collapse").
@@ -3390,7 +3441,8 @@ export function DockOverlay({
 			if (!expanded || event.button !== 0) return;
 			const target = event.target as Node | null;
 			if (!target || root.contains(target) || onPopup(target)) return;
-			foldSheet();
+			stampFoldIntent();
+			setExpanded(false);
 		};
 		window.addEventListener("wheel", onWheel, { passive: false, capture: true });
 		window.addEventListener("pointerdown", onPointerDown, { capture: true });
@@ -3618,14 +3670,14 @@ export function DockOverlay({
 			   and dock. so bottom center, drop custom pill, spacing columns and
 			   custom animations"): the dock sits across the bottom of the window on
 			   its band, wherever it is shown. */
-			className={cn(
-				"pointer-events-none absolute inset-x-0 bottom-0 duration-300 ease-out",
-				/* Tailwind v4's translate utilities set the `translate` property, not
-				   `transform`: without it in the list the dock only faded and read as
-				   vanishing (owner, 2026-11-29: "dock disappears abruptly"). */
-				"transition-[translate,transform,opacity] motion-reduce:transition-none",
-				dockAway && "translate-y-full opacity-0",
-			)}
+			ref={outerRef}
+			/* No `transition-*` and no `translate-y-full opacity-0` here (owner +
+			   oracle review, 2026-12-02): a CSS transition starts from a style-recalc
+			   timestamp, so a heavy React commit ate the first frames of it, and a
+			   percentage translate resolved against a box whose height was animating
+			   at the same time. The controller above owns translate/opacity in
+			   pixels, post-commit, like the height morph. */
+			className="pointer-events-none absolute inset-x-0 bottom-0"
 			style={{ right: sbInset }}
 		>
 			<div
