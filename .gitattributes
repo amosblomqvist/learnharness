@@ -1,0 +1,19 @@
+# Line endings: every text file is LF, in the repository and in the working
+# tree, on every platform (Windows checkouts included). Git converts any CRLF
+# written by an editor or a script to LF when the file is staged.
+* text=auto eol=lf
+
+# Binary assets: never touched by line-ending conversion.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.zip binary
