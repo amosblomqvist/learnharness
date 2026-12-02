@@ -166,7 +166,7 @@ brief: string;
 
 Pages the reader actually READ — extract or render output entered the
 loop (the honest count for the UI badge; search-hit snippets don't
-count — sources v1 split, 2026-09-19, after the "78 pages consulted"
+count — after the "78 pages consulted"
 overstatement on a long-book search-first read).
 
 ```ts

@@ -57,7 +57,7 @@ export type SearchEngineId = (typeof SEARCH_ENGINES)[number]["id"];
 
 Public SDK type, exported as `SearchHit`. Import with `import type`; the SDK has no runtime exports.
 
-The search-provider port (search port + model slots wave, 2026-09-20).
+The search-provider port.
 
 Search engines are pluggable behind ONE seam: the settings record names a
 preferred engine (agent.search.engine — optional), keys live in the auth
