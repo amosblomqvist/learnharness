@@ -49,9 +49,6 @@ describe("resolveSettings", () => {
 		assert.equal(eff.models.strong, null);
 		assert.equal(eff.models.cheap, null);
 		assert.equal(eff.models.vision, null);
-		assert.equal(eff.appearance.theme, "default");
-		assert.equal(eff.appearance.background, null);
-		assert.deepEqual(eff.appearance.colors, {});
 		assert.equal(eff.appearance.fontFamily, null);
 		assert.equal(eff.appearance.proseFontSize, 18);
 		assert.equal(eff.appearance.sessionNameSerif, true);
@@ -69,7 +66,7 @@ describe("resolveSettings", () => {
 				prompts: { "system-prompt.md": true },
 				search: { engine: "tavily" },
 			},
-			appearance: { theme: "rose-pine-dawn", colors: { warning: "#eeeeee" }, proseFontSize: 20, mdRendering: { headingWeight: 600 } },
+			appearance: { proseFontSize: 20, mdRendering: { headingWeight: 600 } },
 			graph: { enabled: false },
 		};
 		const eff = resolveSettings(record);
@@ -83,8 +80,6 @@ describe("resolveSettings", () => {
 		assert.deepEqual(eff.agent.search, { engine: "tavily" });
 		assert.deepEqual(eff.agent.tools, { research: false });
 		assert.deepEqual(eff.agent.prompts, { "system-prompt.md": true });
-		assert.equal(eff.appearance.theme, "rose-pine-dawn");
-		assert.deepEqual(eff.appearance.colors, { warning: "#eeeeee" });
 		assert.equal(eff.appearance.proseFontSize, 20);
 		assert.equal(eff.appearance.mdRendering.headingWeight, 600);
 		// wave 7 collapse: the section IS the master switch.

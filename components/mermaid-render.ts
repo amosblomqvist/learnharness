@@ -5,7 +5,7 @@
  *
  * Usage: `renderMermaid(chart, fontFamily?, idPrefix?)` returns
  * `{ svg, error: null }` or `{ svg: null, error }`. Colors and fonts bind to
- * `--pele-*` CSS custom properties (app/globals.css), so theme changes apply
+ * `--pele-*` CSS custom properties (app/globals.css), so token changes apply
  * without re-rendering. TeX math in `$$...$$` labels compiles synchronously to
  * MathML Core via `temml` (the only file that imports it; styled under
  * `.pele-math` in app/globals.css).

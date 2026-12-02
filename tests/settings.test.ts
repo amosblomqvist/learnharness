@@ -13,7 +13,6 @@ import {
 	CURRENT_SETTINGS_VERSION,
 	FACTORY_SETTINGS,
 	BACKGROUND_MODEL_ROLES,
-	isHexColor,
 	sanitizeUserSettings,
 } from "../src/core/settings.ts";
 
@@ -25,29 +24,15 @@ describe("FACTORY_SETTINGS (the compiled factory layer)", () => {
 		// died with the token trigger, 2026-11-30)
 		assert.deepEqual(FACTORY_SETTINGS.graph, { enabled: true, rendering: true });
 		const a = FACTORY_SETTINGS.appearance;
-		assert.equal(a.theme, "default");
-		assert.equal(a.background, null); // the theme's own background, not a factory hex
-		assert.deepEqual(a.colors, {});
 		assert.equal(a.fontFamily, null); // Source Sans 3
 		assert.equal(a.proseFontSize, 18);
 		assert.equal(a.sessionNameSerif, true);
 		assert.equal(a.mdRendering.headingWeight, 900);
-		assert.equal(a.mdRendering.boldColor, null); // white
-		assert.equal(a.mdRendering.italicColor, null);
 	});
 
 	it("has NO factory model pin — chat defaults and role overrides start absent", () => {
 		assert.equal("chat" in FACTORY_SETTINGS, false);
 		assert.equal("models" in FACTORY_SETTINGS.agent, false);
-	});
-});
-
-describe("isHexColor", () => {
-	it("accepts #rgb and #rrggbb (case-insensitive), rejects everything else", () => {
-		for (const good of ["#fff", "#FFF", "#141414", "#8B5CF6"]) assert.equal(isHexColor(good), true, good);
-		for (const bad of ["fff", "#ffff", "#gggggg", "141414", "#12345", "", "white"]) {
-			assert.equal(isHexColor(bad), false, bad);
-		}
 	});
 });
 
@@ -80,12 +65,10 @@ describe("sanitizeUserSettings", () => {
 				cheap: { thinkingLevel: "medium" },
 			},
 			appearance: {
-				theme: "catppuccin-latte",
-				background: "#ffffff",
 				fontFamily: "Some Font",
 				proseFontSize: 18,
 				sessionNameSerif: false,
-				mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
+				mdRendering: { headingWeight: 700 },
 			},
 			graph: { enabled: false },
 		};
@@ -109,7 +92,7 @@ describe("sanitizeUserSettings", () => {
 	it("wrong-typed fields DROP (resolve to factory), never crash", () => {
 		const out = sanitizeUserSettings({
 			agent: { tools: { research: "no" }, prompts: { "system-prompt.md": 1 }, models: { researcher: "fast" } },
-			appearance: { theme: "Sepia!", sessionNameSerif: "true" },
+			appearance: { sessionNameSerif: "true" },
 			graph: { enabled: 0 },
 		});
 		assert.ok(out);
@@ -131,33 +114,16 @@ describe("sanitizeUserSettings", () => {
 		assert.equal(low.appearance?.mdRendering?.headingWeight, 100);
 	});
 
-	it("invalid colors become null (the factory default), valid ones pass", () => {
+	it("appearance: the removed theme feature's keys are no longer read", () => {
 		const out = sanitizeUserSettings({
-			appearance: { background: "blue", mdRendering: { boldColor: "#f00", italicColor: 42 } },
+			appearance: {
+				theme: "catppuccin-mocha", background: "#101010", colors: { warning: "#fab387" },
+				mode: "light", lightBackground: "#eeeeee",
+				mdRendering: { headingWeight: 700, boldColor: "#f00", italicColor: "#0f0" },
+			},
 		});
 		assert.ok(out);
-		assert.equal(out.appearance?.background, null);
-		assert.equal(out.appearance?.mdRendering?.boldColor, "#f00");
-		assert.equal(out.appearance?.mdRendering?.italicColor, null);
-	});
-
-	it("appearance: theme id and color overrides survive; junk drops", () => {
-		const out = sanitizeUserSettings({
-			appearance: { theme: "catppuccin-mocha", colors: { warning: "#fab387", surface: null, sepia: "#000" } },
-		});
-		assert.ok(out);
-		assert.equal(out.appearance?.theme, "catppuccin-mocha");
-		assert.deepEqual(out.appearance?.colors, { warning: "#fab387", surface: null });
-		const junk = sanitizeUserSettings({ appearance: { theme: "Not A Slug!", colors: { error: "red" } } });
-		assert.ok(junk);
-		assert.equal(junk.appearance?.theme, undefined);
-		assert.deepEqual(junk.appearance?.colors, { error: null });
-	});
-
-	it("appearance: the light-mode wave's mode/lightBackground are no longer read", () => {
-		const out = sanitizeUserSettings({ appearance: { mode: "light", lightBackground: "#eeeeee", background: "#101010" } });
-		assert.ok(out);
-		assert.deepEqual(out.appearance, { background: "#101010" });
+		assert.deepEqual(out.appearance, { mdRendering: { headingWeight: 700 } });
 	});
 
 	it("empty strings/whitespace fontFamily → null (Source Sans 3); wrong-type → null too (the default)", () => {

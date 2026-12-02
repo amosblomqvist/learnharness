@@ -77,7 +77,7 @@ describe("path-only preload bridge", () => {
 		const f = fixture(() => "");
 		assert.deepEqual(Object.keys(f.bridge).sort(), [
 			"chatgpt", "chooseAttachmentFolder", "expandWindow", "getPathForFile", "getZoom",
-			"onOpenSettings", "onZoom", "platform", "setAppearance", "subscriptions",
+			"onOpenSettings", "onZoom", "platform", "subscriptions",
 		]);
 		assert.equal(f.bridge.platform, "darwin");
 		for (const name of ["webUtils", "ipcRenderer", "electron", "fs", "require", "readFile", "writeFile", "uploadFile", "openPath"]) {

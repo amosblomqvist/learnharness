@@ -1,16 +1,13 @@
 "use client";
 /**
- * THE APPEARANCE APPLICATION (thin settings wave, 2026-09-19; theme wave,
- * 2026-11-04): the settings record's appearance section — the active
- * theme, the color overrides, the type knobs — applied as RUNTIME CSS
- * variables on <html>, plus the `dark`/`light` class the theme declares.
+ * THE APPEARANCE APPLICATION (thin settings wave, 2026-09-19): the settings
+ * record's appearance section — the type and layout knobs — applied as
+ * RUNTIME CSS variables on <html>.
  *
  * Why variables and not className swaps: every seam the settings touch was
- * built token-first (--background, --font-prose, --lh-ink-strong, …), so
- * application is setProperty and nothing re-renders. First paint is the
- * layout's job: app/layout.tsx server-renders the theme's class and color
- * variables on <html> from the record, so no frame ever shows the wrong
- * theme; this provider owns every live switch after that.
+ * built token-first (--font-prose, --lh-prose-size, …), so application is
+ * setProperty and nothing re-renders. The colors are fixed: app/globals.css
+ * holds the one palette and app/layout.tsx puts the `dark` class on <html>.
  *
  * The provider is mounted at the ROOT LAYOUT level (like ActivityProvider):
  * every page picks appearance up on load. The settings page writes a
@@ -26,23 +23,15 @@ import {
 	useContext,
 	useEffect,
 	useInsertionEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import {
-	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
-	effectiveColors,
 	FACTORY_SETTINGS,
 	resolveExpandByDefault,
-	resolveTheme,
-	themeVars,
 	type AppearanceSettings,
-	type RenderedMode,
-	type Theme,
-	type ThemeColors,
 } from "@/src/core";
 import { applyExpandByDefault } from "@/components/disclosure-store";
 
@@ -50,9 +39,6 @@ import { applyExpandByDefault } from "@/components/disclosure-store";
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
 	const f = FACTORY_SETTINGS.appearance;
 	return {
-		theme: delta?.theme ?? f.theme,
-		background: delta?.background ?? f.background,
-		colors: delta?.colors ?? f.colors,
 		fontFamily: delta?.fontFamily ?? f.fontFamily,
 		proseFontSize: delta?.proseFontSize ?? f.proseFontSize,
 		codeLigatures: delta?.codeLigatures ?? f.codeLigatures,
@@ -62,8 +48,6 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 		adaptiveQuestions: delta?.adaptiveQuestions ?? f.adaptiveQuestions,
 		mdRendering: {
 			headingWeight: delta?.mdRendering?.headingWeight ?? f.mdRendering.headingWeight,
-			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
-			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
 		},
 		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
@@ -77,15 +61,11 @@ export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
 	"DM Mono": "var(--font-dmmono)",
 };
 
-/** THE mapping: resolved appearance + active theme → the CSS variables to
- *  set on <html>. Colors: the theme with every override applied
- *  (core/themes.ts effectiveColors → themeVars). Type knobs: absent
- *  entries leave the stylesheet value in place. Pure — exported for tests. */
-export function appearanceVars(
-	a: ReturnType<typeof resolveAppearance>,
-	theme: Theme,
-): Record<string, string> {
-	const vars: Record<string, string> = themeVars(effectiveColors(theme, a), theme.mode);
+/** THE mapping: resolved appearance → the CSS variables to set on <html>.
+ *  Absent entries leave the stylesheet value in place. Pure — exported for
+ *  tests. */
+export function appearanceVars(a: ReturnType<typeof resolveAppearance>): Record<string, string> {
+	const vars: Record<string, string> = {};
 	if (a.fontFamily !== null) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
 		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}"CMU Concrete", KaTeX_Main, Georgia, serif`;
@@ -103,7 +83,7 @@ export function appearanceVars(
 	// The session transcript's maximum width (rem). Absent = Full: the
 	// stylesheet's `none` returns, exactly today's full-width column.
 	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
-	// Markdown heading weight (the emphasis inks ride the theme colors).
+	// Markdown heading weight.
 	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
 	return vars;
 }
@@ -125,30 +105,13 @@ interface AppearanceContextValue {
 	appearance: ReturnType<typeof resolveAppearance>;
 	/** The raw record delta — what a section write composes onto. */
 	delta: AppearanceSettings | undefined;
-	/** The active theme's variant (the class on <html>). */
-	resolvedMode: RenderedMode;
-	/** The active theme (Default when the record's id is gone). */
-	activeTheme: Theme;
-	/** The active theme with every override applied — what is on screen. */
-	colors: ThemeColors;
-	/** Presets, then imported customs. */
-	themes: Theme[];
-	/** Re-read the catalog after an import or a removal. */
-	refreshThemes: () => Promise<void>;
 	/** Called by the settings page after a successful section PUT. */
 	onAppearanceChange: (delta: AppearanceSettings | undefined) => void;
 }
 
-const DEFAULT_CONTEXT_THEME = resolveTheme(undefined);
-
 const AppearanceContext = createContext<AppearanceContextValue>({
 	appearance: resolveAppearance(undefined),
 	delta: undefined,
-	resolvedMode: DEFAULT_CONTEXT_THEME.mode,
-	activeTheme: DEFAULT_CONTEXT_THEME,
-	colors: DEFAULT_CONTEXT_THEME.colors,
-	themes: [...BUILTIN_THEMES],
-	refreshThemes: async () => {},
 	onAppearanceChange: () => {},
 });
 
@@ -159,44 +122,18 @@ export function useAppearance() {
 export function AppearanceProvider({
 	children,
 	initialAppearance,
-	initialTheme,
 }: {
 	children: React.ReactNode;
 	/** The record's appearance delta, read server-side by the layout. */
 	initialAppearance: AppearanceSettings | undefined;
-	/** The active theme the layout resolved (a custom one included). */
-	initialTheme: Theme;
 }) {
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
-	const [themes, setThemes] = useState<Theme[]>(() =>
-		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
-	);
 	const appliedRef = useRef<string>("");
 	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
-	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
-		[appearance.theme, themes],
-	);
-	const mode = activeTheme.mode;
-	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
-
-	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
-	// and variant. A LAYOUT effect (the vars below apply earlier): descendants'
-	// passive effects run after it, so anything reading computed tokens
-	// (the graph canvas) sees the new mode, and the swap lands before paint.
-	useLayoutEffect(() => {
-		const root = document.documentElement;
-		root.classList.toggle("dark", mode === "dark");
-		root.classList.toggle("light", mode === "light");
-	}, [mode, initialTheme.mode]);
 
 	// The vars apply on every change — stringified as the change signal.
-	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);
-	// A refreshed server layout can rewrite <html>'s class/style while the
-	// mounted provider retains a newer local save. Reapply that live state
-	// when the server-rendered palette changes, even within the same mode.
-	const serverKey = JSON.stringify(themeVars(effectiveColors(initialTheme, initialAppearance), initialTheme.mode));
-	const key = useMemo(() => JSON.stringify([vars, serverKey]), [vars, serverKey]);
+	const vars = useMemo(() => appearanceVars(appearance), [appearance]);
+	const key = useMemo(() => JSON.stringify(vars), [vars]);
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear
 	// the previously-set inline value or the stale one wins forever. Every
@@ -232,29 +169,6 @@ export function AppearanceProvider({
 		appliedExpandRef.current = expandByDefault;
 	}, [expandByDefault]);
 
-	// The desktop shell's native chrome (window background, Windows/Linux
-	// control overlay) follows the theme — absent in a browser.
-	const background = colors.background;
-	useEffect(() => {
-		window.lh?.setAppearance?.({ mode, background });
-	}, [mode, background]);
-
-	const refreshThemes = useCallback(async () => {
-		try {
-			const res = await fetch("/api/themes");
-			if (!res.ok) return;
-			const body = (await res.json()) as { themes?: Theme[] };
-			if (Array.isArray(body.themes)) setThemes(body.themes);
-		} catch {
-			/* the presets stay — not worth a crash */
-		}
-	}, []);
-
-	// One catalog read per app load (the imported customs).
-	useEffect(() => {
-		void refreshThemes();
-	}, [refreshThemes]);
-
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
 		// There is no startup settings GET to race this save: the layout
 		// seeds the record synchronously into the provider's initial state.
@@ -262,8 +176,8 @@ export function AppearanceProvider({
 	}, []);
 
 	const value = useMemo(
-		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
-		[appearance, delta, mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange],
+		() => ({ appearance, delta, onAppearanceChange }),
+		[appearance, delta, onAppearanceChange],
 	);
 	return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

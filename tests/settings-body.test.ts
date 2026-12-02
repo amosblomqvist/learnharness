@@ -106,68 +106,45 @@ describe("parseAgentSettingsBody", () => {
 });
 
 describe("parseAppearanceSettingsBody", () => {
-	it("parses every field; hex-or-null colors; clamps happen at sanitize, rejects here", () => {
+	it("parses every field; clamps happen at sanitize, rejects here", () => {
 		const r = parseAppearanceSettingsBody({
-			theme: "catppuccin-latte",
-			background: "#ffffff",
 			fontFamily: "Some Font",
 			proseFontSize: 20,
 			sessionNameSerif: false,
-			mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
+			mdRendering: { headingWeight: 700 },
 		});
 		assert.ok(r.ok);
 		assert.deepEqual(r.settings, {
-			theme: "catppuccin-latte",
-			background: "#ffffff",
 			fontFamily: "Some Font",
 			proseFontSize: 20,
 			sessionNameSerif: false,
-			mdRendering: { headingWeight: 700, boldColor: "#ff8800", italicColor: null },
+			mdRendering: { headingWeight: 700 },
 		});
 	});
 
-	it("rejects bad enums, ranges, and colors — with specific messages, never clamps", () => {
+	it("rejects bad ranges and types — with specific messages, never clamps", () => {
 		const cases: unknown[] = [
-			{ theme: "Sepia!" },
-			{ background: "blue" },
-			{ background: 42 },
 			{ fontFamily: "" },
 			{ fontFamily: 12 },
 			{ proseFontSize: 30 },
 			{ proseFontSize: 64.5 },
 			{ sessionNameSerif: 1 },
 			{ mdRendering: { headingWeight: 1000 } },
-			{ mdRendering: { boldColor: "red" } },
 		];
 		for (const body of cases) {
 			assert.equal(parseAppearanceSettingsBody(body).ok, false, JSON.stringify(body));
 		}
-		// boundary values that MUST pass: 12 and 24, 100 and 900, #fff
+		// boundary values that MUST pass: 12 and 24, 100 and 900
 		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 12 }));
 		assert.ok(parseAppearanceSettingsBody({ proseFontSize: 24 }));
 		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 100 } }));
 		assert.ok(parseAppearanceSettingsBody({ mdRendering: { headingWeight: 900 } }));
-		assert.ok(parseAppearanceSettingsBody({ background: "#abc" }));
-		// null = "the theme's color" — explicit, valid
-		assert.ok(parseAppearanceSettingsBody({ background: null, fontFamily: null }));
+		// null fontFamily = the factory font — explicit, valid
+		assert.ok(parseAppearanceSettingsBody({ fontFamily: null }));
 	});
 
-	it("accepts a theme id and color overrides, rejects bad values", () => {
-		const ok = parseAppearanceSettingsBody({ theme: "rose-pine-dawn", colors: { warning: "#f0f0f0", error: null } });
-		assert.ok(ok.ok);
-		assert.deepEqual(ok.ok && ok.settings, { theme: "rose-pine-dawn", colors: { warning: "#f0f0f0", error: null } });
-		const badTheme = parseAppearanceSettingsBody({ theme: "Rosé Pine" });
-		assert.equal(badTheme.ok, false);
-		assert.match(!badTheme.ok ? badTheme.error : "", /theme must be a theme id/);
-		const unknownColor = parseAppearanceSettingsBody({ colors: { sepia: "#000000" } });
-		assert.equal(unknownColor.ok, false);
-		assert.match(!unknownColor.ok ? unknownColor.error : "", /unknown color "sepia"/);
-		assert.equal(parseAppearanceSettingsBody({ colors: { error: "red" } }).ok, false);
-		assert.equal(parseAppearanceSettingsBody({ colors: "red" }).ok, false);
-	});
-
-	it("drops the light-mode wave's mode/lightBackground like any unknown key", () => {
-		const ok = parseAppearanceSettingsBody({ mode: "light", lightBackground: "#f0f0f0" });
+	it("drops the removed theme feature's keys like any unknown key", () => {
+		const ok = parseAppearanceSettingsBody({ theme: "rose-pine-dawn", background: "#f0f0f0", colors: { warning: "#f0f0f0" }, mode: "light", lightBackground: "#f0f0f0" });
 		assert.ok(ok.ok);
 		assert.deepEqual(ok.ok && ok.settings, {});
 	});

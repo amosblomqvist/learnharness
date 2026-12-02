@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { installModalDom } from "./modal-dom.ts";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type UserSettings } from "../src/core/index.ts";
+import { type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type UserSettings } from "../src/core/index.ts";
 
 let CommitInput: typeof import("../components/settings/controls.tsx").CommitInput;
 let AppearanceSection: typeof import("../components/settings/appearance-section.tsx").AppearanceSection;
@@ -59,7 +59,6 @@ async function fixture(run: (f: {
 		getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }),
 		fetch: ((...args) => {
 			const path = String(args[0]);
-			if (path === "/api/themes") return Promise.resolve(Response.json({ themes: BUILTIN_THEMES }));
 			// Overrides own the settings record; page catalogs keep the defaults.
 			return path.startsWith("/api/settings") && path !== "/api/settings/prompts" ? fetcher(...args) : base(...args);
 		}) as typeof fetch,

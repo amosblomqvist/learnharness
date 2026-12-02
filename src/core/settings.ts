@@ -37,7 +37,6 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
-import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
@@ -414,10 +413,6 @@ export interface MdRenderingSettings {
 	/** Heading font weight (100–900, default 900). CSS resolves the nearest
 	 *  available weight of the chosen font — no font introspection needed. */
 	headingWeight?: number;
-	/** Color for **bold** spans (default #ffffff). */
-	boldColor?: string | null;
-	/** Color for *italic* spans (default #ffffff). */
-	italicColor?: string | null;
 }
 
 /** The collapsible blocks whose starting state Appearance → Start expanded
@@ -432,19 +427,8 @@ export const DISCLOSURES = {
 export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
 
-/** Appearance settings — theme, color overrides, type, markdown emphasis. */
+/** Appearance settings — type, layout, markdown rendering. */
 export interface AppearanceSettings {
-	/** The active theme id (core/themes.ts presets or a custom file under
-	 *  THEMES_DIR). Absent or gone = "default". The theme declares the
-	 *  mode (dark/light) — the old `mode`/`lightBackground` keys are no
-	 *  longer read (theme wave, 2026-11-04). */
-	theme?: string;
-	/** The background override (null = the theme's). Kept at its pre-theme
-	 *  key so existing records keep their color. */
-	background?: string | null;
-	/** Per-color overrides on top of the theme (null/absent = the theme's).
-	 *  Preserved across theme switches. Bold/italic live in mdRendering. */
-	colors?: AppearanceColorOverrides;
 	/** The main reading font (everything that is Source Sans 3 today), by
 	 *  name — user-chosen from installed fonts. null = Source Sans 3. */
 	fontFamily?: string | null;
@@ -561,9 +545,6 @@ export interface FactorySettings {
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
 	dictation: Required<DictationSettings>;
 	appearance: {
-		theme: string;
-		background: string | null;
-		colors: AppearanceColorOverrides;
 		fontFamily: string | null;
 		proseFontSize: number;
 		codeLigatures: boolean;
@@ -574,8 +555,6 @@ export interface FactorySettings {
 		adaptiveQuestions: boolean;
 		mdRendering: {
 			headingWeight: number;
-			boldColor: string | null;
-			italicColor: string | null;
 		};
 		expandByDefault: Record<DisclosureKind, boolean>;
 	};
@@ -588,9 +567,6 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	agent: { workerRequestConcurrency: 8 },
 	dictation: { language: "en" },
 	appearance: {
-		theme: "default",
-		background: null, // null = the active theme's background
-		colors: {}, // no overrides: every color is the theme's
 		fontFamily: null, // Source Sans 3
 		proseFontSize: 18,
 		codeLigatures: false,
@@ -598,7 +574,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
-		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
+		mdRendering: { headingWeight: 900 },
 		expandByDefault: Object.fromEntries(
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
@@ -613,19 +589,6 @@ const PROSE_FONT_MIN = 12;
 const PROSE_FONT_MAX = 24;
 
 const clamp = (v: number, min: number, max: number) => Math.min(Math.max(v, min), max);
-
-/** #rgb / #rrggbb (case-insensitive) — the only color format we accept. */
-export function isHexColor(value: string): boolean {
-	return /^#[0-9a-fA-F]{3}$/.test(value) || /^#[0-9a-fA-F]{6}$/.test(value);
-}
-
-/** Coerce an arbitrary hex-or-null field: null and valid hex pass through,
- *  anything else becomes null (the factory/per-mode default). */
-function sanitizeHexOrNull(value: unknown): string | null {
-	if (value === null) return null;
-	if (typeof value === "string" && isHexColor(value)) return value;
-	return null;
-}
 
 const boolOrDrop = (value: unknown): boolean | undefined =>
 	typeof value === "boolean" ? value : undefined;
@@ -814,26 +777,14 @@ function sanitizeMdRendering(raw: unknown): MdRenderingSettings {
 	if (typeof r.headingWeight === "number" && Number.isFinite(r.headingWeight)) {
 		out.headingWeight = clamp(Math.round(r.headingWeight), 100, 900);
 	}
-	if (r.boldColor !== undefined) out.boldColor = sanitizeHexOrNull(r.boldColor);
-	if (r.italicColor !== undefined) out.italicColor = sanitizeHexOrNull(r.italicColor);
 	return out;
 }
 
 function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	const out: AppearanceSettings = {};
-	// Theme wave (2026-11-04): `mode`/`lightBackground` (light-mode wave)
-	// are no longer read — the theme declares the mode. Dropped here like
+	// The removed theme feature's keys (theme/background/colors, and the
+	// older mode/lightBackground) are no longer read — dropped here like
 	// the graph's dead rungs; the next appearance write flushes them.
-	if (isThemeId(raw.theme)) out.theme = raw.theme;
-	if (raw.background !== undefined) out.background = sanitizeHexOrNull(raw.background);
-	if (raw.colors !== null && typeof raw.colors === "object" && !Array.isArray(raw.colors)) {
-		const colors: AppearanceColorOverrides = {};
-		const c = raw.colors as Record<string, unknown>;
-		for (const key of COLOR_OVERRIDE_KEYS) {
-			if (c[key] !== undefined) colors[key] = sanitizeHexOrNull(c[key]);
-		}
-		out.colors = colors;
-	}
 	if (raw.fontFamily !== undefined) {
 		out.fontFamily = typeof raw.fontFamily === "string" && raw.fontFamily.trim() ? raw.fontFamily : null;
 	}

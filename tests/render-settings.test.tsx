@@ -17,7 +17,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { TOGGLE_TOOLS, AgentSection } from "../components/settings/agent-section.tsx";
 import { AppearanceSection, GraphSection } from "../components/settings/appearance-section.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { BUILTIN_THEMES, resolveTheme, THEME_COLOR_KEYS, type AppearanceSettings, type Theme } from "../src/core/index.ts";
+import type { AppearanceSettings } from "../src/core/index.ts";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import type { GraphSettings } from "../src/core/index.ts";
@@ -302,80 +302,22 @@ describe("KeysSection (thin SSR)", () => {
 });
 
 /** The section as the app mounts it: under the provider the layout feeds
- *  from the record (the active theme resolved server-side). */
-function renderAppearance(appearance: AppearanceSettings | undefined, customs: Theme[] = []): string {
-	const theme = resolveTheme(appearance?.theme, customs);
+ *  from the record. */
+function renderAppearance(appearance: AppearanceSettings | undefined): string {
 	return renderToStaticMarkup(
-		<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
+		<AppearanceProvider initialAppearance={appearance}>
 			<AppearanceSection appearance={appearance} onSectionChange={() => {}} />
 		</AppearanceProvider>,
 	);
 }
 
 describe("AppearanceSection (thin SSR)", () => {
-	it("each preview is outlined in its own theme's border, so a theme matching the page still shows", () => {
-		const html = renderAppearance({ theme: "rose-pine-dawn" });
-		for (const t of BUILTIN_THEMES) {
-			const start = html.indexOf(`data-testid="theme-card-${t.id}"`);
-			const card = html.slice(start, html.indexOf("</button>", start));
-			assert.ok(card.includes(`border-color:${t.colors.border}`), t.id);
-		}
-	});
-
-	it("the theme grid lists every preset; the stored theme is pressed", () => {
-		const html = renderAppearance({ theme: "catppuccin-latte" });
-		for (const t of BUILTIN_THEMES) assert.ok(html.includes(`data-testid="theme-card-${t.id}"`), t.id);
-		assert.ok(tagOf(html, "theme-card-catppuccin-latte").includes('aria-pressed="true"'));
-		for (const t of BUILTIN_THEMES.filter((t) => t.id !== "catppuccin-latte")) {
-			assert.ok(tagOf(html, `theme-card-${t.id}`).includes('aria-pressed="false"'), t.id);
-		}
-		assert.equal((html.match(/lucide-check/g) ?? []).length, 1, "one check, on the selected card");
-		assert.match(html, /Catppuccin Latte · light · sets every color below/);
-		assert.ok(html.includes('data-testid="theme-import"'));
-		assert.ok(html.includes('data-testid="theme-export"'));
-		assert.ok(!html.includes("theme-remove-"), "presets cannot be removed");
-	});
-
-	it("absent theme = the Default card pressed", () => {
-		const html = renderAppearance(undefined);
-		assert.ok(tagOf(html, "theme-card-default").includes('aria-pressed="true"'));
-	});
-
-	it("an imported theme gets a custom card with a remove button", () => {
-		const custom: Theme = { ...BUILTIN_THEMES[0]!, id: "my-ayu", name: "My Ayu", builtin: false };
-		const html = renderAppearance({ theme: "my-ayu" }, [custom]);
-		assert.ok(tagOf(html, "theme-card-my-ayu").includes('aria-pressed="true"'));
-		assert.ok(html.includes('data-testid="theme-remove-my-ayu"'));
-		assert.match(html, />custom</);
-	});
-
-	it("the Colors block has one override row per theme color, hinting the theme's own hex", () => {
-		const mocha = BUILTIN_THEMES.find((t) => t.id === "catppuccin-mocha")!;
-		const html = renderAppearance({ theme: "catppuccin-mocha" });
-		for (const key of THEME_COLOR_KEYS) assert.ok(html.includes(`data-testid="row-color-${key}"`), key);
-		for (const id of ["input-background", "input-bold-color", "input-italic-color", "input-color-warning"]) {
-			assert.ok(html.includes(`data-testid="${id}"`), id);
-		}
-		assert.match(html, new RegExp(`Empty = ${mocha.colors.warning}`));
-		assert.ok(tagOf(html, "input-color-surface").includes(`placeholder="${mocha.colors.surface}"`));
-		assert.ok(html.includes('data-testid="colors-reset"'));
-	});
-
-	it("an override shows in its input and its swatch; the theme stays the hint", () => {
-		const html = renderAppearance({ theme: "catppuccin-mocha", background: "#101010", colors: { warning: "#fab387" } });
-		assert.ok(tagOf(html, "input-background").includes('value="#101010"'));
-		assert.ok(tagOf(html, "input-color-warning").includes('value="#fab387"'));
-		assert.ok(tagOf(html, "swatch-warning").includes("#fab387"));
-		assert.match(html, /Empty = #1e1e2e/, "the background hint is Mocha's, not the override");
-	});
-
 	it("typography keeps its rows; prose size resolves against the factory", () => {
 		const html = renderAppearance(undefined);
 		assert.ok(html.includes('data-testid="font-trigger"'));
 		assert.ok(html.includes('data-testid="row-prose-size"'));
 		assert.ok(html.includes('data-testid="row-heading-weight"'));
 		assert.ok(html.includes("18px"));
-		assert.ok(!html.includes('data-testid="row-mode"'), "the mode row is gone — the theme declares it");
 	});
 });
 

@@ -5,11 +5,7 @@
  * Appearance controls resolve against the factory in the provider; writes
  * PUT the whole appearance section and hand the delta back so the CSS
  * variables move IMMEDIATELY (the section's whole point — it must DO
- * something). Theme wave (2026-11-04): the theme grid (./theme-cards.tsx)
- * sits on top and sets every color; the "Colors" block below holds one
- * hex override per theme color (empty = the theme's), kept across theme
- * switches; "Typography" holds the type knobs. Hex inputs commit on
- * blur/Enter.
+ * something). "Typography" holds the type knobs.
  *
  * Graph graying (owner, 2026-09-20) follows the graph viewer's render-panel
  * convention: the whole row dims when a parent is off (stored values
@@ -24,11 +20,6 @@
  * + a footer that says exactly that — never a fabricated system list.
  * The custom-family input inside the menu is the manual escape path.
  * Empty/unset keeps meaning Source Sans 3.
- *
- * Overrides live in two homes by design: `background` and
- * `mdRendering.boldColor/italicColor` keep their pre-theme keys (existing
- * records keep their colors); the other nine sit in `colors`. core/
- * themes.ts effectiveColors is the one place they merge.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -38,18 +29,15 @@ import {
 	TRANSCRIPT_WIDTH_MAX_REM,
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
-	THEME_COLOR_KEYS,
 	type AppearanceSettings,
 	type DisclosureKind,
 	type GraphSettings,
-	type ThemeColorKey,
 } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
-import { ThemeCards } from "./theme-cards.tsx";
 import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
 
 /** The slider position past the last width step: Full (no cap). */
@@ -150,100 +138,6 @@ export function composeFontFamily(
 	return { ...appearance, fontFamily: value === "" ? null : value };
 }
 
-/** The Colors grid's labels and the one hint that explains a key. */
-const COLOR_LABELS: Record<ThemeColorKey, { label: string; note?: string }> = {
-	background: { label: "Background" },
-	accent: { label: "Accent", note: "Focus rings, toggles, selection" },
-	surface: { label: "Surface", note: "Cards, inputs, sidebar" },
-	bold: { label: "Bold" },
-	border: { label: "Border" },
-	italic: { label: "Italic" },
-	text: { label: "Text" },
-	code: { label: "Inline code" },
-	textMuted: { label: "Muted text" },
-	error: { label: "Error" },
-	success: { label: "Success" },
-	warning: { label: "Warning" },
-};
-
-/** The legacy test ids of the three pre-theme rows (kept stable). */
-const LEGACY_TESTIDS: Partial<Record<ThemeColorKey, string>> = {
-	background: "input-background",
-	bold: "input-bold-color",
-	italic: "input-italic-color",
-};
-
-/** The stored override for one theme color ("" = none). Pure — exported
- *  for tests. */
-export function colorOverride(appearance: AppearanceSettings | undefined, key: ThemeColorKey): string {
-	if (key === "background") return appearance?.background ?? "";
-	if (key === "bold") return appearance?.mdRendering?.boldColor ?? "";
-	if (key === "italic") return appearance?.mdRendering?.italicColor ?? "";
-	return appearance?.colors?.[key] ?? "";
-}
-
-/** Compose one override into the section ("" = back to the theme's).
- *  Every other field rides along untouched. Pure — exported for tests. */
-export function composeColorOverride(
-	appearance: AppearanceSettings | undefined,
-	key: ThemeColorKey,
-	value: string,
-): AppearanceSettings {
-	const v = value === "" ? null : value;
-	if (key === "background") return { ...appearance, background: v };
-	if (key === "bold") return { ...appearance, mdRendering: { ...appearance?.mdRendering, boldColor: v } };
-	if (key === "italic") return { ...appearance, mdRendering: { ...appearance?.mdRendering, italicColor: v } };
-	const colors = { ...appearance?.colors };
-	if (v === null) delete colors[key];
-	else colors[key] = v;
-	return { ...appearance, colors };
-}
-
-/** "Reset all": every color back to the theme's; type knobs untouched. */
-export function clearColorOverrides(appearance: AppearanceSettings | undefined): AppearanceSettings {
-	const { background: _bg, colors: _colors, ...rest } = appearance ?? {};
-	const md = appearance?.mdRendering;
-	if (!md) return rest;
-	const { boldColor: _b, italicColor: _i, ...mdRest } = md;
-	return { ...rest, mdRendering: mdRest };
-}
-
-function ColorOverrideRow({
-	colorKey,
-	value,
-	themeColor,
-	effective,
-	onCommit,
-}: {
-	colorKey: ThemeColorKey;
-	value: string;
-	themeColor: string;
-	effective: string;
-	onCommit: (next: string) => boolean | Promise<boolean>;
-}) {
-	const { label, note } = COLOR_LABELS[colorKey];
-	const empty = `Empty = ${themeColor}`;
-	return (
-		<SettingsRow label={label} hint={note ? `${note} · ${empty}` : empty} testid={`row-color-${colorKey}`}>
-			<span className="flex items-center gap-2">
-				<span
-					aria-hidden
-					data-testid={`swatch-${colorKey}`}
-					className="size-4 shrink-0 rounded-sm border border-border"
-					style={{ background: effective }}
-				/>
-				<CommitInput
-					value={value}
-					placeholder={themeColor}
-					ariaLabel={`${label.toLowerCase()} hex`}
-					testid={LEGACY_TESTIDS[colorKey] ?? `input-color-${colorKey}`}
-					onCommit={onCommit}
-				/>
-			</span>
-		</SettingsRow>
-	);
-}
-
 export function AppearanceSection({
 	appearance,
 	onSectionChange,
@@ -253,7 +147,7 @@ export function AppearanceSection({
 	/** PUT the whole appearance section; the page re-applies on success. */
 	onSectionChange: (next: AppearanceSettings) => boolean | Promise<boolean>;
 }) {
-	const { appearance: resolved, activeTheme, colors, themes, refreshThemes } = useAppearance();
+	const { appearance: resolved } = useAppearance();
 	const md = appearance?.mdRendering;
 
 	// The font dropdown's open state + its enumeration cache. undefined =
@@ -338,49 +232,6 @@ export function AppearanceSection({
 
 	return (
 		<>
-			<ThemeCards
-				themes={themes}
-				active={activeTheme}
-				appearance={appearance}
-				onSelect={(id) => onSectionChange({ ...appearance, theme: id })}
-				onImported={() => void refreshThemes()}
-				onRemoved={(removed) => {
-					void refreshThemes();
-					// The server already fell back to Default; the write keeps the
-					// dialog's record mirror and the live vars in step with it.
-					if (removed.id === activeTheme.id) onSectionChange({ ...appearance, theme: "default" });
-				}}
-			/>
-			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
-				<div className="flex items-end justify-between gap-4">
-					<p className="text-xs uppercase tracking-widest text-muted-foreground">
-						Colors{" "}
-						<span className="normal-case tracking-normal text-muted-foreground/70">
-							· overrides on top of the theme, kept when you switch
-						</span>
-					</p>
-					<button
-						type="button"
-						data-testid="colors-reset"
-						onClick={() => onSectionChange(clearColorOverrides(appearance))}
-						className="h-6 shrink-0 rounded-sm px-2 font-ui text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						Reset all
-					</button>
-				</div>
-				<div className="grid grid-cols-2 gap-x-10 gap-y-2">
-					{THEME_COLOR_KEYS.map((key) => (
-						<ColorOverrideRow
-							key={key}
-							colorKey={key}
-							value={colorOverride(appearance, key)}
-							themeColor={activeTheme.colors[key]}
-							effective={colors[key]}
-							onCommit={(v) => onSectionChange(composeColorOverride(appearance, key, v))}
-						/>
-					))}
-				</div>
-			</div>
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
 			<SettingsRow
 				label="Reading font"

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DEFAULT_THEME, type AppearanceSettings, type DisclosureKind, type QuestionAnswerData } from "../src/core/index.ts";
+import { type AppearanceSettings, type DisclosureKind, type QuestionAnswerData } from "../src/core/index.ts";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { applyExpandByDefault, toggleAllDisclosures } from "../components/disclosure-store.ts";
 import { ThinkingBlock } from "../components/thinking-block.tsx";
@@ -14,7 +14,7 @@ import { Reasoning, ReasoningContent, ReasoningTrigger } from "../components/ai-
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
 	window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
-	IS_REACT_ACT_ENVIRONMENT: true, fetch: async () => Response.json({ themes: [DEFAULT_THEME] }),
+	IS_REACT_ACT_ENVIRONMENT: true,
 	getComputedStyle: () => ({ animationName: "none", getPropertyValue: () => "" }),
 	requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout,
 });
@@ -30,7 +30,7 @@ const quizAnswer = (explanation: string) => ({
 
 function ssr(expandByDefault: ExpandByDefault, node: React.ReactNode) {
 	return renderToStaticMarkup(
-		<AppearanceProvider initialAppearance={expandByDefault && { expandByDefault }} initialTheme={DEFAULT_THEME}>{node}</AppearanceProvider>,
+		<AppearanceProvider initialAppearance={expandByDefault && { expandByDefault }}>{node}</AppearanceProvider>,
 	);
 }
 
@@ -47,7 +47,7 @@ async function mount(expandByDefault: ExpandByDefault, node: React.ReactNode) {
 	document.body.append(host);
 	const root = createRoot(host);
 	const render = (next: React.ReactNode) => act(async () => root.render(
-		<AppearanceProvider initialAppearance={{ expandByDefault }} initialTheme={DEFAULT_THEME}><Probe />{next}</AppearanceProvider>,
+		<AppearanceProvider initialAppearance={{ expandByDefault }}><Probe />{next}</AppearanceProvider>,
 	));
 	await render(node);
 	return {

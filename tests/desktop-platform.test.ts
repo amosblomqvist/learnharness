@@ -15,7 +15,7 @@ const mainRequire = createRequire(mainFile);
 /** Decline the single-instance lock so normal boot never spawns a server.
  * Then call the REAL createWindow with a stub Electron API and inspect its
  * constructor options. No rewritten copy of the production logic. */
-function windowOptions(platform: string, env: Record<string, string> = {}, reported?: { mode: string; background?: string }) {
+function windowOptions(platform: string, env: Record<string, string> = {}) {
 	class FakeWindow {
 		constructor(readonly options: unknown) {}
 		webContents = { on() {}, setWindowOpenHandler() {} };
@@ -25,7 +25,6 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 	const electron = {
 		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
 		BrowserWindow: FakeWindow,
-		nativeTheme: { shouldUseDarkColors: true, themeSource: "system", on() {} },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
@@ -34,8 +33,6 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		__dirname: dirname(mainFile),
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
-	// What the renderer reports over lh:appearance (the active theme).
-	if (reported) runInNewContext(`appearance = normalizeAppearance(${JSON.stringify(reported)})`, context);
 	const win = runInNewContext('createWindow("http://127.0.0.1:9000")', context) as FakeWindow;
 	// The options originate in a VM realm; normalize prototypes for assertions.
 	return JSON.parse(JSON.stringify(win.options));
@@ -58,7 +55,6 @@ describe("desktop development startup", () => {
 				requestSingleInstanceLock: () => false, quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {},
 			},
 			BrowserWindow: FakeWindow,
-			nativeTheme: { themeSource: "system" },
 			Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
 			ipcMain: { handle() {}, on() {} },
 			session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
@@ -89,67 +85,6 @@ describe("desktop development startup", () => {
 	});
 });
 
-describe("desktop appearance boot and IPC", () => {
-	it("constructs light native chrome before renderer reporting and accepts appearance only from its exact main-frame origin", async () => {
-		const origin = "http://127.0.0.1:9000";
-		const handlers = new Map<string, (event: unknown, value: unknown) => void>();
-		const windows: FakeWindow[] = [];
-		class FakeWindow {
-			static getAllWindows() { return windows; }
-			static fromWebContents(sender: unknown) { return windows.find(win => win.webContents === sender); }
-			webContents = { on() {}, setWindowOpenHandler() {}, mainFrame: { url: origin } };
-			background: string | undefined;
-			overlay: unknown;
-			constructor(readonly options: { backgroundColor: string; titleBarOverlay: unknown }) { windows.push(this); }
-			loadURL() {} once() {} isDestroyed() { return false; }
-			setBackgroundColor(color: string) { this.background = color; }
-			setTitleBarOverlay(colors: unknown) { this.overlay = colors; }
-		}
-		const nativeTheme = { themeSource: "system" };
-		const chrome = mainRequire("./appearance-chrome.cjs");
-		let bootDirectory: string | undefined;
-		const context = {
-			require: (id: string) => {
-				if (id === "electron") return {
-					app: { setName() {}, getPath: () => "/fixture/shell", setPath() {}, requestSingleInstanceLock: () => false,
-						quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {} },
-					BrowserWindow: FakeWindow, nativeTheme,
-					Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
-					ipcMain: { handle() {}, on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
-					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-				};
-				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {} };
-				if (id === "./appearance-chrome.cjs") return { ...chrome, readAppearance: (directory: string) => {
-					bootDirectory = directory; return { mode: "light", background: "#faf9f5" };
-				} };
-				if (id === "./dev-server-readiness.cjs") return { waitForDevServer: async () => {} };
-				return mainRequire(id);
-			},
-			process: { platform: "win32", argv: [], env: { LH_DEV_URL: origin, LH_DATA_DIR: "/fixture/server-data" }, on() {} },
-			AbortController, URL, __dirname: dirname(mainFile),
-		};
-		runInNewContext(mainSource, context, { filename: mainFile });
-		await runInNewContext("main()", context);
-		assert.equal(bootDirectory, "/fixture/server-data");
-		assert.equal(nativeTheme.themeSource, "light");
-		const win = windows[0]!;
-		assert.equal(win.options.backgroundColor, "#faf9f5");
-		assert.deepEqual(JSON.parse(JSON.stringify(win.options.titleBarOverlay)), { color: "#faf9f5", symbolColor: "#1a1a1a" });
-		const report = handlers.get("lh:appearance")!;
-		const next = { mode: "dark", background: "#101010" };
-		report({ sender: win.webContents, senderFrame: { url: origin } }, next);
-		assert.equal(win.background, undefined, "subframes cannot repaint the window");
-		win.webContents.mainFrame.url = "https://untrusted.example";
-		report({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, next);
-		assert.equal(win.background, undefined, "a navigated trusted window is not enough");
-		win.webContents.mainFrame.url = origin;
-		report({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, next);
-		assert.equal(win.background, "#101010");
-		assert.equal(nativeTheme.themeSource, "system");
-		assert.deepEqual(win.overlay, { color: "#101010", symbolColor: "#e5e5e5" });
-	});
-});
-
 describe("desktop window chrome", () => {
 	it("macOS keeps the proven traffic lights and does not enable WCO", () => {
 		const options = windowOptions("darwin");
@@ -173,13 +108,9 @@ describe("desktop window chrome", () => {
 		});
 	}
 
-	it("the native chrome paints the active theme: Default dark until the renderer reports, then its mode and background", () => {
-		const dark = windowOptions("win32");
-		assert.equal(dark.backgroundColor, "#2b2622");
-		const light = windowOptions("win32", {}, { mode: "light", background: "#faf4ed" });
-		assert.deepEqual(light.titleBarOverlay, { color: "#faf4ed", symbolColor: "#1a1a1a" });
-		assert.equal(light.backgroundColor, "#faf4ed");
-		assert.equal(windowOptions("darwin", {}, { mode: "light" }).backgroundColor, "#f5f5f3");
+	it("the native window background is the app's background", () => {
+		assert.equal(windowOptions("win32").backgroundColor, "#2b2622");
+		assert.equal(windowOptions("darwin").backgroundColor, "#2b2622");
 	});
 
 	it("only the external dev shell receives the web subscription transport marker", () => {
@@ -202,7 +133,6 @@ describe("desktop window chrome", () => {
 
 	it("preload exposes OS identity without exposing Node/Electron to the renderer", () => {
 		let bridge: Record<string, unknown> = {};
-		const sent: unknown[][] = [];
 		const context = {
 			process: { platform: "win32" },
 			require: () => ({
@@ -212,17 +142,14 @@ describe("desktop window chrome", () => {
 						bridge = api;
 					},
 				},
-				ipcRenderer: { on() {}, send: (...args: unknown[]) => sent.push(args) },
+				ipcRenderer: { on() {}, send() {} },
 			}),
 		};
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "chooseAttachmentFolder", "expandWindow", "getPathForFile", "getZoom", "onOpenSettings", "onZoom", "platform", "setAppearance", "subscriptions",
+			"chatgpt", "chooseAttachmentFolder", "expandWindow", "getPathForFile", "getZoom", "onOpenSettings", "onZoom", "platform", "subscriptions",
 		]);
-		const appearance = { mode: "light", background: "#eeeeee" };
-		(bridge.setAppearance as (a: unknown) => void)(appearance);
-		assert.deepEqual(sent, [["lh:appearance", appearance]]);
 		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "respond", "retry", "status"]);
 	});
 });

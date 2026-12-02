@@ -34,12 +34,8 @@
 /* Palette (Just Learn Things, Warp-derived): canvas #2b2622, raised #383330,
    hairline #3f3a36, ink #f7f5f0. Interface = Inter; numbers = DM Mono;
    reading text and titles = CMU Concrete; math = KaTeX.
-   Dark is the default variant (:root) and the `.dark` class on <html>.
-   THEMES (theme wave, 2026-11-04): the active theme's colors land as
-   inline variables on <html> (app/layout.tsx first paint, then the
-   appearance provider), so these literals are the Default theme's —
-   themeVars(DEFAULT_THEME) in src/core/themes.ts; tests/themes.test.ts
-   pins the two equal. */
+   Dark is the only variant: :root, and the fixed `dark` class app/layout.tsx
+   puts on <html>. tests/design-tokens.test.ts pins these literals. */
 :root,
 .dark {
 	color-scheme: dark;
@@ -62,13 +58,13 @@
 	--border: #3f3a36;
 	--input: #3f3a36;
 	--ring: #aea69c;
-	/* The theme accent (rings, toggles, the selected theme card). The
-	   shadcn --accent above is the HOVER surface, not this. */
+	/* The highlight accent (rings, toggles). The shadcn --accent above is
+	   the HOVER surface, not this. */
 	--lh-accent: #aea69c;
 	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
 	--lh-line-strong: #f7f5f0;
-	/* Emphasis inks default to the REGULAR TEXT COLOR (owner ruling,
-	   appearance wave 2026-09-26); themes give them their own colors. */
+	/* Emphasis inks are the REGULAR TEXT COLOR (owner ruling, appearance
+	   wave 2026-09-26). */
 	--lh-ink-strong: #f7f5f0;
 	--lh-ink-italic: #f7f5f0;
 	--lh-ink-code: #f7f5f0;
@@ -77,7 +73,7 @@
 	--lh-success: #8cbf7a;
 	--lh-warning: #d9b26a;
 	/* Just Learn Things interaction shades (warm steps between the Warp
-	   surfaces) and secondary text levels. Not theme-driven. */
+	   surfaces) and secondary text levels. */
 	--jlt-sunk: #24201d;
 	--jlt-hover: #322d29;
 	--jlt-active: #423c37;
@@ -98,8 +94,8 @@
 	--lh-prose-leading: 1.6;
 	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
-	/* Chat diagrams (Pele): bind to house tokens so dark, light, and custom
-	   themes cascade into SVGs without re-rendering. */
+	/* Chat diagrams (Pele): bind to house tokens so the palette cascades
+	   into SVGs without re-rendering. */
 	--pele-bg: var(--background);
 	--pele-fg: var(--foreground);
 	--pele-muted: var(--muted-foreground);
@@ -111,14 +107,6 @@
 	--pele-font: var(--font-prose);
 	--pele-font-mono: var(--font-mono);
 	--pele-radius: var(--radius);
-}
-
-/* The light variant: the colors come from the active light theme (inline
-   on <html>); the class only flips the UA color scheme and the `.light`
-   rules below. Must follow the block above: :root still matches
-   <html class="light">, and with equal specificity the later rule wins. */
-.light {
-	color-scheme: light;
 }
 
 /* CMU Concrete (Knuth's Concrete Roman, Computer Modern family; OFL) —
@@ -630,13 +618,6 @@ input[type="search"]::-webkit-search-decoration {
 	border-radius: 0.75rem;
 	padding: 0.375rem;
 }
-/* The same well on the light page, gentler: 14% black over #f5f5f3 reads as
-   a heavy gray slab, 4% keeps it just darker than the page. Inline code
-   shares the well, so it takes the gentler tint too. */
-.light [data-streamdown="inline-code"],
-.light [data-streamdown="code-block"] {
-	background: color-mix(in oklab, var(--background) 96%, black);
-}
 [data-streamdown="code-block-header"] {
 	display: none;
 }
@@ -928,7 +909,7 @@ input[type="search"]::-webkit-search-decoration {
 	contain-intrinsic-block-size: auto 800px;
 }
 
-/* Source-message arrival: a brief, static theme-colored spotlight. */
+/* Source-message arrival: a brief, static spotlight on the hover surface. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;
 }
@@ -1074,7 +1055,7 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Practice (project 2). The paper is a printed page in every theme: ink on
+/* Practice (project 2). The paper is a printed page: ink on
    off-white, no shadow (a hairline edge instead). Text is set in KaTeX's own
    Computer Modern so words and math are one family, like the PDF (Latin
    Modern). Concrete next to Computer Modern math read as two fonts. */

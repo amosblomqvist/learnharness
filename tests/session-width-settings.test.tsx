@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
 import {
-	DEFAULT_THEME,
 	FACTORY_SETTINGS,
 	isTranscriptMaxWidth,
 	resolveSettings,
@@ -61,12 +60,12 @@ it("invalid widths/toggles are rejected on save and dropped on read (= Full / on
 });
 
 it("the appearance mapping sets the transcript variable only when capped", () => {
-	const full = appearanceVars(resolveAppearance(undefined), DEFAULT_THEME);
+	const full = appearanceVars(resolveAppearance(undefined));
 	assert.equal("--lh-transcript-max" in full, false);
-	const capped = appearanceVars(resolveAppearance({ transcriptMaxWidth: 64 }), DEFAULT_THEME);
+	const capped = appearanceVars(resolveAppearance({ transcriptMaxWidth: 64 }));
 	assert.deepEqual(capped, { ...full, "--lh-transcript-max": "64rem" });
 	// The adaptive toggle is behavior, not a stylesheet variable.
-	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false }), DEFAULT_THEME), full);
+	assert.deepEqual(appearanceVars(resolveAppearance({ adaptiveQuestions: false })), full);
 });
 
 it("the transcript column reads the variable; unset is the ~700px reading column", () => {
@@ -103,7 +102,6 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 	for (const [key, value] of Object.entries({
 		window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		IS_REACT_ACT_ENVIRONMENT: true,
-		fetch: async () => Response.json({ themes: [DEFAULT_THEME] }),
 	})) {
 		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
 		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -125,7 +123,7 @@ it("Appearance rows: the slider commits on release (Full = absent) and the toggl
 	};
 	const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Adapt question layout"]')!;
 	try {
-		await act(async () => root.render(<InteractionLayersProvider><AppearanceProvider initialAppearance={{ proseFontSize: 20 }} initialTheme={DEFAULT_THEME}><Panel /></AppearanceProvider></InteractionLayersProvider>));
+		await act(async () => root.render(<InteractionLayersProvider><AppearanceProvider initialAppearance={{ proseFontSize: 20 }}><Panel /></AppearanceProvider></InteractionLayersProvider>));
 		assert.equal(slider().getAttribute("min"), "46");
 		assert.equal(slider().getAttribute("max"), "122", "one step past 120rem is Full");
 		assert.equal(slider().getAttribute("step"), "2");

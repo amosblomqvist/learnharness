@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { DEFAULT_THEME } from "../src/core/themes.ts";
 
 const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
 const rootBlock = css.slice(css.indexOf(":root,\n.dark {"), css.indexOf("}", css.indexOf(":root,\n.dark {")));
@@ -18,6 +17,15 @@ describe("Just Learn Things design tokens", () => {
 			"--muted-foreground": "#aea69c",
 			"--lh-success": "#8cbf7a",
 			"--lh-error": "#e2816f",
+			"--lh-warning": "#d9b26a",
+			"--accent": "#46413e",
+			"--lh-accent": "#aea69c",
+			"--lh-ink-strong": "#f7f5f0",
+			"--lh-ink-italic": "#f7f5f0",
+			"--lh-ink-code": "#f7f5f0",
+			"--lh-line-strong": "#f7f5f0",
+			"--ring": "#aea69c",
+			"--destructive": "#e2816f",
 			"--jlt-sunk": "#24201d",
 			"--jlt-hover": "#322d29",
 			"--jlt-active": "#423c37",
@@ -31,13 +39,11 @@ describe("Just Learn Things design tokens", () => {
 		for (const [name, value] of Object.entries(expected)) assert.equal(decl(rootBlock, name), value, name);
 	});
 
-	it("the default theme matches the stylesheet so first paint and runtime agree", () => {
-		assert.equal(DEFAULT_THEME.colors.background, "#2b2622");
-		assert.equal(DEFAULT_THEME.colors.surface, "#383330");
-		assert.equal(DEFAULT_THEME.colors.border, "#3f3a36");
-		assert.equal(DEFAULT_THEME.colors.text, "#f7f5f0");
-		assert.equal(DEFAULT_THEME.colors.success, "#8cbf7a");
-		assert.equal(DEFAULT_THEME.colors.error, "#e2816f");
+	it("the root layout's <html> is fixed dark with no inline style", () => {
+		const layout = readFileSync(new URL("../app/layout.tsx", import.meta.url), "utf8");
+		const htmlTag = layout.match(/<html\b[^>]*>/)?.[0] ?? "";
+		assert.match(htmlTag, /className=\{`dark \$\{ui\.variable\} \$\{mono\.variable\}`\}/);
+		assert.doesNotMatch(htmlTag, /style=/);
 	});
 
 	it("CMU Concrete is bundled in regular and bold and is the reading font", () => {
