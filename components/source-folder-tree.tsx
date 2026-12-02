@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { canMoveFolder, folderIsEmpty, fuzzyScore, placementOf, folderEntryCheck, type SourceEntrySelection, type OrganizationAction, type SourceDirectory } from "@/src/core";
 import type { ChainSort } from "./chain-table";
 import { chainRow } from "./chain-navigation";
+import { SESSION_DRAG_TYPE, sourceDragPayload } from "./session-drag";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeSeparator, treeBranchLayout, treeRowLayout } from "./tree-presentation";
 
 export type OrganizationChange = (action: OrganizationAction) => Promise<string | void>;
@@ -15,15 +16,19 @@ const RowEditing = createContext<((editing: boolean) => void) | null>(null);
 
 /** Keep the existing row as the drag surface, not the editor. A transient,
  * fixed-position preview carries only the icon/name, never the row's columns. */
-export function SourceDragRow({ kind, id, name, enabled, children, ...props }: HTMLAttributes<HTMLDivElement> & {
+export function SourceDragRow({ kind, id, name, enabled, children, sessionDragIds, ...props }: HTMLAttributes<HTMLDivElement> & {
 	kind: "source" | "folder"; id: string; name: string; enabled: boolean; children: ReactNode;
+	/** A sidebar session row: the session ids this drag carries (the row, or its whole
+	 *  multi-selection). The payload keeps its shape; the drop on a project reads these. */
+	sessionDragIds?: readonly string[];
 }) {
 	const [editing, setEditing] = useState(false);
 	return <RowEditing.Provider value={setEditing}>
 		<div {...props} data-source-drag-row={id} draggable={enabled && !editing}
 			onDragStart={(event) => {
 				if (!enabled || editing || (event.target as Element).closest('input:not([type="checkbox"]),textarea,[contenteditable="true"]')) { event.preventDefault(); return; }
-				event.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind, id }));
+				event.dataTransfer.setData(DRAG_TYPE, sourceDragPayload(kind, id, sessionDragIds));
+				if (sessionDragIds) event.dataTransfer.setData(SESSION_DRAG_TYPE, "1");
 				event.dataTransfer.effectAllowed = "move";
 				const preview = event.currentTarget.ownerDocument.createElement("div");
 				preview.dataset.sourceDragPreview = "";
@@ -34,7 +39,7 @@ export function SourceDragRow({ kind, id, name, enabled, children, ...props }: H
 				const icon = event.currentTarget.querySelector("[data-source-icon] svg")?.cloneNode(true);
 				if (icon) preview.appendChild(icon);
 				const label = preview.ownerDocument.createElement("span");
-				label.className = "truncate"; label.textContent = name; preview.appendChild(label);
+				label.className = "truncate"; label.textContent = sessionDragIds && sessionDragIds.length > 1 ? `${sessionDragIds.length} sessions` : name; preview.appendChild(label);
 				preview.ownerDocument.body.appendChild(preview);
 				event.dataTransfer.setDragImage(preview, 12, 12);
 				requestAnimationFrame(() => preview.remove());

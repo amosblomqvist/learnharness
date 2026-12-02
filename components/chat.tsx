@@ -115,6 +115,7 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import { MemorySnapshotCard } from "@/components/memory-snapshot-card";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
+import { SessionProjectChip } from "@/components/session-project-chip";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
@@ -295,8 +296,11 @@ export function Chat({
 	initialConfigured = false,
 	kind = "teach",
 	memorySnapshot,
+	projectId,
 }: {
 	chatId: string;
+	/** The session's project at load: the top bar's project chip (absent = no chip). */
+	projectId?: string;
 	title: string;
 	initialMessages: LhMessage[];
 	/** Memory-only settlement notice supplied on reopening. */
@@ -1905,6 +1909,7 @@ export function Chat({
 							{titleText}
 							</button>
 						</Hint>
+							{projectId !== undefined && <SessionProjectChip chatId={chatId} projectId={projectId} />}
 							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
 							    drag surface (no carve-out) — the freed bar is grippable. */}
 							<div className="min-w-4 flex-1" aria-hidden="true" />

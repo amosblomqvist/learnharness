@@ -152,6 +152,10 @@ The box under a builtin question in a teaching session, in every card state:
   search field. **↑/↓** walk the filtered sessions with wrap; **Enter** opens the
   walked row, or the first match if none was walked, then leaves the field.
   **Esc** leaves the field without clearing the query.
+- **Session list selection:** **Ctrl/Cmd+click** toggles a session row in a multi-selection,
+  **Shift+click** selects the range from the last clicked row, and a plain click opens the
+  session and clears the selection. **Esc** clears it (unless a field or layer owns that Esc,
+  or focus is outside the sidebar). Right-click a selected row to move the selection to a project.
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results
   without wrap; the first ↓ starts at the first result, the first ↑ at the last.
   **Enter** picks the walked result or the first result. Editing the query resets

@@ -128,14 +128,14 @@ describe("move to project", () => {
 	});
 	it("shows the server's message for a refusal (409 running, 503 winding down)", async () => {
 		const busy = await moveSessionToProject("c", "p", (async () => Response.json({ error: "A turn is running", code: "turn_in_flight" }, { status: 409 })) as typeof fetch);
-		assert.deepEqual(busy, { ok: false, error: "A turn is running" });
+		assert.deepEqual(busy, { ok: false, error: "A turn is running", status: 409 });
 		const message = "The session's memory update is still winding down — try again in a moment";
 		const winding = await moveSessionToProject("c", "p", (async () => Response.json({ error: message, code: "memory_update_winding_down" }, { status: 503 })) as typeof fetch);
-		assert.deepEqual(winding, { ok: false, error: message });
+		assert.deepEqual(winding, { ok: false, error: message, status: 503 });
 	});
 	it("falls back to a generic line without a server message, and on network failure", async () => {
 		const bare = await moveSessionToProject("c", "p", (async () => new Response("boom", { status: 500 })) as typeof fetch);
-		assert.deepEqual(bare, { ok: false, error: "Could not move the session (500)." });
+		assert.deepEqual(bare, { ok: false, error: "Could not move the session (500).", status: 500 });
 		const down = await moveSessionToProject("c", "p", (async () => { throw new Error("offline"); }) as typeof fetch);
 		assert.equal(down.ok, false);
 	});

@@ -7,7 +7,8 @@
 
 export type MoveOutcome =
 	| { ok: true; moved: boolean; graphRevision: number }
-	| { ok: false; error: string };
+	/** `status` is the HTTP status of a refusal (absent for a network failure). */
+	| { ok: false; error: string; status?: number };
 
 export async function moveSessionToProject(chatId: string, projectId: string, fetchLike: typeof fetch = fetch): Promise<MoveOutcome> {
 	try {
@@ -17,7 +18,7 @@ export async function moveSessionToProject(chatId: string, projectId: string, fe
 			body: JSON.stringify({ projectId }),
 		});
 		const body = (await res.json().catch(() => ({}))) as { error?: unknown; moved?: unknown; graphRevision?: unknown };
-		if (!res.ok) return { ok: false, error: typeof body.error === "string" ? body.error : `Could not move the session (${res.status}).` };
+		if (!res.ok) return { ok: false, error: typeof body.error === "string" ? body.error : `Could not move the session (${res.status}).`, status: res.status };
 		return { ok: true, moved: body.moved !== false, graphRevision: typeof body.graphRevision === "number" ? body.graphRevision : 0 };
 	} catch {
 		return { ok: false, error: "Could not move the session — network error." };

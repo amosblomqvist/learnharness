@@ -27,6 +27,7 @@ export default async function ChatPage({
 		<Chat
 			key={chat.id}
 			chatId={chat.id}
+			projectId={projectIdOf(chat)}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
 			// Shown only while memory is on: with it off the agent no longer
