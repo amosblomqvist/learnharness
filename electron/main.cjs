@@ -51,8 +51,6 @@ const PRODUCT_NAME = "LearnHarness";
 app.setName(PRODUCT_NAME);
 const identity = require("./app-identity.json");
 const devSuffix = process.env.LH_DEV_URL ? "-dev" : "";
-app.setPath("userData", path.join(app.getPath("appData"), `${identity.dataFolder}${devSuffix}`));
-app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
@@ -123,6 +121,11 @@ if (process.argv.includes("--browser-service")) {
 		}
 	})();
 } else {
+	// The helper owns no user data; only the app moves userData and logs.
+	// Must run before the single-instance lock, which is keyed on userData.
+	app.setPath("userData", path.join(app.getPath("appData"), `${identity.dataFolder}${devSuffix}`));
+	app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
+
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
