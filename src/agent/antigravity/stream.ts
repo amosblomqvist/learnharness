@@ -153,7 +153,7 @@ export function createAntigravityStream(runAgy: RunAntigravity = defaultRunAntig
 					return;
 				}
 
-				client = new AcpClient(child);
+				client = new AcpClient(child, () => false);
 				const acpClient = client;
 
 				const onAbort = () => {

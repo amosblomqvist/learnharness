@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import test from "node:test";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
 import { isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
+import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MODELS, toAcpModelId } from "../src/agent/antigravity/provider.ts";
@@ -71,4 +75,56 @@ test("isLearnHarnessPermissionRequest approves only mcp_learnharness_* tools", (
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { title: "Run mcp_learnharness_probe" } }), true);
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "ls" } }), false);
 	assert.equal(isLearnHarnessPermissionRequest({ toolCall: { name: "run_command", title: "Run shell" } }), false);
+});
+
+test("AcpClient replies to session/request_permission for both string and numeric JSON-RPC ids", async () => {
+	const stdin = new PassThrough();
+	const stdout = new PassThrough();
+	const stderr = new PassThrough();
+	const child = Object.assign(new EventEmitter(), {
+		stdin,
+		stdout,
+		stderr,
+		kill: () => true,
+	}) as unknown as ChildProcessWithoutNullStreams;
+
+	const written: string[] = [];
+	stdin.on("data", (chunk: Buffer) => {
+		written.push(chunk.toString("utf8"));
+	});
+
+	const client = new AcpClient(child, isLearnHarnessPermissionRequest);
+
+	stdout.write(`${JSON.stringify({
+		jsonrpc: "2.0",
+		id: "1",
+		method: "session/request_permission",
+		params: {
+			toolCall: { name: "mcp_learnharness_ask_user_question" },
+			options: [{ optionId: "allow", kind: "allow_always" }],
+		},
+	})}\n`);
+
+	stdout.write(`${JSON.stringify({
+		jsonrpc: "2.0",
+		id: 2,
+		method: "session/request_permission",
+		params: {
+			toolCall: { name: "run_command" },
+			options: [
+				{ optionId: "allow", kind: "allow_once" },
+				{ optionId: "deny", kind: "reject_once" },
+			],
+		},
+	})}\n`);
+
+	await new Promise((resolve) => setTimeout(resolve, 25));
+	client.close();
+
+	const replies = written.join("").trim().split("\n").map((line) => JSON.parse(line) as { id: string | number; result: { outcome: { outcome: string; optionId?: string } } });
+	assert.equal(replies.length, 2);
+	assert.strictEqual(replies[0]?.id, "1");
+	assert.deepEqual(replies[0]?.result.outcome, { outcome: "selected", optionId: "allow" });
+	assert.strictEqual(replies[1]?.id, 2);
+	assert.deepEqual(replies[1]?.result.outcome, { outcome: "selected", optionId: "deny" });
 });
