@@ -24,6 +24,8 @@
  * values stay for validation to reject honestly.
  */
 
+import { knownTexCommand } from "./content-reader.ts";
+
 /** One property schema of a TypeBox object (the shapes this fork emits:
  * literal unions carry anyOf[{const}], scalars carry type). */
 type PropSchema = {
@@ -62,13 +64,18 @@ function tryParse(raw: string): unknown {
  * (U+000D), sometimes both in one call. CommonMark renders a bare CR as
  * a line ending, so quiz option labels broke before every ":,;" while
  * the question field healed. Repair is text-level, deliberately narrow:
- *  - a literal "\r" pair is junk only when neither a backslash precedes
- *    it (a LaTeX row break's second backslash followed by an r-initial
- *    cell, `$…\begin{pmatrix}p&q\\r&s…$`) nor a letter follows it
- *    ("\right", "\rho" keep their slash);
- *  - a bare CR is junk only when no letter follows — CR + letters is the
- *    display-math recovery marker for a CR-split command ("\right"
- *    arriving as CR+"ight") — and CRLF survives as a legitimate break;
+ *  - a literal "\r" pair is junk unless the letters it abuts complete a
+ *    KNOWN TeX command name ("\right", "\rho" keep their slash; padding
+ *    abutting a variable — "\rh=σ", the 2026-12-02 neural-network
+ *    incident — leaves the letter behind). A preceding backslash still
+ *    vetoes: `\\` + `r` is a LaTeX row break whose next cell merely
+ *    starts with "r" (`$…\begin{pmatrix}p&q\\r&s…$`). The command table
+ *    is the shared knownTexCommand probe — the same authority
+ *    restoreMathEscapes applies for its CR recovery;
+ *  - a real CR (the padding decoded from the model's JSON \r escapes)
+ *    survives only as the display-math recovery marker — CR + letters
+ *    naming a known command ("\right" arriving as CR+"ight") — or as
+ *    CRLF; every other bare CR is padding;
  *  - math over-escape is deliberately NOT touched here: doubled
  *    backslashes belong to math-delims' healOverescapedCommands at the
  *    presentation layer, which fully recovers doubled and quadrupled
@@ -80,8 +87,18 @@ function tryParse(raw: string): unknown {
  * through unchanged, so unchanged input still returns the same
  * reference. */
 function sanitizeModelText(text: string): string {
-	let out = text.replace(/(?<!\\)\\r(?![A-Za-z])/g, "");
-	out = out.replace(/\r(?![A-Za-z]|\n)/g, "");
+	// A literal "\r" pair is junk unless the letters it abuts complete a
+	// known TeX command name ("\right", "\rho" keep their slash; padding
+	// abutting a variable — "\rh=σ" — leaves the letter behind). A
+	// preceding backslash still vetoes: `\\` + `r` is a LaTeX row break
+	// whose next cell merely starts with "r".
+	let out = text.replace(/(?<!\\)\\r([A-Za-z]*)/g, (match: string, suffix: string) =>
+		suffix && knownTexCommand("r" + suffix) ? match : suffix);
+	// The same predicate gates a REAL CR: it survives only as the
+	// display-math recovery marker — CR + letters naming a command — or as
+	// CRLF. Any other bare CR is padding.
+	out = out.replace(/\r([A-Za-z]*)/g, (match: string, suffix: string, offset: number) =>
+		out[offset + 1] === "\n" || (suffix && knownTexCommand("r" + suffix)) ? match : suffix);
 	return out;
 }
 
