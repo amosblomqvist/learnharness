@@ -254,7 +254,7 @@ export function StudyHubStoreCard({
 				return (
 					<span
 						data-testid={`store-badge-incompatible-${item.key}`}
-						className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-400"
+						className="inline-flex items-center gap-1 rounded-md border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[10.5px] font-medium text-warning"
 					>
 						Requires v{actionState.minAppVersion}
 					</span>
@@ -272,7 +272,7 @@ export function StudyHubStoreCard({
 				return (
 					<span
 						data-testid={`store-badge-restart-${item.key}`}
-						className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-600 dark:text-amber-400"
+						className="inline-flex items-center gap-1 rounded-md border border-warning/30 bg-warning/10 px-1.5 py-0.5 text-[10.5px] font-medium text-warning"
 					>
 						Restart required
 					</span>
@@ -315,7 +315,7 @@ export function StudyHubStoreCard({
 							onInstall(item, isUpdate);
 						}}
 						data-testid={`store-confirm-overwrite-${item.key}`}
-						className="text-[11px] font-medium py-1 px-2 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 cursor-pointer transition-colors"
+						className="text-[11px] font-medium py-1 px-2 rounded-md bg-warning/15 text-warning hover:bg-warning/25 cursor-pointer transition-colors"
 					>
 						Overwrite
 					</button>
@@ -349,7 +349,7 @@ export function StudyHubStoreCard({
 				return (
 					<span
 						data-testid={`store-action-${item.key}`}
-						className="text-[11px] font-medium py-1 px-1.5 -mr-1.5 text-amber-600 dark:text-amber-400 flex items-center gap-1.5 ml-auto"
+						className="text-[11px] font-medium py-1 px-1.5 -mr-1.5 text-warning flex items-center gap-1.5 ml-auto"
 					>
 						<RefreshCwIcon className="size-3" />
 						<span>Restart required</span>
@@ -571,7 +571,7 @@ export function StudyHubStoreCard({
 					{differentSource && (
 						<p
 							data-testid={`store-different-source-${item.key}`}
-							className="inline-flex items-center gap-1 text-[10.5px] text-amber-600 dark:text-amber-400"
+							className="inline-flex items-center gap-1 text-[10.5px] text-warning"
 						>
 							<AlertTriangleIcon className="size-3 shrink-0" />
 							<span className="truncate">Installed from {plugin.installedSourceUrl}</span>

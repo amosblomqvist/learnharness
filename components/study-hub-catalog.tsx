@@ -1402,7 +1402,7 @@ export function StudyHubCatalog({
 						{!trustWarningDismissed && (
 							<div
 								data-testid="study-hub-store-trust-warning"
-								className="flex items-start justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-muted-foreground leading-relaxed"
+								className="flex items-start justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-muted-foreground leading-relaxed"
 							>
 								<p className="flex-1">{PLUGIN_TRUST_WARNING}</p>
 								<button
@@ -1410,7 +1410,7 @@ export function StudyHubCatalog({
 									onClick={dismissTrustWarning}
 									aria-label="Dismiss plugin trust warning"
 									data-testid="study-hub-store-trust-warning-dismiss"
-									className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-amber-500/20 hover:text-foreground cursor-pointer"
+									className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-warning/20 hover:text-foreground cursor-pointer"
 								>
 									<XIcon className="size-3.5" aria-hidden="true" />
 								</button>
