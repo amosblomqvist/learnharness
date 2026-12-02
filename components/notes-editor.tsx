@@ -113,6 +113,7 @@ class TableWidget extends WidgetType {
 	}
 
 	toDOM(): HTMLElement {
+		if (this.kind === "mermaid") trackChartView(view);
 		const wrap = document.createElement("div");
 		wrap.className = this.quoted ? "lh-note-table lh-note-quote" : "lh-note-table";
 		const table = wrap.appendChild(document.createElement("table"));
@@ -178,6 +179,18 @@ function watchFonts() {
 	});
 }
 
+/** Registers an editor showing a chart, even one served from the cache, for font-load redraws. */
+function trackChartView(view: EditorView) {
+	watchFonts();
+	chartViews.add(view);
+}
+
+/** Forgets an editor that is going away, so no chart redraw reaches it. */
+function forgetChartView(view: EditorView) {
+	chartViews.delete(view);
+	for (const views of drawing.values()) views.delete(view);
+}
+
 const chartKey = (chart: string) => `${fontEpoch}\0${chart}`;
 
 /** A short deterministic id prefix per chart source, so titled charts in one note never share svg ids. */
@@ -187,10 +200,14 @@ function chartPrefix(chart: string): string {
 	return `note-${(h >>> 0).toString(36)}`;
 }
 
+/** A render that finished for an older font epoch is dropped; its live editors draw the chart again. */
+function redrawStale(key: string, chart: string) {
+	for (const v of [...(drawing.get(key) ?? [])]) if (chartViews.has(v) && v.dom.isConnected) drawChart(v, chart);
+}
+
 /** Draws a chart with the chat's renderer, then redraws the notes, which measures its new height. */
 function drawChart(view: EditorView, chart: string) {
-	watchFonts();
-	chartViews.add(view);
+	trackChartView(view);
 	const key = chartKey(chart);
 	if (charts.has(key)) return;
 	const views = drawing.get(key);
@@ -206,13 +223,16 @@ function drawChart(view: EditorView, chart: string) {
 		.then(
 			(svg) => {
 				if (key !== chartKey(chart)) {
-					for (const v of drawing.get(key)!) drawChart(v, chart);
+					redrawStale(key, chart);
 					return;
 				}
 				charts.set(key, svg);
-				for (const v of drawing.get(key)!) v.dispatch({ effects: chartDrawn.of(null) });
+				for (const v of drawing.get(key)!) if (chartViews.has(v)) v.dispatch({ effects: chartDrawn.of(null) });
 			},
-			() => void (key === chartKey(chart) && charts.set(key, null)),
+			() => {
+				if (key === chartKey(chart)) charts.set(key, null);
+				else redrawStale(key, chart);
+			},
 		)
 		.finally(() => drawing.delete(key));
 }
@@ -235,6 +255,7 @@ class BlockWidget extends WidgetType {
 	}
 
 	toDOM(view: EditorView): HTMLElement {
+		if (this.kind === "mermaid") trackChartView(view);
 		const wrap = document.createElement("div");
 		wrap.className = this.quoted ? `lh-note-${this.kind}-block lh-note-quote` : `lh-note-${this.kind}-block`;
 		if (this.svg) {
@@ -543,6 +564,7 @@ export function NotesEditor({ controller }: { controller: NotesController }) {
 		controller.attach(port);
 		return () => {
 			controller.attach(null);
+			forgetChartView(view);
 			view.destroy();
 		};
 	}, [controller]);

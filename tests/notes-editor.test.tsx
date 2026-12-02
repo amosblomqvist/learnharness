@@ -237,6 +237,33 @@ describe("notes editor", () => {
 		assert.ok(ids.length >= 2, "the titled charts carry ids");
 		assert.equal(new Set(ids).size, ids.length, "no id is shared between the charts");
 	});
+	it("redraws charts when webfonts finish loading, and never touches a destroyed editor", async () => {
+		const fonts = (document as unknown as { fonts?: EventTarget }).fonts ?? new dom.window.EventTarget();
+		Object.defineProperty(document, "fonts", { value: fonts, configurable: true });
+		const drawn = async (view: InstanceType<typeof EditorView>, not?: Element) => {
+			for (let i = 0; i < 100; i++) {
+				const el = view.contentDOM.querySelector(".lh-note-mermaid svg.pele");
+				if (el && el !== not) return el;
+				await new Promise((r) => setTimeout(r, 10));
+			}
+			return null;
+		};
+		const { view } = await mount("```mermaid\ngraph TD; A-->B\n```\n\nafter");
+		const first = await drawn(view);
+		assert.ok(first, "the chart is drawn");
+		fonts.dispatchEvent(new dom.window.Event("loadingdone"));
+		const second = await drawn(view, first);
+		assert.ok(second && second !== first, "the chart is drawn again after fonts load");
+
+		let dispatched = 0;
+		const dispatch = view.dispatch.bind(view);
+		view.dispatch = ((...args: unknown[]) => (dispatched++, (dispatch as (...a: unknown[]) => void)(...args))) as typeof view.dispatch;
+		await cleanup!();
+		cleanup = null;
+		fonts.dispatchEvent(new dom.window.Event("loadingdone"));
+		await new Promise((r) => setTimeout(r, 50));
+		assert.equal(dispatched, 0, "a destroyed editor is not redrawn");
+	});
 	it("styles Markdown, with the marks the cursor shows", async () => {
 		const { view } = await mount("**bold** text");
 		await focus(view);
