@@ -1091,16 +1091,21 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 	it("one session's block: derived uncovered, the newest fold, honest nulls", () => {
 		// Empty coverage: everything uncovered, no fold yet, not running.
-		// Teacher prose only (owner, 2026-09-28): coverage slots are the
-		// teacher's text blocks, so the fixture is all-teacher.
+		// Teacher prose only (owner, 2026-09-28): the learner message and the
+		// quiz call + its result are invisible to coverage, so the message
+		// total counts the three COVERABLE messages, not all six (owner,
+		// 2026-12-01 — the row must be able to reach n / n).
 		const chat = fixtureChat("coverage read", [
+			user("cov_u1", "teach me coverage"),
 			teacher("cov_t1", "tell me about coverage reads"),
+			assistant("cov_a1", [quizPart("cov_q1", { question: "Q?" }, answer({ correct: true }))]),
 			teacher("cov_t2", "and about per-session blocks"),
 			teacher("cov_t3", "a third distinct message"),
 		].flat());
+		assert.equal(chatStore.getChat(chat.id)!.messages.length, 6, "the fixture carries invisible messages");
 		const empty = sessionCoverage(chat.id)!;
 		assert.ok(empty);
-		assert.equal(empty.totalMessages, 3);
+		assert.equal(empty.totalMessages, 3, "coverable (teacher-prose) messages only");
 		assert.equal(empty.coveredCount, 0);
 		assert.equal(empty.uncoveredCount, 3);
 		assert.equal(empty.coveredTokens, 0);
@@ -1110,7 +1115,8 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 
 		// Fold the first two messages: the read derives the split + the
 		// newest fold timestamp from the ledger rows.
-		const slots = coverageSlots(chatStore.getChat(chat.id)!.messages);
+		const slots = coverageSlots(chatStore.getChat(chat.id)!.messages).filter((s) => s.tokens > 0);
+		assert.deepEqual(slots.map((s) => s.message.id), ["cov_t1", "cov_t2", "cov_t3"]);
 		graphStore.appendCoverage({ chatId: chat.id, fp: slots[0]!.fp, tokens: slots[0]!.tokens, foldedAt: "2026-09-24T10:00:00.000Z" });
 		graphStore.appendCoverage({ chatId: chat.id, fp: slots[1]!.fp, tokens: slots[1]!.tokens, foldedAt: "2026-09-24T11:30:00.000Z" });
 		// Another session's row must not leak into this read.
@@ -1118,6 +1124,7 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 
 		const cov = sessionCoverage(chat.id)!;
 		assert.equal(cov.totalMessages, 3);
+		assert.equal(cov.totalMessages, cov.coveredCount + cov.uncoveredCount);
 		assert.equal(cov.coveredCount, 2);
 		assert.equal(cov.uncoveredCount, 1);
 		assert.equal(cov.coveredTokens, slots[0]!.tokens + slots[1]!.tokens);

@@ -13,7 +13,9 @@ import {
 	messageFingerprint,
 	messageViewLines,
 	teacherProseBlocks,
+	viewTokens,
 } from "../src/core/coverage.ts";
+import { memoryTokens } from "../src/core/memory.ts";
 import type { CoverageEntry } from "../src/core/contracts/graph.ts";
 
 /**
@@ -132,6 +134,44 @@ describe("messageFingerprint — what changes it, what never does", () => {
 			teacher("t2", "second insight"),
 		]);
 		assert.deepEqual(blocks, ["first insight", "second insight"]);
+	});
+});
+
+describe("viewTokens — the CJK-aware estimate (owner, 2026-12-01)", () => {
+	it("a CJK character is one token; everything else a quarter, ceil — memory's rule", () => {
+		assert.equal(viewTokens([]), 0);
+		assert.equal(viewTokens(["abcd"]), 1);
+		assert.equal(viewTokens(["abcde"]), 2);
+		assert.equal(viewTokens(["特征向量。"]), 5, "Han and CJK punctuation (U+3002) count one each");
+		assert.equal(viewTokens(["（Ａ），"]), 4, "fullwidth forms (U+FF00–U+FFEF) count one each");
+		// Lines join with "\n" — one more non-CJK character.
+		assert.equal(viewTokens(["abc", "特征"]), 1 + 2);
+		for (const text of ["", "abcde", "特征向量。", "会算 $A=PDP$ 对角化", "𠀀"]) {
+			assert.equal(viewTokens([text]), memoryTokens(text), `one estimate with memory: ${text}`);
+		}
+	});
+
+	it("a Chinese teacher message is no longer undercounted (chars/4 read 7 tokens, now 17)", () => {
+		// "TEACHER [m1] " is 13 non-CJK characters; the prose is 13 CJK ones.
+		const s = slot([teacher("m1", "运算放大器的虚短与虚断条件")], "m1");
+		assert.equal(Math.ceil(("TEACHER [m1] " + "运算放大器的虚短与虚断条件").length / 4), 7, "the old flat estimate");
+		assert.equal(s.tokens, 13 + Math.ceil(13 / 4));
+		const cov = coverageOf([user("u1", "讲一下第七章"), teacher("m1", "运算放大器的虚短与虚断条件")], [], "c1");
+		assert.equal(cov.uncoveredTokens, s.tokens, "the ring and the trigger read the same CJK-aware number");
+	});
+
+	it("the batcher budgets a Chinese session at its CJK-aware size", () => {
+		// Each view is "TEACHER [mN] " (13 chars) + 40 Han: 14 tok under the
+		// old chars/4, so all three fit one 45-tok run; now 40 + 4 = 44 each.
+		const slots = coverageSlots([
+			teacher("m1", "向".repeat(40)),
+			teacher("m2", "量".repeat(40)),
+			teacher("m3", "空".repeat(40)),
+		]);
+		assert.deepEqual(slots.map((s) => s.tokens), [44, 44, 44]);
+		const ids = (runs: ReturnType<typeof batchRuns>) => runs.map((r) => r.map((s) => s.message.id));
+		assert.deepEqual(ids(batchRuns(slots, [0, 1, 2], 45)), [["m1"], ["m2"], ["m3"]]);
+		assert.deepEqual(ids(batchRuns(slots, [0, 1, 2], 88)), [["m1", "m2"], ["m3"]]);
 	});
 });
 

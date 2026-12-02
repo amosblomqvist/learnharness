@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 
 import type { CoverageEntry } from "./contracts/graph.ts";
 import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { estimateTextTokens } from "./token-estimate.ts";
 
 export type { CoverageEntry };
 
@@ -64,9 +65,13 @@ export function teacherProseBlocks(messages: ReadonlyArray<LhMessage>): string[]
 	return out;
 }
 
-/** Tokens of a message's view — chars/4, ceil, the app-wide estimate. */
+/** Tokens of a message's view — the CJK-aware estimate memory uses
+ *  (src/core/token-estimate.ts; owner, 2026-12-01): a flat chars/4
+ *  undercounted Chinese prose about 2.5x, so Chinese sessions never reached
+ *  the chunk threshold. One number feeds the ring, the trigger and the
+ *  batcher. */
 export function viewTokens(lines: string[]): number {
-	return Math.ceil(lines.join("\n").length / 4);
+	return estimateTextTokens(lines.join("\n"));
 }
 
 /**

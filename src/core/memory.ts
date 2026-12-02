@@ -13,6 +13,7 @@
 
 import { Type, type Static } from "typebox";
 import type { MemorySnapshot } from "./contracts/chat.ts";
+import { estimateTextTokens } from "./token-estimate.ts";
 
 export const MEMORY_PROFILE_ID = "profile";
 export const MEMORY_PROFILE_NAME = "Profile";
@@ -83,24 +84,14 @@ export function memoryLimits(capacityTokens: number = MEMORY_CAPACITY_TOKENS_DEF
 	return { ...MEMORY_FIXED_LIMITS, capacityTokens };
 }
 
-/** Han, kana and Hangul, plus CJK and fullwidth punctuation. */
-const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/gu;
-
 /**
  * The token estimate behind every memory limit and the worker's chunk
- * budget. A CJK character counts as one token; everything else as a quarter
- * of a token per character. A flat ÷ 4 undercounts Chinese text three- to
- * fourfold, which would loosen every limit by as much for a memory written
- * in it.
+ * budget: the shared CJK-aware estimate (src/core/token-estimate.ts, which
+ * states the rule). A flat ÷ 4 would loosen every limit for a memory
+ * written in Chinese by as much as it undercounts the text.
  */
 export function memoryTokens(text: string): number {
-	let cjk = 0;
-	let cjkUnits = 0;
-	for (const match of text.matchAll(CJK_CHARACTER)) {
-		cjk++;
-		cjkUnits += match[0].length; // 2 for a character outside the BMP
-	}
-	return cjk + Math.ceil((text.length - cjkUnits) / 4);
+	return estimateTextTokens(text);
 }
 export const topicTokens = (topic: MemoryTopic): number =>
 	topic.entries.reduce((sum, entry) => sum + memoryTokens(entry.text), 0);

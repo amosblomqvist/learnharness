@@ -27,12 +27,15 @@ import { resolveSettings } from "@/src/core";
  *
  * The manual affordance stays POST /api/graph/coverage/extract {chatId}
  * (409 = already running, BENIGN — the trigger raced us; the dock's
- * start-site nudge seam refreshes either way).
+ * start-site nudge seam refreshes either way), behind both surfaces: the
+ * menu block's Extract and the ring popover's Extract now (owner,
+ * 2026-12-01).
  */
 
 /** Client-safe mirror of the server's SessionCoverage (src/server/chats.ts
  *  — the GET /api/chats/[id] `coverage` block). */
 export interface SessionCoverage {
+	/** Coverable (teacher-prose) messages: coveredCount + uncoveredCount. */
 	totalMessages: number;
 	coveredCount: number;
 	uncoveredCount: number;
@@ -58,8 +61,9 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
 /** The ring's denominator + visibility, resolved through the SAME core
  *  resolver the server's effective settings use (fix, 2026-10-02): the
  *  meter denominates at exactly the number the extraction trigger waits
- *  for — the old hand-rolled `?? 4096` fallback drifted from the factory
- *  default (8192) and the ring filled at half the truth. Null on fetch
+ *  for, factory default included. (The old hand-rolled `?? 4096` fallback
+ *  had drifted from the then-factory 8192 and filled the ring at half the
+ *  truth; the factory is 4096 again since 2026-10-13.) Null on fetch
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
@@ -231,20 +235,25 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
  * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
  * close this session is to its next extraction run. Click → the exact
  * numbers (covered/uncovered tokens, messages, the threshold, the last
- * fold). Vanishes entirely while the graph is disabled or before the
- * first successful read. While a run is in flight the ring PULSES (the
- * implementer's visual call per the dispatch — motion is the honest
- * state signal in this app's quiet register; no new chrome).
+ * fold) and Extract now, which runs the pipeline whatever the threshold
+ * (owner, 2026-12-01: a short lesson never reaches it on its own). Vanishes
+ * entirely while the graph is disabled or before the first successful
+ * read. While a run is in flight the ring PULSES (the implementer's visual
+ * call per the dispatch — motion is the honest state signal in this app's
+ * quiet register; no new chrome).
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running
  * (resets as the fold drains coverage) + the settings signal (the
- * threshold/kill-switch re-read live).
+ * threshold/kill-switch re-read live) + one read each time the popover
+ * opens.
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
+	const refreshActivity = useActivity().refresh;
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [open, setOpen] = useState(false);
+	const [extracting, setExtracting] = useState(false); // optimistic until the read after the POST
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -294,10 +303,38 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 		return () => clearInterval(timer);
 	}, [chatId, coverage?.running]);
 
+	// Popover open: one fresh read, so the numbers are not the last turn
+	// settle's. A failed read keeps the numbers on screen (the poll's rule).
+	useEffect(() => {
+		if (!open) return;
+		let alive = true;
+		void fetchCoverage(chatId).then((c) => {
+			if (alive && c !== null) setCoverage(c);
+		});
+		return () => {
+			alive = false;
+		};
+	}, [chatId, open]);
+
 	// Vanishes entirely when the graph is off, or before the first honest
 	// read (no fake zeros — the doctrine).
 	if (graph === null || !graph.enabled || coverage === null) return null;
 
+	// Extract now: the context-menu block's seam and optimistic "Running".
+	// The POST registers the run before it answers (a 409 means one is
+	// already registered), so the read right after it is the truth — the
+	// running flag, or a run already over (a refused one leaves coverage as
+	// it was) — and the optimistic state stands down there. The ring
+	// outlives the popover, so it must not wait for a change that may never
+	// come.
+	const onExtract = async () => {
+		setExtracting(true);
+		await requestExtract(chatId);
+		refreshActivity();
+		const next = await fetchCoverage(chatId);
+		if (next !== null) setCoverage(next);
+		setExtracting(false);
+	};
 	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
@@ -325,7 +362,12 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 					className="absolute top-full right-0 mt-1.5 w-64 rounded-xl border bg-card p-3 text-xs shadow-xl"
 				>
-					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
+					<CoverageRingDetail
+						coverage={coverage}
+						chunkTokens={graph.chunkTokens}
+						extracting={extracting}
+						onExtract={() => void onExtract()}
+					/>
 				</div>
 			)}
 		</div>
@@ -361,8 +403,22 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
 
 /** The popover body (exported for static-render tests): the exact numbers —
  *  covered/uncovered tokens, message coverage, the threshold, the last
- *  fold's age. */
-export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: SessionCoverage; chunkTokens: number }) {
+ *  fold's age — and Extract now, with the context-menu block's states:
+ *  "Running" while busy, resting when nothing is uncovered. */
+export function CoverageRingDetail({
+	coverage,
+	chunkTokens,
+	extracting,
+	onExtract,
+}: {
+	coverage: SessionCoverage;
+	chunkTokens: number;
+	/** Click-pending (optimistic) until the coverage read after the POST. */
+	extracting: boolean;
+	onExtract: () => void;
+}) {
+	const busy = coverage.running || extracting;
+	const complete = coverage.uncoveredTokens === 0 && coverage.uncoveredCount === 0;
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -399,13 +455,22 @@ export function CoverageRingDetail({ coverage, chunkTokens }: { coverage: Sessio
 						{coverage.lastFoldedAt ? timeAgo(coverage.lastFoldedAt) : "—"}
 					</span>
 				</div>
-				{coverage.running && (
+				{busy && (
 					<div className="flex justify-between gap-2" data-testid="coverage-ring-running">
 						<span>Status</span>
 						<span className="text-card-foreground">extracting…</span>
 					</div>
 				)}
 			</div>
+			<button
+				type="button"
+				data-testid="coverage-ring-extract"
+				onClick={onExtract}
+				disabled={busy || complete}
+				className="mt-3 flex w-full items-center justify-center rounded-lg border px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent"
+			>
+				{busy ? "Running" : "Extract now"}
+			</button>
 		</>
 	);
 }

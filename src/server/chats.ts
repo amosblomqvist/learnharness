@@ -195,6 +195,10 @@ function finishChatRecordDeletion(chatId: string): number {
  *  pass over the chat's ledger rows (the ring popover's "last extraction"
  *  line); null before the session's first fold. */
 export interface SessionCoverage {
+	/** Coverable messages: the teacher-prose messages coverage can mark,
+	 *  so always coveredCount + uncoveredCount (owner, 2026-12-01). Learner
+	 *  messages, tool results, markers and prose-less assistant turns are
+	 *  invisible to coverage and are not counted. */
 	totalMessages: number;
 	coveredCount: number;
 	uncoveredCount: number;
@@ -221,7 +225,7 @@ export function sessionCoverage(chatId: string): SessionCoverage | null {
 		if (lastFoldedAt === null || entry.foldedAt > lastFoldedAt) lastFoldedAt = entry.foldedAt;
 	}
 	return {
-		totalMessages: cov.slots.length,
+		totalMessages: cov.coveredCount + cov.uncoveredCount,
 		coveredCount: cov.coveredCount,
 		uncoveredCount: cov.uncoveredCount,
 		coveredTokens: cov.coveredTokens,
