@@ -133,6 +133,9 @@ async function holdFor(video: string, audio: string): Promise<number> {
 	return gap > 0.05 ? Math.round(gap * 1000) / 1000 : 0;
 }
 const ENCODE = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"];
+/** The narration at -16 LUFS, true peak under -1.5 dB (podcast and phone level; every sentence was already
+ *  set to one level as it was spoken, video_utils/loudness.py), as AAC. */
+export const NARRATION_AUDIO = ["-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k"];
 const holdArgs = (seconds: number) => ["-vf", `tpad=stop_mode=clone:stop_duration=${seconds}`, ...ENCODE];
 
 /** Moments worth a frame in one scene: each cue and the end of each segment (scene time). */
@@ -300,7 +303,7 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 			const picture = renderedPath(name, paths, settings);
 			const voice = path.join(paths.audio, `${name}.mp3`);
 			const hold = await holdFor(picture, voice);
-			check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", voice, ...(hold ? holdArgs(hold) : ENCODE), "-c:a", "aac", "-b:a", "192k", "-shortest", out], o), `Joining ${name}`);
+			check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", voice, ...(hold ? holdArgs(hold) : ENCODE), ...NARRATION_AUDIO, "-shortest", out], o), `Joining ${name}`);
 			muxed.push(out);
 		}
 		const video = path.join(paths.final, `${slug}.mp4`);
@@ -320,7 +323,7 @@ export async function joinVideo(sceneNames: string[], paths: ProjectPaths, setti
 		check(await mediaDeps.ffmpeg(["-y", "-i", raw, ...holdArgs(hold), "-an", picture], o), "Holding the last frame");
 	}
 	const video = path.join(paths.output, `${slug}_short_raw.mp4`);
-	check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", narration, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", video], o), "Adding the narration");
+	check(await mediaDeps.ffmpeg(["-y", "-i", picture, "-i", narration, "-c:v", "copy", ...NARRATION_AUDIO, "-shortest", video], o), "Adding the narration");
 	const cover = path.join(paths.final, `${slug}_cover.png`);
 	check(await mediaDeps.ffmpeg(["-y", "-ss", "1", "-i", video, "-frames:v", "1", cover], o), "The cover frame");
 	return { video, cover };

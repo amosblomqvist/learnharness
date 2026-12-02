@@ -60,7 +60,10 @@ test("problems on edited lines or unknown keys are dropped", async () => {
 test("shorts: clarity wins over math in the narration (owner), for the writer and the editor", () => {
 	const writer = writerSystem("short");
 	assert.match(writer, /never reads a symbol, a variable name or a formula aloud/);
-	assert.match(writer, new RegExp(`A short has about ${SHORT_WORD_TARGET} words`), "the prompt states the current short target");
+	assert.match(writer, new RegExp(`About ${SHORT_WORD_TARGET} words`), "the prompt states the current short target");
+	assert.match(writer, /At most one new technical term/, "one idea, one new term");
+	assert.match(claritySystem("short"), /every technical term after the first one/);
+	assert.match(claritySystem("full"), /a sentence over 25 words/);
 	assert.doesNotMatch(writerSystem("full"), /never reads a symbol, a variable name or a formula aloud/);
 	assert.match(claritySystem("short"), /never reads a symbol, a variable name or a formula aloud/, "the editor gets the short's narration rules");
 	assert.match(claritySystem("short"), /any symbol, variable name or formula read aloud/);

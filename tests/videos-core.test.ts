@@ -20,13 +20,17 @@ const seg = (key: string, n: number, per = 25): VideoSegment => {
 	}
 	return { key, text: `${chunks.join(" ")}.`, beats: cues.map((cue) => ({ cue, show: `show ${cue}` })) };
 };
-/** A script with one scene per part, each with that many segments of `per` words. */
-const script = (parts: [ScenePart, number][] = [["question", 2], ["build", 3], ["example", 3]], per = 99, every = 25): VideoScript => ({
+/** The wrap's recall question: its first segment ends "…? {PAUSE}" (same word count). */
+const recall = (sg: VideoSegment): VideoSegment => ({
+	...sg, text: sg.text.replace(/\.$/, "? {PAUSE}"), beats: [...(sg.beats ?? []), { cue: "PAUSE", show: "hold: the question stays up" }],
+});
+/** A script with one scene per part, each with that many segments of `per` words; a wrap asks its recall question. */
+const script = (parts: [ScenePart, number][] = [["question", 1], ["build", 3], ["example", 3], ["wrap", 1]], per = 99, every = 25): VideoScript => ({
 	title: "Gradient descent", slug: "gd", check: "x1 = 1.8", claims: ["c1"],
 	legend: [{ name: "x", color: "BLUE", meaning: "the guess" }, { name: "the slope", color: "ORANGE", meaning: "how steep it is" }],
 	scenes: parts.map(([part, n], s) => ({
 		name: `Scene${s + 1}_Part`, title: `Part ${s + 1}`, part, visual: "a curve with a ball on it",
-		segments: Array.from({ length: n }, (_, g) => seg(`s${s + 1}_seg${g + 1}`, per, every)),
+		segments: Array.from({ length: n }, (_, g) => (part === "wrap" && g === 0 ? recall : (x: VideoSegment) => x)(seg(`s${s + 1}_seg${g + 1}`, per, every))),
 	})),
 });
 const known = new Set(["c1"]);
@@ -55,7 +59,7 @@ test("the time split: ~10 % question, ~25 % worked example, ~5 % wrap, the build
 test("the word target: 150 words a minute for every voice", () => {
 	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "am_puck" }), 1800);
 	assert.equal(wordTarget({ kind: "full", minutes: 12, voice: "af_heart" }), 1800);
-	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "am_puck" }), 142);
+	assert.equal(wordTarget({ kind: "short", minutes: 1, voice: "af_heart" }), 125, "one idea told clearly, with room for its pause");
 	assert.equal(estimateSeconds(150, "am_puck"), 60);
 });
 
@@ -81,29 +85,33 @@ test("script validation names the first problem", () => {
 	assert.equal(check(edited), null, "the owner's edits are exempt from segment limits and the beat rules");
 });
 
-test("full videos: a question first, then build, example and an optional wrap, in that order", () => {
+test("full videos: a question first, then build, example and wrap, in that order", () => {
 	assert.equal(check(script([["question", 2], ["build", 3], ["build", 3], ["example", 3], ["wrap", 1]], 66)), null, "several builds and a wrap");
-	assert.match(check(script([["build", 3], ["question", 2], ["example", 3]]))!, /A full video starts with a question scene .*Scene1_Part is "build"/);
-	assert.match(check(script([["question", 2], ["example", 3], ["build", 3]]))!, /Scene3_Part \("build"\) comes after Scene2_Part \("example"\); parts go question → build → example → wrap/);
+	assert.match(check(script([["build", 3], ["question", 2], ["example", 3], ["wrap", 1]]))!, /A full video starts with a question scene .*Scene1_Part is "build"/);
+	assert.match(check(script([["question", 2], ["example", 3], ["build", 3], ["wrap", 1]]))!, /Scene3_Part \("build"\) comes after Scene2_Part \("example"\); parts go question → build → example → wrap/);
 	assert.match(check(script([["question", 2], ["build", 3], ["wrap", 1], ["example", 3]], 88))!, /Scene4_Part \("example"\) comes after Scene3_Part \("wrap"\)/);
-	assert.match(check(script([["question", 2], ["example", 6]]))!, /Add a build scene/);
-	assert.match(check(script([["question", 2], ["build", 6]]))!, /Add a worked example scene/);
+	assert.match(check(script([["question", 2], ["example", 6], ["wrap", 1]]))!, /Add a build scene/);
+	assert.match(check(script([["question", 2], ["build", 6], ["wrap", 1]]))!, /Add a worked example scene/);
+	assert.match(check(script([["question", 2], ["build", 3], ["example", 3]]))!, /End with a wrap scene: the opening question asked again .* with \{PAUSE\}/, "the wrap is required");
+	const noRecall = script();
+	noRecall.scenes[3]!.segments[0] = seg("s4_seg1", 99);
+	assert.match(check(noRecall)!, /Scene4_Part: the wrap asks the opening question again .* \{PAUSE\}/, "and asks its recall question");
 	const legacy = script();
 	legacy.scenes[1]!.part = "concepts";
 	assert.equal(check(legacy), null, "an older script's concepts stand where the build does");
 	const odd = script();
 	(odd.scenes[1] as { part: string }).part = "motivation";
 	assert.match(check(odd)!, /Scene2_Part: part "motivation" must be question, build, example or wrap/);
-	assert.equal(check(script([["build", 4]], 36, 20), { kind: "short", minutes: 1 }), null, "shorts have no part order");
+	assert.equal(check(script([["build", 4]], 32, 20), { kind: "short", minutes: 1 }), null, "shorts have no part order");
 });
 
 test("full videos: question and wrap scenes have 1–3 segments; build and example scenes 3–5", () => {
 	assert.equal(check(script([["question", 1], ["build", 4], ["example", 3], ["wrap", 1]], 88)), null);
-	assert.match(check(script([["question", 4], ["build", 3], ["example", 3]], 79))!, /Scene1_Part has 4 segments; question scenes use 1–3/);
-	assert.match(check(script([["question", 2], ["build", 2], ["build", 3], ["example", 3]], 79))!, /Scene2_Part has 2 segments; build scenes use 3–5/);
-	assert.match(check(script([["question", 1], ["build", 4], ["example", 6]], 72))!, /Scene3_Part has 6 segments; example scenes use 3–5/);
+	assert.match(check(script([["question", 4], ["build", 3], ["example", 3], ["wrap", 1]], 79))!, /Scene1_Part has 4 segments; question scenes use 1–3/);
+	assert.match(check(script([["question", 2], ["build", 2], ["build", 3], ["example", 3], ["wrap", 1]], 79))!, /Scene2_Part has 2 segments; build scenes use 3–5/);
+	assert.match(check(script([["question", 1], ["build", 4], ["example", 6], ["wrap", 1]], 72))!, /Scene3_Part has 6 segments; example scenes use 3–5/);
 	assert.match(check(script([["question", 1], ["build", 3], ["example", 3], ["wrap", 4]], 72))!, /Scene4_Part has 4 segments; wrap scenes use 1–3/);
-	const legacy = script([["question", 2], ["build", 2], ["example", 4]]);
+	const legacy = script([["question", 2], ["build", 2], ["example", 4], ["wrap", 1]]);
 	legacy.scenes[1]!.part = "concepts";
 	assert.match(check(legacy)!, /Scene2_Part has 2 segments; concepts scenes use 3–5/);
 });
@@ -119,7 +127,7 @@ test("the legend: 1–7 entries, each named once, a legend colour used once, wit
 	assert.match(legend([{ name: "x", color: "YELLOW" as never, meaning: "m" }])!, /Legend "x": colour YELLOW isn't one of .*yellow is kept for highlights/);
 	assert.match(legend([{ name: "x", color: "BLUE", meaning: "m" }, { name: "y", color: "BLUE", meaning: "m" }])!, /gives BLUE to both "x" and "y"; use each colour once/);
 	assert.match(legend([{ name: "x", color: "BLUE", meaning: "" }])!, /Legend "x" has no meaning/);
-	const short = script([["build", 4]], 36, 20);
+	const short = script([["build", 4]], 32, 20);
 	short.legend = undefined;
 	assert.match(check(short, { kind: "short", minutes: 1 })!, /Give the video a legend/, "shorts too");
 });
@@ -156,13 +164,13 @@ test("beat density: at most 30 spoken words (full) or 20 (short) between beats, 
 	assert.match(at(`${words(31)} {A} ${words(30)} {B} ${words(30)}.`, ["A", "B"])!, /s2_seg1: 31 spoken words run from the segment's start to \{A\} with no beat; full videos keep it to 30/);
 	assert.match(at(`{A} ${words(20)} {B} ${words(40)} {C} ${words(20)}.`, ["A", "B", "C"])!, /40 spoken words run between \{B\} and \{C\}/);
 	assert.match(at(`{A} ${words(29)} {B} ${words(31)}.`, ["A", "B"])!, /31 spoken words run from \{B\} to the segment's end/);
-	const short = script([["build", 4]], 36, 20);
+	const short = script([["build", 4]], 32, 20);
 	assert.equal(check(short, { kind: "short", minutes: 1 }), null);
-	const tooSparse = withSegment(script([["build", 4]], 36, 20), 0, 0, { text: `{A} ${words(21)} {B} ${words(17)}.`, beats: [{ cue: "A", show: "a" }, { cue: "B", show: "b" }] });
+	const tooSparse = withSegment(script([["build", 4]], 32, 20), 0, 0, { text: `{A} ${words(21)} {B} ${words(17)}.`, beats: [{ cue: "A", show: "a" }, { cue: "B", show: "b" }] });
 	assert.match(check(tooSparse, { kind: "short", minutes: 1 })!, /s1_seg1: 21 spoken words run between \{A\} and \{B\} with no beat; shorts keep it to 20/);
 });
 
-test("{PAUSE}: full videos only, right after a question mark, at most one per scene", () => {
+test("{PAUSE}: right after a question mark; at most two per full-video scene, one per short", () => {
 	const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
 	const beats = (cues: string[]) => cues.map((cue) => ({ cue, show: cue === "PAUSE" ? "hold: the question stays up" : "s" }));
 	const paused = (t: string, cues: string[]) => withSegment(script(), 1, 0, { text: t, beats: beats(cues) });
@@ -171,24 +179,29 @@ test("{PAUSE}: full videos only, right after a question mark, at most one per sc
 	assert.match(check(paused(`{A} ${words(20)} it rolls. {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]))!, /s2_seg1: \{PAUSE\} must come right after a question mark/);
 	const twice = paused(`{A} ${words(20)} which way? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]);
 	withSegment(twice, 1, 1, { text: `{A} ${words(20)} and now? {PAUSE} ${words(20)} {B} ${words(20)}.`, beats: beats(["A", "PAUSE", "B"]) });
-	assert.match(check(twice)!, /Scene2_Part has 2 \{PAUSE\} cues; use at most one per scene: remove the one in s2_seg1/);
+	assert.equal(check(twice), null, "a prediction and a recall question in one scene");
+	withSegment(twice, 1, 2, { text: `{A} ${words(20)} and then? {PAUSE} ${words(20)} {B} ${words(20)}.`, beats: beats(["A", "PAUSE", "B"]) });
+	assert.match(check(twice)!, /Scene2_Part has 3 \{PAUSE\} cues; use at most two per scene \(a prediction and a recall question\): remove the one in s2_seg1/);
 	const other = paused(`{A} ${words(20)} which way? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]);
 	withSegment(other, 2, 0, { text: `{A} ${words(20)} and now? {PAUSE} ${words(20)} {B} ${words(20)}.`, beats: beats(["A", "PAUSE", "B"]) });
 	assert.equal(check(other), null, "one in each of two scenes is fine");
 	const learner = paused(`{A} ${words(20)} which way? {PAUSE} ${words(20)} {B} ${words(20)}.`, ["A", "PAUSE", "B"]);
 	withSegment(learner, 1, 1, { text: "My own words. {PAUSE} more.", edited: true });
-	assert.match(check(learner)!, /2 \{PAUSE\} cues.*remove the one in s2_seg1/, "the learner's pause counts; the model removes its own");
+	withSegment(learner, 1, 2, { text: "More of mine. {PAUSE} more.", edited: true });
+	assert.match(check(learner)!, /3 \{PAUSE\} cues.*remove the one in s2_seg1/, "the learner's pauses count; the model removes its own");
 	const onlyLearner = withSegment(script(), 1, 1, { text: `${words(95)} so. {PAUSE} more.`, edited: true });
 	withSegment(onlyLearner, 1, 2, { text: `${words(95)} then. {PAUSE} more.`, edited: true });
 	assert.equal(check(onlyLearner), null, "the learner's own lines are never checked");
-	const short = withSegment(script([["build", 4]], 36, 20), 0, 0, { text: `{A} ${words(18)} right? {PAUSE} ${words(19)}.`, beats: beats(["A", "PAUSE"]) });
-	assert.match(check(short, { kind: "short", minutes: 1 })!, /s1_seg1: \{PAUSE\} is for full videos only/);
+	const short = withSegment(script([["build", 4]], 32, 20), 0, 3, { text: `{A} ${words(18)} right? {PAUSE} ${words(13)}.`, beats: beats(["A", "PAUSE"]) });
+	assert.equal(check(short, { kind: "short", minutes: 1 }), null, "a short's prediction before its answer");
+	withSegment(short, 0, 0, { text: `{A} ${words(18)} right? {PAUSE} ${words(13)}.`, beats: beats(["A", "PAUSE"]) });
+	assert.match(check(short, { kind: "short", minutes: 1 })!, /Scene1_Part has 2 \{PAUSE\} cues; a short has one \(the prediction before the answer\)/);
 });
 
-test("shorts: 20–50 word segments, at most 147 words", () => {
+test("shorts: 20–50 word segments, at most 135 words", () => {
 	const s = { kind: "short" as const, minutes: 1 };
-	assert.equal(check(script([["build", 4]], 36, 20), s), null);
-	assert.match(check(script([["build", 4]], 45, 20), s)!, /180 words.*147/);
+	assert.equal(check(script([["build", 4]], 32, 20), s), null);
+	assert.match(check(script([["build", 4]], 36, 20), s)!, /144 words.*at most 135/);
 	assert.match(check(script([["build", 4]], 15, 20), s)!, /15 words.*20–50/);
 });
 
@@ -225,7 +238,7 @@ test("settings parsing", () => {
 	const full = parseVideoSettings({ kind: "full", sources: [{ kind: "lesson", label: "GD", chatId: "chat_1" }], minutes: 13, voice: "nope", resolution: "4k", captions: "soft" });
 	assert.ok(full.ok);
 	assert.equal(full.settings.minutes, 12, "clamped to the nearest preset");
-	assert.equal(full.settings.voice, "am_puck");
+	assert.equal(full.settings.voice, "af_heart", "an unknown voice falls back to the default");
 	assert.equal("resolution" in full.settings, false, "1080p 30 fps always; no setting");
 	assert.equal("captions" in full.settings, false, "captions always on; no setting");
 	assert.equal(full.settings.review, true, "review is on unless turned off");
@@ -242,7 +255,7 @@ test("clone voices: parsing keeps clone:<id> (a valid id only); 150 words a minu
 	assert.equal(ok.settings.voice, "clone:noah-a1b2c3");
 	const bad = parseVideoSettings({ kind: "full", sources: src, minutes: 5, voice: "clone:../x" });
 	assert.ok(bad.ok);
-	assert.equal(bad.settings.voice, "am_puck");
+	assert.equal(bad.settings.voice, "af_heart");
 	assert.equal(wordTarget({ kind: "full", minutes: 5, voice: "clone:noah-a1b2c3" }), 750);
 	assert.equal(estimateSeconds(150, "clone:noah-a1b2c3"), 60);
 });
@@ -287,6 +300,6 @@ test("inParallel lets the others finish before it rethrows the first error", asy
 });
 
 test("a short's rewrite target fits the voice's measured pace into a minute", () => {
-	assert.equal(shortRewriteTarget(139), 132);
-	assert.equal(shortRewriteTarget(170), 142);
+	assert.equal(shortRewriteTarget(120), 108, "54 s of speech (the pause takes 3) at 120 wpm");
+	assert.equal(shortRewriteTarget(170), 125);
 });

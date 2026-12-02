@@ -30,6 +30,7 @@ function fakeTools(validations: number[]): CoderTools & { written: string[]; scr
 		written: [] as string[],
 		screenshotsTaken: 0,
 		writeSceneFile: async (code: string) => { t.written.push(code); },
+		readSceneFile: async () => t.written.at(-1) ?? null,
 		listAssets: async () => ["assets/sources/f_1/pictures/slide2_1.png"],
 		cropPdfFigure: async () => "assets/gd/fig1.png",
 		validate: async () => { const n = validations.shift() ?? 0; return { issues: n, report: n ? `TOTAL: ${n} issues across 1 scenes` : "✓ No issues found" }; },
@@ -96,6 +97,42 @@ test("submit needs a clean check; the written file starts with the header; cue t
 	assert.equal(tools.screenshotsTaken, 1);
 });
 
+test("edit_scene_file changes only the matched text, keeps the header, and refuses an ambiguous edit", async () => {
+	const results: string[] = [];
+	const engine = fauxEngine([
+		call("write_scene_file", { code: "class Scene1_Why(Scene):\n    def construct(self):\n        a = 1\n        b = 1" }, "w1"),
+		call("edit_scene_file", { edits: [{ old: "= 1", new: "= 2" }] }, "e1"),
+		(ctx) => { results.push(JSON.stringify(ctx.messages.at(-1))); return call("edit_scene_file", { edits: [{ old: "a = 1", new: "a = 3" }, { old: "b = 1", new: "b = 4" }] }, "e2"); },
+		(ctx) => { results.push(JSON.stringify(ctx.messages.at(-1))); return call("validate", {}, "v1"); },
+		call("screenshots", {}, "p1"),
+		call("submit", {}, "s1"),
+	]);
+	const tools = fakeTools([0]);
+	await codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/repo/python" });
+	assert.match(results[0]!, /occurs 2 times/, "an edit that matches twice changes nothing");
+	assert.equal(tools.written.length, 2, "the ambiguous edit wrote nothing");
+	const header = sceneHeader({ toolsRoot: "/repo/python", durations: paths.durations, kind: "full" });
+	assert.equal(tools.written[1], `${header}class Scene1_Why(Scene):\n    def construct(self):\n        a = 3\n        b = 4\n`);
+});
+
+test("two screenshot reviews at most: after them a change needs only a clean validate()", async () => {
+	let third = "";
+	const engine = fauxEngine([
+		call("write_scene_file", { code: "class Scene1_Why(Scene): pass" }, "w1"),
+		call("validate", {}, "v1"), call("screenshots", {}, "p1"),
+		call("edit_scene_file", { edits: [{ old: "pass", new: "x = 1" }] }, "e1"),
+		call("validate", {}, "v2"), call("screenshots", {}, "p2"),
+		call("edit_scene_file", { edits: [{ old: "x = 1", new: "x = 2" }] }, "e2"),
+		call("screenshots", {}, "p3"),
+		(ctx) => { third = JSON.stringify(ctx.messages.at(-1)); return call("validate", {}, "v3"); },
+		call("submit", {}, "s1"),
+	]);
+	const tools = fakeTools([0, 0, 0]);
+	await codeScenes({ record: record(), paths, durations, tools, engine, toolsRoot: "/repo/python" });
+	assert.equal(tools.screenshotsTaken, 2, "the third request doesn't run a review");
+	assert.match(third, /reviews are used up/);
+});
+
 const beatRecord = (kind: "full" | "short" = "full"): VideoRecord => ({
 	...record(kind),
 	script: {
@@ -125,7 +162,7 @@ test("the coder's prompt: each scene's visual, each beat at its cue time, the pa
 		"  s1_seg1 (12 s)",
 		"    narration: Here's {HILL} a hill. Which way does it roll? {PAUSE} It rolls {ROLL} down.",
 		"    {HILL} at 0.4 s: the hill draws in, the ball on top",
-		"    {PAUSE} at 4.25 s (a silent hold of 2.5 s): hold: the ball waits",
+		"    {PAUSE} at 4.25 s (a silent hold of 3 s): hold: the ball waits",
 		"    {ROLL} at 7.8 s: the ball rolls left",
 	].join("\n")), p);
 	assert.ok(p.includes([

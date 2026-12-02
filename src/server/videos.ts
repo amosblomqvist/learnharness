@@ -595,6 +595,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 	};
 	return {
 		writeSceneFile: async (code) => writeFresh(paths.sceneFile, code),
+		readSceneFile: async () => (fs.existsSync(paths.sceneFile) ? fs.readFileSync(paths.sceneFile, "utf8") : null),
 		listAssets: async () => {
 			const out: string[] = [];
 			const walk = (dir: string) => {

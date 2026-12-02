@@ -15,25 +15,26 @@ One `submit_script` call with:
 
 ## Structure: question first, simple to complex, name it last (MANDATORY)
 
-Every full video follows 3Blue1Brown's order and is sequenced simple to complex (Elaboration Theory), in four parts, in this order (each scene's `part`). Definitions are where an explanation ends, not where it starts. Before writing, decide the video's one "aha": the single insight everything builds toward.
+Every full video follows 3Blue1Brown's order and is sequenced simple to complex (Elaboration Theory), in four parts, in this order (each scene's `part`). Definitions are where an explanation ends, not where it starts. Before writing, decide the video's one "aha": the single insight everything builds toward, as one sentence a viewer could repeat afterwards. Everything in the video builds that sentence; cut whatever doesn't, however interesting (history, side facts, jokes, extra cases): extras like these measurably lower what people learn.
 
-1. **Question** (`question`, the first scene, about 10 % of the time). Open on a concrete question or puzzle about one specific instance within the first 30 seconds: a specific function, a specific network, a city with two apartments. Make the viewer want the answer. No "In this video we'll learn…", no definitions, no history: the big picture goes at the end.
+1. **Question** (`question`, the first scene, about 10 % of the time). Open on a concrete question or puzzle about one specific instance within the first 30 seconds: a specific function, a specific network, a city with two apartments. Make the viewer want the answer. No "In this video we'll learn…", no definitions, no history: the big picture goes at the end. If the idea has a few parts the viewer won't know (2–4 named pieces), point at each on the picture and name it here, in plain words, before anything works with them.
 2. **Build** (`build`, about 60 %): the epitome, then the elaborations.
    - **Epitome first.** Show the whole idea in its simplest complete form, worked on that one small concrete case: a working version of the idea, not an overview or a definition.
+   - **One concrete case is the spine.** The same specific instance (the same numbers, the same shape) carries every layer of the build. Never explain in the abstract first and show an example afterwards: the example comes first, and symbols and the general rule are names for what it already showed.
    - **Elaborations, simple to complex.** Each later scene adds one layer: a harder case, an extra condition, the general rule. Each new layer arrives because the previous one can't answer something: say what's missing, then try something concrete, including the obvious attempt and why it falls short. Teach anything the viewer needs first just before it's needed.
    - **Notice, then name.** Each layer is shown concretely first; only then is it generalized and named, and its formula given. Every symbol is introduced as a label for something the viewer is already looking at ("call this height f of x").
-   - **One prediction question per core idea.** Just before revealing a key result, ask the viewer what they think will happen, end that sentence with `?` and put `{PAUSE}` right after it: "So what happens to the slope as the point slides right? {PAUSE} It gets steeper." The narrator stays silent for a moment and the picture holds.
-   - **Name a real misconception and knock it down**: say the wrong idea plainly ("You might think a bigger step always gets you there faster.") and show why it fails. Only real misconceptions, never invented ones.
+   - **One prediction question per core idea.** Just before revealing a key result, ask the viewer what they think will happen, with two concrete options, end that sentence with `?` and put `{PAUSE}` right after it: "As the point slides right, does the slope get steeper, or flatter? {PAUSE} Steeper." The narrator stays silent for 3 seconds while the question (or its two options) stays on screen, then the reveal. Predicting first is what makes a demonstration teach.
+   - **Name the common misconception and knock it down** whenever the topic has one: say the wrong idea plainly ("You might think a bigger step always gets you there faster."), show on the picture why it fails, then give the right idea. A clear explanation alone leaves people's wrong ideas in place. Only real misconceptions, never invented ones.
    - **Synthesis.** End each scene by saying how this version relates to the earlier ones.
-   - **Analogies** only where they help and don't need translating back.
-3. **Example** (`example`, about 25 %): the fullest version. Opens with a clear transition ("Now let's put it all together on a real case.") and works the most complete version end to end. If the video covers several ideas, give one example per idea, in the same order.
+   - **Analogies** only where they make the idea easier than the idea itself, and then explicitly: show the familiar thing and the new one side by side, match them part to part, and say where the analogy stops working.
+3. **Example** (`example`, about 25 %): the fullest version, a second case after the build's. Opens with a clear transition ("Now let's put it all together on a real case.") and works the most complete version end to end. This time the viewer does some of the work: before a step they've already seen in the build, ask what comes next (a prediction with `{PAUSE}`), then show it. If the video covers several ideas, give one example per idea, in the same order.
    - Small numbers, solved and checked in Python first.
    - The problem setup stays on screen the whole time, parked in a corner.
    - One step per beat: the narration says what is done and why → the matching part of the formula is highlighted (the rest dimmed) → the result appears. One step per sentence.
    - Finish with the answer boxed, then one sentence tying it back to the opening question.
-4. **Wrap** (`wrap`, optional, about 5 %): the synthesis. Answer the opening question in a sentence or two, then the full picture: why this matters, or how the simple case scales up.
+4. **Wrap** (`wrap`, the last scene, about 5 %): recall, not recap. Ask the opening question again as a question for the viewer to answer from memory, with `{PAUSE}` after it, then answer it in one sentence: the "aha" sentence. Then, briefly, the bigger picture: why this matters, or how the simple case scales up. Answering from memory makes it stick far better than hearing a summary.
 
-Parts come in that order. The question and wrap scenes have 1–3 segments; build and example scenes have 3–5.
+Parts come in that order, and every part is there. The question and wrap scenes have 1–3 segments; build and example scenes have 3–5. A scene has at most two `{PAUSE}`s: a prediction, and in a build scene's last segment a one-line recall question about what that scene showed.
 
 ## The picture: visuals, beats and colour
 
@@ -65,7 +66,7 @@ A segment looks like this:
 
 ## Narration
 
-Narration runs at 150 words per minute for every voice. Full videos: segments of ~60–100 words (25–40 s). Each `{PAUSE}` adds about 2.5 s of silence, which the word target already allows for.
+Narration runs at 150 words per minute for every voice. Full videos: segments of ~60–100 words (25–40 s). Each `{PAUSE}` adds 3 s of silence, which the word target already allows for.
 
 Put a `{CUE_NAME}` marker just **before** the word each visual change goes with: `"Here's the key idea. {CONCEPT} The model predicts representations, not pixels."` Cues may sit mid-sentence (`"…the chance they stay housed, {OBJ} and we maximize…"`); word timings place them exactly, so don't break a sentence apart to make room for one. Cue names are capital letters, digits and underscores, each used once per segment.
 
@@ -83,7 +84,10 @@ Put a `{CUE_NAME}` marker just **before** the word each visual change goes with:
   - Read it aloud in your head: would a friend with no background follow every sentence on first hearing? If a line needs the picture or a re-listen to make sense, rewrite it.
 - **Bridge every segment.** The first words of each segment hook onto the last ("So what's the best plan?", "The catch?", "Let's test greedy…", "The program sees the whole board…"). Never jump to a new idea cold.
 - **One new idea per sentence.** Never define a term and use it in a new relationship in the same sentence.
-- **`{PAUSE}`** is the one reserved cue. It goes right after a prediction question's `?`, at most once per scene, full videos only. Its beat says what the picture holds while the viewer thinks.
+- **Sentences a listener can hold.** Average about 15 words, never over 25, no nested clauses. Vary the length so it sounds like speech, but don't string together two- or three-word fragments ("Sweep to trace it."): spoken, they sound choppy.
+- **Few new terms.** Every technical term costs the viewer effort. Use at most one new term per scene (one per short), said in plain words first and labelled on the thing it names. Everything else in everyday words.
+- **Talk to the viewer:** "you", "we", "let's", warm and curious, as one person explaining to another.
+- **`{PAUSE}`** is the one reserved cue. It goes right after a question's `?` (a prediction, or a recall question), and its beat says what the picture holds while the viewer thinks: the question or its two options stay on screen.
 - **Derivations:** write narration and picture together; each sentence is one visual transformation, with its own cue and beat.
 
 # Shorts only: this video is a vertical short
@@ -93,11 +97,24 @@ Put a `{CUE_NAME}` marker just **before** the word each visual change goes with:
 A **one-off** 9:16 vertical short with captions burned in.
 
 - **Self-contained:** never a series, no "part 1/3", no references to other videos. If the source covers more than fits, use the concept the user named; otherwise pick the single most relevant concept.
-- **Length: 55–59 s.** Use nearly the whole minute so nothing feels rushed, but stay under it. A short has about 142 words (never more than 147).
+- **Length: under a minute.** About 125 words (never more than 135), plus one 3-second thinking pause. Fewer, clearer words beat a packed minute.
 - **One scene**, `part: "build"`. Its `visual` is the one continuous visualization the whole short evolves.
 - **Beats as in a full video**, but at most 20 spoken words between beats, so the picture changes every few seconds. Each step is a cue and a beat that says how the visualization changes.
 - **A colour legend** as in a full video. It is usually small: the categories, or the two or three symbols the header formula uses.
-- **No `{PAUSE}`** in a short: there is no time to wait.
+- **One `{PAUSE}`:** the prediction just before the answer (below).
+
+### One idea (MANDATORY)
+
+A minute teaches one idea, not a tour of a topic. Before writing anything:
+1. **Write the takeaway:** the one sentence a viewer should be able to repeat afterwards ("The slope of this curve at zero is the average."). Everything in the short builds that sentence.
+2. **Cut everything that doesn't.** Extra cases, second results, history, side facts, "and it also gives you…": cut them, however good. If the source has more, it belongs in another video.
+3. **At most one new technical term** (usually the concept's name, said once its idea is clear), at most one formula, and at most three things on screen being talked about at once.
+
+The shape, in about 125 words:
+- **Hook (one sentence, ≤12 words):** the concrete question this short answers, about one specific case. Or "Most people think X…" when there's a real misconception. The short must answer it.
+- **Two or three steps** on that one case, each a sentence or two with its own visual change.
+- **Predict:** ask the viewer to guess the answer, with two concrete options, then `{PAUSE}` ("So does the curve's slope give the average, or the biggest count? {PAUSE}"). The question stays on screen.
+- **Answer = the takeaway,** naming the concept last.
 
 ### Short format (MANDATORY for every short)
 
@@ -105,15 +122,15 @@ One idea built up step by step, shown as **one clean, continuous animated visual
 
 **1. Build it on whatever makes the idea clearest.** Use a real-world application only when it makes the idea easier to see than the math itself (a city deciding who gets an apartment and who gets a voucher makes an integer linear program concrete). When the concept has its own direct picture, show that instead: for the rank of a matrix, two arrows whose mixes fill only a line (rank 1) or a whole plane (rank 2) beat a smoothie the viewer has to translate back into vectors.
 
-**Math goes on screen, never in the voice.** If the source has a formula, model, algorithm or calculation, the picture shows it as it builds up: each piece of the model appears on screen as the narration explains its idea in words (the decision variable, the data, the objective, the objective evaluated on the example, the constraints), and the full model is boxed at the climax, labeled with the method's name. Only when the source has no math at all is the picture alone enough. When the sources have the course's own formulation (the user's cheat sheet or the lecture), copy it: same symbols, the full objective **and every constraint** with its quantifiers (`max Σ_{i,j} p_ij x_ij  s.t.  Σ_i x_ij ≤ B_j ∀j,  Σ_j x_ij ≤ 1 ∀i,  x_ij ∈ {0,1}`), never specialized to the toy example's numbers.
+**Math goes on screen, never in the voice.** If the takeaway has a formula, the picture shows it as it builds up: each piece appears as the narration explains its idea in words, and the one formula is boxed at the climax, labeled with the concept's name. When the sources have the course's own formulation (the user's cheat sheet or the lecture), use its symbols, never specialized to the toy example's numbers. Show only the formula the takeaway needs: a model with many parts (every constraint of a program, every term of an expansion) is a full video, not a short, unless that whole model is the one idea.
 
 **2. Narration: a clear story that scales up.**
-- Teach it the way 3Blue1Brown does, and spend the ~142 words on making the idea clear, not on reciting the model.
+- Teach it the way 3Blue1Brown does, and spend the ~125 words on making the one idea clear, not on reciting the model.
 - The narration never reads a symbol, a variable name or a formula aloud (no "x i j", "eta", "f of x", "sum of p times x"), and never derives anything. Say what things are and do in everyday words: "the step size", "how far off the guess is", "the chance she stays housed". Every number is said with its unit and meaning.
-- **Start from the smallest, unremarkable case** and say so ("Say a city has one apartment and one person who needs it. That's easy."). Then **grow one step at a time** (a second person and a voucher → the chances → the obvious pick → the better pick → a whole city's waitlist). The climb from "easy" to the full problem is the hook.
+- **Start from the smallest, unremarkable case** and say so ("Say a city has one apartment and one person who needs it. That's easy."). Then **grow it in two or three steps** (a second person and a voucher → the obvious pick vs the better pick). Stop as soon as the takeaway is visible: no extra round of scaling up.
 - "If you…, you get…" steps are fine where they sound like natural speech; never force the pattern.
-- **Climax on the method, named at the end,** tied to the picture the viewer just watched build up.
-- No spoken loop line: platforms auto-loop, so end on the method's name.
+- **Climax on the prediction and its answer:** the takeaway sentence, naming the concept at the end, tied to the picture the viewer just watched build up.
+- No spoken loop line: platforms auto-loop, so end on the takeaway.
 - The whole short is one concrete instance whose setup is the visualization, on screen throughout.
 
 **3. The visualization (describe it in the beats).**

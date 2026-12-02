@@ -183,7 +183,7 @@ test("the video form's Voice row: Kokoro, then saved voices by name; Your voice 
 		</SettingsDialogContext.Provider>
 	);
 	const ready = await mount(row(status("ready"), VOICES));
-	assert.deepEqual([...ready.host.querySelectorAll("button")].map((b) => b.textContent), ["Kokoro, male", "Kokoro, female", "Ada", "Noah"]);
+	assert.deepEqual([...ready.host.querySelectorAll("button")].map((b) => b.textContent), ["Kokoro, female", "Kokoro, male", "Ada", "Noah"], "the default voice first");
 	await click(button(ready.host, "Noah"));
 	assert.deepEqual(picked, ["clone:noah-3c4d"]);
 	await ready.unmount();
@@ -200,7 +200,7 @@ test("the video form's Voice row: Kokoro, then saved voices by name; Your voice 
 	await notReady.unmount();
 
 	const mac = await mount(row(status("unavailable", { supported: false }), VOICES));
-	assert.deepEqual([...mac.host.querySelectorAll("button")].map((b) => b.textContent), ["Kokoro, male", "Kokoro, female"]);
+	assert.deepEqual([...mac.host.querySelectorAll("button")].map((b) => b.textContent), ["Kokoro, female", "Kokoro, male"]);
 	await mac.unmount();
 });
 
