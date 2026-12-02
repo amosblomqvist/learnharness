@@ -109,8 +109,11 @@ function boot() {
 	let ready!: () => void, fail!: (error: Error) => void;
 	const readiness = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
 	const windows: string[] = [], exits: number[] = [], logs: string[] = [], probes: { url: string; signal: AbortSignal }[] = [];
+	let userData = "/tmp/learnharness-desktop-dev/app-data/LearnHarness-forked";
 	const app = Object.assign(new EventEmitter(), {
-		setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false,
+		setName() {}, setAppLogsPath() {},
+		getPath: (name: string) => name === "appData" ? "/tmp/learnharness-desktop-dev/app-data" : userData,
+		setPath: (_name: string, value: string) => { userData = value; }, requestSingleInstanceLock: () => false,
 		quit() {}, whenReady: async () => {}, exit: (code: number) => exits.push(code), isPackaged: false,
 	});
 	class FakeWindow extends EventEmitter {
@@ -134,12 +137,13 @@ function boot() {
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
 	const done = runInNewContext("main()", context) as Promise<void>;
-	return { app, windows, exits, logs, probes, ready, fail, done };
+	return { app, windows, exits, logs, probes, ready, fail, done, get userData() { return userData; } };
 }
 
 describe("real Electron main dev startup wiring", () => {
 	it("does not create/load the window until readiness, and detaches its temporary quit listener", async () => {
 		const f = boot(); await delay(0);
+		assert.equal(f.userData, "/tmp/learnharness-desktop-dev/app-data/LearnHarness-forked-dev");
 		assert.equal(f.probes.length, 1); assert.equal(f.probes[0]!.url, "http://localhost:3000"); assert.deepEqual(f.windows, []);
 		f.ready(); await f.done;
 		assert.deepEqual(f.windows, ["http://localhost:3000"]); assert.deepEqual(f.exits, []);

@@ -45,13 +45,14 @@ const SIDEBAR_AUTOCLOSE = 928;
 
 const PRODUCT_NAME = "LearnHarness";
 
-// APP NAME → userData (owner, 2026-10-10): the Application Support dir is
-// exactly "LearnHarness" in dev AND packaged. Packaged Electron would
-// otherwise derive it from package.json "name" (now lowercase
-// "learnharness"), and productName metadata alone doesn't reach app.name.
-// Must run before the LH_DEV_URL suffix below — dev becomes
-// "LearnHarness-dev".
+// Keep the visible app name independent from the fork's userData folder.
+// Packaged Electron would otherwise derive app.name from package.json
+// "name" (now lowercase "learnharness").
 app.setName(PRODUCT_NAME);
+const identity = require("./app-identity.json");
+const devSuffix = process.env.LH_DEV_URL ? "-dev" : "";
+app.setPath("userData", path.join(app.getPath("appData"), `${identity.dataFolder}${devSuffix}`));
+app.setAppLogsPath(path.join(app.getPath("userData"), "logs"));
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
@@ -122,14 +123,6 @@ if (process.argv.includes("--browser-service")) {
 		}
 	})();
 } else {
-	// Dev shell (LH_DEV_URL) runs BESIDE the packaged app, not instead of it:
-	// its own userData so (a) the single-instance lock — checked below — doesn't
-	// silently kill it, and (b) it never reads/writes the real app's
-	// localStorage, auth.json, or logs. Must run before the lock check.
-	if (process.env.LH_DEV_URL) {
-		app.setPath("userData", `${app.getPath("userData")}-dev`);
-	}
-
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
@@ -677,6 +670,18 @@ async function main() {
 	process.on("SIGHUP", killServer);
 
 	await app.whenReady();
+	const { runUserDataImport } = require("./user-data-migration.cjs");
+	const migrationPaths = {
+		legacyDir: path.join(app.getPath("appData"), `${identity.legacyDataFolder}${devSuffix}`),
+		targetDir: app.getPath("userData"),
+	};
+	const importOutcome = runUserDataImport({
+		...migrationPaths,
+		showDialog: (options) => dialog.showMessageBoxSync(options),
+		log,
+		quit: () => app.quit(),
+	});
+	if (importOutcome === "quit") return;
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.

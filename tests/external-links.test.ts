@@ -21,6 +21,7 @@ type OpenHandler = (details: { url: string }) => { action: string };
 function appWindow() {
 	const opened: string[] = [];
 	const logged: string[] = [];
+	let userData = "/tmp/learnharness-external-links/app-data/LearnHarness-forked";
 	let openHandler: OpenHandler | undefined;
 	class FakeWebContents extends EventEmitter {
 		setWindowOpenHandler(handler: OpenHandler) { openHandler = handler; }
@@ -35,7 +36,8 @@ function appWindow() {
 	}
 	const app = Object.assign(new EventEmitter(), {
 		isPackaged: true, name: "LearnHarness", setName() {},
-		getPath: () => "/fixture/user-data", setPath() {},
+		getPath: (name: string) => name === "appData" ? "/tmp/learnharness-external-links/app-data" : userData,
+		setPath: (_name: string, value: string) => { userData = value; }, setAppLogsPath() {},
 		requestSingleInstanceLock: () => false, quit() {}, whenReady: async () => {},
 	});
 	const electron = {

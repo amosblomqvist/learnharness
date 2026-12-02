@@ -3,14 +3,14 @@
  *   npx tsx scripts/organize-topics.ts
  *
  * If LH_DATA_DIR is not set in the environment, auto-detects the Electron
- * data directory at ~/.config/LearnHarness/data when present.
+ * data directory at ~/.config/LearnHarness-forked/data when present.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
 if (!process.env.LH_DATA_DIR) {
-	const electronUserData = path.join(os.homedir(), ".config", "LearnHarness", "data");
+	const electronUserData = path.join(os.homedir(), ".config", "LearnHarness-forked", "data");
 	if (fs.existsSync(path.join(electronUserData, "graph", "nodes.jsonl"))) {
 		process.env.LH_DATA_DIR = electronUserData;
 		console.log(`[organize-topics] Using Electron user data: ${electronUserData}`);

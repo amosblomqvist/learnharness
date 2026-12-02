@@ -7,7 +7,7 @@
 		"email": "255718537+amosblomqvist@users.noreply.github.com"
 	},
 	"homepage": "https://github.com/MrJoelao/learnharness",
-	"desktopName": "learnharness.desktop",
+	"desktopName": "learnharness-forked.desktop",
 	"description": "An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.",
 	"type": "module",
 	"private": true,

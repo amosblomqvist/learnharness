@@ -45,7 +45,7 @@ echo "── Setting up mock data & plugins ────────────
 mkdir -p "$DATA_DIR/plugins"
 
 # Seed base settings/graph from existing config if available, or create defaults
-USER_CONFIG="$HOME/.config/LearnHarness/data"
+USER_CONFIG="$HOME/.config/LearnHarness-forked/data"
 if [ -d "$USER_CONFIG" ]; then
 	[ -f "$DATA_DIR/settings.json" ] || cp "$USER_CONFIG/settings.json" "$DATA_DIR/" 2>/dev/null || true
 	[ -f "$DATA_DIR/chat-organization.json" ] || cp "$USER_CONFIG/chat-organization.json" "$DATA_DIR/" 2>/dev/null || true

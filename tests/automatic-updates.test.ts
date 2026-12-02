@@ -73,7 +73,8 @@ function fixture({ packaged = true, updaterMissing = false } = {}) {
 		isPackaged: packaged,
 		name: "LearnHarness",
 		setName() {},
-		getPath: () => userData,
+		setAppLogsPath() {},
+		getPath: (name: string) => name === "appData" ? "/fixture/app-data" : userData,
 		setPath: (_: string, value: string) => { userData = value; },
 		requestSingleInstanceLock: () => false,
 		quit() {},
@@ -132,7 +133,7 @@ describe("automatic-update preference gate", () => {
 		f.run("setupAutoUpdater()");
 		await f.check();
 		assert.equal(f.updater.checks, 0);
-		assert.deepEqual(f.settingsReads, ["/fixture/custom-user-data-dev/data/settings.json"]);
+		assert.deepEqual(f.settingsReads, ["/fixture/app-data/LearnHarness-forked-dev/data/settings.json"]);
 		await f.check(true);
 		assert.equal(f.updater.checks, 1);
 		assert.equal(f.settingsReads.length, 1);

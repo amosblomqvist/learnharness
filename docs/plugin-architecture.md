@@ -83,7 +83,7 @@ reported separately without changing files or blocking the legitimate core packa
 Shared corrupt enable metadata is refused rather than overwritten.
 
 Electron sets `LH_DATA_DIR` to `<Electron userData>/data`; on macOS this is
-`~/Library/Application Support/LearnHarness/data/`. Ordinary development defaults to
+`~/Library/Application Support/LearnHarness-forked/data/`. Ordinary development defaults to
 repository `data/`. Backend activation and disabled-package task recovery use the same
 origin-aware writable path resolver; neither falls back to old community copies of core
 data. Recovery never executes plugin code or creates missing data directories.
