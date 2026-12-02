@@ -3372,8 +3372,7 @@ export function DockOverlay({
 				}
 				if (!roomLeft) {
 					e.preventDefault();
-					stampFoldIntent();
-					setExpanded(false);
+					foldFromGesture();
 					return;
 				}
 			}
@@ -3430,10 +3429,9 @@ export function DockOverlay({
 			// is therefore always an upward intention, never a by-product of reaching
 			// an end.
 			if (delta >= 0) return;
-			// The same two lines the dock's own wheel handler runs (:3327): one
-			// fold, one state change, no sequencing.
-			stampFoldIntent();
-			setExpanded(false);
+			// The same call the dock's own wheel handler runs: one fold, one state
+			// change, no sequencing.
+			foldFromGesture();
 		};
 		// A pointer-down on the board folds the sheet too (owner, 2026-12-01:
 		// "if clicking the board whern question is expanded should collapse").
@@ -3441,8 +3439,7 @@ export function DockOverlay({
 			if (!expanded || event.button !== 0) return;
 			const target = event.target as Node | null;
 			if (!target || root.contains(target) || onPopup(target)) return;
-			stampFoldIntent();
-			setExpanded(false);
+			foldFromGesture();
 		};
 		window.addEventListener("wheel", onWheel, { passive: false, capture: true });
 		window.addEventListener("pointerdown", onPointerDown, { capture: true });
@@ -3462,8 +3459,7 @@ export function DockOverlay({
 			if (event.key !== "Escape" || event.defaultPrevented) return;
 			const target = event.target as HTMLElement | null;
 			if (target && (target.tagName === "TEXTAREA" || target.isContentEditable || (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range"))) return;
-			stampFoldIntent();
-			setExpanded(false);
+			foldFromGesture();
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
@@ -3485,6 +3481,19 @@ export function DockOverlay({
 	const foldIntentRef = useRef(0);
 	const stampFoldIntent = () => {
 		foldIntentRef.current = Date.now();
+	};
+	// A fold asked for by a gesture (a wheel anywhere over the sheet, a click on
+	// the board, Escape) LEAVES the dock (owner + oracle, 2026-12-02). `nearEdge`
+	// is only refreshed on `mousemove`, and it was last read against the 474px
+	// expanded card — so a fold with the pointer over an answer option collapsed
+	// to the bar at full opacity (expanded -> collapsed) and then slid away when
+	// the next mouse move re-read the now 97px bar (collapsed -> hidden): two
+	// beats. Clearing it here makes the exit one motion from the same commit. The
+	// bar comes back the ordinary way, when the pointer next reaches it.
+	const foldFromGesture = () => {
+		stampFoldIntent();
+		setNearEdge(false);
+		setExpanded(false);
 	};
 	const suppressFoldDuringReveal = () => {
 		expandIntentRef.current = true;
