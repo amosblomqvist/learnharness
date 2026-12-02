@@ -55,6 +55,70 @@ function tryParse(raw: string): unknown {
 	}
 }
 
+/** THE MODEL CR-HYGIENE PASS (2026-12-02 — the GLM padding wobble):
+ * some tool-call arguments arrive with carriage-return padding sprinkled
+ * between tokens — as the literal two-char "\r" sequence and, decoded
+ * from the model's JSON \r escapes, as REAL CR control characters
+ * (U+000D), sometimes both in one call. CommonMark renders a bare CR as
+ * a line ending, so quiz option labels broke before every ":,;" while
+ * the question field healed. Repair is text-level, deliberately narrow:
+ *  - a literal "\r" pair is junk only when neither a backslash precedes
+ *    it (a LaTeX row break's second backslash followed by an r-initial
+ *    cell, `$…\begin{pmatrix}p&q\\r&s…$`) nor a letter follows it
+ *    ("\right", "\rho" keep their slash);
+ *  - a bare CR is junk only when no letter follows — CR + letters is the
+ *    display-math recovery marker for a CR-split command ("\right"
+ *    arriving as CR+"ight") — and CRLF survives as a legitimate break;
+ *  - math over-escape is deliberately NOT touched here: doubled
+ *    backslashes belong to math-delims' healOverescapedCommands at the
+ *    presentation layer, which fully recovers doubled and quadrupled
+ *    forms; halving at this seam corrupted heavier shapes into
+ *    intermediates the presentation repair cannot recognize.
+ * Observed on zai-coding-cn/glm-5.3-flash (the GLM tool-argument lineage
+ * here dates to the 2026-10-04 incident); provider-agnostic repair.
+ * Prose outside these rules keeps every byte. Well-formed strings pass
+ * through unchanged, so unchanged input still returns the same
+ * reference. */
+function sanitizeModelText(text: string): string {
+	let out = text.replace(/(?<!\\)\\r(?![A-Za-z])/g, "");
+	out = out.replace(/\r(?![A-Za-z]|\n)/g, "");
+	return out;
+}
+
+/** Deep CR hygiene over strings, arrays, and plain objects — quiz
+ *  options are an array of {label, value} records, and a top-level-only
+ *  pass never saw the labels. Identity is preserved whenever nothing
+ *  changed. */
+function sanitizeModelStrings(value: unknown): { value: unknown; changed: boolean } {
+	if (typeof value === "string") {
+		const fixed = sanitizeModelText(value);
+		return { value: fixed, changed: fixed !== value };
+	}
+	if (Array.isArray(value)) {
+		let arr: unknown[] | null = null;
+		value.forEach((item, i) => {
+			const r = sanitizeModelStrings(item);
+			if (r.changed) {
+				arr ??= [...value];
+				arr[i] = r.value;
+			}
+		});
+		return arr ? { value: arr, changed: true } : { value, changed: false };
+	}
+	if (typeof value === "object" && value !== null) {
+		let out: Record<string, unknown> | null = null;
+		for (const [k, v] of Object.entries(value)) {
+			const r = sanitizeModelStrings(v);
+			if (r.changed) {
+				out ??= { ...(value as Record<string, unknown>) };
+				out[k] = r.value;
+			}
+		}
+		return out ? { value: out, changed: true } : { value, changed: false };
+	}
+	return { value, changed: false };
+}
+
 export function healEncodedArguments(
 	args: unknown,
 	schema: { properties?: Record<string, PropSchema> },
@@ -65,6 +129,11 @@ export function healEncodedArguments(
 	let healed: Record<string, unknown> | null = null;
 	for (const [key, prop] of Object.entries(properties)) {
 		const raw = (args as Record<string, unknown>)[key];
+		const clean = sanitizeModelStrings(raw);
+		if (clean.changed) {
+			healed ??= { ...(args as Record<string, unknown>) };
+			healed[key] = clean.value;
+		}
 		if (typeof raw !== "string") continue;
 		const parsed = tryParse(raw);
 		let fixed: unknown;
