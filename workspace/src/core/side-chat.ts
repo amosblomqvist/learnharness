@@ -32,6 +32,7 @@ import {
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	questionCallsOf,
+	savedBuiltinQuestionResults,
 	pluginQuestionResultMatches,
 	SEND_TO_USER_TOOL,
 	sendToUserText,
@@ -468,18 +469,12 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		}
 	}
 	const calls = new Map<string, { name: string; args: Record<string, unknown> | undefined }>();
-	const answeredInputs = new Map<ToolResultMessage, Record<string, unknown>>();
+	const builtinResults = savedBuiltinQuestionResults(messages);
 	for (const m of messages) {
 		if (m.role === "assistant") {
 			for (const block of (m as AssistantMessage).content) {
 				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments as Record<string, unknown> | undefined });
 			}
-		} else if (m.role === "toolResult" && !m.isError && (QUESTION_TOOLS as readonly string[]).includes(m.toolName)) {
-			// Like the transcript, pair the answer with the preceding call,
-			// not the last reuse of its ID in the whole session. The call can
-			// predate the compaction cut even when the answer is retained.
-			const call = calls.get(m.toolCallId);
-			if (call?.name === m.toolName && call.args) answeredInputs.set(m, call.args);
 		}
 	}
 	const pluginQuestions = sidePluginQuestions(messages);
@@ -493,7 +488,14 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		const result = (nextAssistant < 0 ? tail : tail.slice(0, nextAssistant)).find(result => result.role === "toolResult" && !result.isError && result.toolCallId === block.id && result.toolName === block.name);
 		return result ? [[result, snapshot] as const] : [];
 	})));
-	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
+	const openQuestions = questionCallsOf(messages).filter(call => call.status === "answerable");
+	const appendOpenQuestions = (messageId: string) => {
+		for (const call of openQuestions) {
+			if (call.messageId !== messageId) continue;
+			const md = openQuestionMarkdown(call.tool, call.input, call.toolCallId);
+			if (md) blocks.push(md);
+		}
+	};
 	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
 	const failedOutputs = failedOutputCallIds(messages);
 	// An assessment can outlive the retained tail: keep its visible question
@@ -505,12 +507,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		}
 	}
 	for (const m of messages.slice(0, start)) {
-		if (m.role === "assistant") for (const block of m.content) {
-			if (block.type === "toolCall" && openQuestions.has(block.id)) {
-				const open = openQuestionMarkdown(block.name, block.arguments, block.id);
-				if (open) blocks.push(open);
-			}
-		}
+		if (m.role === "assistant") appendOpenQuestions(m.id);
 		if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
 			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true);
 			if (problem) blocks.push(problem);
@@ -527,12 +524,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				const md = sidePluginQuestionMarkdown(question);
 				if (md) blocks.push(md);
 			}
-			for (const block of assistant.content) {
-				if (block.type === "toolCall" && openQuestions.has(block.id)) {
-					const open = openQuestionMarkdown(block.name, block.arguments, block.id);
-					if (open) blocks.push(open);
-				}
-			}
+			appendOpenQuestions(m.id);
 		} else if (m.role === "toolResult") {
 			const result = m as ToolResultMessage;
 			if (result.isError) continue;
@@ -545,7 +537,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				const md = problemMarkdown(pluginProblem.input, result.toolCallId === activeProblem);
 				if (md) blocks.push(md);
 			} else if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
-				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
+				const md = answeredQuestionMarkdown(result, builtinResults.get(result)?.input);
 				if (md) blocks.push(md);
 			} else if (result.toolName === PRACTICE_PROBLEM_TOOL) {
 				const md = problemMarkdown(calls.get(result.toolCallId)?.args, result.toolCallId === activeProblem);

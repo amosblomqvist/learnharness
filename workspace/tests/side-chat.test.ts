@@ -222,8 +222,40 @@ describe("side lesson document", () => {
 				assert.match(doc, olderMulti ? /^- Older one$/m : /^- A\. Older one$/m);
 				assert.match(doc, olderMulti ? /^- A\. Later one$/m : /^- Later one$/m);
 			}
+
+			const pending = history.slice(0, -1);
+			for (const record of [pending, [...pending, cut]]) {
+				const doc = sideChatLessonDocument(record);
+				assert.equal(doc.match(/### OPEN question/g)?.length, 1);
+				assert.match(doc, /### OPEN question[^\n]*\n\n\*\*Q:\*\* Later question/);
+				assert.equal(doc.match(/\*\*Q:\*\* Older question/g)?.length, 1);
+				assert.doesNotMatch(doc, /PRIVATE SUMMARY/);
+
+				const parts = core.projectView(record).flatMap(message => message.parts)
+					.filter(part => part.type === "tool-ask_user_question");
+				assert.deepEqual(parts.map(part => part.state), ["output-available", "input-available"]);
+				assert.deepEqual(parts[0]?.output, older.role === "toolResult" ? older.details : undefined);
+			}
 		});
 	}
+
+	it("pairs an answer by tool name when a nearer call reuses its ID", () => {
+		const id = "call_0";
+		const question = assistant([call(id, "ask_user_question", {
+			question: "Pick a value", multiSelect: true,
+			options: [{ label: "one" }, { label: "two" }],
+		})]);
+		const nearer = assistant([call(id, "quiz", QUIZ_ARGS)]);
+		const answer = {
+			kind: "ask", questionText: "Pick a value", dontKnow: false, answers: [],
+			options: [{ index: 1, label: "one" }, { index: 2, label: "two" }],
+		};
+		const record = [question, nearer, result(id, "ask_user_question", answer)];
+		const parts = core.projectView(record).flatMap(message => message.parts);
+		assert.deepEqual(parts.find(part => part.type === "tool-ask_user_question")?.output, answer);
+		assert.equal(parts.find(part => part.type === "tool-quiz")?.state, "input-available");
+		assert.match(sideChatLessonDocument(record), /^- one$/m);
+	});
 
 	it("does not infer letters from a call that only appears after the answer", () => {
 		const answer = result("call_0", "quiz", answeredQuiz());

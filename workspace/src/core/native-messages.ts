@@ -34,7 +34,7 @@
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, Message, TextContent, ToolCall, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { randomHex } from "./random-id.ts";
@@ -855,6 +855,34 @@ function isLiveQuestionPlaceholder(message: LhMessage): boolean {
 
 export interface QuestionCall extends Omit<PendingQuestion, "key"> {
 	status: "streaming" | "answerable" | "malformed" | "failed";
+}
+
+interface SavedBuiltinQuestionOccurrence {
+	messageId: string;
+	contentIndex: number;
+	input: ToolCall["arguments"];
+}
+
+/** Pair each saved builtin result with its nearest preceding call of the same
+ * tool and ID. An unmatched builtin result still gets a map entry so the
+ * transcript does not fall back to attaching it by ID alone. */
+export function savedBuiltinQuestionResults(messages: readonly LhMessage[]): ReadonlyMap<ToolResultMessage, SavedBuiltinQuestionOccurrence | undefined> {
+	const calls = new Map<string, SavedBuiltinQuestionOccurrence>();
+	const results = new Map<ToolResultMessage, SavedBuiltinQuestionOccurrence | undefined>();
+	for (const message of messages) {
+		if (typeof message.id !== "string" || message.id.startsWith("c_")) continue;
+		if (message.role === "assistant") {
+			for (const [contentIndex, call] of message.content.entries()) {
+				if (call.type !== "toolCall" || !(QUESTION_TOOLS as readonly string[]).includes(call.name)) continue;
+				if (readPluginQuestionMessageAnnotation(message, contentIndex).status !== "absent") continue;
+				calls.set(JSON.stringify([call.name, call.id]), { messageId: message.id, contentIndex, input: call.arguments });
+			}
+		} else if (message.role === "toolResult" && (QUESTION_TOOLS as readonly string[]).includes(message.toolName) &&
+			!message.lhQuestionOccurrence && !readPluginQuestionCancellation(message.details)) {
+			results.set(message, calls.get(JSON.stringify([message.toolName, message.toolCallId])));
+		}
+	}
+	return results;
 }
 
 /** Newest native assistant only; siblings remain in call order. No result
