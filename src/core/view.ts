@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, recapTextBlocks, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -166,6 +166,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			outputErrors.set(message.toolCallId, message);
 		}
 	}
+	// Ordinary text after a delivered send_to_user (the model's recap of
+	// what it already sent) renders inside the thinking row, not as prose.
+	const recap = recapTextBlocks(messages);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -263,7 +266,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// back to a spinner mid-transcript; live cards belong at the
 			// bottom, and this gate is what puts them there by construction).
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
+			const recapIndexes = recap.get(m.id);
 			for (const [contentIndex, block] of assistant.content.entries()) {
+				if (block.type === "text" && recapIndexes?.has(contentIndex)) {
+					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.text, state: "done" });
+					continue;
+				}
 				if (block.type === "text") {
 					if (lastText && continuesText(assistant.content, seams, lastText.contentIndex, contentIndex)) {
 						lastText.part.text += block.text;

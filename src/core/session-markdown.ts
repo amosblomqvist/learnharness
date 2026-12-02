@@ -27,6 +27,7 @@ import {
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	problemInputForConclude,
+	recapTextBlocks,
 	SEND_TO_USER_TOOL,
 	userFacingTextOf,
 	pluginQuestionResultMatches,
@@ -46,6 +47,8 @@ export interface MarkdownContext {
 	/** toolCallId → the call part's name + arguments. */
 	calls: Map<string, { name: string; args: Record<string, unknown> | undefined }>;
 	failedOutputCalls?: ReadonlySet<string>;
+	/** recapTextBlocks of `messages`: folded recaps are thinking, not Teacher prose. */
+	recap?: ReadonlyMap<string, ReadonlySet<number>>;
 }
 
 function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
@@ -64,7 +67,8 @@ function markdownContext(messages: ReadonlyArray<LhMessage>): MarkdownContext {
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages) };
+	const failedOutputCalls = failedOutputCallIds(messages);
+	return { messages, calls, failedOutputCalls, recap: recapTextBlocks(messages, failedOutputCalls) };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -231,7 +235,7 @@ export function messageMarkdown(
 			parts.push(`### Learner${anchor}\n\n${citationsToReadableText(text).trim()}`);
 		}
 	} else if (role === "assistant") {
-		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]))) {
+		for (const text of userFacingTextOf((message as { content: unknown }).content, ctx?.failedOutputCalls ?? failedOutputCallIds([message]), ctx?.recap?.get(message.id))) {
 			parts.push(`### Teacher${anchor}\n\n${text.trim()}`);
 		}
 		if (message.role === "assistant" && Array.isArray(message.content)) {

@@ -22,7 +22,7 @@ Every teaching and practice session starts with the Profile and an index of topi
 
 ## Committing
 
-Before writing anything, show the learner the notes you intend to save as a short list grouped by topic, then ask with `ask_user_question` whether anything is wrong or missing. Apply their corrections. Then call `memory_commit` once with all operations. After it succeeds, say one closing sentence. If the learner later asks for changes in this session, commit again.
+Before writing anything, show the learner the notes you intend to save as a short list grouped by topic, then ask with `ask_user_question` whether anything is wrong or missing. Apply their corrections. Then call `memory_commit` once with all operations. After it succeeds, give the learner one short closing sentence, then end your turn with nothing after it. If the learner later asks for changes in this session, commit again.
 
 ## Writing entries and topics
 

@@ -34,6 +34,7 @@ import {
 	PRACTICE_PROBLEM_TOOL,
 	questionCallsOf,
 	pluginQuestionResultMatches,
+	recapTextBlocks,
 	SEND_TO_USER_TOOL,
 	sendToUserText,
 	userFacingTextOf,
@@ -324,18 +325,21 @@ export function anchorPointsAtProse(messages: readonly LhMessage[], anchor: Side
 	if (assistant.stopReason === "pending") return false;
 	const suffix = anchor.partId.slice(`${anchor.messageId}-t`.length);
 	if (!/^\d+$/.test(suffix)) return false;
-	return Number(suffix) < textPartCount(assistant, failedOutputCallIds(messages));
+	const failedOutputs = failedOutputCallIds(messages);
+	return Number(suffix) < textPartCount(assistant, failedOutputs, recapTextBlocks(messages, failedOutputs).get(message.id));
 }
 
 /** How many `-t<n>` text parts projectView mints for this message: one per run of
  *  joined text blocks (empty ones too; the same `continuesText` rule as view.ts), plus
- *  delivered send_to_user prose, so anchors agree with the rendering. */
-function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>): number {
+ *  delivered send_to_user prose, so anchors agree with the rendering. Folded recaps
+ *  (recapTextBlocks) render as thinking and mint no text part. */
+function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>, recapIndexes: ReadonlySet<number> | undefined): number {
 	const failedGeneration = assistant.stopReason === "error" || assistant.stopReason === "aborted";
 	const seams = seamsOf(assistant as LhMessage);
 	let n = 0;
 	let lastText = -1;
 	for (const [index, block] of assistant.content.entries()) {
+		if (block.type === "text" && recapIndexes?.has(index)) continue;
 		if (block.type === "text") {
 			if (lastText < 0 || !continuesText(assistant.content, seams, lastText, index)) n++;
 			lastText = index;
@@ -540,6 +544,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
 	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
 	const failedOutputs = failedOutputCallIds(messages);
+	const recap = recapTextBlocks(messages, failedOutputs);
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
 	for (const question of pluginQuestions) {
@@ -566,7 +571,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			for (const text of userFacingTextOf(m.content)) blocks.push(`### Learner\n\n${text.trim()}`);
 		} else if (m.role === "assistant") {
 			const assistant = m as AssistantMessage;
-			for (const text of userFacingTextOf(assistant.content, failedOutputs)) blocks.push(`### Teacher\n\n${text.trim()}`);
+			for (const text of userFacingTextOf(assistant.content, failedOutputs, recap.get(m.id))) blocks.push(`### Teacher\n\n${text.trim()}`);
 			for (const question of pluginQuestions.filter(question => question.occurrence.messageId === m.id && !question.result)) {
 				const md = sidePluginQuestionMarkdown(question);
 				if (md) blocks.push(md);
@@ -596,7 +601,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				if (md) blocks.push(md);
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
 				// Concluded: the shared engine reveals the committed solution.
-				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
+				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs, recap });
 				if (md) blocks.push(md);
 			}
 		} else if (m.role === "custom") {

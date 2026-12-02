@@ -27,7 +27,7 @@
 
 import type { LhMessage } from "./native-messages.ts";
 import {
-	failedOutputCallIds, newUserMessage, newAnswerResult, questionCallsOf, userFacingTextOf,
+	failedOutputCallIds, newUserMessage, newAnswerResult, questionCallsOf, recapTextBlocks, userFacingTextOf,
 	type QuestionCall,
 } from "./native-messages.ts";
 import { ChatInputError } from "./chat-input-error.ts";
@@ -427,7 +427,8 @@ function questionSection(record: { messages: readonly LhMessage[] }, target: { c
 		if (numeric && typeof finalAnswer === "string" && finalAnswer.trim()) out.push(`Committed final value (hidden from him):\n${finalAnswer.trim()}`);
 	}
 	const posing = record.messages.find((m) => m.id === target.call.messageId && m.role === "assistant");
-	const teaching = posing ? userFacingTextOf((posing as { content: unknown }).content, failedOutputCallIds(record.messages)).join("\n\n").trim() : "";
+	const failedOutputs = failedOutputCallIds(record.messages);
+	const teaching = posing ? userFacingTextOf((posing as { content: unknown }).content, failedOutputs, recapTextBlocks(record.messages, failedOutputs).get(posing.id)).join("\n\n").trim() : "";
 	if (teaching) out.push(`Teaching right before the question (excerpt):\n${teaching.slice(-TEACHING_EXCERPT_CHARS)}`);
 	/** One answer of his, in one line. */
 	const describe = (answer: QuestionAssistAnswer): string => {

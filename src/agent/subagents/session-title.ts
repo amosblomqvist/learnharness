@@ -7,7 +7,7 @@ import { TITLE_MAX_CHARS, titleFromPrompt } from "../../core/contracts/graph.ts"
 import type { CallUsage, ChatKind, ChatRecord } from "../../core/contracts/chat.ts";
 import { emit } from "../../core/events.ts";
 import { memoryTokens } from "../../core/memory.ts";
-import { failedOutputCallIds, sendToUserText, SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
+import { failedOutputCallIds, recapTextBlocks, sendToUserText, SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
 import type { ChatStore } from "../../core/ports.ts";
 
 /**
@@ -71,7 +71,7 @@ function toolArguments(args: unknown): string {
 }
 
 /** The labeled text of one message, or null when it contributes nothing. */
-function titleSegment(message: LhMessage, failedOutputs: ReadonlySet<string>): string | null {
+function titleSegment(message: LhMessage, failedOutputs: ReadonlySet<string>, recapIndexes?: ReadonlySet<number>): string | null {
 	const role = (message as { role?: string }).role;
 	if (role === "user") {
 		const text = learnerText((message as { content: unknown }).content).trim();
@@ -88,8 +88,10 @@ function titleSegment(message: LhMessage, failedOutputs: ReadonlySet<string>): s
 	}
 	if (role === "assistant") {
 		const blocks: string[] = [];
-		for (const block of (message as unknown as { content: Array<{ type: string; [key: string]: unknown }> }).content) {
+		for (const [index, block] of (message as unknown as { content: Array<{ type: string; [key: string]: unknown }> }).content.entries()) {
 			if (block.type === "text") {
+				// A folded recap of already-delivered prose is thinking, not tutor prose.
+				if (recapIndexes?.has(index)) continue;
 				if (typeof block.text === "string" && block.text.trim()) blocks.push(block.text.trim());
 			} else if (block.type === "toolCall") {
 				if (typeof block.id === "string" && failedOutputs.has(block.id)) continue;
@@ -134,9 +136,10 @@ export function serializeForTitle(
 ): { text: string; lastMessageId: string | null } {
 	const budget = opts.budgetTokens ?? TITLE_INPUT_BUDGET_TOKENS;
 	const failedOutputs = failedOutputCallIds(messages);
+	const recap = recapTextBlocks(messages, failedOutputs);
 	const segments: Array<{ id: string; text: string }> = [];
 	for (const message of messages) {
-		const text = titleSegment(message, failedOutputs);
+		const text = titleSegment(message, failedOutputs, recap.get(message.id));
 		if (text) segments.push({ id: message.id, text });
 	}
 	const lastMessageId = segments.at(-1)?.id ?? null;

@@ -176,14 +176,18 @@ export function sendToUserText(block: unknown): string | undefined {
 
 /** Learner-facing prose, in content order. Only the explicit output tool
  * joins ordinary text here — thinking and all other tool inputs stay out.
+ * `recapIndexes` (this message's entry of recapTextBlocks) drops the
+ * ordinary text that followed a delivered send_to_user: it projects as
+ * thinking, so it is not prose anywhere else either.
  * Shared by coverage/extraction and Markdown; native history stays intact. */
-export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>): string[] {
+export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>, recapIndexes?: ReadonlySet<number>): string[] {
 	if (typeof content === "string") return content.trim() ? [content] : [];
 	if (!Array.isArray(content)) return [];
 	const out: string[] = [];
-	for (const block of content) {
+	for (const [index, block] of content.entries()) {
 		if (!block || typeof block !== "object") continue;
 		if (block.type === "toolCall" && failedOutputCalls?.has(block.id)) continue;
+		if (block.type === "text" && recapIndexes?.has(index)) continue;
 		const text = block.type === "text" ? block.text : sendToUserText(block);
 		if (typeof text === "string" && text.trim()) out.push(text);
 	}
@@ -205,6 +209,52 @@ export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet
 		}
 	}
 	return failed;
+}
+
+const NO_RECAP: ReadonlyMap<string, ReadonlySet<number>> = new Map();
+
+/**
+ * Ordinary text a Claude teacher wrote AFTER its prose was already delivered
+ * through send_to_user, before the learner said anything — the recap, status
+ * line or translation the tool tells it not to write (Opus reports "It's in
+ * Chinese, so here it is in English: …"). The view folds these blocks into
+ * the thinking row and every prose reader skips them; the native record and
+ * the model's history keep them.
+ *
+ * A successful send_to_user (not failed, not in an error/aborted generation,
+ * non-empty) arms the fold; learner input disarms it: a user message, a
+ * question tool's result (an answer, aside or dismissal), or any marker
+ * (steers, the probe handoff, side questions); a plugin question's result
+ * counts as an answer too. Other tool results — the
+ * send_to_user acknowledgement, reads, job dispatches — keep the turn going.
+ * Keys are message ids; values are content indexes of the folded text blocks.
+ */
+export function recapTextBlocks(
+	messages: readonly LhMessage[],
+	failedOutputCalls: ReadonlySet<string> = failedOutputCallIds(messages),
+): ReadonlyMap<string, ReadonlySet<number>> {
+	let out: Map<string, Set<number>> | undefined;
+	let delivered = false;
+	for (const message of messages) {
+		if (message.role === "assistant") {
+			const generationFailed = message.stopReason === "error" || message.stopReason === "aborted";
+			for (const [index, block] of message.content.entries()) {
+				if (block.type === "toolCall") {
+					if (!generationFailed && !failedOutputCalls.has(block.id) && sendToUserText(block) !== undefined) delivered = true;
+				} else if (block.type === "text" && delivered && block.text.trim()) {
+					out ??= new Map();
+					let indexes = out.get(message.id);
+					if (!indexes) out.set(message.id, indexes = new Set());
+					indexes.add(index);
+				}
+			}
+		} else if (message.role === "toolResult") {
+			if ((QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.lhQuestionOccurrence !== undefined) delivered = false;
+		} else {
+			delivered = false;
+		}
+	}
+	return out ?? NO_RECAP;
 }
 
 // ─── id minting ──────────────────────────────────────────────────────────────
