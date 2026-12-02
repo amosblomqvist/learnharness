@@ -65,10 +65,17 @@
 
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
+import {
+	GRAPH_FILTER_STORAGE_KEY,
+	GraphFilterEmptyState,
+	GraphFilterSection,
+	useGraphFilterData,
+	type GraphFilterControls,
+} from "@/components/graph-filter-panel.tsx";
 import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider } from "@/components/settings/controls";
 import Link from "next/link";
-import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { FileTextIcon, FunnelIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
@@ -101,6 +108,11 @@ import {
 	LINK_DISTANCE_RANGE,
 	LINK_STRENGTH_RANGE,
 	NODE_SIZE_LADDER,
+	EMPTY_GRAPH_FILTER,
+	computeGraphFilterVisibleIds,
+	isGraphFilterActive,
+	sanitizeGraphFilter,
+	type GraphFilter,
 	REGION_BITMAP_OPTIONS,
 	REGION_BLUR_LADDER,
 	fromLadderPosition,
@@ -141,6 +153,23 @@ export function isNodeVisible(node: Pick<GraphNode, "name" | "statement">, query
 	const q = query.trim().toLowerCase();
 	if (!q) return true;
 	return node.name.toLowerCase().includes(q) || node.statement.toLowerCase().includes(q);
+}
+
+/**
+ * The node ids shown under the text search AND the knowledge filter.
+ * `filterVisible` is computeGraphFilterVisibleIds' verdict (null = filter
+ * inactive). Pure; exported for tests.
+ */
+export function combineNodeVisibility(
+	nodes: ReadonlyArray<Pick<GraphNode, "id" | "name" | "statement">>,
+	query: string,
+	filterVisible: ReadonlySet<string> | null,
+): Set<string> {
+	const set = new Set<string>();
+	for (const node of nodes) {
+		if (isNodeVisible(node, query) && (filterVisible === null || filterVisible.has(node.id))) set.add(node.id);
+	}
+	return set;
 }
 
 /** In-place sessions patch for a live rename (rename-shuffle fix,
@@ -417,11 +446,18 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 function GraphSettingsControl({
 	settings,
 	changeSettings,
+	filterControls,
 }: {
 	settings: GraphRenderSettings;
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	filterControls?: GraphFilterControls;
 }) {
 	const [open, setOpen] = useState(false);
+	const onFilterOpen = filterControls?.onOpen;
+	useEffect(() => {
+		if (open) onFilterOpen?.();
+	}, [open, onFilterOpen]);
+	const filterActive = filterControls ? isGraphFilterActive(filterControls.filter) : false;
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
 	// the root wraps button + panel, so the toggle itself keeps working.
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -440,11 +476,20 @@ function GraphSettingsControl({
 				type="button"
 				aria-expanded={open}
 				onClick={() => setOpen((o) => !o)}
-				className={`flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
+				aria-label={filterActive ? "Graph display settings (filter active)" : undefined}
+				className={`relative flex size-9 items-center justify-center rounded-xl border bg-card/85 shadow-lg backdrop-blur transition-colors hover:bg-accent ${
 					open ? "text-foreground" : "text-muted-foreground hover:text-foreground"
 				}`}
 			>
 				<SettingsIcon className="size-4" />
+				{filterActive && (
+					<span
+						data-testid="graph-filter-indicator"
+						className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground"
+					>
+						<FunnelIcon className="size-2.5" />
+					</span>
+				)}
 			</button>
 			</Hint>
 			{open && (
@@ -461,6 +506,21 @@ function GraphSettingsControl({
 				// distance from the panel's right border.
 				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 flex max-h-[60vh] w-72 flex-col rounded-xl border bg-card/85 p-2.5 shadow-lg backdrop-blur">
 					<div className="flex flex-col gap-2 overflow-y-auto pr-2.5">
+							{filterControls && (
+								<>
+									<GraphFilterSection
+										filter={filterControls.filter}
+										onChange={filterControls.onChange}
+										onClear={filterControls.onClear}
+										folders={filterControls.data.folders}
+										chats={filterControls.data.chats}
+										topics={filterControls.data.topics}
+										shown={filterControls.shown}
+										total={filterControls.total}
+									/>
+									<div className="border-t border-border/60" />
+								</>
+							)}
 							{/* Size/zoom/region sliders: LADDER-mapped 0-100, step 10 (11
 							    stops, every DEFAULT dead-center at 50, every value a nice
 							    number — src/core/render-settings.ts). Physics keeps the
@@ -817,6 +877,7 @@ export function GraphChromeRow({
 	changeSettings,
 	onOpenChains,
 	onTopicsChanged,
+	filterControls,
 }: {
 	isEmpty: boolean;
 	query: string;
@@ -833,6 +894,8 @@ export function GraphChromeRow({
 	 *  2026-09-29). */
 	onOpenChains: () => void;
 	onTopicsChanged?: () => void;
+	/** The knowledge-filter section of the settings popover (optional). */
+	filterControls?: GraphFilterControls;
 }) {
 	return (
 		<>
@@ -887,7 +950,7 @@ export function GraphChromeRow({
 				// is a plain shrink-0 flex child — the panel itself positions
 				// within GraphSettingsControl's own relative root, unaffected.
 				<div className="graph-chrome-fade-in shrink-0">
-					<GraphSettingsControl settings={settings} changeSettings={changeSettings} />
+					<GraphSettingsControl settings={settings} changeSettings={changeSettings} filterControls={filterControls} />
 				</div>
 			)}
 		</>
@@ -1048,14 +1111,74 @@ export function GraphView({
 
 	// The id set that survives the current search — consumed by the
 	// visibility feed and the "no matches" hint.
-	const visibleIds = useMemo(() => {
-		const set = new Set<string>();
-		if (snapshot)
-			for (const node of snapshot.nodes) {
-				if (isNodeVisible(node, query)) set.add(node.id);
-			}
-		return set;
-	}, [snapshot, query]);
+	const [filter, setFilter] = useState<GraphFilter>(EMPTY_GRAPH_FILTER);
+	const [filterLoaded, setFilterLoaded] = useState(false);
+	const [filterPanelOpened, setFilterPanelOpened] = useState(false);
+	const filterActive = isGraphFilterActive(filter);
+	const filterData = useGraphFilterData(filterActive || filterPanelOpened);
+	useEffect(() => {
+		try {
+			const stored = localStorage.getItem(GRAPH_FILTER_STORAGE_KEY);
+			if (stored) setFilter(sanitizeGraphFilter(JSON.parse(stored)));
+		} catch {
+			// Corrupt or blocked storage → no filter.
+		}
+		setFilterLoaded(true);
+	}, []);
+	useEffect(() => {
+		if (!filterLoaded) return;
+		try {
+			if (isGraphFilterActive(filter)) localStorage.setItem(GRAPH_FILTER_STORAGE_KEY, JSON.stringify(filter));
+			else localStorage.removeItem(GRAPH_FILTER_STORAGE_KEY);
+		} catch {
+			// Best-effort persistence.
+		}
+	}, [filter, filterLoaded]);
+	// Prune stale ids once the respective lists are really known.
+	useEffect(() => {
+		if (!filterData.orgLoaded && !filterData.topicsLoaded) return;
+		setFilter((cur) => {
+			const clean = sanitizeGraphFilter(cur, {
+				folders: filterData.folders.map((f) => f.id),
+				chats: filterData.chats.map((c) => c.id),
+				topics: filterData.topics.map((t) => t.id),
+			});
+			const next: GraphFilter = {
+				...cur,
+				folders: filterData.orgLoaded ? clean.folders : cur.folders,
+				chats: filterData.orgLoaded ? clean.chats : cur.chats,
+				topics: filterData.topicsLoaded ? clean.topics : cur.topics,
+			};
+			return JSON.stringify(next) === JSON.stringify(cur) ? cur : next;
+		});
+	}, [filterData.orgLoaded, filterData.topicsLoaded, filterData.folders, filterData.chats, filterData.topics]);
+	const clearFilter = useCallback(() => setFilter({ ...EMPTY_GRAPH_FILTER }), []);
+	const openFilterPanel = useCallback(() => setFilterPanelOpened(true), []);
+	const filterVisible = useMemo(
+		() =>
+			snapshot
+				? computeGraphFilterVisibleIds(
+						snapshot,
+						filter,
+						{ folders: filterData.folders, placements: filterData.placements },
+						filterData.topicOrg ?? { topics: [], unassigned: [] },
+					)
+				: null,
+		[snapshot, filter, filterData.folders, filterData.placements, filterData.topicOrg],
+	);
+	const visibleIds = useMemo(
+		() => combineNodeVisibility(snapshot?.nodes ?? [], query, filterVisible),
+		[snapshot, query, filterVisible],
+	);
+	const filterControls: GraphFilterControls = {
+		filter,
+		onChange: setFilter,
+		onClear: clearFilter,
+		data: filterData,
+		shown: visibleIds.size,
+		total: snapshot?.nodes.length ?? 0,
+		onOpen: openFilterPanel,
+	};
 
 	// Fetch the derived graph. Re-runs when a background pipeline run
 	// finishes (refreshTick) — its merges just landed in the ledger.
@@ -1450,10 +1573,10 @@ export function GraphView({
 	// Feed #3 — visibility: hidden nodes drop out of rendering, picking,
 	// hover, AND labels; edges drop when either endpoint is hidden.
 	useEffect(() => {
-		rendererRef.current?.setVisible(query.trim() ? visibleIds : null);
+		rendererRef.current?.setVisible(query.trim() || filterVisible !== null ? visibleIds : null);
 		// The open detail card cannot outlive its node's visibility.
 		setSelected((sel) => (sel && visibleIds.has(sel.node.id) ? sel : null));
-	}, [visibleIds, query]);
+	}, [visibleIds, query, filterVisible, isEmpty]);
 
 	// Feed #4 — region tuning. `isEmpty` in the deps (same as Feed #2):
 	// the settings fetch resolves BEFORE the snapshot creates the renderer,
@@ -1623,6 +1746,7 @@ export function GraphView({
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
 					onTopicsChanged={() => setRefreshTick((t) => t + 1)}
+					filterControls={filterControls}
 				/>
 			</div>
 
@@ -1647,6 +1771,10 @@ export function GraphView({
 				</div>
 			))}
 			</div>
+
+			{!isEmpty && snapshot !== null && filterActive && filterData.settled && filterVisible !== null && filterVisible.size === 0 && (
+				<GraphFilterEmptyState onClear={clearFilter} />
+			)}
 
 			{selected && !isEmpty && (
 				<div
