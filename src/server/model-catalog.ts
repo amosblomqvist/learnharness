@@ -138,6 +138,7 @@ export function catalogSlots(): SlotPins {
 					model: { provider: slot.provider, id: slot.id },
 					...(slot.thinkingLevel !== undefined ? { thinkingLevel: slot.thinkingLevel } : {}),
 					...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
+					...(slot.keepWarm !== undefined ? { keepWarm: slot.keepWarm } : {}),
 				}
 			: null;
 	}

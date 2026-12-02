@@ -41,27 +41,45 @@ export function sumSteps(steps: readonly CallUsage[]): CallUsage {
 	};
 }
 
-/** Observed session-wide token reuse, not a prediction of cache warmth.
- * Pi's fresh input excludes both cache buckets. Weight by prompt tokens,
- * never by call percentages; writes count once (the 1h bucket is a subset).
- * Missing cache counts mean no recorded reuse, not proven cache misses.
- * Hide until positive reads exist; incomplete/invalid input cannot yield a rate.
- */
-export function sessionCacheHitRate(record: Pick<ChatRecord, "turns">): number | null {
-	let promptTokens = 0;
-	let cacheReadTokens = 0;
+/** Session-wide prompt-token buckets over every recorded call (conversation
+ * turns, compaction summaries, side chats, keep-warm pings). Pi's fresh input
+ * excludes both cache buckets; writes count once (the 1h bucket is a
+ * subset). Missing cache counts are 0. Null when any count is invalid. */
+function sessionPromptTokens(record: Pick<ChatRecord, "turns">): { prompt: number; read: number; write: number } | null {
+	let prompt = 0;
+	let read = 0;
+	let write = 0;
 	for (const turn of record.turns ?? []) {
 		for (const step of turn.steps) {
 			const input = step.inputTokens;
-			const read = step.cacheReadTokens ?? 0;
-			const write = step.cacheWriteTokens ?? 0;
-			if (input === undefined || [input, read, write].some((v) => !Number.isFinite(v) || v < 0)) return null;
-			promptTokens += input + read + write;
-			cacheReadTokens += read;
+			const stepRead = step.cacheReadTokens ?? 0;
+			const stepWrite = step.cacheWriteTokens ?? 0;
+			if (input === undefined || [input, stepRead, stepWrite].some((v) => !Number.isFinite(v) || v < 0)) return null;
+			prompt += input + stepRead + stepWrite;
+			read += stepRead;
+			write += stepWrite;
 		}
 	}
-	return cacheReadTokens > 0 && Number.isFinite(promptTokens)
-		? cacheReadTokens / promptTokens : null;
+	return Number.isFinite(prompt) ? { prompt, read, write } : null;
+}
+
+/** "Prompt from cache": the share of all prompt tokens served from cache —
+ * cache reads ÷ (fresh input + cache reads + cache writes). Observed reuse,
+ * not a prediction of cache warmth, and not the console's Read ratio. Weight
+ * by prompt tokens, never by call percentages. Missing cache counts mean no
+ * recorded reuse, not proven cache misses. Hide until positive reads exist;
+ * incomplete/invalid input cannot yield a rate. */
+export function sessionCacheReadShare(record: Pick<ChatRecord, "turns">): number | null {
+	const tokens = sessionPromptTokens(record);
+	return tokens && tokens.read > 0 ? tokens.read / tokens.prompt : null;
+}
+
+/** "Write amort.", as in the Anthropic console: cache-read tokens per
+ * cache-written token over the same calls. Hidden (null) without positive
+ * writes or with any invalid count. */
+export function sessionWriteAmortization(record: Pick<ChatRecord, "turns">): number | null {
+	const tokens = sessionPromptTokens(record);
+	return tokens && tokens.write > 0 ? tokens.read / tokens.write : null;
 }
 
 export function turnCost(turn: Pick<TurnUsage, "model" | "steps">, price: CallPricer): number | null {

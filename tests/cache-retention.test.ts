@@ -174,3 +174,28 @@ test("slot source passes native values unchanged; freshness and in-flight snapsh
 		piModels().deleteProvider(id);
 	}
 });
+
+test("keep-warm: Strong-only boolean that survives parse, sanitize, clamp, disk, resolution and catalog; absent stays absent (= on)", async () => {
+	const body = { strong: { model, thinkingLevel: "high", cacheRetention: "short", keepWarm: false }, cheap: { model } };
+	const parsed = parseModelsSettingsBody(body);
+	assert.equal(parsed.ok, true);
+	if (!parsed.ok) return;
+	assert.equal(parsed.settings.strong?.keepWarm, false);
+	assert.deepEqual(sanitizeUserSettings({ version: 1, models: body })?.models, body);
+	assert.equal(clampModelsLevels(parsed.settings).strong?.keepWarm, false);
+	const response = await PUT(new Request("http://localhost/api/settings/models", { method: "PUT", body: JSON.stringify(body) }), { params: Promise.resolve({ section: "models" }) });
+	assert.equal(response.status, 200, await response.clone().text());
+	assert.equal(readSettings()?.models?.strong?.keepWarm, false);
+	assert.equal(resolveSettings(readSettings()).models.strong?.keepWarm, false);
+	assert.equal(catalogSlots().strong?.keepWarm, false);
+	assert.equal(parseModelsSettingsBody({ strong: { model, keepWarm: true } }).ok, true);
+	writeSettings({ version: 1, models: { strong: { model } } });
+	assert.ok(!Object.hasOwn(resolveSettings(readSettings()).models.strong!, "keepWarm"));
+	assert.ok(!Object.hasOwn(catalogSlots().strong!, "keepWarm"));
+	for (const value of [null, 0, "false", {}]) {
+		assert.equal(parseModelsSettingsBody({ strong: { model, keepWarm: value } }).ok, false);
+		assert.deepEqual(sanitizeUserSettings({ version: 1, models: { strong: { model, keepWarm: value } } })?.models?.strong, { model });
+	}
+	assert.equal(parseModelsSettingsBody({ cheap: { model, keepWarm: false } }).ok, false, "the strong slot runs the conversation");
+	assert.deepEqual(sanitizeUserSettings({ version: 1, models: { cheap: { model, keepWarm: false } } })?.models?.cheap, { model });
+});

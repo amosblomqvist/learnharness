@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
-import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, isSubscriptionModel, sessionCacheReadShare, sessionWriteAmortization, subscriptionLabels, subscriptionLabel, type CacheExpiryStats, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -19,6 +19,17 @@ export function contextLimitForModel(model: string | undefined, limits: Readonly
 	if (!model) return null;
 	if (model.startsWith(`${CLAUDE_CODE_PROVIDER}:`)) return cliWindow?.model === model ? cliWindow.tokens : null;
 	return limits?.get(model) ?? null;
+}
+
+/** The cache rows' scope: only this session's own calls, so they will not
+ *  equal the console's account-wide figures. */
+const SESSION_CALLS_SCOPE = "Covers only this session's conversation, side-chat, compaction and keep-warm calls.";
+
+export function expiredRewritesTitle(stats: CacheExpiryStats): string {
+	const counted = `Requests that wrote the cached prompt again because it had expired between turns (no request for 5+ minutes, or 60+ after one-hour cache writes): ${formatTokens(stats.tokens)} tokens rewritten.`;
+	return stats.inFlightCount > 0
+		? `${counted} Not counted: ${stats.inFlightCount} that expired during a single long response (${formatTokens(stats.inFlightTokens)} tokens).`
+		: counted;
 }
 
 /**
@@ -44,6 +55,7 @@ export function StatsBar({
 	contextTokens = null,
 	cliContextWindow = null,
 	pricing,
+	cacheExpiry = null,
 	dictationSlot,
 	chatId,
 	leadingSlot,
@@ -53,6 +65,9 @@ export function StatsBar({
 	contextTokens?: number | null;
 	cliContextWindow?: ReturnType<typeof cliContextWindowOf>;
 	pricing?: SessionPricing;
+	/** Expired-cache rewrites over the session transcript (core/cache-expiry);
+	 *  null/absent hides the row (draft surfaces, < 2 cached calls). */
+	cacheExpiry?: CacheExpiryStats | null;
 	/** The bound session (per-session models, owner 2026-09-28): present
 	 *  on the in-session bar — the model control binds THE SESSION'S own
 	 *  record; absent on the draft surfaces, where it binds the strong
@@ -87,8 +102,18 @@ export function StatsBar({
 	const limits = useMemo(() => (catalog ? catalogLimits(catalog) : undefined), [catalog]);
 	const limit = contextLimitForModel(selectedModel, limits, cliContextWindow);
 	const contextLabel = formatContextMeasurement(contextTokens, limit);
-	const cacheHitRate = useMemo(() => sessionCacheHitRate({ turns }), [turns]);
+	// Both cache ratios count every recorded call, keep-warm pings included
+	// (as the console does; plan 3.11).
+	const cacheReadShare = useMemo(() => sessionCacheReadShare({ turns }), [turns]);
+	const writeAmortization = useMemo(() => sessionWriteAmortization({ turns }), [turns]);
+	// Keep-warm pings cost money (totals include them) but are not turns: the
+	// numbered list and the unpriced-turn count skip them; they get one row.
+	const listedTurns = useMemo(() => turns.filter((turn) => turn.kind !== "keep-warm"), [turns]);
+	const pings = useMemo(() => turns.filter((turn) => turn.kind === "keep-warm"), [turns]);
 	const { cost = 0, unpriced = turns.length, subscription = 0 } = pricing ?? {};
+	const pingCosts = pings.map((turn) => pricing?.turnCosts[turn.id] ?? null);
+	const unpricedPings = pings.filter((turn, i) => pingCosts[i] === null && !isSubscriptionModel(turn.model)).length;
+	const pingCostLabel = pingCosts.some((c) => c === null) ? "—" : formatUsd(pingCosts.reduce<number>((sum, c) => sum + (c ?? 0), 0));
 	// Honest cost: show dollars only when at least one turn priced;
 	// otherwise "—" (never a fake $0.0000).
 	const pricedCount = turns.length - unpriced - subscription;
@@ -157,27 +182,45 @@ export function StatsBar({
 								<span>{subscription ? "Usage" : "Total cost"}</span>
 								<span className="tabular-nums text-card-foreground">{costLabel}</span>
 							</div>
-							{cacheHitRate !== null && (
-								<div data-testid="stats-cache-hit-rate" className="flex justify-between gap-2">
-									<span>Cache hit rate</span>
-									<span className="tabular-nums text-card-foreground">{(cacheHitRate * 100).toFixed(1)}%</span>
+							{cacheReadShare !== null && (
+								<div data-testid="stats-cache-read-share" title={`Share of all prompt tokens served from cache: cache reads ÷ (fresh input + cache reads + cache writes). Not the console's Read ratio. ${SESSION_CALLS_SCOPE}`} className="flex justify-between gap-2">
+									<span>Prompt from cache</span>
+									<span className="tabular-nums text-card-foreground">{(cacheReadShare * 100).toFixed(1)}%</span>
+								</div>
+							)}
+							{writeAmortization !== null && (
+								<div data-testid="stats-write-amortization" title={`Cache-read tokens per cache-written token, as in the Anthropic console. ${SESSION_CALLS_SCOPE}`} className="flex justify-between gap-2">
+									<span>Write amort.</span>
+									<span className="tabular-nums text-card-foreground">{writeAmortization.toFixed(2)}×</span>
+								</div>
+							)}
+							{cacheExpiry && (
+								<div data-testid="stats-expired-rewrites" title={expiredRewritesTitle(cacheExpiry)} className="flex justify-between gap-2">
+									<span>Expired rewrites</span>
+									<span className="tabular-nums text-card-foreground">{cacheExpiry.count}</span>
+								</div>
+							)}
+							{pings.length > 0 && (
+								<div data-testid="stats-keep-warm" className="flex justify-between gap-2">
+									<span>Keep-warm pings</span>
+									<span className="tabular-nums text-card-foreground">{pings.length} · {pingCostLabel}</span>
 								</div>
 							)}
 							{providers.includes("ChatGPT") && <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2">Manage ChatGPT usage</a>}
-							{unpriced > 0 && (
+							{unpriced - unpricedPings > 0 && (
 								<div className="flex justify-between gap-2">
 									<span>Unpriced turns</span>
-									<span className="tabular-nums text-card-foreground">{unpriced}</span>
+									<span className="tabular-nums text-card-foreground">{unpriced - unpricedPings}</span>
 								</div>
 							)}
 						</div>
-						{turns.length > 0 && (
+						{listedTurns.length > 0 && (
 							<>
 								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									Turns
 								</div>
 								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
-									{turns.map((turn, i) => {
+									{listedTurns.map((turn, i) => {
 										const c = pricing?.turnCosts[turn.id] ?? null;
 										return (
 											<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">

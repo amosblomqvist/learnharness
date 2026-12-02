@@ -18,6 +18,7 @@
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
 - [TurnUsage](#turnusage) — supporting declaration
+- [TurnUsageKind](#turnusagekind) — supporting declaration
 
 ## CallUsage
 
@@ -936,11 +937,13 @@ Supporting declaration used by a public type. This is not an additional runtime 
 Usage for one native conversation-handler invocation, including user and
 wake turns. A tool-using turn may span several separately billed model calls.
 Accounting is captured when the turn persists; cost is estimated from the
-recorded calls and model catalog at read time.
+recorded calls and model catalog at read time. Compaction summaries and
+side-chat answers are recorded here too, without a kind.
 
 ```ts
 export interface TurnUsage {
     id: string;
+    kind?: TurnUsageKind;
     messageId: string;
     at: string;
     model: string;
@@ -948,11 +951,12 @@ export interface TurnUsage {
 }
 ```
 
-**Related types:** [CallUsage](contracts-chat.md#callusage).
+**Related types:** [CallUsage](contracts-chat.md#callusage), [TurnUsageKind](contracts-chat.md#turnusagekind).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#turnusage-id)
+- [kind](#turnusage-kind)
 - [messageId](#turnusage-messageid)
 - [at](#turnusage-at)
 - [model](#turnusage-model)
@@ -965,6 +969,16 @@ idempotency key. Distinct from the transcript association in messageId.
 
 ```ts
 id: string;
+```
+
+### TurnUsage kind
+
+Absent for conversation turns (and for compaction summaries and side-chat
+answers). Set for the other model calls the session pays for; see
+`TurnUsageKind`.
+
+```ts
+kind?: TurnUsageKind;
 ```
 
 ### TurnUsage messageId
@@ -997,4 +1011,23 @@ One entry per agent step (model call) in this turn.
 
 ```ts
 steps: CallUsage[];
+```
+
+## TurnUsageKind
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+What produced a `TurnUsage` entry other than a conversation turn.
+- `"keep-warm"`: one prompt-cache keep-warm ping. While the session waits
+ for the learner, the app replays the last conversation request with a
+ one-token output cap so the provider's cached prompt does not expire.
+ `messageId` is the assistant message that request produced, and the
+ steps hold the ping's single call.
+
+Open-ended: later versions add values. Read an entry with an unrecognized
+kind as a non-conversation call: its cost still counts toward the session,
+but it is not one of the session's turns.
+
+```ts
+export type TurnUsageKind = "keep-warm" | (string & {});
 ```

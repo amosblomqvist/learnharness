@@ -47,7 +47,7 @@
  * missing (the toggle painted its old state until a remount re-fetched).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.tsx";
 import { MenuShell } from "@/components/menu-shell";
@@ -235,6 +235,7 @@ export function composeSlotModel(
 	}
 	next[slot] = {
 		...(prev?.cacheRetention !== undefined ? { cacheRetention: prev.cacheRetention } : {}),
+		...(prev?.keepWarm !== undefined ? { keepWarm: prev.keepWarm } : {}),
 		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
 		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
 	};
@@ -247,6 +248,15 @@ export function composeSlotCacheRetention(models: ModelsSettings | undefined, sl
 	if (value === undefined) delete next.cacheRetention;
 	else next.cacheRetention = value;
 	return { ...models, [slot]: next };
+}
+
+/** Strong's keep-warm switch: on is the default, so turning it on removes
+ *  the field and only an explicit off is stored. */
+export function composeStrongKeepWarm(models: ModelsSettings | undefined, on: boolean): ModelsSettings {
+	const next = { ...models?.strong };
+	if (on) delete next.keepWarm;
+	else next.keepWarm = false;
+	return { ...models, strong: next };
 }
 
 /** Compose: the search-engine preference. null = the explicit pin is
@@ -632,8 +642,8 @@ export function AgentSection({
 					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
 					const thisMenuOpen = openMenu?.target === slot ? openMenu.kind : null;
 					return (
+						<Fragment key={slot}>
 						<SettingsRow
-							key={slot}
 							label={SLOT_META[slot].label}
 							hint={SLOT_META[slot].roster}
 							testid={`slot-row-${slot}`}
@@ -740,6 +750,25 @@ export function AgentSection({
 								)}
 							</span>
 						</SettingsRow>
+						{/* Keep-warm (feedback plan §3): a Strong-only advanced
+						    switch, directly under Strong's Cache dropdown. Absent =
+						    on; stored on the slot, so it needs the slot's model. */}
+						{slot === "strong" && advancedModels && (
+							<SettingsRow
+								label="Keep cache warm"
+								hint="While a session waits for you, re-read its cached prompt about every 4.5 minutes (for up to 30 minutes) so it does not expire. Each ping is billed as a cache read."
+								testid="slot-keep-warm-strong"
+								dimmed={!override?.model}
+							>
+								<Toggle
+									checked={override?.keepWarm !== false}
+									disabled={!override?.model}
+									label="Keep cache warm"
+									onChange={(on) => onModelsChange(composeStrongKeepWarm(models, on))}
+								/>
+							</SettingsRow>
+						)}
+						</Fragment>
 					);
 				})}
 				<ModelCatalogRefreshRow />

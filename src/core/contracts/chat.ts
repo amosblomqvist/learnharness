@@ -197,14 +197,31 @@ export interface CallUsage {
 	reasoningTokens: number | undefined;
 }
 
+/** What produced a `TurnUsage` entry other than a conversation turn.
+ * - `"keep-warm"`: one prompt-cache keep-warm ping. While the session waits
+ *   for the learner, the app replays the last conversation request with a
+ *   one-token output cap so the provider's cached prompt does not expire.
+ *   `messageId` is the assistant message that request produced, and the
+ *   steps hold the ping's single call.
+ *
+ * Open-ended: later versions add values. Read an entry with an unrecognized
+ * kind as a non-conversation call: its cost still counts toward the session,
+ * but it is not one of the session's turns. */
+export type TurnUsageKind = "keep-warm" | (string & {});
+
 /** Usage for one native conversation-handler invocation, including user and
  * wake turns. A tool-using turn may span several separately billed model calls.
  * Accounting is captured when the turn persists; cost is estimated from the
- * recorded calls and model catalog at read time. */
+ * recorded calls and model catalog at read time. Compaction summaries and
+ * side-chat answers are recorded here too, without a kind. */
 export interface TurnUsage {
 	/** Request identity for one handler invocation and the append-only log's
 	 * idempotency key. Distinct from the transcript association in messageId. */
 	id: string;
+	/** Absent for conversation turns (and for compaction summaries and side-chat
+	 * answers). Set for the other model calls the session pays for; see
+	 * `TurnUsageKind`. */
+	kind?: TurnUsageKind;
 	/** The assistant message the turn produced — provenance, keys this
 	 *  entry to the transcript (the block this turn "belongs" to). */
 	messageId: string;

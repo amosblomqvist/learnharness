@@ -209,6 +209,13 @@ export const CACHE_RETENTIONS = ["none", "short", "long"] as const satisfies rea
 export interface ModelSlot {
 	/** Native Pi preference. Absent leaves Pi/environment behavior unchanged. */
 	cacheRetention?: CacheRetention;
+	/** Strong slot only: keep a waiting session's cached prompt warm. While a
+	 * session waits for the learner, its last conversation request is replayed
+	 * with a one-token output cap about every 4.5 minutes, for up to 30 minutes
+	 * after the turn, so the provider's cache entry does not expire. Each ping
+	 * is billed as a cache read. Applies to Anthropic API-key models only.
+	 * Absent means on; `false` turns it off. Ignored on the other slots. */
+	keepWarm?: boolean;
 	/** Configured model coordinates; provider and id must be supplied together. */
 	model?: { provider: string; id: string };
 	/** Optional thinking level used with this slot's configured model. */
@@ -760,6 +767,8 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const retention = (value as Record<string, unknown>).cacheRetention;
 			if (CACHE_RETENTIONS.includes(retention as CacheRetention)) cleaned.cacheRetention = retention as CacheRetention;
+			const keepWarm = (value as Record<string, unknown>).keepWarm;
+			if (slot === "strong" && typeof keepWarm === "boolean") cleaned.keepWarm = keepWarm;
 		}
 		if (Object.keys(cleaned).length) out[slot] = cleaned;
 	}

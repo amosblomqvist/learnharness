@@ -64,6 +64,7 @@ import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQue
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { armKeepWarm, discardKeepWarm, keepWarmEngine } from "./cache-keep-warm.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
@@ -674,8 +675,9 @@ export async function handleChatInput(
 	// BYOK (owner, 2026-09-22): the conversation chain was resolved by the
 	// turn gate above (chat.model override → strong slot → refused) — the
 	// engine build is pure from here; thinking levels clamp natively.
-	// (Built once above the compaction gate; reused verbatim.)
-	const engine = conversationEngine;
+	// (Built once above the compaction gate; reused verbatim.) Every request
+	// it dispatches is captured for prompt-cache keep-warm (cache-keep-warm.ts).
+	const engine = keepWarmEngine(chatId, conversationEngine);
 	// Provider-qualified stamp (model slots wave): matches the price table's
 	// provider:id keys.
 	const modelId = `${engine.model.provider}:${engine.model.id}`;
@@ -900,6 +902,7 @@ export async function handleChatInput(
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
+				discardKeepWarm(chatId);
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
@@ -1012,6 +1015,10 @@ export async function handleChatInput(
 								+ (fresh.memory.enabled ? freshRecord.memorySnapshot?.text.length ?? 0 : 0)) / 4),
 						};
 					}, chatId);
+				// KEEP-WARM (feedback plan §3): the session now waits for the
+				// learner — keep its last request's cached prompt alive. After the
+				// settle kick, which marks a compaction in flight synchronously.
+				armKeepWarm(chatId);
 			},
 		});
 		// The turn is now a live background object: register it so any view

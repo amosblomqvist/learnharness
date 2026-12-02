@@ -370,6 +370,49 @@ test("initial setup exposes no advanced controls and preserves all saved retenti
 	assert.equal(writes[0]?.strong?.model?.id, b.id);
 });
 
+test("keep-warm is a Strong-only advanced switch under its Cache dropdown: on by default, stored only when off, kept by model edits", async () => {
+	installFetch(); await warm();
+	const changes: ModelsSettings[] = [];
+	const initial: ModelsSettings = {
+		strong: { model: { provider: a.provider, id: a.id }, thinkingLevel: "low" },
+		cheap: { model: { provider: a.provider, id: a.id }, thinkingLevel: "high" },
+	};
+	function Settings() {
+		const [models, setModels] = React.useState(initial);
+		return <AgentSection agent={undefined} models={models} graph={undefined} compaction={undefined} onCompactionChange={() => true} onSectionChange={() => true} onModelsChange={(next) => { changes.push(next); setModels(next); }} />;
+	}
+	await render(<Settings />); await answer(1, catalog());
+	assert.equal(document.querySelector('[data-testid="slot-keep-warm-strong"]'), null, "hidden with the other advanced controls");
+	await click("models-advanced");
+	const row = element("slot-keep-warm-strong");
+	assert.equal(row.previousElementSibling?.getAttribute("data-testid"), "slot-row-strong", "directly under Strong's row and its Cache dropdown");
+	assert.match(row.textContent ?? "", /^Keep cache warm/);
+	assert.match(row.textContent ?? "", /While a session waits for you, re-read its cached prompt about every 4\.5 minutes \(for up to 30 minutes\) so it does not expire\. Each ping is billed as a cache read\./);
+	assert.equal(document.querySelectorAll('[data-testid^="slot-keep-warm-"]').length, 1, "Strong only");
+	assert.equal(element("toggle-keep-cache-warm").getAttribute("aria-checked"), "true", "absent means on");
+	assert.equal(changes.length, 0);
+	await click("toggle-keep-cache-warm");
+	assert.equal(changes.at(-1)?.strong?.keepWarm, false);
+	assert.deepEqual(changes.at(-1)?.cheap, initial.cheap);
+	assert.equal(element("toggle-keep-cache-warm").getAttribute("aria-checked"), "false");
+	await click("slot-model-strong"); await click("model-option-claude-opus-5-5");
+	assert.equal(changes.at(-1)?.strong?.keepWarm, false, "a model pick keeps the switch");
+	await click("toggle-keep-cache-warm");
+	assert.equal(Object.hasOwn(changes.at(-1)!.strong!, "keepWarm"), false, "on is the default: the field is removed");
+});
+
+test("initial setup preserves a saved keep-warm switch on Save", async () => {
+	installFetch();
+	const body = catalog();
+	body.slots.strong!.keepWarm = false;
+	await warm(body); await render(<><Reader />{setup()}</>); await answer(1, body);
+	assert.equal(document.querySelector('[data-testid="slot-keep-warm-strong"]'), null);
+	await click("setup-trigger-strong"); await click("model-option-claude-opus-5-5");
+	await click("setup-save");
+	assert.equal(writes[0]?.strong?.keepWarm, false);
+	assert.equal(Object.hasOwn(writes[0]!.cheap!, "keepWarm"), false);
+});
+
 test("OpenCode's saved shared credential names both Pi providers without changing addable-provider semantics", () => {
 	const providers = [{ id: "opencode", envVar: "OPENCODE_API_KEY", label: "OpenCode Zen" }, { id: "opencode-go", envVar: "OPENCODE_API_KEY", label: "OpenCode Go" }];
 	assert.equal(providerKeyLabel("OPENCODE_API_KEY", providers), "OpenCode (Zen / Go)");

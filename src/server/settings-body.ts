@@ -445,6 +445,12 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 			}
 			slot.cacheRetention = retention as ModelSlot["cacheRetention"];
 		}
+		const keepWarm = (raw[key] as Record<string, unknown>).keepWarm;
+		if (keepWarm !== undefined) {
+			if (key !== "strong") return { ok: false, error: `${key}.keepWarm is not supported (keep-warm applies to the strong slot only)` };
+			if (typeof keepWarm !== "boolean") return { ok: false, error: "strong.keepWarm must be true or false" };
+			slot.keepWarm = keepWarm;
+		}
 		settings[key as (typeof MODEL_SLOTS)[number]] = slot;
 	}
 	return { ok: true, settings };

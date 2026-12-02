@@ -396,6 +396,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 			models[slot] = {
 				// Advanced controls stay out of setup; never erase their saved choice.
 				...(catalog?.slots[slot]?.cacheRetention !== undefined ? { cacheRetention: catalog.slots[slot]!.cacheRetention } : {}),
+				...(catalog?.slots[slot]?.keepWarm !== undefined ? { keepWarm: catalog.slots[slot]!.keepWarm } : {}),
 				model: { provider: picked[slot]!.provider, id: picked[slot]!.id },
 				...(level ? { thinkingLevel: level } : {}),
 			};

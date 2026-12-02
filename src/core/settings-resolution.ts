@@ -57,6 +57,7 @@ import {
  *  present; a level-only slot is inert (kept on disk, resolved as null). */
 export interface EffectiveSlot {
 	cacheRetention?: ModelSlot["cacheRetention"];
+	keepWarm?: ModelSlot["keepWarm"];
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
@@ -164,6 +165,7 @@ export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
 	return {
 		provider: slot.model.provider, id: slot.model.id, thinkingLevel: slot.thinkingLevel,
 		...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
+		...(slot.keepWarm !== undefined ? { keepWarm: slot.keepWarm } : {}),
 	};
 }
 
