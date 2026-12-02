@@ -46,6 +46,10 @@ export interface ServerEvents {
 	"question-assist-changed": { chatId: string };
 	/** Personal memory changed (any writer). Refetch GET /api/memory. */
 	"memory-changed": Record<string, never>;
+	/** The project registry changed (a project created, renamed, its
+	 *  instructions edited or deleted, or the current project switched).
+	 *  Refetch GET /api/projects. */
+	"projects-changed": Record<string, never>;
 	/** Plugin availability/lifecycle changed; refetch installed packages. */
 	"plugins-changed": Record<string, never>;
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
@@ -71,6 +75,7 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"question-assist-changed",
 	"memory-changed",
+	"projects-changed",
 	"plugins-changed",
 	"plugin-message",
 ] as const satisfies readonly ServerEventType[];

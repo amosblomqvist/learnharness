@@ -23,6 +23,7 @@ export const MEMORY_MANAGER_INSTRUCTIONS = `You manage a learner's long-term mem
 - If the instruction is a question about the memory, read what you need, answer it, and change nothing.
 - If it is too vague to act on safely, change nothing and say what you need to know. You cannot ask follow-up questions; the learner will send a new instruction.
 - New facts the learner states about themselves are entries: one fact each, at most 600 characters, in the right topic (identity and background in Profile).
+- Topics belong to the current project and the Profile to every project: cross-subject facts and general learning preferences go in the Profile, subject-specific notes in this project's topics.
 - The learner's instruction outranks everything already in memory, including entries marked [user].`;
 
 /** A hard stop for a run that keeps calling tools; an instruction needs a few reads and one or two commits. */
@@ -31,7 +32,7 @@ const MANAGER_MAX_TURNS = 8;
 export interface MemoryManagerRun {
 	instruction: string;
 	engine: PiEngine;
-	/** The memory writer. The manager fixes its actor. */
+	/** The memory writer, in the project Settings → Memory shows. The manager fixes its actor. */
 	memory: Omit<MemoryWriteContext, "actor" | "chatId" | "refuse">;
 	signal?: AbortSignal;
 	/** Money channel: one call per model request. */
@@ -69,7 +70,7 @@ export async function runMemoryManager(run: MemoryManagerRun): Promise<MemoryMan
 		role: "memoryManager",
 		engine: run.engine,
 		systemPrompt: MEMORY_MANAGER_INSTRUCTIONS,
-		prompt: memoryManagerPrompt(renderMemoryIndex(run.memory.memoryStore.read(), { ids: true }), run.instruction),
+		prompt: memoryManagerPrompt(renderMemoryIndex(run.memory.memoryStore.read(), run.memory.projectId(), { ids: true }), run.instruction),
 		abortSignal: run.signal,
 		maxTurns: MANAGER_MAX_TURNS,
 		bypassWorkerRequestAdmission: true,

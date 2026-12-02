@@ -10,13 +10,15 @@
  * learning-session exports — deliberately NOT imported as chats: they run
  * through the notes path, raw). Runs in this process: the dev server's
  * status chips do NOT see them (registry is per-process) — the dev server
- * sees runs triggered through /api/graph/import.
+ * sees runs triggered through /api/graph/import. The notes land in the
+ * default project's graph (data/graph).
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { createExtractionPipeline } from "../src/agent/subagents/extraction.ts";
 import { getGraph } from "../src/core/graph.ts";
-import { effectiveSettings, stores } from "../src/server/stores.ts";
+import { effectiveSettings, graphStoreFor, stores } from "../src/server/stores.ts";
+import { DEFAULT_PROJECT_ID } from "../src/core/contracts/projects.ts";
 
 async function main() {
 	const dir = process.argv[2] ?? "real-data-extraction/learn-sessions";
@@ -27,8 +29,11 @@ async function main() {
 		.sort();
 	console.log(`[import-notes] ${files.length} note files from ${dir} (concurrency ${limit})`);
 
+	const graphStore = graphStoreFor(DEFAULT_PROJECT_ID);
 	const pipeline = createExtractionPipeline({
-		...stores,
+		chatStore: stores.chatStore,
+		graphStore,
+		projectId: DEFAULT_PROJECT_ID,
 		// Live budget: the graph section's setting, same as the app's trigger
 		getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	});
@@ -55,7 +60,7 @@ async function main() {
 	});
 	await Promise.all(workers);
 
-	const graph = getGraph(stores.graphStore);
+	const graph = getGraph(graphStore);
 	console.log(
 		`[import-notes] done: +${totals.nodes} nodes, +${totals.chains} chains, ${totals.failed} failed — ` +
 			`graph now ${graph.nodes.length} nodes, ${graph.chains.length} chains`,

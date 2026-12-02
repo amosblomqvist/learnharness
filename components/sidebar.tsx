@@ -19,6 +19,12 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { buildSessionTree, flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
 import { useSourceDirectory } from "@/components/source-directory";
+import { useProject } from "@/components/project-context";
+import { ProjectSwitcher } from "@/components/project-switcher";
+import { projectFetch } from "@/components/project-fetch";
+import { turnStartNeedsRefresh } from "@/components/project-navigation";
+import { moveSessionToProject } from "@/components/move-session";
+import { MoveToProjectItems } from "@/components/move-to-project-menu";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
 import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
@@ -442,6 +448,10 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
+	// The list, the folders and the search all belong to the current project.
+	const { current: projectId, projects } = useProject();
+	const projectRef = useRef(projectId);
+	projectRef.current = projectId;
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -494,17 +504,26 @@ function SessionsSidebar() {
 		// with the next event's fetch.
 		if (refreshInFlightRef.current) return;
 		refreshInFlightRef.current = true;
+		const asked = projectRef.current;
+		let switchedMeanwhile = false;
 		try {
-			const res = await fetch("/api/chats", { cache: "no-store" });
+			const res = await projectFetch(asked, "/api/chats", { cache: "no-store" });
 			const d = (await res.json()) as { chats: ChatListItem[] };
-			setChats(d.chats);
+			// A project switch while this was in flight: the answer is the old
+			// project's — drop it and ask again for the new one.
+			if (asked !== projectRef.current) switchedMeanwhile = true;
+			else setChats(d.chats);
 		} catch {
 			// a transient failure keeps the last snapshot
-			setChats((prev) => prev ?? []);
+			if (asked === projectRef.current) setChats((prev) => prev ?? []);
+			else switchedMeanwhile = true;
 		} finally {
 			refreshInFlightRef.current = false;
 		}
+		if (switchedMeanwhile) void refreshAgainRef.current();
 	}, []);
+	const refreshAgainRef = useRef<() => Promise<void>>(async () => {});
+	refreshAgainRef.current = refresh;
 
 	/* Instant rename propagation (2026-09-17): the chat header's rename
 	   commits dispatch lh:chat-renamed; patch the snapshot in place instead
@@ -530,13 +549,16 @@ function SessionsSidebar() {
 	   immediate refresh instead of a patch. */
 	const chatsRef = useRef(chats);
 	chatsRef.current = chats;
+	// Ids a turn start already asked about: a session the refetch still does
+	// not list belongs to another project, so it is not asked about again.
+	const askedTurnIdsRef = useRef(new Set<string>());
 	useEffect(() => {
 		const onTurnState = (e: Event) => {
 			const { id, running } = (e as CustomEvent<{ id: string; running: boolean }>).detail;
 			if (running) {
 				if (chatsRef.current?.some((c) => c.id === id)) {
 					setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, busy: true } : c)) : prev));
-				} else {
+				} else if (turnStartNeedsRefresh(id, chatsRef.current, askedTurnIdsRef.current)) {
 					void refresh(); // the brand-new session: it isn't in the snapshot yet
 				}
 				return;
@@ -608,11 +630,16 @@ function SessionsSidebar() {
 	const [regeneratingIds, setRegeneratingIds] = useState<ReadonlySet<string>>(new Set());
 	const [titleFailure, setTitleFailure] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
+	// Move to project: the context menu's expandable project list, and the
+	// server's refusal line (a running turn, job or extraction) until dismissed.
+	const [moveOpen, setMoveOpen] = useState(false);
+	const [moveFailure, setMoveFailure] = useState<string | null>(null);
 
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
 		e.preventDefault(); // suppress the native menu
 		ctxAnchorRef.current = e.currentTarget;
 		setCtxFolderId(null);
+		setMoveOpen(false);
 		setCtxChatId(chat.id);
 	};
 
@@ -681,6 +708,19 @@ function SessionsSidebar() {
 		[pathname, router],
 	);
 
+	// Move success: the row leaves this project's list at once (the events
+	// channel is the backstop), and the graph views refetch — the old
+	// project lost the session's contribution.
+	const moveSession = useCallback(async (id: string, target: string) => {
+		setMoveFailure(null);
+		const outcome = await moveSessionToProject(id, target);
+		if (!outcome.ok) { setMoveFailure(outcome.error); return; }
+		if (outcome.moved) {
+			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+			window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: outcome.graphRevision } }));
+		}
+	}, []);
+
 	useEffect(() => {
 		const onFocusSearch = () => {
 			if (interactions.getActiveModal() || interactions.getTopLayer()?.kind === "popup") return;
@@ -706,6 +746,19 @@ function SessionsSidebar() {
 		// Opening + navigation refetch; while open, the events channel owns
 		// freshness (S6) — no interval, nothing standing.
 	}, [open, pathname, refresh]);
+
+	// Another project: its sessions replace the list at once (never the old
+	// project's rows under the new name), and the rest of this sidebar's
+	// per-project state starts over.
+	const shownProjectRef = useRef(projectId);
+	useEffect(() => {
+		if (shownProjectRef.current === projectId) return;
+		shownProjectRef.current = projectId;
+		setChats(null);
+		setKbdIndex(null);
+		askedTurnIdsRef.current.clear();
+		void refresh();
+	}, [projectId, refresh]);
 
 	/* ── Folders (approved plan): drag to move, right-click a folder for
 	   Rename / New subfolder / Delete. ── */
@@ -756,7 +809,7 @@ function SessionsSidebar() {
 		setCtxFolderId(null);
 		clearFolderFailure();
 		if (scope.chatIds.length === 0) {
-			void fetch(`/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve-graph`, {
+			void projectFetch(projectId, `/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve-graph`, {
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(scope),
@@ -890,6 +943,10 @@ function SessionsSidebar() {
 						</Button>
 					</Hint>
 				</div>
+
+				{/* The project switcher: which project's sessions, graph and memory
+				    topics the whole window shows. */}
+				<ProjectSwitcher />
 
 				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<PluginSidebarActions>
@@ -1028,6 +1085,13 @@ function SessionsSidebar() {
 					</div>
 				)}
 
+				{moveFailure && (
+					<div role="alert" data-testid="sidebar-move-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
+						<span className="min-w-0 flex-1">{moveFailure}</span>
+						<button type="button" onClick={() => setMoveFailure(null)} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+					</div>
+				)}
+
 				{titleFailure && (
 					<div role="alert" data-testid="sidebar-title-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
 						<span className="min-w-0 flex-1">{titleFailure}</span>
@@ -1149,6 +1213,17 @@ function SessionsSidebar() {
 						>
 							Export as Markdown…
 						</button>
+						<MoveToProjectItems
+							projects={projects}
+							sessionProjectId={projectId}
+							expanded={moveOpen}
+							onToggle={() => setMoveOpen((o) => !o)}
+							onMove={(target) => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void moveSession(chatId, target);
+							}}
+						/>
 						<button
 							type="button"
 							data-testid="ctx-delete"

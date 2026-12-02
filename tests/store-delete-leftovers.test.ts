@@ -17,7 +17,8 @@ process.env.LH_DATA_DIR = TMP_DATA;
 const { PATHS, SOURCES_FILE, PROMPTS_OVERRIDE_DIR, LEDGER_FILES } = await import("../config.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
-const { graphStore } = await import("../src/store/graph.ts");
+const { createGraphStore } = await import("../src/store/graph.ts");
+const graphStore = createGraphStore((await import("../config.ts")).graphPaths("default"));
 const { promptOverrides } = await import("../src/store/prompt-overrides.ts");
 
 after(() => fs.rmSync(TMP_DATA, { recursive: true, force: true }));

@@ -21,6 +21,7 @@ const { MEMORY_DIR, MEMORY_FILE, MEMORY_USAGE_FILE } = await import("../config.t
 const { memoryStore } = await import("../src/store/memory.ts");
 const { applyMemoryOps, emptyMemory, memoryLimits, MEMORY_CAPACITY_TOKENS_FLOOR } = await import("../src/core/memory.ts");
 const { subscribe } = await import("../src/core/events.ts");
+const { DEFAULT_PROJECT_ID } = await import("../src/core/contracts/projects.ts");
 const { FACTORY_SETTINGS, MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, ROLE_SLOT, sanitizeUserSettings } = await import("../src/core/settings.ts");
 const { memoryAutoUpdateEnabled, resolveRoleSpec, resolveSettings } = await import("../src/core/settings-resolution.ts");
 const { parseMemorySettingsBody } = await import("../src/server/settings-body.ts");
@@ -41,12 +42,30 @@ describe("the memory store", () => {
 		const unsubscribe = subscribe((event) => events.push(event.type));
 		const { state } = applyMemoryOps(emptyMemory("2026-12-01T00:00:00.000Z"), [
 			{ op: "add_entry", topic: "profile", text: "Third-year EE undergraduate" },
-		], { actor: "intake", limits: memoryLimits(), now: "2026-12-01T00:00:00.000Z" });
+		], { actor: "intake", projectId: DEFAULT_PROJECT_ID, limits: memoryLimits(), now: "2026-12-01T00:00:00.000Z" });
 		memoryStore.write(state);
 		unsubscribe();
 		assert.deepEqual(memoryStore.read(), state);
 		assert.deepEqual(events, ["memory-changed"]);
 		assert.deepEqual(fs.readdirSync(MEMORY_DIR), ["memory.json"]);
+	});
+
+	it("keeps a topic's project on disk, still as version 1", () => {
+		const { state } = applyMemoryOps(emptyMemory("2026-12-01T00:00:00.000Z"), [
+			{ op: "create_topic", name: "Mechanics", description: "Newton's laws" },
+		], { actor: "intake", projectId: "physics", limits: memoryLimits(), now: "2026-12-01T00:00:00.000Z" });
+		memoryStore.write(state);
+		const raw = JSON.parse(fs.readFileSync(MEMORY_FILE, "utf8")) as { version: number; topics: { projectId?: string }[] };
+		assert.equal(raw.version, 1);
+		assert.equal(raw.topics[1]!.projectId, "physics");
+		assert.deepEqual(memoryStore.read(), state);
+	});
+
+	it("refuses to write a topic whose project is not a project id", () => {
+		const state = emptyMemory("2026-12-01T00:00:00.000Z");
+		const bad = { ...state, topics: [...state.topics, { id: "t_1", name: "X", description: "x", updatedAt: state.createdAt, entries: [], projectId: "../escape" }] };
+		assert.throws(() => memoryStore.write(bad), /invalid or newer/);
+		assert.equal(fs.existsSync(MEMORY_FILE), false);
 	});
 
 	it("refuses to write an invalid state", () => {

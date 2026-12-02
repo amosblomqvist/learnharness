@@ -28,6 +28,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-jobs](contracts-jobs.md)
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
+- [contracts-projects](contracts-projects.md)
 - [events](events.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
@@ -223,6 +224,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot) — `contracts-projects`
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
@@ -261,4 +263,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **62 supporting declarations**, **933 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **140 public types**, **63 supporting declarations**, **940 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

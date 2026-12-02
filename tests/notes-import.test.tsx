@@ -68,6 +68,14 @@ it("POST includes captured files and relative identities, preserving provider de
 	assert.deepEqual(await postNotesImport([file]), [refused]);
 });
 
+it("POST carries the project it was queued for as a form field, and none when unspecified", async () => {
+	const seen: (FormDataEntryValue | null)[] = [];
+	globalThis.fetch = async (_url, init) => { seen.push((init?.body as FormData).get("projectId")); return Response.json({ results: [completed(0, "a.md")] }); };
+	await postNotesImport([new File(["x"], "a.md")], "p-physics");
+	await postNotesImport([new File(["x"], "a.md")]);
+	assert.deepEqual(seen, ["p-physics", null]);
+});
+
 for (const outcome of ["completed", "failed", "partial", "aborted", "busy"] as const) it(`${outcome} preserves escaped raw failure details without result/retry controls`, async () => {
 	const file = new File(["notes"], "<script>notes.md");
 	const result: NotesImportResult = { ...completed(0, file.name), outcome, ok: outcome === "completed", error: "<img>synthetic failure", code: "provider_key_missing", provider: "openai", missing: ["OPENAI_API_KEY"], slots: ["cheap", "strong"] };

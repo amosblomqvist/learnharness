@@ -10,6 +10,11 @@ export * from "./chats.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
+// Projects: the registry service and request resolution, moving a session.
+// The per-project graph resolvers (graphStoreFor, sourceOrganizationStoreFor)
+// come with ./stores.ts, extractionFor with ./chat-handler.ts.
+export * from "./projects.ts";
+export * from "./project-move.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";

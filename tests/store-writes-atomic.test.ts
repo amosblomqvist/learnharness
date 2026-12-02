@@ -22,12 +22,14 @@ const config = await import("../config.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
-const { graphStore } = await import("../src/store/graph.ts");
+const { createGraphStore } = await import("../src/store/graph.ts");
+const graphStore = createGraphStore(config.graphPaths("default"));
 const { writeRenderSettings } = await import("../src/store/render-settings.ts");
 const { ensureGraphFormat } = await import("../src/store/graph-format.ts");
 const { promptOverrides } = await import("../src/store/prompt-overrides.ts");
 const { authStore } = await import("../src/store/auth.ts");
-const { sourceOrganizationStore } = await import("../src/store/source-organization.ts");
+const { createSourceOrganizationStore } = await import("../src/store/source-organization.ts");
+const sourceOrganizationStore = createSourceOrganizationStore(config.graphPaths("default"));
 const { themeStore } = await import("../src/store/themes.ts");
 const { DEFAULT_THEME } = await import("../src/core/themes.ts");
 
@@ -85,7 +87,7 @@ describe("failed saves leave the old file whole", () => {
 
 	it("graph format stamp", (t) => {
 		fs.rmSync(config.GRAPH_FORMAT_FILE, { force: true });
-		assertAllOrNothing(t, config.GRAPH_FORMAT_FILE, () => {}, () => ensureGraphFormat());
+		assertAllOrNothing(t, config.GRAPH_FORMAT_FILE, () => {}, () => ensureGraphFormat(config.GRAPH_FORMAT_FILE));
 	});
 
 	it("graph positions and ledgers", (t) => {
@@ -130,7 +132,7 @@ describe("Windows sharing violations: per-writer compatibility policy (modeled)"
 		{ name: "render settings", fallback: true, prepare: () => ({ file: config.RENDER_SETTINGS_FILE, save: () => writeRenderSettings({ linkDistance: 90 }) }) },
 		{ name: "graph format", fallback: true, prepare: () => {
 			fs.unlinkSync(config.GRAPH_FORMAT_FILE);
-			return { file: config.GRAPH_FORMAT_FILE, save: ensureGraphFormat };
+			return { file: config.GRAPH_FORMAT_FILE, save: () => ensureGraphFormat(config.GRAPH_FORMAT_FILE) };
 		} },
 		{ name: "prompt override", fallback: true, prepare: () => ({ file: path.join(config.PROMPTS_OVERRIDE_DIR, "system-prompt.md"), save: () => promptOverrides.writeOverride("system-prompt.md", "compatible prompt") }) },
 		{ name: "auth", fallback: false, prepare: () => ({ file: config.AUTH_FILE, save: () => authStore.setAuthVar("KEEP", "must not land") }) },
@@ -141,7 +143,7 @@ describe("Windows sharing violations: per-writer compatibility policy (modeled)"
 	];
 	for (const { name, fallback, prepare } of cases) {
 		it(`${name}: ${fallback ? "retains" : "does not acquire"} in-place fallback`, (t) => {
-			ensureGraphFormat();
+			ensureGraphFormat(config.GRAPH_FORMAT_FILE);
 			const { file, save } = prepare();
 			const before = file ? snapshot(file) : null;
 			const platform = Object.getOwnPropertyDescriptor(process, "platform")!;

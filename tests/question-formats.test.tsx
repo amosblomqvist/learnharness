@@ -310,6 +310,17 @@ describe("the practice card", () => {
 			assert.equal((bodies[0] as { kind: string }).kind, "practice");
 			assert.equal((bodies[0] as { title: string }).title, practiceOpeningMessage(details));
 			assert.equal(readOpeningPrompt("chat_1"), practiceOpeningMessage(details));
+			assert.equal((bodies[0] as { projectId?: string }).projectId, undefined, "no project given: the server's current project");
+		});
+
+		it("creates the practice session in the offering session's project (P17)", async () => {
+			const bodies: unknown[] = [];
+			const fetchLike = (async (_url: string, init: { body: string }) => {
+				bodies.push(JSON.parse(init.body));
+				return { ok: true, json: async () => ({ id: "chat_p" }) };
+			}) as never;
+			await startPracticeSession(details, fetchLike, "p-physics");
+			assert.equal((bodies[0] as { projectId?: string }).projectId, "p-physics");
 		});
 
 		it("a failed POST rejects with the opening-prompt failure", async () => {

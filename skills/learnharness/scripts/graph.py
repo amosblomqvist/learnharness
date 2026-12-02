@@ -13,7 +13,7 @@ import argparse
 import json
 import re
 
-from _data import DataError, add_common_arguments, data_root, print_json, read_chat, read_json, safe_path
+from _data import DataError, add_common_arguments, add_project_argument, data_root, graph_directory, print_json, read_chat, read_json, resolve_project, safe_path
 
 
 def warn(message):
@@ -77,17 +77,21 @@ def union_points(target, points):
             seen.add(key)
 
 
-def load_graph(root):
-    """Merge ledger lines using getGraph's first-identity/union semantics."""
-    stamp = read_json(root, "graph/format.json", missing=None)
+def load_graph(root, folder="graph"):
+    """Merge ledger lines using getGraph's first-identity/union semantics.
+
+    folder is one project's graph folder: graph for the default project,
+    projects/<id>/graph for the others.
+    """
+    stamp = read_json(root, f"{folder}/format.json", missing=None)
     if stamp is not None:
         version = stamp.get("version") if isinstance(stamp, dict) else None
         if isinstance(version, bool) or not isinstance(version, (int, float)) or version % 1:
-            raise DataError("graph/format.json: invalid graph format version")
+            raise DataError(f"{folder}/format.json: invalid graph format version")
         if version > 1:
             raise DataError(f"Graph format version {version} is newer than supported version 1; upgrade this skill")
     nodes = {}
-    for line in read_ledger(root, "graph/nodes.jsonl"):
+    for line in read_ledger(root, f"{folder}/nodes.jsonl"):
         existing = nodes.get(line["id"])
         if existing is None:
             nodes[line["id"]] = {**line, "aliases": list(line["aliases"]), "provenance": list(line["provenance"])}
@@ -97,7 +101,7 @@ def load_graph(root):
                 existing["aliases"].append(phrasing)
         union_points(existing["provenance"], line["provenance"])
     chains = {}
-    for line in read_ledger(root, "graph/chains.jsonl", chain=True):
+    for line in read_ledger(root, f"{folder}/chains.jsonl", chain=True):
         key = "+".join(sorted(line["premises"])) + ">" + line["conclusion"]
         existing = chains.get(key)
         if existing is None:
@@ -111,15 +115,15 @@ def birth_session(node):
     return node["provenance"][0]["chatId"] if node["provenance"] else None
 
 
-def load_metadata(root):
+def load_metadata(root, folder="graph"):
     """Read only stored metadata, never the filePath references in sources."""
-    sources = read_json(root, "graph/sources.json", missing={})
+    sources = read_json(root, f"{folder}/sources.json", missing={})
     if not isinstance(sources, dict):
-        raise DataError("graph/sources.json: expected an object keyed by source id")
+        raise DataError(f"{folder}/sources.json: expected an object keyed by source id")
     metadata = {}
     for source in sources.values():
         if not isinstance(source, dict) or not all(isinstance(source.get(key), str) for key in ("id", "filePath", "importedAt")):
-            warn("graph/sources.json: invalid source metadata; skipped (labels may be incomplete)")
+            warn(f"{folder}/sources.json: invalid source metadata; skipped (labels may be incomplete)")
             continue
         metadata[source["id"]] = {
             "id": source["id"], "name": source["filePath"], "kind": "file",
@@ -210,9 +214,10 @@ def node_markdown(node, metadata, heading="###"):
     print()
 
 
-def print_markdown(command, result, graph, metadata, root):
+def print_markdown(command, result, graph, metadata, root, project):
     print(f"# {command.capitalize()}\n")
     print(f"Data directory: {root}\n")
+    print(f"Project: {project[1]} (`{project[0]}`)\n")
     print("Recorded propositions and reasoning, not mastery or guaranteed truth.\n")
     if not result:
         print("No matching records.")
@@ -249,6 +254,7 @@ def nonempty(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_arguments(parser)
+    add_project_argument(parser, "Project whose graph to read (default: the project recorded as current in projects.json; the default project when there is none)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("sessions", help="List birth sessions, most recently active first")
     propositions = commands.add_parser("propositions", help="Read full propositions; optionally filter by birth session")
@@ -260,8 +266,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         root = data_root(args.data_dir)
-        graph = load_graph(root)
-        metadata = load_metadata(root) if args.command == "sessions" or args.format == "markdown" else {}
+        project = resolve_project(root, args.project)
+        folder = graph_directory(project[0])
+        graph = load_graph(root, folder)
+        metadata = load_metadata(root, folder) if args.command == "sessions" or args.format == "markdown" else {}
         if args.command == "sessions":
             result = session_index(graph, metadata)
         elif args.command in ("propositions", "find"):
@@ -269,9 +277,9 @@ def main(argv=None):
         else:
             result = [chain for chain in graph["chains"] if args.node is None or args.node == chain["conclusion"] or args.node in chain["premises"]]
         if args.format == "json":
-            print_json({"data_dir": str(root), "records": result})
+            print_json({"data_dir": str(root), "project": {"id": project[0], "name": project[1]}, "records": result})
         else:
-            print_markdown(args.command, result, graph, metadata, root)
+            print_markdown(args.command, result, graph, metadata, root, project)
         return 0
     except (DataError, OSError, UnicodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

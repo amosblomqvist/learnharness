@@ -341,7 +341,7 @@ class SessionsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.save(root, record())
-            self.save(root, record(session_id="future", version=2))
+            self.save(root, record(session_id="future", version=3))
             self.save(root, record(session_id="old", messages=[{"role": "assistant", "parts": []}]))
             (root / "chats" / "broken.json").write_text("{bad", encoding="utf-8")
             before = snapshot(root)
@@ -387,6 +387,45 @@ class SessionsTest(unittest.TestCase):
             self.assertIn("outside", result_.stderr)
             listing = self.cli(root, "--format", "json", "list")
             self.assertEqual(json.loads(listing.stdout)["skipped_count"], 1)
+
+
+class SessionsProjectTest(unittest.TestCase):
+    """Project column and filter of `list`."""
+    cli = SessionsTest.cli
+    save = SessionsTest.save
+
+    def test_list_shows_each_sessions_project_and_filters_by_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.save(root, record(session_id="plain"))
+            self.save(root, record(session_id="in_physics", projectId="physics", version=2))
+            (root / "projects.json").write_text(json.dumps({"version": 1, "current": "default", "projects": [
+                {"id": "physics", "name": "Physics", "instructions": "", "createdAt": "x", "updatedAt": "x"}]}), encoding="utf-8")
+            before = snapshot(root)
+            everything = json.loads(self.cli(root, "--format", "json", "list").stdout)
+            owners = {s["id"]: (s["projectId"], s["project"]) for s in everything["sessions"]}
+            self.assertEqual(owners, {"plain": ("default", "Default"), "in_physics": ("physics", "Physics")})
+            only = json.loads(self.cli(root, "--format", "json", "list", "--project", "physics").stdout)
+            self.assertEqual([s["id"] for s in only["sessions"]], ["in_physics"])
+            default = json.loads(self.cli(root, "--format", "json", "list", "--project", "default").stdout)
+            self.assertEqual([s["id"] for s in default["sessions"]], ["plain"])
+            text = self.cli(root, "list").stdout
+            self.assertIn("project Physics (`physics`)", text)
+            self.assertIn("project Default (`default`)", text)
+            unknown = self.cli(root, "list", "--project", "nope")
+            self.assertNotEqual(unknown.returncode, 0)
+            self.assertIn("Unknown project", unknown.stderr)
+            self.assertEqual(before, snapshot(root))
+
+    def test_a_version_2_record_reads_and_a_project_record_without_registry_lists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.save(root, record(session_id="v2", version=2, projectId="gone"))
+            listing = json.loads(self.cli(root, "--format", "json", "list").stdout)
+            self.assertEqual(listing["skipped_count"], 0)
+            self.assertEqual(listing["sessions"][0]["projectId"], "gone")
+            self.assertIsNone(listing["sessions"][0]["project"])
+            self.assertEqual(self.cli(root, "read", "v2").returncode, 0)
 
 
 if __name__ == "__main__":

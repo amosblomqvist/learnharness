@@ -6,14 +6,17 @@ import { DumbbellIcon } from "lucide-react";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathText } from "@/components/file-path-chip";
 import { SessionStarter } from "@/components/start-session";
+import { useProject } from "@/components/project-context";
 import { parseOfferPracticeDetails, practiceOpeningMessage, type ArtifactPartProps, type OfferPracticeDetails } from "@/src/core";
 
 /** Create the practice session through the same path as the new-session
  *  draft (POST /api/chats kind:'practice', the opening prompt stashed) and
  *  return its /chat/<id> target. A fresh starter per call: the card keeps
- *  no state, so every click makes another session. Throws on failure. */
-export async function startPracticeSession(details: OfferPracticeDetails, fetchLike: typeof fetch): Promise<string> {
-	return new SessionStarter().start({ title: practiceOpeningMessage(details), kind: "practice" }, fetchLike);
+ *  no state, so every click makes another session. Throws on failure.
+ *  `projectId` is the offering session's project (P17), so the practice
+ *  joins the project its lesson belongs to. */
+export async function startPracticeSession(details: OfferPracticeDetails, fetchLike: typeof fetch, projectId?: string): Promise<string> {
+	return new SessionStarter().start({ title: practiceOpeningMessage(details), kind: "practice", ...(projectId ? { projectId } : {}) }, fetchLike);
 }
 
 /**
@@ -31,6 +34,10 @@ export function PracticeOfferCard({ part }: ArtifactPartProps) {
 /** The card itself (the router lives here, so the parse above stays pure). */
 export function PracticeOfferView({ details }: { details: OfferPracticeDetails }) {
 	const router = useRouter();
+	// The card is only visible inside its own session, and opening a session
+	// makes its project current (P3), so the current project is the offering
+	// session's project.
+	const { current: projectId } = useProject();
 	const [busy, setBusy] = useState(false);
 	const [failed, setFailed] = useState(false);
 
@@ -38,7 +45,7 @@ export function PracticeOfferView({ details }: { details: OfferPracticeDetails }
 		if (busy) return;
 		setBusy(true);
 		setFailed(false);
-		startPracticeSession(details, fetch)
+		startPracticeSession(details, fetch, projectId)
 			.then((target) => { router.push(target); setBusy(false); })
 			.catch(() => { setBusy(false); setFailed(true); });
 	};

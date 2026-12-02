@@ -25,10 +25,13 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import { deriveView, getGraph, graphSnapshot, mergeFindings, type GraphDeps } from "../src/core/graph.ts";
 import { coverageSlots } from "../src/core/coverage.ts";
-import { graphStore } from "../src/store/graph.ts";
+import { createGraphStore } from "../src/store/graph.ts";
 import { chatStore } from "../src/store/chats.ts";
-import { GRAPH_FORMAT_FILE, LEDGER_FILES, PATHS, SOURCES_FILE } from "../config.ts";
+import { GRAPH_FORMAT_FILE, LEDGER_FILES, PATHS, SOURCES_FILE, graphPaths } from "../config.ts";
 import { CURRENT_GRAPH_FORMAT_VERSION } from "../src/core/contracts/graph.ts";
+
+/** The default project's graph — what src/server/stores.ts graphStoreFor("default") wires. */
+const graphStore = createGraphStore(graphPaths("default"));
 
 /** The wired fs adapters, exactly what src/server/stores.ts passes in production. */
 const graphDeps = { chatStore, graphStore } as const satisfies GraphDeps;
@@ -1035,7 +1038,7 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 
 	it("deleteGraphNode: the orchestration — extraction gate, 404, success", () => {
 		// 404 — unknown node.
-		assert.deepEqual(deleteGraphNode("n_missing_node"), {
+		assert.deepEqual(deleteGraphNode("default", "n_missing_node"), {
 			ok: false,
 			status: 404,
 			code: "not_found",
@@ -1051,13 +1054,13 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		const realRuns = g.__lhExtractionRuns;
 		g.__lhExtractionRuns = {
 			running: new Map([
-				["chat_busy", { chatId: "chat_busy", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
+				["default/chat_busy", { chatId: "chat_busy", projectId: "default", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
 			]),
 			inFlight: new Set(),
 			lastStartedAt: 0,
 		};
 		try {
-			assert.deepEqual(deleteGraphNode("n_gate_probe"), {
+			assert.deepEqual(deleteGraphNode("default", "n_gate_probe"), {
 				ok: false,
 				status: 409,
 				code: "extraction_running",
@@ -1076,15 +1079,15 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 			createdAt: "2026-09-23T00:00:00.000Z",
 			provenance: [{ chatId: "chat_node_c", messageId: "m1" }],
 		});
-		const revisionBefore = graphRevision();
-		const outcome = deleteGraphNode("n_orch");
+		const revisionBefore = graphRevision("default");
+		const outcome = deleteGraphNode("default", "n_orch");
 		assert.ok(outcome.ok);
 		assert.deepEqual(outcome.stats, { chainsRemoved: 0 });
 		assert.ok(outcome.graphRevision > 0);
 		assert.ok(outcome.graphRevision >= revisionBefore, "the version stamp moved");
 		assert.equal(graphStore.readNodes().some((n) => n.id === "n_orch"), false);
 		// And a second call is an honest 404.
-		assert.deepEqual(deleteGraphNode("n_orch"), { ok: false, status: 404, code: "not_found", error: "No such node" });
+		assert.deepEqual(deleteGraphNode("default", "n_orch"), { ok: false, status: 404, code: "not_found", error: "No such node" });
 	});
 });
 

@@ -153,7 +153,7 @@ class GraphTests(unittest.TestCase):
         corrupted.write_text("{torn", encoding="utf-8")
         self.write_json("chats/chat_future.json", {
             "id": "chat_future", "title": "Future metadata", "createdAt": "2026-01-01",
-            "updatedAt": "2026-01-01", "version": 2, "messages": [],
+            "updatedAt": "2026-01-01", "version": 3, "messages": [],
         })
         self.write_json("chats/src_notes.json", {
             "id": "src_notes", "title": "Older parts metadata", "createdAt": "2026-01-01",
@@ -170,7 +170,7 @@ class GraphTests(unittest.TestCase):
                 self.assertEqual(status, 0, diagnostics)
                 for name in ("chat_old.json", "chat_future.json", "src_notes.json", "chat_mismatch.json"):
                     self.assertIn(name, diagnostics)
-                for reason in ("format 2", "older UIMessage/parts", "filename/ID mismatch", "skipped"):
+                for reason in ("format 3", "older UIMessage/parts", "filename/ID mismatch", "skipped"):
                     self.assertIn(reason, diagnostics)
                 if format == "json":
                     sessions = {item["id"]: item for item in json.loads(output)["records"]}
@@ -318,7 +318,7 @@ class GraphTests(unittest.TestCase):
         command = [sys.executable, str(SCRIPTS / "graph.py")]
         completed = subprocess.run([*command, "--data-dir", str(self.root), "--format", "json", "sessions"], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout), {"data_dir": str(self.root.resolve()), "records": []})  # Never falls back to repo/LH_DATA_DIR.
+        self.assertEqual(json.loads(completed.stdout), {"data_dir": str(self.root.resolve()), "project": {"id": "default", "name": "Default"}, "records": []})  # Never falls back to repo/LH_DATA_DIR.
         bad = subprocess.run([*command, "sessions", "--data-dir", str(self.root)], env=env, capture_output=True, text=True, check=False)
         self.assertNotEqual(bad.returncode, 0)
         absent = subprocess.run([*command, "--data-dir", str(self.root / "missing"), "sessions"], env=env, capture_output=True, text=True, check=False)
@@ -345,6 +345,65 @@ class GraphTests(unittest.TestCase):
         # missing historical metadata must remain honestly undated.
         self.assertTrue(any(item["createdAt"] is None for item in sessions))
         self.assertEqual(snapshot(GOLDEN), before)
+
+
+    def registry(self, current="physics"):
+        self.write_json("projects.json", {"version": 1, "current": current, "projects": [
+            {"id": "physics", "name": "Physics", "instructions": "", "createdAt": "2026-01-01", "updatedAt": "2026-01-01"}]})
+
+    def write_project_ledger(self, project, name, records):
+        path = self.root / "projects" / project / "graph" / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+
+    def test_project_flag_reads_that_projects_graph_and_default_keeps_graph_folder(self):
+        self.write_ledger("nodes", [node("n_default", "chat_a")])
+        self.write_project_ledger("physics", "nodes", [node("n_physics", "chat_p")])
+        self.write_project_ledger("physics", "chains", [chain("c_p", ["n_physics"], "n_physics2", "chat_p")])
+        self.registry(current="default")
+        before = snapshot(self.root)
+        self.assertEqual([n["id"] for n in self.result("propositions")], ["n_default"], "no flag reads the recorded current project")
+        self.assertEqual([n["id"] for n in self.result("--project", "default", "propositions")], ["n_default"])
+        self.assertEqual([n["id"] for n in self.result("--project", "physics", "propositions")], ["n_physics"])
+        self.assertEqual([c["id"] for c in self.result("--project", "physics", "chains")], ["c_p"])
+        status, output, _ = self.invoke("--project", "physics", "propositions")
+        self.assertEqual(json.loads(output)["project"], {"id": "physics", "name": "Physics"})
+        status, output, _ = self.invoke("--project", "physics", "propositions", format="markdown")
+        self.assertIn("Project: Physics (`physics`)", output)
+        self.assertEqual(before, snapshot(self.root))
+
+    def test_no_flag_follows_the_current_project_in_the_registry(self):
+        self.write_ledger("nodes", [node("n_default", "chat_a")])
+        self.write_project_ledger("physics", "nodes", [node("n_physics", "chat_p")])
+        self.registry(current="physics")
+        self.assertEqual([n["id"] for n in self.result("propositions")], ["n_physics"])
+
+    def test_project_flag_refuses_unknown_and_unsafe_ids_without_touching_paths(self):
+        self.registry()
+        for value in ("nope", "../graph", "Physics", ""):
+            status, output, diagnostics = self.invoke("--project", value, "propositions")
+            self.assertEqual(status, 1, value)
+            self.assertEqual(output, "")
+            self.assertTrue(diagnostics.startswith("error:"), diagnostics)
+        self.assertFalse((self.root / "projects" / "nope").exists())
+
+    def test_newer_registry_and_project_graph_format_are_refused(self):
+        self.write_json("projects.json", {"version": 2, "current": "default", "projects": []})
+        status, _, diagnostics = self.invoke("propositions")
+        self.assertEqual(status, 1)
+        self.assertIn("projects.json uses format 2", diagnostics)
+        self.registry()
+        self.write_json("projects/physics/graph/format.json", {"version": 2})
+        status, _, diagnostics = self.invoke("--project", "physics", "propositions")
+        self.assertEqual(status, 1)
+        self.assertIn("Graph format version 2", diagnostics)
+        self.assertEqual(self.invoke("--project", "default", "propositions")[0], 0, "another project's stamp does not block the default graph")
+
+    def test_session_labels_come_from_v2_chat_records(self):
+        self.write_json("chats/chat_v2.json", {"id": "chat_v2", "title": "A v2 lesson", "createdAt": "2026-01-01", "updatedAt": "2026-01-02", "version": 2, "messages": []})
+        self.write_ledger("nodes", [node("n1", "chat_v2")])
+        sessions = {item["id"]: item for item in self.result("sessions")}
+        self.assertEqual(sessions["chat_v2"]["name"], "A v2 lesson")
 
 
 if __name__ == "__main__":

@@ -99,7 +99,7 @@ test("external native backend composes host, inference, persistent managed input
 	const learningFile = path.join(learningDirectory, "learning_fixture.json");
 	fs.writeFileSync(learningFile, JSON.stringify(learningRecord));
 	const learningBytes = fs.readFileSync(learningFile, "utf8");
-	const summaries: ChatSummary[] = [{ id: learningRecord.id, title: learningRecord.title, createdAt: learningRecord.createdAt, updatedAt: learningRecord.updatedAt, kind: "teach", messageCount: 1, phase: "probe", pendingQuestion: false, pendingProblem: false }];
+	const summaries: ChatSummary[] = [{ id: learningRecord.id, title: learningRecord.title, createdAt: learningRecord.createdAt, updatedAt: learningRecord.updatedAt, kind: "teach", projectId: "default", messageCount: 1, phase: "probe", pendingQuestion: false, pendingProblem: false }];
 	const chatReads: Pick<ChatStore, "getChat" | "listChats"> = {
 		getChat: id => id === learningRecord.id ? JSON.parse(fs.readFileSync(learningFile, "utf8")) as ChatRecord : null,
 		listChats: () => structuredClone(summaries),
@@ -107,7 +107,7 @@ test("external native backend composes host, inference, persistent managed input
 	const graphReads: Pick<GraphStore, "readNodes" | "readChains" | "readCheckpoints" | "readCoverage" | "readSources" | "readPositions"> = {
 		readNodes: () => [], readChains: () => [], readCheckpoints: () => [], readCoverage: () => [], readSources: () => [], readPositions: () => ({}),
 	};
-	const learning = createPluginLearningData({ directory: learningDirectory, chatStore: chatReads as ChatStore, graphStore: graphReads as GraphStore, isBusy: () => false, isCompacting: () => false, readMetadata: name => name === "format.json" ? { version: 1 } : null });
+	const learning = createPluginLearningData({ directory: learningDirectory, chatStore: chatReads as ChatStore, graphStore: () => graphReads as GraphStore, isBusy: () => false, isCompacting: () => false, readMetadata: name => name === "format.json" ? { version: 1 } : null });
 
 	const notifications: PluginNotification[] = [];
 	const observers = new Set<(notification: PluginNotification) => void>();

@@ -50,6 +50,7 @@ import { SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { MemorySettings, ModelsSettings } from "@/src/core";
+import { useProject } from "@/components/project-context";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
@@ -199,6 +200,8 @@ export function SettingsDialogBody({
 	initialRow?: string | null;
 }) {
 	const { onAppearanceChange } = useAppearance();
+	// Memory topics are the current project's (the Profile is shared).
+	const { current: currentProjectId } = useProject();
 	const inheritedWriteOrder = useContext(WriteOrderContext);
 	const standaloneWriteOrder = useRef(newWriteOrder());
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
@@ -578,6 +581,7 @@ export function SettingsDialogBody({
 								>
 									<MemorySection
 										memory={record.memory}
+										projectId={currentProjectId}
 										onSectionChange={(next: MemorySettings) => write("memory", next)}
 										onNavigate={onClose}
 									/>

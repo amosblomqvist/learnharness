@@ -24,6 +24,7 @@ const { MEMORY_DIR } = await import("../config.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { memoryStore } = await import("../src/store/memory.ts");
 const { applyMemoryOps, emptyMemory, memoryLimits } = await import("../src/core/memory.ts");
+const { DEFAULT_PROJECT_ID: D } = await import("../src/core/contracts/projects.ts");
 const { nativeAnswerContent, newThinkingMessage } = await import("../src/core/native-messages.ts");
 const { THINKING_LABEL } = await import("../src/core/contracts/chat.ts");
 const { ModelsNotConfiguredError, ProviderKeyMissingError } = await import("../src/core/settings.ts");
@@ -52,10 +53,29 @@ function seedMemory(createdAt = LONG_AGO): MemoryState {
 		{ op: "add_entry", topic: "profile", text: "Third-year EE undergraduate" },
 		{ op: "create_topic", name: "Probability", description: "Conditional probability trips them up" },
 		{ op: "add_entry", topic: "Probability", text: "Confuses P(A|B) with P(B|A)" },
-	], { actor: "intake", limits: memoryLimits(), now: createdAt });
+	], { actor: "intake", projectId: D, limits: memoryLimits(), now: createdAt });
 	memoryStore.write(state);
 	return state;
 }
+
+/** seedMemory() plus a physics project's Mechanics topic. */
+function seedTwoProjects(): MemoryState {
+	const { state } = applyMemoryOps(seedMemory(), [
+		{ op: "create_topic", name: "Mechanics", description: "Newton's laws" },
+		{ op: "add_entry", topic: "Mechanics", text: "Draws free-body diagrams carefully" },
+	], { actor: "intake", projectId: "physics", limits: memoryLimits(), now: LONG_AGO });
+	memoryStore.write(state);
+	return state;
+}
+
+/** The real chat store, with the session's project as `project()` says at
+ *  each read (moving a session between projects is not this module's API). */
+const inProject = (project: () => string) => ({
+	getChat: (id: string) => {
+		const record = chatStore.getChat(id);
+		return record && { ...record, projectId: project() };
+	},
+});
 
 function session(messages: LhMessage[], kind?: "practice" | "intake") {
 	const chat = chatStore.createChat("Bayes", kind);
@@ -253,7 +273,7 @@ describe("the memory worker", () => {
 	it("cannot change what the learner wrote; it corrects and resubmits only the rejected operation", async () => {
 		const base = seedMemory();
 		const mine = base.topics[1]!.entries[0]!.id;
-		memoryStore.write(applyMemoryOps(base, [{ op: "update_entry", entry: mine, text: "I know the difference now" }], { actor: "user", limits: memoryLimits(), now: LONG_AGO }).state);
+		memoryStore.write(applyMemoryOps(base, [{ op: "update_entry", entry: mine, text: "I know the difference now" }], { actor: "user", projectId: D, limits: memoryLimits(), now: LONG_AGO }).state);
 		const chatId = session([learner(long("still mixing them up")), tutor("ok")]);
 		const { worker: w, seen } = worker([
 			submit([
@@ -286,6 +306,71 @@ describe("the memory worker", () => {
 		assert.deepEqual(await w.run(chatId), { batches: 0, applied: 0 });
 		assert.equal(seen.length, 0);
 		assert.equal(fs.existsSync(path.join(MEMORY_DIR, "memory.json")), false);
+	});
+
+	it("works in the session's project: it sees that project's index, cannot reach another's topics, and creates topics there", async () => {
+		const state = seedTwoProjects();
+		const mechanics = state.topics[2]!;
+		const probabilityEntry = state.topics[1]!.entries[0]!.id;
+		const chatId = session([learner(long("F = ma, so the box accelerates")), tutor("Right.")]);
+		const { worker: w, seen } = worker([
+			submit([
+				{ op: "add_entry", topic: "Mechanics", text: "Applies Newton's second law without prompting" },
+				{ op: "create_topic", name: "Optics", description: "Lenses and mirrors" },
+				{ op: "delete_entry", entry: probabilityEntry }, // the default project's: out of reach
+			], "a"),
+			submit([], "b"),
+		], { chatStore: inProject(() => "physics") });
+		assert.deepEqual(await w.run(chatId), { batches: 1, applied: 2 });
+		assert.ok(seen[0]!.user.includes(`[${mechanics.id}] Mechanics`));
+		assert.ok(!seen[0]!.user.includes("Probability"), "the default project's topic is not in its index");
+		const after = memoryStore.read();
+		assert.equal(after.topics[2]!.entries.at(-1)!.text, "Applies Newton's second law without prompting");
+		assert.equal(after.topics.at(-1)!.name, "Optics");
+		assert.equal(after.topics.at(-1)!.projectId, "physics");
+		assert.equal(after.topics[1]!.entries[0]!.id, probabilityEntry, "the default project's entry is untouched");
+	});
+
+	it("reads the session's project before every batch: batches after a move land in the new project", async () => {
+		const state = seedTwoProjects();
+		const messages = [learner(long("one")), learner(long("two"))];
+		const chatId = session(messages);
+		const box: { seen?: unknown[] } = {};
+		// The session moves to physics once the first batch has called the model.
+		const { worker: w, seen } = worker([
+			submit([{ op: "add_entry", topic: "Probability", text: "Batch one, in the default project" }], "a"),
+			submit([
+				{ op: "add_entry", topic: "Probability", text: "No such topic in physics" },
+				{ op: "create_topic", name: "Optics", description: "Lenses and mirrors" },
+			], "b"),
+			submit([], "c"),
+		], { chatStore: inProject(() => (box.seen!.length > 0 ? "physics" : D)) });
+		box.seen = seen;
+		assert.deepEqual(await w.run(chatId), { batches: 2, applied: 2 });
+		assert.ok(seen[0]!.user.includes(`[${state.topics[1]!.id}] Probability`));
+		assert.ok(!seen[0]!.user.includes("Mechanics"));
+		assert.ok(seen[1]!.user.includes(`[${state.topics[2]!.id}] Mechanics`));
+		assert.ok(!seen[1]!.user.includes("Probability"));
+		const after = memoryStore.read();
+		assert.equal(after.topics[1]!.entries.at(-1)!.text, "Batch one, in the default project");
+		assert.equal(after.topics.at(-1)!.name, "Optics");
+		assert.equal(after.topics.at(-1)!.projectId, "physics");
+		assert.equal(watermark(chatId), messages[1]!.id);
+	});
+
+	it("starts whenever the whole memory has something, even if the session's project has nothing yet", async () => {
+		const { state } = applyMemoryOps(emptyMemory(LONG_AGO), [
+			{ op: "create_topic", name: "Probability", description: "Conditional probability trips them up" },
+			{ op: "add_entry", topic: "Probability", text: "Confuses P(A|B) with P(B|A)" },
+		], { actor: "intake", projectId: D, limits: memoryLimits(), now: LONG_AGO });
+		memoryStore.write(state);
+		const chatId = session([learner(long("acids and bases")), tutor("ok")]);
+		const { worker: w, seen } = worker([
+			submit([{ op: "create_topic", name: "Acids", description: "pH and titration" }]),
+		], { chatStore: inProject(() => "chemistry") });
+		assert.deepEqual(await w.run(chatId), { batches: 1, applied: 1 });
+		assert.ok(seen[0]!.user.includes("### Profile\n(empty)\n\n### Topics\n(none yet)"));
+		assert.equal(memoryStore.read().topics.at(-1)!.projectId, "chemistry");
 	});
 
 	it("ignores intake sessions, which write memory themselves, and feeds on practice sessions", async () => {

@@ -25,6 +25,9 @@ const viewOf = (topics: MemoryTopic[], spend = { runs: 0, dollars: 0, unpricedRu
 	spend,
 });
 
+/** The overview for the default project, as the section fetches it. */
+const VIEW = "/api/memory?projectId=default";
+
 interface Call { url: string; method: string; body: unknown }
 
 async function fixture(
@@ -101,17 +104,17 @@ const { MemoryInvite } = await import("../components/memory-invite.tsx");
 
 it("lists the Profile and topics, and loads a topic's entries when it is opened", async () => {
 	await fixture((call) => {
-		if (call.url === "/api/memory") return Response.json(viewOf([PROFILE, PROB], { runs: 3, dollars: 0.0123, unpricedRuns: 1 }));
-		if (call.url === "/api/memory/topics/t_1") return Response.json({ topic: PROB });
+		if (call.url === VIEW) return Response.json(viewOf([PROFILE, PROB], { runs: 3, dollars: 0.0123, unpricedRuns: 1 }));
+		if (call.url === "/api/memory/topics/t_1?projectId=default") return Response.json({ topic: PROB });
 		return undefined;
 	}, async ({ render, $, click, calls }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		assert.ok($("memory-topic-profile"));
 		assert.match($("memory-topic-toggle-t_1")!.textContent!, /Probability.*Conditional probability trips them up/);
 		assert.match($("memory-row-capacity")!.textContent!, /1\.2k of 500k tok used/);
 		assert.match($("memory-spend")!.textContent!, /\$0\.0123 over 3 runs \(1 unpriced\)/);
 		assert.equal($("memory-topic-body-t_1"), null, "entries are not fetched until a topic is opened");
-		assert.deepEqual(calls.map((c) => c.url), ["/api/memory"]);
+		assert.deepEqual(calls.map((c) => c.url), [VIEW]);
 		await click("memory-topic-toggle-t_1");
 		assert.match($("memory-entry-e_2")!.textContent!, /Confuses P\(A\|B\) with P\(B\|A\).*Intake/);
 		assert.ok($("memory-topic-delete"), "an ordinary topic can be deleted");
@@ -124,8 +127,8 @@ it("the learner's edits go through /api/memory/ops and a rejection is shown", as
 	let topic = PROFILE;
 	let reject = false;
 	await fixture((call) => {
-		if (call.url === "/api/memory" && call.method === "GET") return Response.json(viewOf([topic]));
-		if (call.url === "/api/memory/topics/profile") return Response.json({ topic });
+		if (call.url === VIEW) return Response.json(viewOf([topic]));
+		if (call.url === "/api/memory/topics/profile?projectId=default") return Response.json({ topic });
 		if (call.url === "/api/memory/ops") {
 			if (reject) return Response.json({ results: [{ ok: false, op: "add_entry", error: "The Profile is full." }], memory: viewOf([topic]) });
 			const [op] = (call.body as { operations: { op: string; text?: string; entry?: string }[] }).operations;
@@ -135,12 +138,12 @@ it("the learner's edits go through /api/memory/ops and a rejection is shown", as
 		}
 		return undefined;
 	}, async ({ render, $, click, type, submit, calls }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		await click("memory-topic-toggle-profile");
 		assert.equal($("memory-topic-delete"), null, "the Profile cannot be deleted");
 		await type("memory-entry-add-profile", "  Prefers examples first ");
 		await submit("memory-entry-add-profile");
-		assert.deepEqual(calls.find((c) => c.url === "/api/memory/ops")!.body, { operations: [{ op: "add_entry", topic: "profile", text: "Prefers examples first" }] });
+		assert.deepEqual(calls.find((c) => c.url === "/api/memory/ops")!.body, { operations: [{ op: "add_entry", topic: "profile", text: "Prefers examples first" }], projectId: "default" });
 		assert.match($("memory-entry-e_9")!.textContent!, /Prefers examples first.*You/);
 		assert.equal(($("memory-entry-add-profile") as HTMLInputElement).value, "", "the field clears once saved");
 		await click("memory-entry-delete");
@@ -157,7 +160,7 @@ it("a topic can be created by hand, and a rejected name keeps the form open", as
 	let topics = [PROFILE];
 	let reject = true;
 	await fixture((call) => {
-		if (call.url === "/api/memory" && call.method === "GET") return Response.json(viewOf(topics));
+		if (call.url === VIEW) return Response.json(viewOf(topics));
 		if (call.url === "/api/memory/ops") {
 			if (reject) return Response.json({ results: [{ ok: false, op: "create_topic", error: 'A topic named "Profile" already exists (id profile).' }], memory: viewOf(topics) });
 			topics = [PROFILE, { ...PROB, entries: [] }];
@@ -165,13 +168,13 @@ it("a topic can be created by hand, and a rejected name keeps the form open", as
 		}
 		return undefined;
 	}, async ({ render, $, click, type, submit, calls }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		await click("memory-topic-new");
 		assert.equal(($("memory-topic-new-save") as HTMLButtonElement).disabled, true, "both fields are required");
 		await type("memory-topic-new-name", " Probability ");
 		await type("memory-topic-new-description", "Conditional probability trips them up");
 		await submit("memory-topic-new-form");
-		assert.deepEqual(calls.find((c) => c.url === "/api/memory/ops")!.body, { operations: [{ op: "create_topic", name: "Probability", description: "Conditional probability trips them up" }] });
+		assert.deepEqual(calls.find((c) => c.url === "/api/memory/ops")!.body, { operations: [{ op: "create_topic", name: "Probability", description: "Conditional probability trips them up" }], projectId: "default" });
 		assert.match($("memory-action-error")!.textContent!, /already exists/);
 		assert.ok($("memory-topic-new-form"), "the form stays open with its text");
 		reject = false;
@@ -183,9 +186,9 @@ it("a topic can be created by hand, and a rejected name keeps the form open", as
 
 it("the switches compose over the stored section, and auto-update dims with memory off", async () => {
 	const writes: MemorySettings[] = [];
-	await fixture((call) => call.url === "/api/memory" ? Response.json(viewOf([PROFILE])) : undefined, async ({ render, $, click }) => {
+	await fixture((call) => call.url === VIEW ? Response.json(viewOf([PROFILE])) : undefined, async ({ render, $, click }) => {
 		const stored: MemorySettings = { capacityTokens: 20_000, enabled: false };
-		await render(<MemorySection memory={stored} onSectionChange={(next) => { writes.push(next); return true; }} />);
+		await render(<MemorySection memory={stored} projectId="default" onSectionChange={(next) => { writes.push(next); return true; }} />);
 		assert.equal($("toggle-memory-enabled")!.getAttribute("aria-checked"), "false");
 		assert.equal(($("toggle-memory-auto-update") as HTMLButtonElement).disabled, true);
 		await click("toggle-memory-enabled");
@@ -193,41 +196,78 @@ it("the switches compose over the stored section, and auto-update dims with memo
 	});
 });
 
-it("Clear all asks first, then deletes", async () => {
-	let cleared = false;
+it("Clear project topics asks first, then deletes the project's topics and keeps the Profile", async () => {
+	let cleared: unknown = null;
 	await fixture((call) => {
-		if (call.url === "/api/memory" && call.method === "DELETE") { cleared = true; return Response.json(viewOf([{ ...PROFILE, entries: [] }])); }
-		if (call.url === "/api/memory") return Response.json(viewOf([PROFILE, PROB]));
+		if (call.url === "/api/memory" && call.method === "DELETE") { cleared = call.body; return Response.json(viewOf([PROFILE])); }
+		if (call.url === VIEW) return Response.json(viewOf([PROFILE, PROB]));
 		return undefined;
 	}, async ({ render, $, click }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		assert.equal($("memory-run-intake")!.textContent, "Run intake again");
 		assert.equal($("memory-run-intake")!.getAttribute("href"), "/chat/new?mode=intake");
+		assert.equal($("memory-clear")!.textContent, "Clear project topics");
 		await click("memory-clear");
-		assert.equal(cleared, false, "the first click only asks");
+		assert.equal(cleared, null, "the first click only asks");
+		assert.match($("memory-clear-confirm")!.textContent!, /Delete every topic in this project\? The Profile stays\./);
 		await click("memory-clear-yes");
-		assert.equal(cleared, true);
+		assert.deepEqual(cleared, { projectId: "default" });
 		assert.equal($("memory-topic-t_1"), null);
-		assert.equal($("memory-run-intake")!.textContent, "Run intake");
-		assert.match($("memory-topics-empty")!.textContent!, /Run an intake to get started/);
+		assert.ok($("memory-topic-profile"), "the Profile stays");
+		assert.equal($("memory-topics-empty")!.textContent, "No topics yet.");
+		assert.equal(($("memory-clear") as HTMLButtonElement).disabled, true, "nothing left to clear");
+	});
+});
+
+it("nothing to clear while the project has no topics, even with a Profile", async () => {
+	await fixture((call) => call.url === VIEW ? Response.json(viewOf([PROFILE])) : undefined, async ({ render, $ }) => {
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
+		assert.equal(($("memory-clear") as HTMLButtonElement).disabled, true);
+	});
+});
+
+it("every request names the section's project", async () => {
+	const VIEW_PHYSICS = "/api/memory?projectId=physics";
+	await fixture((call) => {
+		if (call.url === VIEW_PHYSICS) return Response.json(viewOf([PROFILE, PROB]));
+		if (call.url === "/api/memory/topics/t_1?projectId=physics") return Response.json({ topic: PROB });
+		if (call.url === "/api/memory/ops") return Response.json({ results: [{ ok: true, op: "delete_entry", topicId: "t_1", topicName: "Probability", summary: "ok" }], memory: viewOf([PROFILE, PROB]) });
+		if (call.url === "/api/memory/instruct") return Response.json({ reply: "Done.", results: [] });
+		if (call.url === "/api/memory" && call.method === "DELETE") return Response.json(viewOf([PROFILE]));
+		return undefined;
+	}, async ({ render, click, type, submit, calls }) => {
+		await render(<MemorySection memory={undefined} projectId="physics" onSectionChange={() => true} />);
+		await click("memory-topic-toggle-t_1");
+		await click("memory-entry-delete");
+		await type("memory-instruct-input", "tidy up");
+		await submit("memory-instruct-form");
+		await click("memory-clear");
+		await click("memory-clear-yes");
+		const bodies = calls.filter((c) => c.method !== "GET").map((c) => [c.url, c.method, (c.body as { projectId?: string }).projectId]);
+		assert.deepEqual(bodies, [
+			["/api/memory/ops", "POST", "physics"],
+			["/api/memory/instruct", "POST", "physics"],
+			["/api/memory", "DELETE", "physics"],
+		]);
+		assert.ok(calls.filter((c) => c.method === "GET").every((c) => c.url.endsWith("?projectId=physics")));
 	});
 });
 
 it("the instruction box runs one instruction, shows the reply and refreshes the list", async () => {
 	let topics = [PROFILE];
 	await fixture((call) => {
-		if (call.url === "/api/memory") return Response.json(viewOf(topics));
+		if (call.url === VIEW) return Response.json(viewOf(topics));
 		if (call.url === "/api/memory/instruct") {
 			topics = [PROFILE, PROB];
 			return Response.json({ reply: "Added a Probability topic.", results: [{ ok: true, op: "create_topic", topicId: "t_1", topicName: "Probability", summary: "ok" }, { ok: false, op: "add_entry", error: "too long" }] });
 		}
 		return undefined;
 	}, async ({ render, $, type, submit, calls }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		assert.equal(($("memory-instruct-send") as HTMLButtonElement).disabled, true);
 		await type("memory-instruct-input", "note that probability is hard for me");
 		await submit("memory-instruct-form");
-		assert.deepEqual(calls.find((c) => c.url === "/api/memory/instruct")!.body, { instruction: "note that probability is hard for me" });
+		assert.deepEqual(calls.find((c) => c.url === "/api/memory/instruct")!.body, { instruction: "note that probability is hard for me", projectId: "default" });
 		assert.match($("memory-instruct-reply")!.textContent!, /Added a Probability topic\..*1 change · 1 rejected/);
 		assert.ok($("memory-topic-t_1"), "the list refetched");
 		assert.equal(($("memory-instruct-input") as HTMLTextAreaElement).value, "");
@@ -236,11 +276,11 @@ it("the instruction box runs one instruction, shows the reply and refreshes the 
 
 it("a model that is not ready is said plainly, and the instruction is kept", async () => {
 	await fixture((call) => {
-		if (call.url === "/api/memory") return Response.json(viewOf([PROFILE]));
+		if (call.url === VIEW) return Response.json(viewOf([PROFILE]));
 		if (call.url === "/api/memory/instruct") return Response.json({ error: "models_not_configured", missing: ["strong"] }, { status: 503 });
 		return undefined;
 	}, async ({ render, $, type, submit }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		await type("memory-instruct-input", "merge my topics");
 		await submit("memory-instruct-form");
 		assert.match($("memory-instruct-error")!.textContent!, /Strong model is not ready/);
@@ -249,8 +289,8 @@ it("a model that is not ready is said plainly, and the instruction is kept", asy
 });
 
 it("an unreadable memory shows the reason instead of an empty list", async () => {
-	await fixture((call) => call.url === "/api/memory" ? Response.json({ error: "Could not read memory. Its data is invalid or newer than this app." }, { status: 500 }) : undefined, async ({ render, $ }) => {
-		await render(<MemorySection memory={undefined} onSectionChange={() => true} />);
+	await fixture((call) => call.url === VIEW ? Response.json({ error: "Could not read memory. Its data is invalid or newer than this app." }, { status: 500 }) : undefined, async ({ render, $ }) => {
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
 		assert.match($("memory-load-error")!.textContent!, /invalid or newer/);
 		assert.equal($("memory-group-topics"), null);
 		assert.ok($("memory-row-enabled"), "the switches still render");
@@ -265,5 +305,53 @@ it("home's invitation offers Start and Not now", async () => {
 		await click("memory-invite-start");
 		await click("memory-invite-dismiss");
 		assert.deepEqual(pressed, ["start", "dismiss"]);
+	});
+});
+
+it("an empty project view shows the intake empty state and nothing to clear", async () => {
+	await fixture((call) => {
+		if (call.url === VIEW) return Response.json(viewOf([{ ...PROFILE, entries: [] }]));
+		return undefined;
+	}, async ({ render, $ }) => {
+		await render(<MemorySection memory={undefined} projectId="default" onSectionChange={() => true} />);
+		assert.match($("memory-topics-empty")!.textContent!, /^Nothing yet\. Run an intake/);
+		assert.equal($("memory-run-intake")!.textContent, "Run intake");
+		assert.equal(($("memory-clear") as HTMLButtonElement).disabled, true);
+	});
+});
+
+it("switching project folds the open topic and the confirmation, and a late answer for the old project is ignored", async () => {
+	const MECH: MemoryTopic = { id: "t_2", name: "Mechanics", description: "Physics", updatedAt: NOW, entries: [entry("e_3", "F=ma")] };
+	let release: (() => void) | null = null;
+	let slowDefault = false;
+	await fixture((call) => {
+		if (call.url === VIEW) {
+			const res = Response.json(viewOf([PROFILE, PROB]));
+			if (!slowDefault) return res;
+			return new Promise<Response>((resolve) => { release = () => resolve(res); }) as unknown as Response;
+		}
+		if (call.url === "/api/memory?projectId=physics") return Response.json(viewOf([PROFILE, MECH]));
+		if (call.url === "/api/memory/topics/t_1?projectId=default") return Response.json({ topic: PROB });
+		return undefined;
+	}, async ({ render, $, click, settle }) => {
+		const section = (projectId: string) => <MemorySection memory={undefined} projectId={projectId} onSectionChange={() => true} />;
+		await render(section("default"));
+		await click("memory-topic-toggle-t_1");
+		assert.ok($("memory-topic-body-t_1"));
+		await click("memory-clear");
+		assert.ok($("memory-clear-confirm"));
+		await render(section("physics"));
+		assert.equal($("memory-topic-body-t_1"), null, "the open topic folded");
+		assert.equal($("memory-clear-confirm"), null, "the confirmation reset");
+		assert.ok($("memory-topic-t_2"));
+		assert.equal($("memory-topic-t_1"), null);
+		slowDefault = true;
+		await render(section("default"));
+		await render(section("physics"));
+		assert.ok(release, "the default load is pending");
+		(release as unknown as () => void)();
+		await settle();
+		assert.ok($("memory-topic-t_2"), "the late default view did not replace physics");
+		assert.equal($("memory-topic-t_1"), null);
 	});
 });

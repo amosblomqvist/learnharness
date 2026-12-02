@@ -30,5 +30,6 @@ Before writing anything, show the learner the notes you intend to save as a shor
 - Specific and checkable: "Solves 2×2 eigenvalue problems fluently; has not seen diagonalization" beats "decent at linear algebra".
 - Record what was said or shown. Mark an inference as one ("seems to…").
 - Identity and background facts go in the Profile topic. Keep it short: it is loaded into every session.
+- Topics belong to the current project and the Profile to every project: cross-subject facts and general learning preferences go in the Profile, subject-specific notes in this project's topics.
 - Everything else goes in a topic you name. Topics are what tutors choose from, so keep each one narrow: one subject area or one concern (for example Goals, Learning Preferences, Linear Algebra), with a short title-case name and a one-line description that tells a tutor whether to open it. Split a topic that grows broad rather than letting it sprawl.
 - Never record credentials, contact details, health, finances or anything unrelated to learning, even if the files contain it.

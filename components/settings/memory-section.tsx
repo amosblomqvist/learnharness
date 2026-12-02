@@ -4,10 +4,11 @@
  *
  * The switches and budgets are an ordinary settings section (one PUT per
  * commit, composed over the stored section). The memory itself is separate
- * data (/api/memory): a Profile and open topics listed as rows; a topic's
- * entries load when it is opened. The learner edits entries directly, or
- * tells the manager what to change in the box at the bottom, which runs
- * one instruction at a time and reports what it did.
+ * data (/api/memory), shown for one project: the shared Profile and that
+ * project's topics, listed as rows; a topic's entries load when it is
+ * opened. The capacity row measures the whole memory. The learner edits
+ * entries directly, or tells the manager what to change in the box at the
+ * bottom, which runs one instruction at a time and reports what it did.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -52,10 +53,13 @@ function rejectionOf(results: readonly MemoryOpResult[]): string | null {
 
 export function MemorySection({
 	memory,
+	projectId,
 	onSectionChange,
 	onNavigate,
 }: {
 	memory: MemorySettings | undefined;
+	/** The project whose topics are shown and edited (the Profile is shared). */
+	projectId: string;
 	onSectionChange: (next: MemorySettings) => SettingsCommitResult;
 	/** Called when a link leaves Settings (the dialog closes itself). */
 	onNavigate?: () => void;
@@ -73,9 +77,12 @@ export function MemorySection({
 	const [outcome, setOutcome] = useState<{ reply: string; changed: number; rejected: number } | { error: string } | null>(null);
 	const openIdRef = useRef<string | null>(null);
 	openIdRef.current = openId;
+	const projectRef = useRef(projectId);
+	projectRef.current = projectId;
+	const query = `projectId=${encodeURIComponent(projectId)}`;
 
 	const loadTopic = useCallback(async (id: string) => {
-		const res = await fetch(`/api/memory/topics/${encodeURIComponent(id)}`).catch(() => null);
+		const res = await fetch(`/api/memory/topics/${encodeURIComponent(id)}?${query}`).catch(() => null);
 		if (openIdRef.current !== id) return; // closed or switched while loading
 		if (!res?.ok) {
 			// The topic is gone (deleted or merged elsewhere): fold the row.
@@ -84,11 +91,12 @@ export function MemorySection({
 			return;
 		}
 		setTopic(((await res.json()) as { topic: MemoryTopic }).topic);
-	}, []);
+	}, [query]);
 
 	const load = useCallback(async () => {
-		const res = await fetch("/api/memory").catch(() => null);
+		const res = await fetch(`/api/memory?${query}`).catch(() => null);
 		const body = (await res?.json().catch(() => null)) as (MemoryView & { error?: string }) | null;
+		if (projectRef.current !== projectId) return; // the project changed while loading
 		if (!res?.ok || !body) {
 			setLoadError(body?.error ?? "Memory could not be loaded.");
 			return;
@@ -96,8 +104,18 @@ export function MemorySection({
 		setLoadError(null);
 		setView(body);
 		if (openIdRef.current) void loadTopic(openIdRef.current);
-	}, [loadTopic]);
+	}, [loadTopic, query, projectId]);
 
+	// Another project shows other topics: fold whatever was open, and drop
+	// what was said about the last one.
+	useEffect(() => {
+		setOpenId(null);
+		openIdRef.current = null;
+		setTopic(null);
+		setConfirmClear(false);
+		setActionError(null);
+		setOutcome(null);
+	}, [projectId]);
 	useEffect(() => { void load(); }, [load]);
 	// Other writers (an intake session, the background worker) announce
 	// their changes; refetch rather than trust a stale list.
@@ -117,32 +135,44 @@ export function MemorySection({
 		void loadTopic(id);
 	};
 
-	/** Apply the learner's own edits; true when every operation applied. */
+	/** Apply the learner's own edits; true when every operation applied. An
+	 *  answer that lands after the section moved to another project is the
+	 *  last project's: only the caller hears how it went. */
 	const applyOps = async (operations: MemoryOp[]): Promise<boolean> => {
+		const requested = projectId;
 		setActionError(null);
 		const res = await fetch("/api/memory/ops", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ operations }),
+			body: JSON.stringify({ operations, projectId: requested }),
 		}).catch(() => null);
 		const body = (await res?.json().catch(() => null)) as { results?: MemoryOpResult[]; memory?: MemoryView; error?: string } | null;
+		const current = projectRef.current === requested;
 		if (!res?.ok || !body?.results || !body.memory) {
-			setActionError(body?.error ?? "The change could not be saved.");
+			if (current) setActionError(body?.error ?? "The change could not be saved.");
 			return false;
 		}
+		const rejection = rejectionOf(body.results);
+		if (!current) return rejection === null;
 		setView(body.memory);
 		if (openIdRef.current) void loadTopic(openIdRef.current);
-		const rejection = rejectionOf(body.results);
 		if (rejection) setActionError(rejection);
 		return rejection === null;
 	};
 
-	const clearAll = async () => {
+	/** Delete the project's topics; the Profile stays. */
+	const clearProjectTopics = async () => {
+		const requested = projectId;
 		setActionError(null);
-		const res = await fetch("/api/memory", { method: "DELETE" }).catch(() => null);
+		const res = await fetch("/api/memory", {
+			method: "DELETE",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ projectId: requested }),
+		}).catch(() => null);
 		const body = (await res?.json().catch(() => null)) as (MemoryView & { error?: string }) | null;
+		if (projectRef.current !== requested) return; // another project shows now
 		setConfirmClear(false);
-		if (!res?.ok || !body) { setActionError(body?.error ?? "Memory could not be cleared."); return; }
+		if (!res?.ok || !body) { setActionError(body?.error ?? "The project's topics could not be cleared."); return; }
 		setView(body);
 		setOpenId(null);
 		setTopic(null);
@@ -151,15 +181,18 @@ export function MemorySection({
 	const instruct = async () => {
 		const text = instruction.trim();
 		if (!text || running) return;
+		const requested = projectId;
 		setRunning(true);
 		setOutcome(null);
 		const res = await fetch("/api/memory/instruct", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ instruction: text }),
+			body: JSON.stringify({ instruction: text, projectId: requested }),
 		}).catch(() => null);
 		const body = (await res?.json().catch(() => null)) as (Partial<MemoryInstructionResult> & { error?: string; missing?: string[]; provider?: string }) | null;
 		setRunning(false);
+		// Another project shows now: the reply is about the last one's topics.
+		if (projectRef.current !== requested) return;
 		if (!res?.ok || !body || typeof body.reply !== "string") {
 			// The model-readiness envelopes carry a machine code in `error`; say it plainly.
 			const message = res?.status === 503
@@ -288,13 +321,13 @@ export function MemorySection({
 						</Link>
 						{confirmClear ? (
 							<span className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="memory-clear-confirm">
-								Delete every topic and entry?
-								<button type="button" data-testid="memory-clear-yes" className={cn(quietButton, "text-error")} onClick={() => void clearAll()}>Delete all</button>
+								Delete every topic in this project? The Profile stays.
+								<button type="button" data-testid="memory-clear-yes" className={cn(quietButton, "text-error")} onClick={() => void clearProjectTopics()}>Delete topics</button>
 								<button type="button" data-testid="memory-clear-no" className={textButton} onClick={() => setConfirmClear(false)}>Cancel</button>
 							</span>
 						) : (
-							<button type="button" data-testid="memory-clear" className={textButton} disabled={isEmpty} onClick={() => setConfirmClear(true)}>
-								Clear all
+							<button type="button" data-testid="memory-clear" className={textButton} disabled={topics.length === 0} onClick={() => setConfirmClear(true)}>
+								Clear project topics
 							</button>
 						)}
 						{view.spend.runs > 0 && (

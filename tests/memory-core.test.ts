@@ -6,33 +6,46 @@ import {
 	describeMemoryResults,
 	emptyMemory,
 	isMemoryEmpty,
+	isProjectMemoryEmpty,
 	MEMORY_PROFILE_ID,
 	memoryLimits,
 	memoryOverview,
 	memoryTokens,
 	parseMemory,
+	projectMemoryTopics,
+	projectTopicCount,
 	readMemory,
 	renderMemoryIndex,
 	renderMemoryTopic,
 	totalMemoryTokens,
+	withoutProjectTopics,
 	type MemoryActor,
 	type MemoryLimits,
 	type MemoryOp,
+	type MemoryOpResult,
 	type MemoryState,
 } from "../src/core/memory.ts";
+import { DEFAULT_PROJECT_ID } from "../src/core/contracts/projects.ts";
 
 const T0 = "2026-12-01T00:00:00.000Z";
 const T1 = "2026-12-02T00:00:00.000Z";
+const D = DEFAULT_PROJECT_ID;
 
 /** Deterministic ids: t_1, e_2, … in mint order. */
-function apply(state: MemoryState, ops: MemoryOp[], actor: MemoryActor = "intake", limits: MemoryLimits = memoryLimits(), now = T1) {
+function apply(state: MemoryState, ops: MemoryOp[], actor: MemoryActor = "intake", limits: MemoryLimits = memoryLimits(), now = T1, projectId = D) {
 	let n = 0;
 	const seen = new Set(state.topics.flatMap((topic) => [topic.id, ...topic.entries.map((entry) => entry.id)]));
 	return applyMemoryOps(state, ops, {
-		actor, limits, now, chatId: "chat_1",
+		actor, projectId, limits, now, chatId: "chat_1",
 		newId: () => { do n++; while (seen.has(`t_${n}`) || seen.has(`e_${n}`)); return String(n); },
 	});
 }
+
+/** The same, in another project. */
+const applyIn = (projectId: string, state: MemoryState, ops: MemoryOp[], actor: MemoryActor = "intake", limits: MemoryLimits = memoryLimits()) =>
+	apply(state, ops, actor, limits, T1, projectId);
+
+const errorOf = (result: MemoryOpResult | undefined): string => (result && !result.ok ? result.error : "");
 
 function seeded(): MemoryState {
 	return apply(emptyMemory(T0), [
@@ -68,8 +81,19 @@ describe("emptyMemory / parseMemory", () => {
 			{ ...good, sessions: { chat_1: { lastMessageId: 3 } } },
 			{ ...good, topics: [{ ...good.topics[0], entries: [{ id: "e", text: "x" }] }] },
 			{ ...good, topics: [{ ...good.topics[0], entries: [{ ...good.topics[0]!.entries[0], source: { actor: "nobody" } }] }] },
+			{ ...good, topics: [good.topics[0], { ...good.topics[1], projectId: "../escape" }] }, // not a project id
+			{ ...good, topics: [good.topics[0], { ...good.topics[1], projectId: 7 }] },
+			{ ...good, topics: [{ ...good.topics[0], projectId: "physics" }, good.topics[1]] }, // the Profile belongs to every project
 		];
 		for (const raw of cases) assert.throws(() => parseMemory(raw), /invalid or newer/);
+	});
+
+	it("reads a topic's project; an absent one is the default project", () => {
+		const good = seeded();
+		const withProject = { ...good, topics: [good.topics[0], { ...good.topics[1], projectId: "physics" }] };
+		assert.deepEqual(parseMemory(JSON.parse(JSON.stringify(withProject))), withProject);
+		assert.equal(good.topics[1]!.projectId, undefined);
+		assert.deepEqual(projectMemoryTopics(good, D).map((t) => t.name), ["Profile", "Linear Algebra"]);
 	});
 });
 
@@ -316,62 +340,224 @@ describe("limits", () => {
 
 describe("reading views", () => {
 	it("the index shows the Profile in full and one line per topic", () => {
-		assert.equal(renderMemoryIndex(seeded()), [
+		assert.equal(renderMemoryIndex(seeded(), D), [
 			"### Profile",
 			"- Third-year EE undergraduate",
 			"",
 			"### Topics",
 			"- Linear Algebra — Solid at computation, weak geometric intuition (1 entry)",
 		].join("\n"));
-		assert.equal(renderMemoryIndex(emptyMemory(T0)), "### Profile\n(empty)\n\n### Topics\n(none yet)");
+		assert.equal(renderMemoryIndex(emptyMemory(T0), D), "### Profile\n(empty)\n\n### Topics\n(none yet)");
 	});
 
 	it("writers see ids and the learner mark", () => {
 		const base = seeded();
 		const state = apply(base, [{ op: "add_entry", topic: "Linear Algebra", text: "Mine" }], "user").state;
 		const topic = state.topics[1]!;
-		assert.equal(renderMemoryTopic(state, topic.id, { ids: true }), [
+		assert.equal(renderMemoryTopic(state, D, topic.id, { ids: true }), [
 			`### [${topic.id}] Linear Algebra — Solid at computation, weak geometric intuition`,
 			`- [${topic.entries[0]!.id}] Computes eigenvalues fluently`,
 			`- [${topic.entries[1]!.id}] Mine [user]`,
 		].join("\n"));
-		assert.match(renderMemoryIndex(state, { ids: true }), new RegExp(`- \\[${topic.id}\\] Linear Algebra — .* \\(2 entries\\)`));
+		assert.match(renderMemoryIndex(state, D, { ids: true }), new RegExp(`- \\[${topic.id}\\] Linear Algebra — .* \\(2 entries\\)`));
 	});
 
 	it("tutors see neither", () => {
-		const text = renderMemoryTopic(seeded(), "linear algebra")!;
+		const text = renderMemoryTopic(seeded(), D, "linear algebra")!;
 		assert.equal(text, "### Linear Algebra — Solid at computation, weak geometric intuition\n- Computes eigenvalues fluently");
 	});
 
 	it("readMemory falls back to the current index for a stale reference", () => {
 		const state = seeded();
-		assert.equal(readMemory(state, undefined), renderMemoryIndex(state));
-		assert.equal(readMemory(state, "  "), renderMemoryIndex(state));
-		assert.match(readMemory(state, "Old Name"), /^No topic "Old Name"\. The current memory:\n\n### Profile/);
-		assert.equal(renderMemoryTopic(state, "Old Name"), null);
+		assert.equal(readMemory(state, D, undefined), renderMemoryIndex(state, D));
+		assert.equal(readMemory(state, D, "  "), renderMemoryIndex(state, D));
+		assert.match(readMemory(state, D, "Old Name"), /^No topic "Old Name"\. The current memory:\n\n### Profile/);
+		assert.equal(renderMemoryTopic(state, D, "Old Name"), null);
 	});
 });
 
 describe("buildMemorySnapshot / memoryOverview", () => {
 	it("an empty memory yields no snapshot", () => {
-		assert.equal(buildMemorySnapshot(emptyMemory(T0), T1), null);
+		assert.equal(buildMemorySnapshot(emptyMemory(T0), D, T1), null);
 	});
 
 	it("the snapshot is the preamble plus the index, dated", () => {
 		const state = seeded();
-		const snapshot = buildMemorySnapshot(state, T1)!;
+		const snapshot = buildMemorySnapshot(state, D, T1)!;
 		assert.equal(snapshot.at, T1);
 		assert.ok(snapshot.text.startsWith("## Learner memory (index from 2026-12-02)\n\n"));
 		assert.ok(snapshot.text.includes("`memory_read`"));
-		assert.ok(snapshot.text.endsWith(renderMemoryIndex(state)));
+		assert.ok(snapshot.text.endsWith(renderMemoryIndex(state, D)));
 	});
 
 	it("the overview lists topics without their entries", () => {
-		const overview = memoryOverview(seeded(), memoryLimits(1234));
+		const overview = memoryOverview(seeded(), D, memoryLimits(1234));
 		assert.equal(overview.entryCount, 2);
 		assert.equal(overview.limits.capacityTokens, 1234);
 		assert.deepEqual(overview.topics.map((t) => [t.name, t.entryCount]), [["Profile", 1], ["Linear Algebra", 1]]);
 		assert.equal(overview.tokens, overview.topics.reduce((sum, t) => sum + t.tokens, 0));
 		assert.ok(!("entries" in overview.topics[0]!));
+	});
+});
+
+describe("projects: the Profile is shared, every other topic belongs to one project", () => {
+	/** The seeded default project (Linear Algebra) plus a physics project (Mechanics). */
+	function twoProjects(): MemoryState {
+		return applyIn("physics", seeded(), [
+			{ op: "create_topic", name: "Mechanics", description: "Newton's laws and free-body diagrams" },
+			{ op: "add_entry", topic: "Mechanics", text: "Draws free-body diagrams carefully" },
+		]).state;
+	}
+	const named = (state: MemoryState, name: string) => state.topics.find((t) => t.name === name)!;
+
+	it("a new topic belongs to the writer's project; the default project's topics carry no projectId", () => {
+		const state = twoProjects();
+		assert.equal(named(state, "Mechanics").projectId, "physics");
+		assert.equal(named(state, "Linear Algebra").projectId, undefined);
+		assert.equal(apply(state, [{ op: "create_topic", name: "Goals", description: "g" }]).state.topics.at(-1)!.projectId, undefined);
+		assert.deepEqual(projectMemoryTopics(state, "physics").map((t) => t.name), ["Profile", "Mechanics"]);
+		assert.deepEqual(projectMemoryTopics(state, D).map((t) => t.name), ["Profile", "Linear Algebra"]);
+		assert.deepEqual(projectMemoryTopics(state, "chemistry").map((t) => t.name), ["Profile"]);
+	});
+
+	it("lookups by name or id see only the Profile and the project's own topics", () => {
+		const state = twoProjects();
+		const algebra = named(state, "Linear Algebra");
+		const { results, changed } = applyIn("physics", state, [
+			{ op: "add_entry", topic: "Linear Algebra", text: "x" },
+			{ op: "add_entry", topic: algebra.id, text: "x" },
+			{ op: "update_topic", topic: algebra.id, description: "hijacked" },
+			{ op: "delete_topic", topic: "linear algebra" },
+		]);
+		assert.equal(changed, false);
+		assert.deepEqual(results.map((r) => r.ok), [false, false, false, false]);
+		assert.match(errorOf(results[1]), new RegExp(`^No topic "${algebra.id}"\\.`));
+		// The Profile is reachable from every project.
+		const profile = applyIn("physics", state, [{ op: "add_entry", topic: "profile", text: "Works evenings" }]);
+		assert.equal(profile.results[0]!.ok, true);
+		assert.ok(renderMemoryIndex(profile.state, D).includes("- Works evenings"), "the default project sees it too");
+	});
+
+	it("an entry in another project can be neither updated nor deleted by id", () => {
+		const state = twoProjects();
+		const entry = named(state, "Linear Algebra").entries[0]!.id;
+		const { results, changed } = applyIn("physics", state, [
+			{ op: "update_entry", entry, text: "Overwritten" },
+			{ op: "update_entry", entry, topic: "Mechanics" },
+			{ op: "delete_entry", entry },
+		], "manager");
+		assert.equal(changed, false);
+		assert.deepEqual(results.map((r) => r.ok), [false, false, false]);
+		assert.deepEqual(results.map(errorOf), [`No entry "${entry}".`, `No entry "${entry}".`, `No entry "${entry}".`]);
+	});
+
+	it("update_entry cannot move an entry into another project's topic, but can move it through the Profile within the project", () => {
+		const state = twoProjects();
+		const mechanics = named(state, "Mechanics");
+		const entry = named(state, "Linear Algebra").entries[0]!.id;
+		const into = apply(state, [{ op: "update_entry", entry, topic: mechanics.id }]);
+		assert.equal(into.changed, false);
+		assert.equal(errorOf(into.results[0]), `No topic "${mechanics.id}".`);
+		const viaProfile = apply(state, [{ op: "update_entry", entry, topic: "profile" }]);
+		assert.equal(viaProfile.results[0]!.ok, true);
+		// From the Profile, physics may now move it into its own topic.
+		const onward = applyIn("physics", viaProfile.state, [{ op: "update_entry", entry, topic: "Mechanics" }]);
+		assert.equal(onward.results[0]!.ok, true);
+		assert.ok(named(onward.state, "Mechanics").entries.some((e) => e.id === entry));
+	});
+
+	it("topic names are unique within the project and the Profile, not across projects", () => {
+		const state = twoProjects();
+		const { results, state: after } = applyIn("physics", state, [
+			{ op: "create_topic", name: "Linear Algebra", description: "Vectors in mechanics" }, // the default project's name: fine here
+			{ op: "create_topic", name: "mechanics", description: "again" }, // this project's own: refused
+			{ op: "create_topic", name: "Profile", description: "again" }, // reserved everywhere
+			{ op: "update_topic", topic: "Mechanics", name: "Linear algebra" }, // clashes with the one just created here
+		]);
+		assert.deepEqual(results.map((r) => r.ok), [true, false, false, false]);
+		assert.match(errorOf(results[1]), /^A topic named "Mechanics" already exists/);
+		assert.equal(after.topics.filter((t) => t.name === "Linear Algebra").length, 2);
+		// No rejection names another project's topic.
+		const fresh = applyIn("chemistry", twoProjects(), [{ op: "create_topic", name: "Profile", description: "x" }]);
+		assert.match(errorOf(fresh.results[0]), /"Profile" already exists \(id profile\)/);
+		for (const result of [...results, ...fresh.results]) assert.ok(!errorOf(result).includes(named(state, "Linear Algebra").id));
+	});
+
+	it("ids stay unique across the whole file", () => {
+		const state = twoProjects();
+		const taken = named(state, "Mechanics").id.slice(2);
+		// An id source that offers an id already used in ANOTHER project first.
+		const ids = [taken, "fresh"];
+		const { state: after } = applyMemoryOps(state, [{ op: "create_topic", name: "Goals", description: "g" }], {
+			actor: "intake", projectId: D, limits: memoryLimits(), now: T1, newId: () => ids.shift() ?? "spare",
+		});
+		assert.equal(after.topics.at(-1)!.id, "t_fresh");
+		assert.doesNotThrow(() => parseMemory(after));
+	});
+
+	it("the topic count and the capacity stay over the whole memory", () => {
+		const tight: MemoryLimits = { ...memoryLimits(), capacityTokens: 30, topics: 2 };
+		const state = twoProjects(); // two topics, one per project
+		assert.match(errorOf(applyIn("chemistry", state, [{ op: "create_topic", name: "Acids", description: "a" }], "intake", tight).results[0]), /already has 2 topics/);
+		const used = totalMemoryTokens(state);
+		const filler = "x".repeat((30 - used) * 4);
+		const full = applyIn("physics", state, [{ op: "add_entry", topic: "Mechanics", text: filler }], "intake", { ...tight, entryChars: 1000 });
+		assert.equal(full.results[0]!.ok, true);
+		assert.match(errorOf(apply(full.state, [{ op: "add_entry", topic: "Linear Algebra", text: "more" }], "intake", tight).results[0]), /Memory is full/);
+	});
+
+	it("each project's reading views: the Profile, then its own topics", () => {
+		const state = twoProjects();
+		const physics = renderMemoryIndex(state, "physics");
+		assert.ok(physics.startsWith("### Profile\n- Third-year EE undergraduate"));
+		assert.ok(physics.includes("- Mechanics — Newton's laws and free-body diagrams (1 entry)"));
+		assert.ok(!physics.includes("Linear Algebra"));
+		assert.ok(!renderMemoryIndex(state, D).includes("Mechanics"));
+		assert.equal(renderMemoryTopic(state, "physics", "Linear Algebra"), null);
+		assert.match(readMemory(state, "physics", named(state, "Linear Algebra").id), /^No topic "t_\w+"\. The current memory:\n\n### Profile/);
+		assert.ok(!readMemory(state, "physics", "Linear Algebra").includes("Computes eigenvalues"));
+		assert.equal(renderMemoryIndex(state, "chemistry"), "### Profile\n- Third-year EE undergraduate\n\n### Topics\n(none yet)");
+	});
+
+	it("each project's snapshot carries the Profile and its own index; an empty view carries none", () => {
+		const state = twoProjects();
+		const physics = buildMemorySnapshot(state, "physics", T1)!;
+		assert.ok(physics.text.endsWith(renderMemoryIndex(state, "physics")));
+		assert.ok(!physics.text.includes("Linear Algebra"));
+		// A project with no topics still gets the Profile.
+		assert.ok(buildMemorySnapshot(state, "chemistry", T1)!.text.endsWith("### Topics\n(none yet)"));
+		// Nothing in the Profile and nothing in the project: no snapshot, even though another project has entries.
+		const noProfile = apply(state, [{ op: "delete_entry", entry: state.topics[0]!.entries[0]!.id }]).state;
+		assert.equal(isMemoryEmpty(noProfile), false);
+		assert.equal(isProjectMemoryEmpty(noProfile, "chemistry"), true);
+		assert.equal(buildMemorySnapshot(noProfile, "chemistry", T1), null);
+		assert.ok(buildMemorySnapshot(noProfile, "physics", T1));
+	});
+
+	it("the overview lists the project's view and measures the whole memory", () => {
+		const state = twoProjects();
+		const overview = memoryOverview(state, "physics", memoryLimits());
+		assert.deepEqual(overview.topics.map((t) => [t.name, t.entryCount]), [["Profile", 1], ["Mechanics", 1]]);
+		assert.equal(overview.entryCount, 2);
+		assert.equal(overview.tokens, totalMemoryTokens(state));
+		assert.ok(overview.tokens > overview.topics.reduce((sum, t) => sum + t.tokens, 0), "Linear Algebra counts toward the size");
+	});
+
+	it("a project's topics can be counted and removed together; the Profile, other projects and watermarks stay", () => {
+		const base = twoProjects();
+		const state: MemoryState = {
+			...applyIn("physics", base, [{ op: "create_topic", name: "Optics", description: "o" }]).state,
+			sessions: { chat_1: { lastMessageId: "m9", at: T0 } },
+		};
+		assert.equal(projectTopicCount(state, "physics"), 2);
+		assert.equal(projectTopicCount(state, D), 1);
+		assert.equal(projectTopicCount(state, "chemistry"), 0);
+		const without = withoutProjectTopics(state, "physics");
+		assert.deepEqual(without.topics.map((t) => t.name), ["Profile", "Linear Algebra"]);
+		assert.equal(without.topics[0]!.entries.length, 1);
+		assert.deepEqual(without.sessions, state.sessions);
+		assert.equal(without.createdAt, state.createdAt);
+		assert.deepEqual(withoutProjectTopics(state, D).topics.map((t) => t.name), ["Profile", "Mechanics", "Optics"]);
+		assert.doesNotThrow(() => parseMemory(without));
 	});
 });

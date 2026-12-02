@@ -108,7 +108,7 @@ A session is born with its first message as the title and `titleSource: "prompt"
 
 ## Personal memory
 
-Memory is a set of durable notes about the learner, kept across sessions: a fixed **Profile** topic plus open **topics**, each holding independent entries with a writer and, where there is one, a source session ([`core/memory.ts`](../src/core/memory.ts)). It is separate from the knowledge graph, which records objective propositions and not the learner.
+Memory is a set of durable notes about the learner, kept across sessions: a fixed **Profile** topic plus open **topics**, each holding independent entries with a writer and, where there is one, a source session ([`core/memory.ts`](../src/core/memory.ts)). It is separate from the knowledge graph, which records objective propositions and not the learner. The Profile is shared by every project; every other topic belongs to one project (see [Projects](#projects)), and a session's index, `memory_read`, the worker and the manager all see the Profile plus that project's topics only.
 
 ```mermaid
 flowchart LR
@@ -157,6 +157,31 @@ Core extractor/auditor/research/demo/visual/PDF/memory-worker requests and all d
 
 [`learner-image.ts`](../src/agent/tools/learner-image.ts) stores processed bytes under SHA-256 identities in `ChatRecord.imageSnapshots`, deduplicated per session. Cards and annotation SVGs reference snapshots, so moving the original does not break saved results. Session-scoped image reads resolve references; SVG downloads embed their image. The annotator edits a placeholder href, not base64, and uses static native rendering. Ordinary visual SVGs retain their existing behavior. Offline regression tests exercise snapshot storage, display, and payload delivery, not model-driven annotation quality.
 
+## Projects
+
+A project groups sessions around one subject. It owns a knowledge graph and a set of memory topics and carries free-text **instructions** that sessions created in it freeze. Nothing is migrated: a record without a project field belongs to the default project (`default`, named "Default" until renamed, never deletable), and no data format version moved.
+
+**Registry.** `data/projects.json` is `{version, current, projects: [{id, name, instructions, createdAt, updatedAt}]}` ([`core/projects.ts`](../src/core/projects.ts) parses it, [`server/projects.ts`](../src/server/projects.ts) is the service). A missing file means the default project alone. `current` is the project the app last showed: one value shared by every window and restored on the next launch, changed by `PUT /api/projects/current`. Every registry write emits the payload-less `projects-changed`. Ids (`p-` plus twelve hex digits) are validated by `isProjectId` before they reach a path.
+
+| | Per project | Global |
+| --- | --- | --- |
+| Sessions | `ChatRecord.projectId`, `projectInstructions` snapshot, folders and placements in the project's source organization | Session ids |
+| Knowledge graph | Nodes, chains, checkpoints, coverage, sources, source organization, positions, format stamp; one extraction pipeline each | Render settings (`graph/render-settings.json`) |
+| Memory | Non-Profile topics (`projectId` on the topic) | The Profile; the 500k-token capacity, the topic limit, the invite, spend accounting and the one-at-a-time manager |
+| Prompt | Project instructions in the session's system prompt | Everything else |
+
+The default project keeps `graph/`; every other project's graph is `projects/<id>/graph/`, the same files. Graph stores come from `graphStoreFor(projectId)` and `sourceOrganizationStoreFor(projectId)` in [`stores.ts`](../src/server/stores.ts); there is no singleton. Version guards read each graph directory's own `format.json`.
+
+**Who names the project.** Inside a session (turns, the prober and practice graph tools, extraction, `memory_read`, the memory worker, deletion) the project is the session record's own `projectId`, never the current project. Requests from the app name it explicitly (`projectId` as a query parameter, or a body or form field); an absent id means the registry's current project, which is what plugins and scripts get, and an unknown id is a 404 (memory routes answer 400). Background work from every project appears in the activity feed, each item with its `projectId`. Extraction runs are keyed `<projectId>/<sourceId>`, so the same notes path in two projects never collides; the audit-through-merge lock stays global, so those steps run one at a time across projects.
+
+**Instructions in the prompt.** `POST /api/chats` freezes the project's instructions onto the record as `{at, text}` when they are not empty (intake sessions too). The system prompt's session context is the memory index followed by a `## Project instructions` block, joined with the existing separator ([`composeSessionContext`](../src/core/projects.ts)); a session without instructions composes byte-for-byte as before, so older prompt caches stay valid. The block does not depend on `memory.enabled`, and the token estimate counts it. Side questions, hints, titles and compaction summaries do not carry it. Editing a project's instructions affects only sessions created afterwards.
+
+**Moving a session** (`POST /api/chats/:id/move`, [`project-move.ts`](../src/server/project-move.ts)) uses the deletion gates: a turn, a background job or an extraction in flight answers 409. The session's memory update and title call are cancelled and the update awaited (a retryable 503 if it does not wind down). One synchronous block then removes the session's contributions from the old graph (propositions another source supports stay; its coverage rows go), drops its folder placement, and writes the new `projectId` with both snapshots re-stamped from the new project; it arrives at the new project's top level. A teaching session then starts extracting into the new project's graph while graph extraction is enabled; practice and intake sessions are never extracted, and a refused extraction leaves the move standing with the session uncovered. Memory entries the session wrote earlier stay in the old project, and the worker's watermark is untouched.
+
+**Deleting a project** only removes an empty one. The default project is refused (400), and so is a project that still has sessions, one with an import or extraction running, and any project while the memory manager runs (409). `GET /api/projects/:id` previews what goes with it: imported notes and memory topics. The delete removes the project's memory topics, then its graph directory file by file (not `rmSync` recursive, which silently skips non-ASCII paths on Windows), then its registry entry; the current project falls back to the default. A failure part-way can be retried.
+
+The agent's file tools still read the whole data directory, including other projects' chats, graphs and `memory/memory.json`; projects separate what the app shows and what the agent is given, not what a file tool can open.
+
 ## Knowledge graph and imports
 
 The graph records objective propositions and jointly-entailing reasoning chains, not learner understanding levels. Construction is post-hoc and independent of the lesson plan:
@@ -182,7 +207,7 @@ The [extractor](../src/agent/subagents/extraction.ts) reads source text and prop
 
 Source identity hashes the original path/name; safe folder-relative paths can be supplied alongside matching filenames. Renaming or reorganizing a displayed source does not change its identity. Every explicit import processes the whole file, even unchanged text; retry is not exactly-once processing. Same-source overlap is refused as busy. Per-file outcomes distinguish completed, partial, failed, aborted, and busy; zero findings can still be a completed import.
 
-`graph/source-organization.json` holds display overrides and folder placement, not original file contents. Folder imports reconstruct directories containing supported files. Organization is separate from session-sidebar placement. Both the chains browser and practice’s node picker hide practice-session source rows; this is a read projection, not deletion of conversations, graph contributions or placements. Folder selection excludes those hidden sources. Empty source names are muted in place, using full contents rather than search-filtered counts. Ordinary chains-view selection selects sources/folders, including descendants hidden by search; practice can select finer-grained graph material.
+`graph/source-organization.json` holds display overrides and folder placement, not original file contents. Folder imports reconstruct directories containing supported files. The same organization places sessions in the sidebar, so folders and placements belong to one project: a session moved to another project leaves its folder and arrives at the new project's top level. Both the chains browser and practice’s node picker hide practice-session source rows; this is a read projection, not deletion of conversations, graph contributions or placements. Folder selection excludes those hidden sources. Empty source names are muted in place, using full contents rather than search-filtered counts. Ordinary chains-view selection selects sources/folders, including descendants hidden by search; practice can select finer-grained graph material.
 
 Deleting sources removes their graph contributions while preserving knowledge supported elsewhere. Deleting conversations too is an explicit, unchecked-by-default option. Extraction/live-work preflights prevent conflicting deletion; filesystem failures can leave reported partial progress. Source organization uses validated operation-based updates. These guarantees are not a transaction across all graph/session files.
 
@@ -202,8 +227,10 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | --- | --- |
 | Conversations, plans, usage, image snapshots, side questions | `chats/*.json` |
 | Worker computation and delivery obligations | `jobs/*.json` |
-| Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
-| Sources, organization, positions, render preferences | JSON maps under `graph/` |
+| Project registry and current project | `projects.json` |
+| Propositions, chains, checkpoints, coverage (default project) | `graph/{nodes,chains,sessions,coverage}.jsonl` |
+| Sources, organization, positions (default project), render preferences (all projects) | JSON maps under `graph/` |
+| Another project's graph files | `projects/<id>/graph/`, the same file names (no render preferences) |
 | Preferences and prompt overrides | `settings.json`, `prompts/` |
 | Personal memory, worker watermarks, memory-agent usage | `memory/memory.json`, `memory/usage.jsonl` |
 | Core plugin writable records | `core-plugin-data/<id>/` |
@@ -212,7 +239,7 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 
 Adapters use synchronous filesystem operations. JSONL reads skip corrupt/invalid lines; graph derivation merges repeated assertions. Some replacements use temp-file rename, but ordinary whole-file writes are not database transactions. Same-event-loop serialization is not cross-process locking or crash atomicity. Use **one server owner per data/auth profile**.
 
-Chats and graph-family files have separate version guards; absent stamps read as v1, and newer versions are refused. Positions are rebuildable and unstamped. Settings have their own version/sanitization policy. Format counters are not app versions. Golden fixtures exercise compatibility. Graph-store initialization removes retired ledgers, so importing stores is not a universally read-only inspection method.
+Chats, graph-family files (one stamp per graph directory) and the project registry have separate version guards; absent stamps read as v1, and newer versions are refused. Positions are rebuildable and unstamped. Settings have their own version/sanitization policy. Format counters are not app versions. Golden fixtures exercise compatibility. Graph-store initialization removes retired ledgers, so importing stores is not a universally read-only inspection method.
 
 `/api/chats/:id/stream` is a turn/view stream. `/api/events` is a separate window-level notification stream: an ephemeral, process-local signal to fetch canonical data. [`SERVER_EVENT_TYPES`](../src/core/events.ts) is the event vocabulary. Consumers debounce and refetch on reconnect; notifications have no durable replay. A live turn's terminal controls settlement adoption so a notification fetch does not overwrite partial state. Settlement signals the end of work, not proof of a successful disk write.
 

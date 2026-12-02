@@ -71,6 +71,8 @@ import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder,
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
+import { useProject } from "./project-context";
+import { projectBody, projectFetch } from "./project-fetch";
 import { TopBar } from "@/components/top-bar";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
@@ -708,11 +710,20 @@ export function ChainTableOverlay({
 	const [expandedChains, setExpandedChains] = useState<ReadonlySet<string>>(() => new Set());
 	const [deletion, setDeletion] = useState<{ sources: SourceEntry[]; folders: SourceFolder[] } | null>(null);
 	const deleteOpen = deletion !== null;
+	// The folders and sources are the current project's.
+	const { current: projectId } = useProject();
 	const [directory, setDirectory] = useState<SourceDirectory>();
 	const [directoryPending, setDirectoryPending] = useState(true);
 	const visibleDirectory = useMemo(() => directory && chainSourceDirectory(directory), [directory]);
 	const [directoryFailure, setDirectoryFailure] = useState("");
 	const [entrySelection, setEntrySelection] = useState<SourceEntrySelection>(() => ({ sources: new Set(), folders: new Set() }));
+	const shownProject = useRef(projectId);
+	useEffect(() => {
+		if (shownProject.current === projectId) return;
+		shownProject.current = projectId;
+		setDirectory(undefined);
+		setEntrySelection({ sources: new Set(), folders: new Set() });
+	}, [projectId]);
 	useEffect(() => {
 		if (!visibleDirectory) return;
 		setEntrySelection((previous) => {
@@ -731,12 +742,12 @@ export function ChainTableOverlay({
 		const request = new AbortController();
 		directoryRequest.current = request;
 		try {
-			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: request.signal });
+			const response = await projectFetch(projectId, "/api/graph/sources", { cache: "no-store", signal: request.signal });
 			if (!response.ok) throw new Error("Could not read source organization.");
 			const body = await response.json() as SourceDirectory;
 			if (!request.signal.aborted && version === requestVersion.current) { setDirectory(body); setDirectoryPending(false); setDirectoryFailure(""); }
 		} catch (error) { if (!request.signal.aborted && version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
-	}, []);
+	}, [projectId]);
 	useEffect(() => {
 		if (open) void readDirectory();
 		return () => {
@@ -756,7 +767,7 @@ export function ChainTableOverlay({
 		// Serialize this page's edits, and invalidate older notify-then-fetch reads.
 		const operation = mutationTail.current.catch(() => {}).then(async () => {
 			try {
-				const response = await fetch("/api/graph/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action) });
+				const response = await fetch("/api/graph/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(projectBody(action, projectId)) });
 				const body = await response.json();
 				if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not save source organization.");
 				if (opening === directoryOpening.current) {
@@ -870,7 +881,7 @@ export function ChainTableOverlay({
 					const operation = mutationTail.current.catch(() => {}).then(async () => {
 						let graphRevision: number | undefined;
 						try {
-							const response = await fetch("/api/graph/sources", { method: "DELETE", headers: { "Content-Type": "application/json" },
+							const response = await projectFetch(projectId, "/api/graph/sources", { method: "DELETE", headers: { "Content-Type": "application/json" },
 								body: JSON.stringify({ sourceIds: deletion?.sources.map((s) => s.id) ?? [], folderIds: deletion?.folders.map((f) => f.id) ?? [], deleteSessions }) });
 							const body = await response.json();
 							if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not delete sources.");

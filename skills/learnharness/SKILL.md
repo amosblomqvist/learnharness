@@ -24,8 +24,10 @@ The record therefore contains more than right and wrong answers: explanations of
 reasoning, uncertainty, reactions, questions, confidence, and attempts that changed
 as the lesson progressed. These are often the most informative parts of the data.
 
-Across sessions, a knowledge graph accumulates propositions and reasoning chains
-extracted from teaching and imported notes. Chains record premises that **jointly**
+Sessions are grouped into projects (one per subject or course; a data folder that
+never used projects has only the default one). Across the sessions of a project, a
+knowledge graph accumulates propositions and reasoning chains extracted from
+teaching and imported notes; each project has its own graph. Chains record premises that **jointly**
 imply a conclusion. Provenance connects these ideas back to source sessions and,
 where available, exact messages.
 
@@ -79,7 +81,8 @@ The default is the normal installed application's data folder:
 | Windows | `%APPDATA%\LearnHarness\data` |
 | Linux | `$XDG_CONFIG_HOME/LearnHarness/data`, or `~/.config/LearnHarness/data` |
 
-This is the directory **containing** `chats/` and `graph/`, not their parent
+This is the directory **containing** `chats/` and `graph/` (and `projects.json` and
+`projects/` once projects are used), not their parent
 `LearnHarness/` profile directory. For a moved installation, backup, development
 copy, or an app configured with `LH_DATA_DIR`, use `--data-dir` explicitly. Readers
 print the selected directory and never create a missing folder or silently switch
@@ -91,12 +94,14 @@ Resolve `scripts/` relative to **this skill directory**, not the current project
 Examples below assume that directory is the working directory. On Windows,
 `py -3 -B` can replace `python3 -B` when using the Python launcher.
 
-Global options (`--data-dir`, `--format`) go **before** the subcommand.
+Global options (`--data-dir`, `--format`, and `--project` for the graph reader) go
+**before** the subcommand.
 
 ### Sessions
 
 ```sh
 python3 -B scripts/sessions.py list
+python3 -B scripts/sessions.py list --project physics
 python3 -B scripts/sessions.py read chat_EXAMPLE
 python3 -B scripts/sessions.py --data-dir "/path/to/data" read chat_EXAMPLE
 python3 -B scripts/sessions.py --format json read chat_EXAMPLE
@@ -104,8 +109,10 @@ python3 -B scripts/sessions.py read chat_EXAMPLE --include-agent-thinking
 python3 -B scripts/sessions.py read chat_EXAMPLE --include-operations
 ```
 
-`list` indexes all saved teaching/practice sessions, including ones that have not
-contributed to the graph. `read` returns the complete selected content, without an
+`list` indexes all saved teaching/practice sessions of every project, including ones
+that have not contributed to the graph, with a project column; `list --project ID`
+shows one project's sessions (a record without a project belongs to the default
+project, ID `default`). `read` returns the complete selected content, without an
 automatic size cap or summary replacing the learner's words.
 
 The default includes teacher/learner prose, questions and options, learner answers,
@@ -126,6 +133,7 @@ HTML, or SVG payloads. Readable artifact text stays in the record.
 
 ```sh
 python3 -B scripts/graph.py sessions
+python3 -B scripts/graph.py --project physics sessions
 python3 -B scripts/graph.py propositions
 python3 -B scripts/graph.py propositions --session chat_EXAMPLE
 python3 -B scripts/graph.py find "*chain rule*"
@@ -133,6 +141,12 @@ python3 -B scripts/graph.py chains
 python3 -B scripts/graph.py chains --node n_EXAMPLE
 python3 -B scripts/graph.py --format json propositions
 ```
+
+The graph readers read **one project's** graph: `--project ID` names it (project IDs
+and names are in `projects.json`; it goes before the subcommand like the other global
+options). Without it they read the project `projects.json` records as current, or the
+default project when there is no such file. Output names the project it read. The
+default project's graph is `graph/`; any other project's is `projects/<id>/graph/`.
 
 The graph `sessions` index lists **birth sources** of propositions: teaching chats
 or imported-notes files. It is not the complete session list. `--session` selects
@@ -153,8 +167,8 @@ graph provenance `chatId` with `sessions.py read`; `messageId` locates the exact
 stored message when nonempty. Imported notes can have a `src_…` ID and no message
 anchor; their file paths are references, not permission to open arbitrary files.
 
-These readers support native session/graph format 1; an absent stamp is treated
-as v1. Newer formats are refused rather than guessed or migrated. Invalid records
+These readers support native session formats 1 and 2 and graph/projects format 1;
+an absent stamp is treated as v1. Newer formats are refused rather than guessed or migrated. Invalid records
 produce explicit errors or warnings, not an apparently complete empty history.
 Files may change while the app runs: output is a read, not a cross-file atomic
 snapshot. Re-read, or ask the user to close the app when a stable snapshot matters.

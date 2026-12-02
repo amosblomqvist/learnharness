@@ -2,6 +2,8 @@
 
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
+import { useProject } from "@/components/project-context";
+import { projectFetch } from "@/components/project-fetch";
 import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
@@ -268,6 +270,8 @@ export function DeleteFolderDialog({
 	onClose: () => void;
 	onDeleted: (result: { deletedChatIds: string[]; graphRevision: number }) => void;
 }) {
+	// The folder belongs to the project the sidebar shows.
+	const { current: projectId } = useProject();
 	const [traces, setTraces] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [failure, setFailure] = useState<{ code: string; error: string } | null>(null);
@@ -285,7 +289,7 @@ export function DeleteFolderDialog({
 		setBusy(true);
 		setFailure(null);
 		try {
-			const res = await fetch(`/api/graph/sources/folders/${encodeURIComponent(folder.id)}?mode=${mode}`, {
+			const res = await projectFetch(projectId, `/api/graph/sources/folders/${encodeURIComponent(folder.id)}?mode=${mode}`, {
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(folder.scope),

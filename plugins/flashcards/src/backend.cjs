@@ -118,7 +118,12 @@ function activate(ctx) {
     }
   }
   try { finishSourceCleanup(); } catch { /* expose pending cleanup in the view; retry on deletion or next activation */ }
-  function graphNow() { const g = ctx.learning.graph(); if (!Array.isArray(g.propositions) || !Array.isArray(g.chains)) fail('Could not read the knowledge graph.'); return g; }
+  // The project whose graph decides what is live and what can be generated from.
+  // It follows the knowledge picker (set-project); undefined is the app's current
+  // project, and any project change in the app puts it back there.
+  let project;
+  ctx.events.on?.(event => { if (event.type === 'projects-changed' && project !== undefined) { project = undefined; notify('project-reset'); } });
+  function graphNow() { const g = ctx.learning.graph(project); if (!Array.isArray(g.propositions) || !Array.isArray(g.chains)) fail('Could not read the knowledge graph.'); return g; }
   const prop = (s, id) => Object.hasOwn(s.propositions, id) ? s.propositions[id] : fail('Proposition not found.');
   const deck = (s, id) => s.decks.find(d => d.id === id) ?? fail('Deck not found.');
   const fileSource = (s, id) => Object.hasOwn(s.fileSources ?? {}, id) ? s.fileSources[id] : fail('File source not found.');
@@ -236,6 +241,12 @@ function activate(ctx) {
   }
   function register(name, handler) { ctx.handle(name, (input = {}) => { alive(); if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid operation input.'); return handler(input); }); }
   register('get-state', view);
+  register('set-project', ({ projectId }) => {
+    const next = projectId === undefined ? undefined : requiredText(projectId, 'Project');
+    if (next === project) return view();
+    const previous = project; project = next;
+    try { const state = view(); notify(); return state; } catch (error) { project = previous; throw error; }
+  });
   register('get-catalog', () => ctx.inference.catalog());
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
   register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });

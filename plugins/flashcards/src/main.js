@@ -41,6 +41,7 @@ export function activate(ctx) {
   }
   let snapshot = null, refreshing = null, refreshAgain = false;
   const observers = new Set(), registrations = [];
+  let onProjectReset = () => {};
   const publish = value => {
     if (!value || ctx.signal.aborted || (snapshot && value.revision < snapshot.revision)) return;
     snapshot = value; for (const observer of observers) observer(value);
@@ -244,8 +245,20 @@ export function activate(ctx) {
       generationButton?.update({ disabled: !generationIds.length || busy });
       fileButton?.update({ disabled: !canConvertFiles || busy });
     }
+    // Selected ids belong to the project the picker showed; the backend follows it
+    // for archived flags and generation, and returns to the current project on its own.
+    let pickerProject;
+    const resetProject = () => { pickerProject = undefined; generationIds = []; picker.update({ value: generationIds }); updateGenerationButtons(); };
+    onProjectReset = resetProject;
+    signal.addEventListener('abort', () => { if (onProjectReset === resetProject) onProjectReset = () => {}; }, { once: true });
     const picker = widget(ctx.ui.mountKnowledgePicker(pickerSlot, { value: generationIds, onChange: ids => {
       generationIds = [...ids]; picker.update({ value: generationIds }); updateGenerationButtons();
+    }, onProject: async projectId => {
+      if (projectId === pickerProject) return;
+      const previous = pickerProject;
+      pickerProject = projectId; generationIds = []; picker.update({ value: generationIds }); updateGenerationButtons();
+      // A refused project leaves the backend where it was, so the next report of it must be sent again.
+      try { await mutate('set-project', { projectId }, signal); } catch (error) { if (pickerProject === projectId) pickerProject = previous; throw error; }
     } }, { signal }), signal);
     toolbar.append(pickerSlot);
     generationButton = button(toolbar, 'Generate', () => confirmGeneration(generationIds, signal, showError), signal, { disabled: true, variant: 'default' });
@@ -422,7 +435,11 @@ export function activate(ctx) {
   registrations.push(ctx.registerAction({ id: 'open', name: 'Flashcards', icon: flashcardsIcon, run: () => ctx.app.openView('library') }));
   registrations.push(ctx.placeAction({ id: 'open-sidebar', actionId: 'open', location: 'sidebar' }));
   registrations.push(ctx.registerSettings(mountSettings));
-  registrations.push(ctx.onNotification(event => { if ((!event.pluginId || event.pluginId === ctx.manifest.id) && ['changed', 'batch-changed'].includes(event.topic)) void refresh(); }));
+  registrations.push(ctx.onNotification(event => {
+    if (event.pluginId && event.pluginId !== ctx.manifest.id) return;
+    if (event.topic === 'project-reset') onProjectReset();
+    if (['changed', 'batch-changed', 'project-reset'].includes(event.topic)) void refresh();
+  }));
   registrations.push(ctx.onResync(() => { void refresh(); }));
   registrations.push(ctx.onAppEvent(event => { if (['sources-changed', 'activity-changed', 'chats-changed'].includes(event.type)) void refresh(); }));
   const dispose = () => { for (const unregister of registrations.splice(0).reverse()) unregister(); observers.clear(); };

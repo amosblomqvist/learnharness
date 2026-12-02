@@ -195,13 +195,15 @@ export interface ChatRecord {
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
     memorySnapshot?: MemorySnapshot;
+    projectId?: string;
+    projectInstructions?: ProjectInstructionsSnapshot;
     sideChats?: SideChatThread[];
     questionAssists?: QuestionAssistEntry[];
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -218,6 +220,8 @@ export interface ChatRecord {
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
 - [memorySnapshot](#chatrecord-memorysnapshot)
+- [projectId](#chatrecord-projectid)
+- [projectInstructions](#chatrecord-projectinstructions)
 - [sideChats](#chatrecord-sidechats)
 - [questionAssists](#chatrecord-questionassists)
 - [version](#chatrecord-version)
@@ -322,6 +326,24 @@ empty, and on intake sessions, which read memory live.
 
 ```ts
 memorySnapshot?: MemorySnapshot;
+```
+
+### ChatRecord projectId
+
+The project this session belongs to (contracts/projects.ts); absent
+means the default project.
+
+```ts
+projectId?: string;
+```
+
+### ChatRecord projectInstructions
+
+The project's instructions frozen at creation (re-stamped only on a
+move); absent when the project had none.
+
+```ts
+projectInstructions?: ProjectInstructionsSnapshot;
 ```
 
 ### ChatRecord sideChats
@@ -430,6 +452,7 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    projectId: string;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -447,6 +470,7 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [projectId](#chatsummary-projectid)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -483,6 +507,15 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary projectId
+
+Normalized project (an absent record field reads as the default
+project, contracts/projects.ts).
+
+```ts
+projectId: string;
 ```
 
 ### ChatSummary messageCount

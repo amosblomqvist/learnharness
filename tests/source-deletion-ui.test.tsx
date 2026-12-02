@@ -5,6 +5,7 @@ import { after, afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ChainTableOverlay } from "../components/chain-table.tsx";
+import { ProjectProvider } from "../components/project-context.tsx";
 import { MinimalHome } from "../components/minimal-home.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -156,9 +157,11 @@ it("minimal home refreshes its snapshot and summary immediately after source del
 	let current = directory(); current.sources = current.sources.slice(0, 1);
 	globalThis.fetch = async (url, init) => {
 		if (init?.method === "DELETE") { current = { ...current, sources: [] }; return Response.json({ ...current, graphRevision: 1 }); }
-		if (url === "/api/graph/sources") return Response.json(current);
-		if (url === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: current.sources.length ? { a: "a.md" } : {} });
-		if (url === "/api/chats") return Response.json({ chats: [] });
+		// Project-scoped reads carry ?projectId=: route on the path.
+		const path = String(url).split("?")[0];
+		if (path === "/api/graph/sources") return Response.json(current);
+		if (path === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: current.sources.length ? { a: "a.md" } : {} });
+		if (path === "/api/chats") return Response.json({ chats: [] });
 		throw new Error("No synthetic cost response");
 	};
 	await mount(<MinimalHome />);
@@ -166,4 +169,27 @@ it("minimal home refreshes its snapshot and summary immediately after source del
 	await click("open-chain-table"); await click("cluster-checkbox-a"); await click("chain-delete"); await click("source-delete-confirm");
 	assert.match(document.querySelector('[data-testid="knowledge-summary"]')!.textContent!, /0 imported notes/);
 	assert.equal(document.querySelector('[data-testid="cluster-checkbox-a"]'), null);
+});
+
+it("a non-default project scopes every request the home page and the source deletion make (reads, delete, status)", async () => {
+	let current = directory(); current.sources = current.sources.slice(0, 1);
+	const seen: { url: string; method: string; body?: string }[] = [];
+	globalThis.fetch = async (url, init) => {
+		seen.push({ url: String(url), method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+		if (init?.method === "DELETE") { current = { ...current, sources: [] }; return Response.json({ ...current, graphRevision: 1 }); }
+		const path = String(url).split("?")[0];
+		if (path === "/api/graph/sources") return Response.json(current);
+		if (path === "/api/graph") return Response.json({ propositions: [], chains: [], sessions: {}, fileSources: { a: "a.md" } });
+		if (path === "/api/chats") return Response.json({ chats: [] });
+		throw new Error("No synthetic response");
+	};
+	const registry = { current: "p-physics", projects: [{ id: "default", name: "Default", instructions: "", sessionCount: 0 }, { id: "p-physics", name: "Physics", instructions: "", sessionCount: 0 }] };
+	await mount(<ProjectProvider initial={registry}><MinimalHome /></ProjectProvider>);
+	await click("open-chain-table"); await click("cluster-checkbox-a"); await click("chain-delete"); await click("source-delete-confirm");
+	const scoped = seen.filter((r) => r.url.startsWith("/api/graph"));
+	assert.ok(scoped.length >= 2);
+	for (const r of scoped.filter((r) => r.method === "GET")) assert.match(r.url, /[?&]projectId=p-physics(&|$)/, r.url);
+	const del = seen.find((r) => r.method === "DELETE");
+	assert.ok(del);
+	assert.ok(/projectId=p-physics/.test(del.url) || /"projectId":"p-physics"/.test(del.body ?? ""), `delete carries the project: ${del.url} ${del.body}`);
 });

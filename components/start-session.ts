@@ -2,13 +2,16 @@ import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "
 
 interface SessionCreation {
 	title: string;
+	/** The project the session is created in; absent: the server's current project. */
+	projectId?: string;
 	kind?: "practice" | "intake";
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 
 /** Per source-composer instance. Retain a successful creation if storage
  * fails, so an unchanged retry does not create another empty session.
- * Changed text/context/settings is a different start, not a stale title.
+ * Changed text/context/settings/project is a different start, not a stale
+ * title (the body carries the project, so the identity does too).
  */
 export class SessionStarter {
 	private created?: { identity: string; id: string };

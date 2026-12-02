@@ -33,6 +33,7 @@ import type {
 	QuestionAssistEntry,
 	TurnUsage,
 	NotesSource,
+	ProjectInstructionsSnapshot,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
@@ -59,8 +60,9 @@ export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session and
 	 *  "intake" a memory intake session (absent = teach, the default). The
-	 *  record is born with titleSource "prompt". */
-	createChat(title: string, kind?: "practice" | "intake"): ChatRecord;
+	 *  record is born with titleSource "prompt", and with projectId when one
+	 *  is given (absent = a record of the default project). */
+	createChat(title: string, kind?: "practice" | "intake", projectId?: string): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -85,6 +87,14 @@ export interface ChatStore {
 	/** Stamp the session's birth memory snapshot. Not conversation activity:
 	 *  updatedAt stays put, like saveSettings. */
 	saveMemorySnapshot(id: string, snapshot: MemorySnapshot): void;
+	/** Stamp the session's birth project-instructions snapshot. Like
+	 *  saveMemorySnapshot: silent, and updatedAt stays put. */
+	saveProjectInstructions(id: string, snapshot: ProjectInstructionsSnapshot): void;
+	/** Move a session to another project in one write: its projectId and
+	 *  both frozen snapshots are replaced (an absent snapshot is removed).
+	 *  A list-shape change: announces chats-changed. updatedAt stays put.
+	 *  Null when the chat is unknown. */
+	moveChat(id: string, move: { projectId: string; projectInstructions?: ProjectInstructionsSnapshot; memorySnapshot?: MemorySnapshot }): ChatRecord | null;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. A rename that
@@ -183,6 +193,18 @@ export interface GraphStore {
 		coverage?: CoverageEntry[];
 		checkpoints?: SessionCheckpoint[];
 	}): void;
+}
+
+/** The project registry (data/projects.json): one JSON file, replace-whole.
+ *  The default project is always present in what read() returns, whether or
+ *  not the file names it. */
+export interface ProjectStore {
+	/** The registry; only the default project when no file exists yet.
+	 *  Throws on an invalid or newer file rather than letting a write
+	 *  replace it. */
+	read(): import("./contracts/projects.ts").ProjectsState;
+	/** Replace the registry; announces projects-changed. */
+	write(state: import("./contracts/projects.ts").ProjectsState): void;
 }
 
 /** Separate from graph ledgers and source identity, for future shared views. */

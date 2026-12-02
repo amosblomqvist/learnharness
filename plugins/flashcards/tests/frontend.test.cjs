@@ -1343,3 +1343,36 @@ if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
 }
+
+test('the knowledge picker pins the backend to the project it showed and a project reset clears the selection', async () => {
+  const h = await setup();
+  try {
+    const knowledge = picker(h, 'knowledge');
+    await knowledge.props.onProject('physics'); await flush();
+    assert.deepEqual(h.calls.filter(([op]) => op === 'set-project'), [['set-project', { projectId: 'physics' }]]);
+    await knowledge.props.onProject('physics'); await flush();
+    assert.equal(h.calls.filter(([op]) => op === 'set-project').length, 1, 'the same project is reported once');
+    await knowledge.props.onChange(['p1']); await flush();
+    assert.deepEqual(picker(h, 'knowledge').props.value, ['p1']);
+    await knowledge.props.onProject('chemistry'); await flush();
+    assert.deepEqual(picker(h, 'knowledge').props.value, [], 'ids picked in another project are dropped');
+    assert.equal(h.calls.filter(([op]) => op === 'set-project').length, 2);
+    await knowledge.props.onChange(['p1']); await flush();
+    h.notify('project-reset'); await flush();
+    assert.deepEqual(picker(h, 'knowledge').props.value, []);
+    await knowledge.props.onProject('chemistry'); await flush();
+    assert.equal(h.calls.filter(([op]) => op === 'set-project').length, 3, 'after a reset the picker reports its project again');
+  } finally { h.dispose(); }
+});
+
+test('a refused project is reported again by the picker', async () => {
+  const h = await setup();
+  try {
+    const knowledge = picker(h, 'knowledge');
+    h.overrides['set-project'] = () => { throw new Error('Unknown project'); };
+    await assert.rejects(knowledge.props.onProject('physics'), /Unknown project/);
+    delete h.overrides['set-project'];
+    await knowledge.props.onProject('physics'); await flush();
+    assert.equal(h.calls.filter(([op]) => op === 'set-project').length, 2, 'the same project is sent again after a refusal');
+  } finally { h.dispose(); }
+});

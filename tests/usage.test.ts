@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as fs from "node:fs";
 import { chatStore } from "../src/store/chats.ts";
-import { graphStore } from "../src/store/graph.ts";
-import { PATHS, SOURCES_FILE } from "../config.ts";
+import { createGraphStore } from "../src/store/graph.ts";
+import { PATHS, SOURCES_FILE, graphPaths } from "../config.ts";
+
+const graphStore = createGraphStore(graphPaths("default"));
 import { callCost, jobCost, sessionCost, turnCost } from "../src/server/pricing.ts";
 import { sumSteps } from "../src/core/prices.ts";
 import type { CallUsage, ExtractionRunUsage, JobRecord, TurnUsage } from "../src/core/contracts.ts";

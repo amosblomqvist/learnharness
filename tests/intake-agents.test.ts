@@ -26,6 +26,7 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { memoryStore } = await import("../src/store/memory.ts");
 const { applyMemoryOps, emptyMemory, memoryLimits } = await import("../src/core/memory.ts");
+const { DEFAULT_PROJECT_ID: D } = await import("../src/core/contracts/projects.ts");
 const { intakeTools } = await import("../src/agent/tools/intake.ts");
 const { sendToUserApplies } = await import("../src/agent/tools/send-to-user.ts");
 const { composeInstructions, createIntakeAgent, CONVERSATION_TOOL_NAMES } = await import("../src/agent/teacher-agent.ts");
@@ -150,10 +151,37 @@ describe("memory_commit from an intake session", () => {
 
 	it("an intake may change what the learner wrote, since the learner confirms the draft", async () => {
 		const id = chatStore.createChat("intake", "intake").id;
-		const seeded = applyMemoryOps(emptyMemory(NOW), [{ op: "add_entry", topic: "profile", text: "Mine" }], { actor: "user", limits: memoryLimits(), now: NOW }).state;
+		const seeded = applyMemoryOps(emptyMemory(NOW), [{ op: "add_entry", topic: "profile", text: "Mine" }], { actor: "user", projectId: D, limits: memoryLimits(), now: NOW }).state;
 		memoryStore.write(seeded);
 		const { details } = await commit(id, [{ op: "update_entry", entry: seeded.topics[0]!.entries[0]!.id, text: "Revised together" }]);
 		assert.equal(details.results[0]!.ok, true);
+	});
+
+	it("writes into the intake session's project: the Profile is shared, topics are the project's", async () => {
+		const id = chatStore.createChat("intake", "intake").id;
+		// The default project already has a Goals topic; the physics intake gets its own.
+		const seeded = applyMemoryOps(emptyMemory(NOW), [
+			{ op: "create_topic", name: "Goals", description: "Grad-school entrance exam" },
+			{ op: "add_entry", topic: "Goals", text: "Sits the maths paper in December 2027" },
+		], { actor: "intake", projectId: D, limits: memoryLimits(), now: NOW }).state;
+		memoryStore.write(seeded);
+		// This stage has no API to put a session in a project: the record says physics.
+		const physicsStore = { getChat: (chatId: string) => { const record = chatStore.getChat(chatId); return record && { ...record, projectId: "physics" }; } };
+		const tools = intakeTools({ chatId: id, chatStore: physicsStore, memory });
+		const index = await tools.memory_read!.execute("r", {} as never);
+		assert.ok(!index.content.map((c) => ("text" in c ? c.text : "")).join("").includes("Goals"), "it reads the physics view");
+		const result = await tools.memory_commit!.execute("call_1", { operations: [
+			{ op: "add_entry", topic: "profile", text: "Third-year EE undergraduate" },
+			{ op: "create_topic", name: "Goals", description: "Pass the physics olympiad" },
+			{ op: "add_entry", topic: "Goals", text: "Olympiad in March" },
+			{ op: "add_entry", topic: seeded.topics[1]!.id, text: "Into the default project's Goals" },
+		] } as never);
+		assert.deepEqual((result.details as MemoryCommitDetails).results.map((r) => r.ok), [true, true, true, false]);
+		const state = memoryStore.read();
+		assert.deepEqual(state.topics.map((t) => [t.name, t.projectId]), [["Profile", undefined], ["Goals", undefined], ["Goals", "physics"]]);
+		assert.deepEqual(state.topics[1]!.entries.map((e) => e.text), ["Sits the maths paper in December 2027"]);
+		assert.deepEqual(state.topics[2]!.entries.map((e) => e.text), ["Olympiad in March"]);
+		assert.deepEqual(state.topics[0]!.entries[0]!.source, { actor: "intake", chatId: id });
 	});
 });
 
@@ -205,7 +233,7 @@ describe("the intake kind across the app", () => {
 	});
 
 	it("POST /api/chats accepts it and stamps no memory snapshot, even with memory populated", async () => {
-		memoryStore.write(applyMemoryOps(emptyMemory(NOW), [{ op: "add_entry", topic: "profile", text: "Known" }], { actor: "intake", limits: memoryLimits(), now: NOW }).state);
+		memoryStore.write(applyMemoryOps(emptyMemory(NOW), [{ op: "add_entry", topic: "profile", text: "Known" }], { actor: "intake", projectId: D, limits: memoryLimits(), now: NOW }).state);
 		const res = await POST(new Request("http://localhost/api/chats", { method: "POST", body: JSON.stringify({ title: "About me", kind: "intake" }) }));
 		const record = chatStore.getChat(((await res.json()) as { id: string }).id)!;
 		assert.equal(record.kind, "intake");

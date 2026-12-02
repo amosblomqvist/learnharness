@@ -6,6 +6,7 @@ import { Hint } from "@/components/ui/hint";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
 import { useInteractionLayer, useInteractionLayers } from "@/components/interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { useProject } from "@/components/project-context";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath } from "./notes-import-queue";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
@@ -47,8 +48,9 @@ export function parseNotesImportResults(body: unknown, files: readonly File[]): 
 	return body.results as NotesImportResult[];
 }
 
-export async function postNotesImport(files: readonly File[]): Promise<NotesImportResult[]> {
+export async function postNotesImport(files: readonly File[], projectId?: string): Promise<NotesImportResult[]> {
 	const form = new FormData();
+	if (projectId !== undefined) form.append("projectId", projectId);
 	for (const file of files) {
 		form.append("files", file);
 		form.append("paths", notesPath(file));
@@ -68,6 +70,8 @@ export async function postNotesImport(files: readonly File[]): Promise<NotesImpo
 // SSR never appends Files, and uses the immutable empty server snapshot.
 const pageImportQueue = createNotesImportQueue(postNotesImport);
 export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () => void } = {}) {
+	// The project is read when a file is queued, not when its turn comes.
+	const { current: projectId } = useProject();
 	const snapshot = useSyncExternalStore(pageImportQueue.subscribe, pageImportQueue.getSnapshot, () => EMPTY_IMPORT_QUEUE);
 	const latest = useRef(callbacks);
 	latest.current = callbacks;
@@ -83,7 +87,7 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 		onImportFiles: (files: FileList | null) => {
 			if (!files || files.length === 0) return;
 			latest.current.onStart?.();
-			pageImportQueue.append(Array.from(files));
+			pageImportQueue.append(Array.from(files), projectId);
 		},
 	};
 }

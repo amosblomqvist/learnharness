@@ -5,6 +5,12 @@
  * entries. Reading is two-level: sessions start with the Profile in full and
  * a one-line index of the topics, and agents read a topic's entries on demand.
  *
+ * Projects: the Profile is shared by every project; every other topic belongs
+ * to one project (contracts/projects.ts). Every reader and every lookup takes
+ * a project and sees that project's VIEW: the Profile first, then the
+ * project's own topics. The size limits and the topic count stay over the
+ * whole memory, and ids stay unique across it.
+ *
  * Every writer (the intake agent, the background worker, the manager agent,
  * and the learner's own edits) goes through applyMemoryOps, so the limits and
  * the protection of learner-edited entries are enforced in exactly one place.
@@ -13,6 +19,7 @@
 
 import { Type, type Static } from "typebox";
 import type { MemorySnapshot } from "./contracts/chat.ts";
+import { DEFAULT_PROJECT_ID, isProjectId, projectIdOf } from "./contracts/projects.ts";
 import { estimateTextTokens } from "./token-estimate.ts";
 
 export const MEMORY_PROFILE_ID = "profile";
@@ -41,6 +48,9 @@ export interface MemoryTopic {
 	description: string;
 	updatedAt: string;
 	entries: MemoryEntry[];
+	/** The project the topic belongs to; absent means the default project.
+	 *  Never set on the Profile, which every project shares. */
+	projectId?: string;
 }
 
 export interface MemoryState {
@@ -95,11 +105,44 @@ export function memoryTokens(text: string): number {
 }
 export const topicTokens = (topic: MemoryTopic): number =>
 	topic.entries.reduce((sum, entry) => sum + memoryTokens(entry.text), 0);
+/** The whole memory, every project included: what the capacity limit measures. */
 export const totalMemoryTokens = (state: MemoryState): number =>
 	state.topics.reduce((sum, topic) => sum + topicTokens(topic), 0);
+/** Entries in the whole memory, every project included. */
 export const memoryEntryCount = (state: MemoryState): number =>
 	state.topics.reduce((sum, topic) => sum + topic.entries.length, 0);
+/** Nothing in the whole memory, in any project. */
 export const isMemoryEmpty = (state: MemoryState): boolean => memoryEntryCount(state) === 0;
+
+// ─── Project views ───────────────────────────────────────────────────────────
+
+/** Does a topic show in a project? The Profile shows in every project, any
+ *  other topic only in its own. */
+export function topicInProject(topic: MemoryTopic, projectId: string): boolean {
+	return topic.id === MEMORY_PROFILE_ID || projectIdOf(topic) === projectId;
+}
+
+/** A project's view of memory: the Profile first, then the project's own
+ *  topics in file order. The topics are the state's own objects. */
+export function projectMemoryTopics(state: MemoryState, projectId: string): MemoryTopic[] {
+	return state.topics.filter((topic) => topicInProject(topic, projectId));
+}
+
+/** Nothing in a project's view: an empty Profile and no entries in its topics. */
+export function isProjectMemoryEmpty(state: MemoryState, projectId: string): boolean {
+	return projectMemoryTopics(state, projectId).every((topic) => topic.entries.length === 0);
+}
+
+/** How many topics a project owns (the shared Profile is not one of them). */
+export function projectTopicCount(state: MemoryState, projectId: string): number {
+	return state.topics.filter((topic) => topic.id !== MEMORY_PROFILE_ID && projectIdOf(topic) === projectId).length;
+}
+
+/** The state without a project's topics and their entries. The Profile, every
+ *  other project's topics and the worker's watermarks stay. */
+export function withoutProjectTopics(state: MemoryState, projectId: string): MemoryState {
+	return { ...state, topics: state.topics.filter((topic) => topic.id === MEMORY_PROFILE_ID || projectIdOf(topic) !== projectId) };
+}
 
 export function emptyMemory(now: string): MemoryState {
 	return {
@@ -127,7 +170,8 @@ export function parseMemory(raw: unknown): MemoryState {
 	for (const topic of raw.topics as unknown[]) {
 		if (!isObject(topic) || typeof topic.id !== "string" || !topic.id || topicIds.has(topic.id)
 			|| typeof topic.name !== "string" || !topic.name.trim() || typeof topic.description !== "string"
-			|| typeof topic.updatedAt !== "string" || !Array.isArray(topic.entries)) return fail();
+			|| typeof topic.updatedAt !== "string" || !Array.isArray(topic.entries)
+			|| (topic.projectId !== undefined && (topic.id === MEMORY_PROFILE_ID || !isProjectId(topic.projectId)))) return fail();
 		topicIds.add(topic.id);
 		for (const entry of topic.entries as unknown[]) {
 			if (!isObject(entry) || typeof entry.id !== "string" || !entry.id || entryIds.has(entry.id)
@@ -195,6 +239,9 @@ export type MemoryOpResult =
 
 export interface MemoryOpsContext {
 	actor: MemoryActor;
+	/** The project the writer works in. Lookups, name clashes and moves see
+	 *  only its view (the Profile and its topics); new topics belong to it. */
+	projectId: string;
 	/** The session the writer is working in, recorded on new entries. */
 	chatId?: string;
 	limits: MemoryLimits;
@@ -212,15 +259,17 @@ export interface MemoryOpsOutcome {
 
 const defaultNewId = (): string => globalThis.crypto.randomUUID().slice(0, 8);
 
-/** A topic by id, else by exact name (case-insensitive). */
-export function findMemoryTopic(state: MemoryState, ref: string): MemoryTopic | undefined {
+/** A topic in the project's view by id, else by exact name (case-insensitive). */
+export function findMemoryTopic(state: MemoryState, projectId: string, ref: string): MemoryTopic | undefined {
 	const wanted = ref.trim();
-	return state.topics.find((topic) => topic.id === wanted)
-		?? state.topics.find((topic) => topic.name.toLowerCase() === wanted.toLowerCase());
+	const view = projectMemoryTopics(state, projectId);
+	return view.find((topic) => topic.id === wanted)
+		?? view.find((topic) => topic.name.toLowerCase() === wanted.toLowerCase());
 }
 
-function findEntry(state: MemoryState, id: string): { topic: MemoryTopic; entry: MemoryEntry } | undefined {
-	for (const topic of state.topics) {
+/** An entry in the project's view, with the topic that holds it. */
+function findEntry(state: MemoryState, projectId: string, id: string): { topic: MemoryTopic; entry: MemoryEntry } | undefined {
+	for (const topic of projectMemoryTopics(state, projectId)) {
 		const entry = topic.entries.find((candidate) => candidate.id === id.trim());
 		if (entry) return { topic, entry };
 	}
@@ -234,12 +283,18 @@ const topicLimit = (topic: MemoryTopic, limits: MemoryLimits): number =>
  * Apply operations in order. Each one is applied or rejected on its own; a
  * rejection carries the reason so a model can adjust and retry. The input
  * state is never mutated.
+ *
+ * Every reference resolves in the context's project view only, so a writer
+ * can neither see nor touch another project's topics, and no rejection names
+ * one. Topic names are unique within the view ("Profile" stays reserved).
+ * New ids, the capacity and the topic count span the whole memory.
  */
 export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx: MemoryOpsContext): MemoryOpsOutcome {
 	const state = structuredClone(input);
-	const { limits, now, actor } = ctx;
+	const { limits, now, actor, projectId } = ctx;
 	const newId = ctx.newId ?? defaultNewId;
 	const results: MemoryOpResult[] = [];
+	const findTopic = (ref: string): MemoryTopic | undefined => findMemoryTopic(state, projectId, ref);
 	const usedIds = new Set<string>(state.topics.flatMap((topic) => [topic.id, ...topic.entries.map((entry) => entry.id)]));
 	const mint = (prefix: string): string => {
 		for (;;) {
@@ -256,7 +311,7 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 	const nameProblem = (name: string, self?: MemoryTopic): string | null => {
 		if (!name) return "name is required and cannot be empty.";
 		if (name.length > limits.topicNameChars) return `name is ${name.length} characters; the limit is ${limits.topicNameChars}.`;
-		const clash = state.topics.find((topic) => topic !== self && topic.name.toLowerCase() === name.toLowerCase());
+		const clash = projectMemoryTopics(state, projectId).find((topic) => topic !== self && topic.name.toLowerCase() === name.toLowerCase());
 		return clash ? `A topic named "${clash.name}" already exists (id ${clash.id}).` : null;
 	};
 	const descriptionProblem = (description: string): string | null => {
@@ -289,13 +344,17 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 				const problem = nameProblem(name) ?? descriptionProblem(description);
 				if (problem) { reject(problem); break; }
 				if (state.topics.length - 1 >= limits.topics) { reject(`Memory already has ${limits.topics} topics, the limit. Merge or delete a topic first.`); break; }
-				const topic: MemoryTopic = { id: mint("t"), name, description, updatedAt: now, entries: [] };
+				// The default project's topics carry no projectId, like those written before projects.
+				const topic: MemoryTopic = {
+					id: mint("t"), name, description, updatedAt: now, entries: [],
+					...(projectId !== DEFAULT_PROJECT_ID ? { projectId } : {}),
+				};
 				state.topics.push(topic);
 				results.push({ ok: true, op: op.op, topicId: topic.id, topicName: topic.name, summary: `Created topic "${topic.name}" (id ${topic.id}).` });
 				break;
 			}
 			case "update_topic": {
-				const topic = topicRef ? findMemoryTopic(state, topicRef) : undefined;
+				const topic = topicRef ? findTopic(topicRef) : undefined;
 				if (!topic) { reject(topicRef ? `No topic "${topicRef}".` : "topic is required."); break; }
 				if (topic.id === MEMORY_PROFILE_ID) { reject("The Profile topic cannot be renamed or redescribed."); break; }
 				const name = op.name?.trim();
@@ -310,7 +369,7 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 				break;
 			}
 			case "delete_topic": {
-				const topic = topicRef ? findMemoryTopic(state, topicRef) : undefined;
+				const topic = topicRef ? findTopic(topicRef) : undefined;
 				if (!topic) { reject(topicRef ? `No topic "${topicRef}".` : "topic is required."); break; }
 				if (topic.id === MEMORY_PROFILE_ID) { reject("The Profile topic cannot be deleted."); break; }
 				if (topic.entries.some(workerBlocked)) { reject(`Topic "${topic.name}" holds entries the learner wrote or edited; it cannot be deleted.`); break; }
@@ -319,7 +378,7 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 				break;
 			}
 			case "add_entry": {
-				const topic = topicRef ? findMemoryTopic(state, topicRef) : undefined;
+				const topic = topicRef ? findTopic(topicRef) : undefined;
 				if (!topic) { reject(topicRef ? `No topic "${topicRef}". Create it first with create_topic.` : "topic is required."); break; }
 				const text = op.text?.trim() ?? "";
 				const problem = textProblem(text) ?? sizeProblem(topic, memoryTokens(text));
@@ -335,11 +394,11 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 				break;
 			}
 			case "update_entry": {
-				const found = op.entry ? findEntry(state, op.entry) : undefined;
+				const found = op.entry ? findEntry(state, projectId, op.entry) : undefined;
 				if (!found) { reject(op.entry ? `No entry "${op.entry}".` : "entry is required."); break; }
 				if (workerBlocked(found.entry)) { reject(`Entry ${found.entry.id} was written or edited by the learner and cannot be changed. Add a separate entry instead.`); break; }
 				const text = op.text?.trim();
-				const destination = topicRef ? findMemoryTopic(state, topicRef) : found.topic;
+				const destination = topicRef ? findTopic(topicRef) : found.topic;
 				if (!destination) { reject(`No topic "${topicRef}".`); break; }
 				if (text === undefined && destination === found.topic) { reject("Give new text, a topic to move the entry to, or both."); break; }
 				const nextText = text ?? found.entry.text;
@@ -360,7 +419,7 @@ export function applyMemoryOps(input: MemoryState, ops: readonly MemoryOp[], ctx
 				break;
 			}
 			case "delete_entry": {
-				const found = op.entry ? findEntry(state, op.entry) : undefined;
+				const found = op.entry ? findEntry(state, projectId, op.entry) : undefined;
 				if (!found) { reject(op.entry ? `No entry "${op.entry}".` : "entry is required."); break; }
 				if (workerBlocked(found.entry)) { reject(`Entry ${found.entry.id} was written or edited by the learner and cannot be deleted.`); break; }
 				found.topic.entries = found.topic.entries.filter((candidate) => candidate !== found.entry);
@@ -401,10 +460,10 @@ export interface MemoryRenderOptions {
 const entryLine = (entry: MemoryEntry, ids: boolean): string =>
 	ids ? `- [${entry.id}] ${entry.text}${entry.userEdited ? " [user]" : ""}` : `- ${entry.text}`;
 
-/** The Profile in full, then one line per topic. */
-export function renderMemoryIndex(state: MemoryState, options: MemoryRenderOptions = {}): string {
+/** The Profile in full, then one line per topic of the project. */
+export function renderMemoryIndex(state: MemoryState, projectId: string, options: MemoryRenderOptions = {}): string {
 	const ids = options.ids === true;
-	const [profile, ...topics] = state.topics;
+	const [profile, ...topics] = projectMemoryTopics(state, projectId);
 	const lines = [
 		`### ${MEMORY_PROFILE_NAME}`,
 		...(profile && profile.entries.length > 0 ? profile.entries.map((entry) => entryLine(entry, ids)) : ["(empty)"]),
@@ -417,9 +476,9 @@ export function renderMemoryIndex(state: MemoryState, options: MemoryRenderOptio
 	return lines.join("\n");
 }
 
-/** One topic's entries, or null when no topic matches the reference. */
-export function renderMemoryTopic(state: MemoryState, ref: string, options: MemoryRenderOptions = {}): string | null {
-	const topic = findMemoryTopic(state, ref);
+/** One topic's entries, or null when no topic in the project's view matches the reference. */
+export function renderMemoryTopic(state: MemoryState, projectId: string, ref: string, options: MemoryRenderOptions = {}): string | null {
+	const topic = findMemoryTopic(state, projectId, ref);
 	if (!topic) return null;
 	const ids = options.ids === true;
 	return [
@@ -428,11 +487,12 @@ export function renderMemoryTopic(state: MemoryState, ref: string, options: Memo
 	].join("\n");
 }
 
-/** What memory_read returns: the index, a topic, or the current topic list when the reference is stale. */
-export function readMemory(state: MemoryState, topic: string | undefined, options: MemoryRenderOptions = {}): string {
-	if (!topic?.trim()) return renderMemoryIndex(state, options);
-	return renderMemoryTopic(state, topic, options)
-		?? `No topic "${topic.trim()}". The current memory:\n\n${renderMemoryIndex(state, options)}`;
+/** What memory_read returns in a project: the index, a topic, or the current
+ *  index when the reference is stale (or names another project's topic). */
+export function readMemory(state: MemoryState, projectId: string, topic: string | undefined, options: MemoryRenderOptions = {}): string {
+	if (!topic?.trim()) return renderMemoryIndex(state, projectId, options);
+	return renderMemoryTopic(state, projectId, topic, options)
+		?? `No topic "${topic.trim()}". The current memory:\n\n${renderMemoryIndex(state, projectId, options)}`;
 }
 
 // ─── The session snapshot ────────────────────────────────────────────────────
@@ -448,10 +508,11 @@ export function memorySnapshotPreamble(date: string): string {
 	].join("\n");
 }
 
-/** The snapshot a new tutoring session is born with; null when there is nothing to carry. */
-export function buildMemorySnapshot(state: MemoryState, now: string): MemorySnapshot | null {
-	if (isMemoryEmpty(state)) return null;
-	return { at: now, text: `${memorySnapshotPreamble(now.slice(0, 10))}\n\n${renderMemoryIndex(state)}` };
+/** The snapshot a new tutoring session in the project is born with (the
+ *  Profile and the project's topic index); null when its view holds nothing. */
+export function buildMemorySnapshot(state: MemoryState, projectId: string, now: string): MemorySnapshot | null {
+	if (isProjectMemoryEmpty(state, projectId)) return null;
+	return { at: now, text: `${memorySnapshotPreamble(now.slice(0, 10))}\n\n${renderMemoryIndex(state, projectId)}` };
 }
 
 // ─── The Settings view ───────────────────────────────────────────────────────
@@ -467,19 +528,23 @@ export interface MemoryTopicSummary {
 }
 
 export interface MemoryOverview {
+	/** The project's view: the Profile first, then the project's topics. */
 	topics: MemoryTopicSummary[];
+	/** Entries in the listed topics. */
 	entryCount: number;
+	/** The whole memory, every project included: what the capacity measures. */
 	tokens: number;
 	limits: MemoryLimits;
 }
 
-export function memoryOverview(state: MemoryState, limits: MemoryLimits): MemoryOverview {
+export function memoryOverview(state: MemoryState, projectId: string, limits: MemoryLimits): MemoryOverview {
+	const view = projectMemoryTopics(state, projectId);
 	return {
-		topics: state.topics.map((topic) => ({
+		topics: view.map((topic) => ({
 			id: topic.id, name: topic.name, description: topic.description, updatedAt: topic.updatedAt,
 			entryCount: topic.entries.length, tokens: topicTokens(topic),
 		})),
-		entryCount: memoryEntryCount(state),
+		entryCount: view.reduce((sum, topic) => sum + topic.entries.length, 0),
 		tokens: totalMemoryTokens(state),
 		limits,
 	};
@@ -495,7 +560,7 @@ export interface MemorySpend {
 	unpricedRuns: number;
 }
 
-/** GET /api/memory: the overview plus the spend. */
+/** GET /api/memory: a project's overview plus the spend (every project's). */
 export interface MemoryView extends MemoryOverview {
 	spend: MemorySpend;
 }

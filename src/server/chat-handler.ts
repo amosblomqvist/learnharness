@@ -14,7 +14,7 @@ import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
-import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { createExtractionPipeline, type ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
@@ -33,7 +33,7 @@ import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
-import { effectiveSettings, stores } from "./stores.ts";
+import { effectiveSettings, graphStoreFor, stores } from "./stores.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
@@ -44,6 +44,9 @@ import { connectionBackgroundAllowed } from "./role-engine.ts";
 import { triggerSessionTitle } from "./session-title.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
+import { projectIdOf } from "../core/contracts/projects.ts";
+import { composeSessionContext, projectContextOf } from "../core/projects.ts";
+import { sessionProject } from "../agent/tools/memory.ts";
 import { memoryLimits } from "../core/memory.ts";
 import {
 	extractionEnabled,
@@ -133,23 +136,31 @@ const jobRunner = createJobRunner({
 	// same signal so keyless servers never see the research tool at all.
 	searchProvider,
 });
-/** The app's ONE extraction pipeline instance — both front doors share it:
- *  quiz-triggered session runs (turn-service) and notes imports
- *  (/api/graph/import) hit the same single-flight registry. */
-export const extraction = createExtractionPipeline({
-	...stores,
-	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
-	// role override → slot → NOTHING — read FRESH per stage call; an empty
-	// chain flows through as undefined and the pipeline refuses the run
-	// with the typed ModelsNotConfiguredError. Direct test values still win.
-	engineFor: (role) =>
-		resolveEngine(role),
-	// Key-presence gate (provider-key interlude, 2026-09-25): same check
-	// the job runner gets — a stage engine whose provider key is gone
-	// refuses BEFORE any batch runs (the typed throw), never mid-run.
-	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
-});
+const extractionPipelines = new Map<string, ExtractionPipeline>();
+/** One extraction pipeline per project, over that project's graph — both
+ *  front doors share it: quiz-triggered session runs (turn-service) and
+ *  notes imports (/api/graph/import). Every pipeline shares the one
+ *  process-wide run registry and audit lock (extraction.ts). */
+export function extractionFor(projectId: string): ExtractionPipeline {
+	let pipeline = extractionPipelines.get(projectId);
+	if (!pipeline) extractionPipelines.set(projectId, pipeline = createExtractionPipeline({
+		chatStore: stores.chatStore,
+		graphStore: graphStoreFor(projectId),
+		projectId,
+		// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
+		// role override → slot → NOTHING — read FRESH per stage call; an empty
+		// chain flows through as undefined and the pipeline refuses the run
+		// with the typed ModelsNotConfiguredError. Direct test values still win.
+		engineFor: (role) =>
+			resolveEngine(role),
+		// Key-presence gate (provider-key interlude, 2026-09-25): same check
+		// the job runner gets — a stage engine whose provider key is gone
+		// refuses BEFORE any batch runs (the typed throw), never mid-run.
+		providerKeyMissing: (provider, tier) =>
+			providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	}));
+	return pipeline;
+}
 
 /** The app's ONE memory worker (personal memory): the cheap-slot background
  *  run that maintains the learner's memory after turns settle. Same engine
@@ -310,10 +321,20 @@ export async function handleChatInput(
 	const effective = effectiveSettings();
 	// The learner-memory index this session was born with (core/memory.ts):
 	// composed into the system prompt every turn while memory is on, with
-	// memory_read registered beside it. Intake sessions carry no snapshot;
-	// they read memory live.
+	// memory_read registered beside it, reading the session's project as its
+	// record says at call time. Intake sessions carry no snapshot; they read
+	// memory live.
 	const memoryContext = effective.memory.enabled && record.memorySnapshot ? record.memorySnapshot.text : undefined;
-	const memoryTools = memoryContext ? { memory: { memoryStore: stores.memoryStore } } : {};
+	const memoryTools = memoryContext
+		? { memory: { memoryStore: stores.memoryStore, projectId: sessionProject(stores.chatStore, chatId, record) } }
+		: {};
+	// The project's instructions frozen at birth follow the memory index —
+	// whatever the memory switch says. Without them the context is exactly
+	// the memory text, as before projects. The session's own project's graph
+	// serves every graph read and write of this turn.
+	const sessionContext = composeSessionContext(memoryContext, projectContextOf(record));
+	const sessionProjectId = projectIdOf(record);
+	const sessionGraph = graphStoreFor(sessionProjectId);
 	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
 	if (!conversation) {
 		const envelope = modelsNotConfigured(["strong"]);
@@ -393,7 +414,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil((composeInstructions(promptKindOf(record.kind)).length + (memoryContext?.length ?? 0)) / 4);
+	const systemPromptTokens = Math.ceil((composeInstructions(promptKindOf(record.kind)).length + (sessionContext?.length ?? 0)) / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -746,7 +767,7 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
-		sessionContext: memoryContext,
+		sessionContext,
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -773,7 +794,7 @@ export async function handleChatInput(
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: sessionGraph } } : {}),
 					},
 					agentOpts,
 				)
@@ -786,7 +807,7 @@ export async function handleChatInput(
 						// WHOLE graph fresh per pose — targets validate against every
 						// proposition, not just the session's picks (pickless sessions
 						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
+						graphNodes: () => sessionGraph.readNodes(),
 						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
 						// (same runner/gating as the teacher's — research honestly
 						// absent when no engine is live) and the map readers behind
@@ -797,7 +818,7 @@ export async function handleChatInput(
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: sessionGraph } } : {}),
 						...memoryTools,
 					},
 					agentOpts,
@@ -830,7 +851,7 @@ export async function handleChatInput(
 						// The map reader (wave 7): the prober reads the learner's
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: sessionGraph } : {}),
 						...memoryTools,
 					},
 					agentOpts,
@@ -938,7 +959,7 @@ export async function handleChatInput(
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+					triggerExtraction({ chatStore: stores.chatStore, graphStore: sessionGraph }, extractionFor(sessionProjectId), chatId, effective.graph.extractionChunkTokens);
 				}
 				// THE MEMORY WORKER: teaching and practice sessions both feed the
 				// learner's memory; an intake writes it directly. Same dispatch
@@ -1004,7 +1025,7 @@ export async function handleChatInput(
 								catalogContextLimits().get(kickModelId),
 							),
 							systemPromptTokens: Math.ceil((composeInstructions(promptKindOf(freshRecord.kind)).length
-								+ (fresh.memory.enabled ? freshRecord.memorySnapshot?.text.length ?? 0 : 0)) / 4),
+								+ (composeSessionContext(fresh.memory.enabled ? freshRecord.memorySnapshot?.text : undefined, projectContextOf(freshRecord))?.length ?? 0)) / 4),
 						};
 					}, chatId);
 				// KEEP-WARM (feedback plan §3): the session now waits for the

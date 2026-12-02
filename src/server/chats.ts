@@ -4,9 +4,9 @@ import { abortExtraction, extractionStatuses } from "../agent/subagents/extracti
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
-import { titleFromPrompt } from "../core/contracts.ts";
+import { projectIdOf, titleFromPrompt } from "../core/contracts.ts";
 import { graphRevision } from "./graph.ts";
-import { stores } from "./stores.ts";
+import { graphStoreFor, stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
@@ -169,10 +169,12 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 
 function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true }> {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
-	// ledgers → jobs → the chat record.
-	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
+	// ledgers → jobs → the chat record. The traces live in the session's
+	// own project's graph.
+	const projectId = projectIdOf(stores.chatStore.getChat(chatId));
+	const stats = deleteChatTraces(graphStoreFor(projectId), chatId, mode);
 	const jobsRemoved = finishChatRecordDeletion(chatId);
-	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision(projectId) };
 }
 
 function finishChatRecordDeletion(chatId: string): number {
@@ -219,7 +221,7 @@ export interface SessionCoverage {
 export function sessionCoverage(chatId: string): SessionCoverage | null {
 	const record = stores.chatStore.getChat(chatId);
 	if (!record) return null;
-	const entries = stores.graphStore.readCoverage();
+	const entries = graphStoreFor(projectIdOf(record)).readCoverage();
 	// Wave B: the record is native history — coverage reads through the
 	// projection (same view the extraction pipeline folds).
 	const cov = coverageOf(record.messages, entries, chatId);

@@ -79,7 +79,7 @@ function workerService() {
 function harness(t, initialGraph = graph('p1')) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'flashcards-test-'));
   const workers = workerService();
-  const h = { graph: initialGraph, workers, directory, catalogReads: 0, catalog: {
+  const h = { graph: initialGraph, workers, directory, catalogReads: 0, graphReads: [], emitted: [], listeners: new Set(), catalog: {
     slots: { cheap: { model: { provider: 'mock', id: 'cheap' }, thinkingLevel: 'off' } },
     models: [{ provider: 'mock', id: 'cheap', name: 'Mock cheap', supportedLevels: ['off', 'low'], contextWindow: 100000, maxTokens: 8192 }],
   } };
@@ -88,9 +88,9 @@ function harness(t, initialGraph = graph('p1')) {
   h.activate = () => {
     h.dispose(); handlers = new Map(); controller = new AbortController();
     activate({ dataDirectory: directory, signal: controller.signal,
-      workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
+      workers: workers.service, learning: { graph: projectId => { h.graphReads.push(projectId); return structuredClone(h.graphs && projectId !== undefined ? h.graphs[projectId] ?? (() => { throw new Error('Unknown project'); })() : h.graph); } },
       inference: { catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
-      events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
+      events: { emit: topic => h.emitted.push(topic), on: listener => { h.listeners.add(listener); return () => h.listeners.delete(listener); } }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => { assert.equal(typeof fn, 'function'); cleanups.push(fn); },
     });
   };
@@ -1212,4 +1212,54 @@ test('settings validate atomically and model resolution fails explicitly without
   await assert.rejects(h.call('preflight', { propositionIds: ['p1'] }), /Configure the cheap model slot/);
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
+});
+
+test('archived flags and generation follow the project the knowledge picker showed', async t => {
+  const h = harness(t, graph('cur'));
+  h.graphs = { physics: graph('phys'), chem: graph('chem') };
+  const archived = () => Object.fromEntries(h.state().propositions.map(p => [p.id, p.archived]));
+  await h.generate(cards('cur', 'Current question'));
+  assert.deepEqual(archived(), { cur: false });
+  assert.equal(h.graphReads.at(-1), undefined, 'without a pinned project the current project is read');
+  const pinned = await h.call('set-project', { projectId: 'physics' });
+  assert.equal(h.graphReads.at(-1), 'physics');
+  assert.deepEqual(Object.fromEntries(pinned.propositions.map(p => [p.id, p.archived])), { cur: true }, 'cards from another project are archived while this one is shown');
+  const tasks = await h.start(['phys']);
+  assert.ok(tasks.length, 'generation targets the graph of the pinned project');
+  await assert.rejects(h.call('preflight', { propositionIds: ['chem'] }), /./, 'a node of another project is not a valid target');
+  h.emitted.length = 0;
+  await assert.rejects(h.call('set-project', { projectId: 'missing' }), /Unknown project/);
+  assert.deepEqual(h.emitted, [], 'a refused project notifies nothing');
+  assert.equal(h.graphReads.at(-1), 'missing');
+  h.graphReads.length = 0; h.state();
+  assert.equal(h.graphReads.at(-1), 'physics', 'a refused project leaves the pinned one in place');
+  await assert.rejects(h.call('set-project', { projectId: '  ' }), /Project must not be blank/);
+});
+
+test('review live-checks follow the pinned project and come back with the current one', async t => {
+  const h = harness(t, graph('cur'));
+  h.graphs = { physics: graph('phys') };
+  await h.generate(cards('cur', 'Current question'));
+  const { ticket } = await h.call('next-review');
+  assert.ok(ticket, 'a card of the current project is reviewable');
+  await h.call('set-project', { projectId: 'physics' });
+  assert.equal((await h.call('next-review')).ticket, null, 'a card of another project is not reviewable while this one is pinned');
+  await assert.rejects(h.call('reveal-review', { ticketId: ticket.id }), /no longer in the graph/);
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.ok((await h.call('next-review')).ticket, 'the card is reviewable again once the backend is back on the current project');
+});
+
+test('any project change in the app returns the backend to the current project', async t => {
+  const h = harness(t, graph('cur'));
+  h.graphs = { physics: graph('phys') };
+  await h.call('set-project', { projectId: 'physics' });
+  h.emitted.length = 0;
+  for (const listener of h.listeners) listener({ type: 'chats-changed' });
+  assert.deepEqual(h.emitted, []);
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.deepEqual(h.emitted, ['project-reset']);
+  h.graphReads.length = 0; h.state();
+  assert.equal(h.graphReads.at(-1), undefined);
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.deepEqual(h.emitted, ['project-reset'], 'nothing to reset when no project is pinned');
 });

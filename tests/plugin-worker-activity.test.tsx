@@ -61,7 +61,7 @@ test("queued and running standalone tasks are live metadata-only rows; END remov
 	let announcements = 0;
 	const unsubscribe = subscribe(event => { if (event.type === "activity-changed") announcements++; }); t.after(unsubscribe);
 	const task = f.start();
-	let feed = activityFeed();
+	let feed = activityFeed("default");
 	assert.equal(feed.pluginWorkers.length, 1);
 	assert.equal(feed.pluginWorkers[0]?.status, "queued");
 	assert.equal(feed.pluginWorkers[0]?.title, "Panel fixture · registered-worker");
@@ -73,7 +73,7 @@ test("queued and running standalone tasks are live metadata-only rows; END remov
 	f.observed[0]!.model.id = "mutated observer clone";
 	assert.equal(f.service.get(task.id).model.id, pin.id);
 	await tick();
-	feed = activityFeed();
+	feed = activityFeed("default");
 	assert.equal(feed.pluginWorkers[0]?.status, "running");
 	assert.equal(feed.pluginWorkers[0]?.activity, "starting");
 	assert.equal(f.lists(), 1, "only initial recovery lists stored tasks, not activity updates");
@@ -81,7 +81,7 @@ test("queued and running standalone tasks are live metadata-only rows; END remov
 	assert.equal(abortPluginWorkerActivity(`panel-fixture:${task.id}`), true);
 	assert.equal(f.service.get(task.id).status, "cancelled");
 	assert.equal(f.service.get(other.id).status, "queued");
-	assert.deepEqual(activityFeed().pluginWorkers.map(row => row.taskId), [other.id]);
+	assert.deepEqual(activityFeed("default").pluginWorkers.map(row => row.taskId), [other.id]);
 	assert.equal(abortPluginWorkerActivity(`panel-fixture:${task.id}`), false);
 	assert(announcements >= 4, "acceptance, execution, and completion announce existing activity event");
 });
@@ -133,20 +133,20 @@ test("streaming deltas do not rescan tasks, clone transcripts, or publish partia
 test("native host-job linkage deduplicates plugin+task through acceptance and running; core jobs unaffected", async t => {
 	const f = fixture(t, "linked-fixture");
 	const task = f.start();
-	assert.equal(activityFeed().pluginWorkers.length, 1);
+	assert.equal(activityFeed("default").pluginWorkers.length, 1);
 	const chat = chatStore.createChat("linked fixture chat");
 	const job = jobStore.createJob({ kind: "plugin", chatId: chat.id, toolCallId: "linked-call", plugin: {
 		pluginId: "linked-fixture", taskId: task.id, workerId: "registered-worker", toolName: "fixture_tool", requestId: "request",
 	} });
 	const core = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "core-call" });
-	let feed = activityFeed();
+	let feed = activityFeed("default");
 	assert.equal(feed.pluginWorkers.length, 0, "no duplicate while worker is still queued");
 	assert.deepEqual(feed.jobs.map(row => row.id).sort(), [core.id, job.id].sort());
 	await tick();
-	assert.equal(activityFeed().pluginWorkers.length, 0, "no duplicate after queued→running");
+	assert.equal(activityFeed("default").pluginWorkers.length, 0, "no duplicate after queued→running");
 	const otherActivation = new AbortController(); t.after(() => otherActivation.abort());
 	registerPluginWorkerActivity({ pluginId: "different-plugin", pluginName: "Other", signal: otherActivation.signal, cancel() {} })(metadata({ id: task.id }));
-	feed = activityFeed();
+	feed = activityFeed("default");
 	assert.equal(feed.pluginWorkers.length, 1, "dedup includes plugin identity, not just task UUID");
 	const blobs = toBlobs(feed);
 	assert.equal(blobs.find(row => row.id === job.id)?.process, "job", "linked END retains native abortJob route");
@@ -158,7 +158,7 @@ test("disable interrupts unfinished work and removes rows/abort bindings; restar
 	const f = fixture(t, "disable-fixture"); const task = f.start(); await tick();
 	f.activation.abort();
 	assert.equal(f.store.get(task.id)?.status, "interrupted");
-	assert.equal(activityFeed().pluginWorkers.length, 0);
+	assert.equal(activityFeed("default").pluginWorkers.length, 0);
 	assert.equal(abortPluginWorkerActivity(`disable-fixture:${task.id}`), false);
 	let engines = 0;
 	const restart = createPluginWorkerService({ store: f.store, engineFor: () => { engines++; throw new Error("must not replay"); } });
@@ -221,13 +221,13 @@ test("successful completion drops rows; usage/model remain metadata and registry
 			inputTokens: 100, outputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 0, reasoningTokens: undefined,
 			lastStep: { inputTokens: 100, outputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 0, reasoningTokens: undefined },
 		} }));
-		const feed = activityFeed(); const beforeReads = events;
+		const feed = activityFeed("default"); const beforeReads = events;
 		assert.equal(feed.pluginWorkers[0]?.usage?.steps, 1);
 		feed.pluginWorkers[0]!.model.id = "mutated feed";
-		assert.equal(activityFeed().pluginWorkers[0]?.model.id, pin.id);
+		assert.equal(activityFeed("default").pluginWorkers[0]?.model.id, pin.id);
 		assert.equal(events, beforeReads);
 		changed(metadata({ status: "succeeded" }));
-		assert.deepEqual(activityFeed().pluginWorkers, []);
+		assert.deepEqual(activityFeed("default").pluginWorkers, []);
 	} finally { off(); activation.abort(); }
 });
 
@@ -243,7 +243,7 @@ test("native row displays standalone metadata, has no session link, and END uses
 	globalThis.fetch = async (url, init) => { calls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null }); return Response.json({ ok: true }); };
 	const root = createRoot(document.querySelector("#root")!);
 	try {
-		await act(async () => { root.render(<ActivitySection feed={activityFeed()} />); });
+		await act(async () => { root.render(<ActivitySection feed={activityFeed("default")} />); });
 		assert.match(document.body.textContent!, /Panel fixture · registered-worker/);
 		const detail = document.querySelector("button[aria-expanded]")!;
 		await act(async () => { detail.dispatchEvent(new window.Event("click", { bubbles: true })); });
@@ -268,7 +268,7 @@ test("ActivityProvider refreshes worker rows from activity-changed without polli
 	Object.assign(globalThis, globals);
 	const oldFetch = globalThis.fetch;
 	let fetches = 0;
-	globalThis.fetch = async () => { fetches++; return Response.json(activityFeed()); };
+	globalThis.fetch = async () => { fetches++; return Response.json(activityFeed("default")); };
 	const frames = new Map<string, (data: string) => void>();
 	const connect = () => ({ close() {}, onOpen() {}, onEvent(name: string, callback: (data: string) => void) { frames.set(name, callback); } });
 	const forward = subscribe(event => { if (event.type === "activity-changed") frames.get(event.type)?.("{}"); });

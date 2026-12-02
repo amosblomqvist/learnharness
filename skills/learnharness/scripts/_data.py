@@ -11,10 +11,19 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
 sys.dont_write_bytecode = True
+
+
+# Native session format this reader understands (the app writes 2; it differs
+# from 1 only in the side-question ledger, which is preserved as stored).
+SUPPORTED_CHAT_VERSION = 2
+DEFAULT_PROJECT_ID = "default"
+DEFAULT_PROJECT_NAME = "Default"
+PROJECT_ID_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
 
 
 class DataError(Exception):
@@ -85,7 +94,7 @@ def read_json(root: Path, relative: str | Path, *, missing: Any = None) -> Any:
 
 
 def read_chat(root: Path, session_id: str) -> dict[str, Any]:
-    """Read a native v1 session; refuse unsupported formats rather than migrate."""
+    """Read a native v1 or v2 session; refuse newer formats rather than migrate."""
     if not session_id or session_id in {".", ".."} or any(char in session_id for char in ("/", "\\", "\x00")):
         raise DataError("Use a session ID from sessions.py list, not a filesystem path.")
     relative = Path("chats") / f"{session_id}.json"
@@ -96,9 +105,9 @@ def read_chat(root: Path, session_id: str) -> dict[str, Any]:
         raise DataError(f"Session {session_id} is not a JSON object.")
     version = record.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, (int, float)):
-        raise DataError(f"Session {session_id} has an invalid version; this reader supports native format 1.")
-    if version > 1:
-        raise DataError(f"Session {session_id} uses format {version}; this reader supports 1. Update the skill; no migration was attempted.")
+        raise DataError(f"Session {session_id} has an invalid version; this reader supports native formats 1 and 2.")
+    if version > SUPPORTED_CHAT_VERSION:
+        raise DataError(f"Session {session_id} uses format {version}; this reader supports up to {SUPPORTED_CHAT_VERSION}. Update the skill; no migration was attempted.")
     if record.get("id") != session_id:
         raise DataError(f"Session filename/ID mismatch: {session_id}.")
     if not all(isinstance(record.get(key), str) for key in ("title", "createdAt", "updatedAt")):
@@ -110,13 +119,66 @@ def read_chat(root: Path, session_id: str) -> dict[str, Any]:
         if not isinstance(message, dict) or not isinstance(message.get("role"), str):
             raise DataError(f"Session {session_id}, message {index}: unsupported message shape.")
         if "parts" in message and "content" not in message:
-            raise DataError(f"Session {session_id} uses the older UIMessage/parts format. This skill reads native v1 records only; inspect the source JSON read-only.")
+            raise DataError(f"Session {session_id} uses the older UIMessage/parts format. This skill reads native records only; inspect the source JSON read-only.")
     return record
+
+
+def read_projects(root: Path) -> dict[str, Any]:
+    """The project registry as {"current": id, "names": {id: name}}.
+
+    A missing file means only the default project, as in the app. The default
+    project is always present. Nothing is created.
+    """
+    names = {DEFAULT_PROJECT_ID: DEFAULT_PROJECT_NAME}
+    registry = read_json(root, "projects.json", missing=None)
+    if registry is None:
+        return {"current": DEFAULT_PROJECT_ID, "names": names}
+    if not isinstance(registry, dict):
+        raise DataError("projects.json is not a JSON object.")
+    version = registry.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise DataError("projects.json has no valid version.")
+    if version > 1:
+        raise DataError(f"projects.json uses format {version}; this reader supports 1. Update the skill; no migration was attempted.")
+    entries = registry.get("projects")
+    if not isinstance(entries, list):
+        raise DataError("projects.json has no project list.")
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not isinstance(entry.get("name"), str):
+            raise DataError("projects.json has an invalid project record.")
+        names[entry["id"]] = entry["name"]
+    current = registry.get("current")
+    return {"current": current if isinstance(current, str) and current in names else DEFAULT_PROJECT_ID, "names": names}
+
+
+def resolve_project(root: Path, requested: str | None) -> tuple[str, str]:
+    """(id, name) of the requested project, or of the current one when none is named."""
+    registry = read_projects(root)
+    project = registry["current"] if requested is None else requested
+    if requested is not None and PROJECT_ID_PATTERN.fullmatch(requested) is None:
+        raise DataError(f"Not a project ID: {requested!r}. Use an ID from projects.json (the default project is '{DEFAULT_PROJECT_ID}').")
+    if project not in registry["names"]:
+        known = ", ".join(sorted(registry["names"]))
+        raise DataError(f"Unknown project: {project}. Known projects: {known}.")
+    return project, registry["names"][project]
+
+
+def graph_directory(project_id: str) -> str:
+    """Data-relative graph folder: the default project keeps graph/, the others use projects/<id>/graph/."""
+    if project_id == DEFAULT_PROJECT_ID:
+        return "graph"
+    if PROJECT_ID_PATTERN.fullmatch(project_id) is None:
+        raise DataError(f"Not a project ID: {project_id!r}.")
+    return f"projects/{project_id}/graph"
+
+
+def add_project_argument(parser: argparse.ArgumentParser, what: str) -> None:
+    parser.add_argument("--project", metavar="ID", help=what)
 
 
 def add_common_arguments(parser: argparse.ArgumentParser) -> None:
     """Common CLI options precede the subcommand, as shown in SKILL.md."""
-    parser.add_argument("--data-dir", metavar="PATH", help="LearnHarness data root (contains chats/ and/or graph/); default: normal desktop location")
+    parser.add_argument("--data-dir", metavar="PATH", help="LearnHarness data root (contains chats/ and/or graph/, projects.json and projects/ when projects are used); default: normal desktop location")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown", help="Output format (default: markdown)")
 
 

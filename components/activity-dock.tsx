@@ -61,6 +61,8 @@ export interface FeedExtraction {
 	/** Unique row id (source id, or "src#i" for chunk jobs). */
 	id: string;
 	chatId: string;
+	/** The project whose graph the run writes; the feed lists every project's runs. */
+	projectId?: string;
 	part?: { i: number; n: number };
 	title: string;
 	phase: string;
@@ -194,6 +196,8 @@ export interface ActivityBlob {
 	phase?: string;
 	title: string;
 	chatId?: string;
+	/** An extraction's project: the same notes path can run in two projects. */
+	projectId?: string;
 	/** ms epoch — blobs order oldest-first and elapsed counts from it. */
 	startedAt: number;
 	/** Inferred USD cost (jobCost) — null renders "—". */
@@ -278,6 +282,7 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			phase: run.phase,
 			title: run.title,
 			chatId: run.chatId,
+			...(run.projectId === undefined ? {} : { projectId: run.projectId }),
 			startedAt: run.startedAt,
 			cost: null, // extraction runs don't ride the money channel (v1)
 			context: null,
@@ -350,6 +355,8 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 					// Extractions abort by SOURCE id (chatId) — chunk rows share one
 					// source and die together.
 					id: blob.process === "extraction" ? blob.chatId : blob.id,
+					// The same source id can run in two projects: name the one.
+					...(blob.process === "extraction" && blob.projectId ? { projectId: blob.projectId } : {}),
 				}),
 			});
 			if (!res.ok) {

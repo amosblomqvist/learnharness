@@ -13,6 +13,7 @@ import {
 	type MemoryOpResult,
 } from "../../core/memory.ts";
 import type { MemoryStore } from "../../core/ports.ts";
+import { projectIdOf } from "../../core/contracts/projects.ts";
 
 /**
  * THE MEMORY TOOLS (personal memory): two-level reading for every agent
@@ -22,12 +23,28 @@ import type { MemoryStore } from "../../core/ports.ts";
  *
  * Reads are LIVE (the store's current state), not the session's snapshot:
  * a topic renamed or deleted since the snapshot answers with the current
- * index instead of failing.
+ * index instead of failing. Reads and writes see one project's view: the
+ * shared Profile and that project's topics.
  */
 
 /** What the memory tools close over. The agent layer never imports a store. */
 export interface MemoryToolContext {
 	memoryStore: MemoryStore;
+	/** The project whose view the tools work in, asked on every call: a
+	 *  session's project is its record's, which a move can change. */
+	projectId: () => string;
+}
+
+/** A session's project as the memory tools ask for it: its record's at each
+ *  call, so a session moved to another project reads and writes the new
+ *  one. `fallback` (the record a turn started from) answers once the record
+ *  is gone; with neither, the default project. */
+export function sessionProject(
+	chats: { getChat(id: string): { projectId?: string } | null },
+	chatId: string,
+	fallback?: { projectId?: string },
+): () => string {
+	return () => projectIdOf(chats.getChat(chatId) ?? fallback);
 }
 
 /**
@@ -49,7 +66,7 @@ export function memoryReadTool(ctx: MemoryToolContext, options: { ids?: boolean 
 				: "Read the topics that bear on what this session is about; skip the rest."),
 		parameters: memoryReadInputSchema,
 		execute: serverExecute("memory_read", memoryReadInputSchema, async ({ topic }): Promise<string> =>
-			readMemory(ctx.memoryStore.read(), topic, { ids })),
+			readMemory(ctx.memoryStore.read(), ctx.projectId(), topic, { ids })),
 	};
 }
 
@@ -73,6 +90,7 @@ export interface MemoryWriteContext extends MemoryToolContext {
 export function commitMemoryOps(ctx: MemoryWriteContext, operations: readonly MemoryOp[]): { text: string; results: MemoryOpResult[]; changed: boolean } {
 	const outcome = applyMemoryOps(ctx.memoryStore.read(), operations, {
 		actor: ctx.actor,
+		projectId: ctx.projectId(),
 		limits: ctx.limits(),
 		now: (ctx.now ?? (() => new Date().toISOString()))(),
 		...(ctx.chatId ? { chatId: ctx.chatId } : {}),

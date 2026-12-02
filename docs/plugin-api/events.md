@@ -71,6 +71,7 @@ export interface ServerEvents {
         chatId: string;
     };
     "memory-changed": Record<string, never>;
+    "projects-changed": Record<string, never>;
     "plugins-changed": Record<string, never>;
     "plugin-message": {
         pluginId: string;
@@ -105,6 +106,7 @@ export interface ServerEvents {
 - ["question-assist-changed"](#serverevents-question-assist-changed)
 - ["question-assist-changed".chatId](#serverevents-question-assist-changedchatid)
 - ["memory-changed"](#serverevents-memory-changed)
+- ["projects-changed"](#serverevents-projects-changed)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["plugin-message"](#serverevents-plugin-message)
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
@@ -302,6 +304,16 @@ Personal memory changed (any writer). Refetch GET /api/memory.
 
 ```ts
 "memory-changed": Record<string, never>;
+```
+
+### ServerEvents "projects-changed"
+
+The project registry changed (a project created, renamed, its
+instructions edited or deleted, or the current project switched).
+Refetch GET /api/projects.
+
+```ts
+"projects-changed": Record<string, never>;
 ```
 
 ### ServerEvents "plugins-changed"

@@ -1,4 +1,4 @@
-import { deleteGraphNode } from "@/src/server";
+import { deleteGraphNode, projectFromQuery } from "@/src/server";
 
 /**
  * DELETE /api/graph/nodes/[id] — single-node deletion, FULL DEATH (owner
@@ -15,11 +15,15 @@ import { deleteGraphNode } from "@/src/server";
  * to another session), the UI retries once the dock drains. No turn/jobs
  * gates: they never write the graph ledgers, and this orchestration is
  * synchronous end to end — nothing interleaves. The response carries what
- * was removed plus the new graphRevision (the refetch signal).
+ * was removed plus the new graphRevision (the refetch signal). The node is
+ * looked up in one project's graph: ?projectId= (absent: the current
+ * project), and only that project's runs block it.
  */
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	const outcome = deleteGraphNode(id);
+	const project = projectFromQuery(req);
+	if (!project.ok) return Response.json({ error: project.error, code: "project_not_found" }, { status: project.status });
+	const outcome = deleteGraphNode(project.projectId, id);
 	if (!outcome.ok) {
 		return Response.json({ error: outcome.error, code: outcome.code }, { status: outcome.status });
 	}

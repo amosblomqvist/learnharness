@@ -475,6 +475,7 @@ Public SDK type, exported as `PluginKnowledgePickerProps`. Import with `import t
 export interface PluginKnowledgePickerProps {
     value: readonly string[];
     onChange: PluginUiCallback<readonly string[]>;
+    onProject?: PluginUiCallback<string>;
     disabled?: boolean;
 }
 ```
@@ -485,6 +486,7 @@ export interface PluginKnowledgePickerProps {
 
 - [value](#pluginknowledgepickerprops-value)
 - [onChange](#pluginknowledgepickerprops-onchange)
+- [onProject](#pluginknowledgepickerprops-onproject)
 - [disabled](#pluginknowledgepickerprops-disabled)
 
 ### PluginKnowledgePickerProps value
@@ -497,6 +499,16 @@ value: readonly string[];
 
 ```ts
 onChange: PluginUiCallback<readonly string[]>;
+```
+
+### PluginKnowledgePickerProps onProject
+
+Called with the id of the project whose graph the picker shows, each time
+the picker opens and once its graph has loaded. Selected ids belong to that
+project: pass it as projectId to learning.graph() / readGraphFile().
+
+```ts
+onProject?: PluginUiCallback<string>;
 ```
 
 ### PluginKnowledgePickerProps disabled
@@ -1132,6 +1144,8 @@ mountThinkingPicker(container: HTMLElement, props: PluginThinkingPickerProps, op
 Mount the native knowledge-selection bubble/Chains picker. Reflect onChange
 immediately via the returned handle; Done/X/Escape do not discard selection.
 Host manages origin, focus and selector lifetime; no graph-write API is added.
+The picker shows the graph of the project this window shows; onProject names
+it, and a project switch closes the picker and discards its cached graph.
 
 ```ts
 mountKnowledgePicker(container: HTMLElement, props: PluginKnowledgePickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginKnowledgePickerProps>;

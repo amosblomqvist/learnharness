@@ -10,6 +10,7 @@ import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { ProjectInstructionsSnapshot } from "./projects.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -63,6 +64,12 @@ export interface ChatRecord {
 	 * the session's life. Absent on sessions created with memory off or
 	 * empty, and on intake sessions, which read memory live. */
 	memorySnapshot?: MemorySnapshot;
+	/** The project this session belongs to (contracts/projects.ts); absent
+	 * means the default project. */
+	projectId?: string;
+	/** The project's instructions frozen at creation (re-stamped only on a
+	 * move); absent when the project had none. */
+	projectInstructions?: ProjectInstructionsSnapshot;
 	/** Durable clarification threads. Each explanation and associated check
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
@@ -456,6 +463,9 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	/** Normalized project (an absent record field reads as the default
+	 * project, contracts/projects.ts). */
+	projectId: string;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;
 	 * plan ends at the first node-tagged teaching question call, not its answer. */

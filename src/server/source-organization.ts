@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { stores } from "./stores.ts";
+import { graphStoreFor, sourceOrganizationStoreFor, stores } from "./stores.ts";
 import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/ports.ts";
 import { getGraph } from "../core/graph.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
@@ -10,12 +10,16 @@ import {
 
 export class SourceOrganizationInputError extends Error {}
 
-export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: GraphStore; sourceOrganizationStore: SourceOrganizationStore }) {
+/** One project's source directory: its sessions, its imported notes and
+ *  its folders (graphStore and sourceOrganizationStore are the project's). */
+export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: GraphStore; sourceOrganizationStore: SourceOrganizationStore; projectId: string }) {
 	const freshFolder = () => ({ id: `folder_${randomUUID()}`, createdAt: new Date().toISOString() });
 	function read(): SourceDirectory {
 		const organization = deps.sourceOrganizationStore.read();
 		const entries = new Map<string, SourceEntry>();
-		for (const c of deps.chatStore.listChats()) entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
+		for (const c of deps.chatStore.listChats()) {
+			if (c.projectId === deps.projectId) entries.set(c.id, { id: c.id, kind: "chat", chatKind: c.kind, label: c.title, createdAt: c.createdAt });
+		}
 		for (const s of deps.graphStore.readSources()) entries.set(s.id, {
 			id: s.id, kind: "notes", label: placementOf(organization, s.id)?.name ?? sourceFileLabel(s.filePath),
 			filePath: s.filePath, createdAt: s.importedAt,
@@ -69,7 +73,22 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 	return { read, change, registerImport };
 }
 
-export const sourceDirectory = createSourceDirectory(stores);
+export type SourceDirectoryService = ReturnType<typeof createSourceDirectory>;
+
+const directories = new Map<string, SourceDirectoryService>();
+/** One project's source directory (cached, like its stores). */
+export function sourceDirectoryFor(projectId: string): SourceDirectoryService {
+	let directory = directories.get(projectId);
+	if (!directory) {
+		directories.set(projectId, directory = createSourceDirectory({
+			chatStore: stores.chatStore,
+			graphStore: graphStoreFor(projectId),
+			sourceOrganizationStore: sourceOrganizationStoreFor(projectId),
+			projectId,
+		}));
+	}
+	return directory;
+}
 
 /** Bound actual JSON bytes as well as declared size; never buffer an unbounded
  * operation body. A cancelled tee must not delay the refusal. */

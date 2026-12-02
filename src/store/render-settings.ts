@@ -1,6 +1,8 @@
 /**
  * Server-side persistence for the graph render settings (the settings-panel
- * controls): data/render-settings.json — read-modify-write, NOT a ledger.
+ * controls): data/graph/render-settings.json — read-modify-write, NOT a
+ * ledger. One file for every project: it lives in the default project's
+ * graph directory, under that directory's format stamp.
  *
  * The shape, defaults, and sanitizer live in src/core/render-settings.ts
  * (pure, shared with the client); this module only moves bytes. Whatever
@@ -11,14 +13,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { RENDER_SETTINGS_FILE } from "../../config.ts";
+import { GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE } from "../../config.ts";
 import { DEFAULT_RENDER_SETTINGS, sanitizeRenderSettings, type GraphRenderSettings } from "../core/render-settings.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /** The persisted settings, or null when no file exists yet (first boot). */
 export function readRenderSettings(): GraphRenderSettings | null {
-	assertGraphFormat(); // honest refusal on a newer-stamped data dir
+	assertGraphFormat(GRAPH_FORMAT_FILE); // honest refusal on a newer-stamped data dir
 	let raw: string;
 	try {
 		raw = fs.readFileSync(RENDER_SETTINGS_FILE, "utf-8");
@@ -36,7 +38,7 @@ export function readRenderSettings(): GraphRenderSettings | null {
 export function writeRenderSettings(raw: unknown): GraphRenderSettings {
 	const settings = sanitizeRenderSettings(raw);
 	fs.mkdirSync(path.dirname(RENDER_SETTINGS_FILE), { recursive: true });
-	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	ensureGraphFormat(GRAPH_FORMAT_FILE); // the lazy format stamp (graph-format.ts)
 	writeFileAtomicSync(RENDER_SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
 	return settings;
 }

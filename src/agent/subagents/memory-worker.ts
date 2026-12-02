@@ -7,6 +7,7 @@ import { healToolRecord } from "../tools/heal.ts";
 import { toToolResult } from "../tool-execute.ts";
 import { serializeForSummary } from "../../core/compaction.ts";
 import type { CallUsage, ChatRecord } from "../../core/contracts/chat.ts";
+import { projectIdOf } from "../../core/contracts/projects.ts";
 import {
 	isMemoryEmpty,
 	memoryOpsInputSchema,
@@ -32,10 +33,12 @@ import { ModelsNotConfiguredError, ProviderKeyMissingError, ROLE_SLOT, type Mode
  * failed or aborted batch leaves the watermark where it was, so the next
  * trigger retries it.
  *
- * It sees the Profile and the topic index, reads topics on demand, and
- * writes as actor "worker": entries the learner wrote or edited are
- * protected by the reducer, not by this module. Background work: it runs
- * on the cheap slot and takes worker-admission permits like the extractor.
+ * It sees the Profile and the topic index of the session's project, reads
+ * topics on demand, and writes as actor "worker": entries the learner wrote
+ * or edited are protected by the reducer, not by this module. The project is
+ * read from the session's record before EVERY batch, so the batches after a
+ * move land in the new project. Background work: it runs on the cheap slot
+ * and takes worker-admission permits like the extractor.
  */
 
 export const MEMORY_WORKER_INSTRUCTIONS = `You maintain a learner's long-term memory for a tutoring app. You are given the Profile, the topic index, and a new stretch of one tutoring session. Decide what, if anything, in memory should change, and submit operations with \`submit_memory_ops\`.
@@ -48,6 +51,7 @@ Memory is read by tutors at the start of future sessions. It should hold durable
 - An observation needs evidence in the transcript: what the learner wrote, answered or reasoned. One slip is not a pattern; a repeated confusion, or a clearly demonstrated strength, is.
 - Don't record what the tutor explained, the session's topic list, or anything true only for this session.
 - One fact per entry, one or two sentences, at most 600 characters, in the language the learner uses.
+- Topics belong to the current project and the Profile to every project: cross-subject facts and general learning preferences go in the Profile, subject-specific notes in this project's topics.
 - Put subject-specific observations in that subject's topic, creating it if needed. Keep topics narrow, and keep each description to one line that tells a tutor whether to open it. If a write is rejected because a topic is full, split the topic or merge entries, then retry.
 - Entries marked [user] were written or edited by the learner. Never change or delete them; if the transcript contradicts one, add a separate entry saying so.
 - Never record credentials, contact details, health, finances or anything unrelated to learning.`;
@@ -185,9 +189,10 @@ export function createMemoryWorker(deps: MemoryWorkerDeps): MemoryWorker {
 		deps.memoryStore.write({ ...state, sessions: { ...state.sessions, [chatId]: { lastMessageId, at: now() } } });
 	}
 
-	/** One batch: a short agent loop that ends on a submission with nothing rejected. */
-	async function runBatch(chatId: string, title: string, batch: LhMessage[], engine: PiEngine, signal: AbortSignal): Promise<number> {
-		const writer: MemoryWriteContext = { memoryStore: deps.memoryStore, limits: deps.limits, actor: "worker", chatId, now };
+	/** One batch: a short agent loop that ends on a submission with nothing
+	 *  rejected. Its index, reads and writes all stay in `projectId`. */
+	async function runBatch(chatId: string, projectId: string, title: string, batch: LhMessage[], engine: PiEngine, signal: AbortSignal): Promise<number> {
+		const writer: MemoryWriteContext = { memoryStore: deps.memoryStore, projectId: () => projectId, limits: deps.limits, actor: "worker", chatId, now };
 		let submitted = false;
 		let clean = false;
 		let applied = 0;
@@ -214,7 +219,7 @@ export function createMemoryWorker(deps: MemoryWorkerDeps): MemoryWorker {
 				role: "memoryWorker",
 				engine,
 				systemPrompt: MEMORY_WORKER_INSTRUCTIONS,
-				prompt: memoryWorkerPrompt(renderMemoryIndex(deps.memoryStore.read(), { ids: true }), title, serializeForSummary(batch)),
+				prompt: memoryWorkerPrompt(renderMemoryIndex(deps.memoryStore.read(), projectId, { ids: true }), title, serializeForSummary(batch)),
 				abortSignal: signal,
 				maxTurns: WORKER_MAX_TURNS,
 				chatId,
@@ -238,6 +243,7 @@ export function createMemoryWorker(deps: MemoryWorkerDeps): MemoryWorker {
 		const state = deps.memoryStore.read();
 		// The worker maintains a memory that exists: it does not start one.
 		// Building it is the intake's job, or the learner's own first entry.
+		// The whole memory counts, not just the session's project.
 		if (isMemoryEmpty(state)) return outcome;
 		const { start, skipTo } = unprocessedStart(record, state, chatId);
 		if (skipTo !== undefined) {
@@ -250,9 +256,11 @@ export function createMemoryWorker(deps: MemoryWorkerDeps): MemoryWorker {
 		const engine = readyEngine();
 		for (const batch of memoryBatches(pending, budget)) {
 			signal.throwIfAborted();
-			// The session can be deleted while its batches run.
-			if (!deps.chatStore.getChat(chatId)) break;
-			outcome.applied += await runBatch(chatId, record.title, batch, engine, signal);
+			// The session can be deleted while its batches run, or moved to
+			// another project: each batch writes where the session is now.
+			const current = deps.chatStore.getChat(chatId);
+			if (!current) break;
+			outcome.applied += await runBatch(chatId, projectIdOf(current), record.title, batch, engine, signal);
 			setWatermark(chatId, batch.at(-1)!.id);
 			outcome.batches++;
 		}

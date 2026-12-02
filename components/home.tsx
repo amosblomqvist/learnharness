@@ -22,6 +22,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
+import { useProject } from "@/components/project-context";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -125,6 +126,16 @@ export function Home({
 	const [mode, setMode] = useState<SessionMode>("teach");
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
+	// Picks are propositions of ONE project's graph: another project starts
+	// with none, and the main view below remounts on the project.
+	const { current: projectId } = useProject();
+	const shownProject = useRef(projectId);
+	useEffect(() => {
+		if (shownProject.current === projectId) return;
+		shownProject.current = projectId;
+		setPracticeProps([]);
+		setChainSelectOpen(false);
+	}, [projectId]);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
 
@@ -176,6 +187,7 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
+				projectId,
 				...(mode === "teach" ? {} : { kind: mode }),
 				// An intake is about the learner, not a set of propositions:
 				// a pick left over from another mode does not ride it.
@@ -213,6 +225,7 @@ export function Home({
 			<main className="absolute inset-0">
 				{rendering ? (
 					<GraphView
+						key={projectId}
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
@@ -221,6 +234,7 @@ export function Home({
 					/>
 				) : (
 					<MinimalHome
+						key={projectId}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}

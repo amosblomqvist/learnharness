@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { PATHS, GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE } from "../../config.ts";
+import { PATHS, GRAPH_FORMAT_FILE, RENDER_SETTINGS_FILE, graphPaths } from "../../config.ts";
 import packageJson from "../../package.json";
 import { emit, subscribe } from "../core/events.ts";
 import { createPluginAgentService } from "../agent/plugin-agents.ts";
@@ -19,7 +19,8 @@ import { createPluginHost } from "./plugin-host.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
 import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
-import { stores } from "./stores.ts";
+import { graphStoreFor, stores } from "./stores.ts";
+import { resolveProjectId } from "./projects.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { compactionInFlight } from "./compaction.ts";
 
@@ -35,20 +36,36 @@ type Host = ReturnType<typeof createPluginHost>;
 interface Runtime { host: Host; ready: Promise<void> }
 interface PluginGlobal { __lhPlugins?: Runtime }
 
+/** The project a plugin read targets: the current one when it names none. */
+function pluginProject(projectId: string | undefined): string {
+	const resolved = resolveProjectId(projectId);
+	if (!resolved.ok) throw new Error("Unknown project");
+	return resolved.projectId;
+}
+
+/** The learning data plugins read, wired to the real stores. A plugin may name a
+ * project; without one, graph reads follow the current project, per call.
+ * Render settings are one file for every project. */
+export function createServerLearningData() {
+	return createPluginLearningData({
+		directory: PATHS.data, chatStore: stores.chatStore, graphStore: (projectId) => graphStoreFor(pluginProject(projectId)),
+		isBusy: isTurnRunning, isCompacting: compactionInFlight,
+		readMetadata(name, projectId) {
+			const project = pluginProject(projectId);
+			const format = name === "format.json" ? graphPaths(project).format : GRAPH_FORMAT_FILE;
+			assertGraphFormat(format);
+			try { return JSON.parse(fs.readFileSync(name === "format.json" ? format : RENDER_SETTINGS_FILE, "utf8")); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+		},
+	});
+}
+
 /** Single composition for every Next entry. Importing this module does not load
  * plugin code or touch plugin storage; instrumentation (or a route) initializes it. */
 function runtime(): Runtime {
 	const global = globalThis as typeof globalThis & PluginGlobal;
 	if (global.__lhPlugins) return global.__lhPlugins;
-	const learning = createPluginLearningData({
-		directory: PATHS.data, chatStore: stores.chatStore, graphStore: stores.graphStore,
-		isBusy: isTurnRunning, isCompacting: compactionInFlight,
-		readMetadata(name) {
-			assertGraphFormat();
-			try { return JSON.parse(fs.readFileSync(name === "format.json" ? GRAPH_FORMAT_FILE : RENDER_SETTINGS_FILE, "utf8")); }
-			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-		},
-	});
+	const learning = createServerLearningData();
 	const installationErrors: Record<string, string> = Object.create(null);
 	const host = createPluginHost({
 		directory: pluginDirectory, core, appVersion: packageJson.version, installationErrors,

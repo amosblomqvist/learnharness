@@ -357,7 +357,7 @@ plugin owns values and persistence; feed accepted values back through `update`.
 | --- | --- |
 | `mountModelPicker` | `value: {provider,id} \| undefined`, `onChange`, optional `disabled` |
 | `mountThinkingPicker` | `model`, `value: ThinkingLevel \| undefined`, `onChange`, optional `disabled` |
-| `mountKnowledgePicker` | `value: readonly string[]`, `onChange`, optional `disabled` |
+| `mountKnowledgePicker` | `value: readonly string[]`, `onChange`, optional `onProject`, optional `disabled` |
 | `mountComposer` | `value`, `onChange`, `onSend`; optional `busy`, `onStop`, `canSend`, `placeholder`, `autoFocus` |
 | `mountDictation` | `onTranscript`, optional `disabled`; extra handle methods `toggle`, `finish`, `cancel` |
 | `mountStandardComposer` | `{composer,model,thinking,dictation}` using independent control props |
@@ -440,6 +440,9 @@ origins open a full-viewport modal with their parent painted but inert. Origin/w
 lifetime, focus restoration and stale-load protection are host-owned, not plugin props.
 Only one selector is active. The existing user-driven source rename/folder/drag operations
 remain available; management Delete does not. This is not a backend graph-write API.
+Picked IDs belong to the project whose graph the picker showed: `onProject(projectId)` names
+it each time the picker opens, so pass it to `learning.graph(projectId)` and
+`readGraphFile(name, projectId)`. Switching project closes the picker and drops its cache.
 
 **Dialogs and surfaces.** `content` is an HTMLElement or signal-scoped mount with sync/
 async cleanup. Both require accessible titles but render no host title row; plugins own
@@ -519,9 +522,9 @@ writes for important plugin-owned state under `ctx.dataDirectory`.
 | Member | Meaning |
 | --- | --- |
 | `directory` | Learning-data path, not a credential path |
-| `listSessions()`, `getSession(id)` | Summaries and complete native records |
-| `graph()` | Current graph projection |
-| `readGraphFile(name)` | Host-interpreted ledgers, sources, positions, format/render metadata; sources are a record array |
+| `listSessions()`, `getSession(id)` | Summaries (every project's, each with its `projectId`) and complete native records |
+| `graph(projectId?)` | One project's graph projection; defaults to the project the app shows |
+| `readGraphFile(name, projectId?)` | Host-interpreted ledgers, sources, positions, format/render metadata of one project (default: the current one); sources are a record array |
 
 Read transcripts for learner answers/thinking/mistakes: the graph is extracted from
 teacher prose, not a complete learner-response record. Cross-file reads are not

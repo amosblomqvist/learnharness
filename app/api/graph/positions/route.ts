@@ -8,17 +8,22 @@
  *
  *   PUT → 200 {positions: {...}} with whatever survived sanitizing
  *         (empty object = nothing written).
+ *
+ * One project's layout: ?projectId= (absent: the current project) — the
+ * body stays the bare positions map.
  */
-import { commitPositions } from "@/src/server";
+import { commitPositions, projectFromQuery } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 export async function PUT(request: Request) {
+	const project = projectFromQuery(request);
+	if (!project.ok) return Response.json({ error: project.error }, { status: project.status });
 	let body: unknown;
 	try {
 		body = await request.json();
 	} catch {
 		return Response.json({ error: "invalid JSON body" }, { status: 400 });
 	}
-	return Response.json({ positions: commitPositions(body) });
+	return Response.json({ positions: commitPositions(project.projectId, body) });
 }
