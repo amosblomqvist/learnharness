@@ -18,8 +18,8 @@ import {
  * dispatch 2026-09-24): the sidebar context-menu block (numbers + the
  * manual Extract affordance) and the chat top bar's ring meter. The pure
  * folds and the presentational bodies are pinned here. The ring's live
- * chains (popover-open read, Extract now, the 2s running poll) mount in
- * coverage-ring-extract.test.tsx; the menu block's live chains, the
+ * chains (popover-open read, Extract now, the 2s running poll) and the
+ * menu block's Extract chain mount in coverage-ring-extract.test.tsx; the
  * turn-settle bump and the settings signal have no live test.
  */
 
@@ -145,6 +145,25 @@ describe("CoverageMenuBody — the context-menu block", () => {
 		assert.ok(html.includes('data-testid="ctx-coverage-running"'), "the optimistic state shows at once");
 		assert.match(html, />Running</);
 	});
+
+	it("refused (owner, 2026-12-02): the numbers, 'Extraction couldn't start', Extract offered again", () => {
+		const html = renderToStaticMarkup(
+			<CoverageMenuBody coverage={coverage()} extracting={false} refused onExtract={() => {}} />,
+		);
+		assert.match(html, /<span role="alert" data-testid="ctx-coverage-refused"[^>]*>Extraction couldn&#x27;t start<\/span>/);
+		assert.match(html, /2k tok uncovered/);
+		assert.ok(html.includes(">Extract</button>"));
+		assert.ok(!html.includes('disabled=""'));
+	});
+
+	it("refused, then busy or nothing left uncovered: the line yields", () => {
+		for (const [over, extracting] of [[{ running: true }, false], [{}, true], [{ uncoveredTokens: 0, uncoveredCount: 0 }, false]] as const) {
+			const html = renderToStaticMarkup(
+				<CoverageMenuBody coverage={coverage(over)} extracting={extracting} refused onExtract={() => {}} />,
+			);
+			assert.ok(!html.includes("ctx-coverage-refused"), JSON.stringify({ over, extracting }));
+		}
+	});
 });
 
 describe("CoverageRingGlyph — the donut", () => {
@@ -233,5 +252,22 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 		const { tag, label } = extractButton(detail({ coveredCount: 12, uncoveredCount: 0, uncoveredTokens: 0 }));
 		assert.equal(label, "Extract now");
 		assert.ok(tag.includes('disabled=""'));
+	});
+
+	it("refused (owner, 2026-12-02): 'Extraction couldn't start' above an Extract now offered again", () => {
+		const refused = (over: Partial<SessionCoverage> = {}, extracting = false) =>
+			renderToStaticMarkup(
+				<CoverageRingDetail coverage={coverage(over)} chunkTokens={4096} extracting={extracting} refused onExtract={() => {}} />,
+			);
+		const html = refused();
+		assert.match(html, /<p role="alert" data-testid="coverage-ring-refused"[^>]*>Extraction couldn&#x27;t start<\/p><button/);
+		const { tag, label } = extractButton(html);
+		assert.equal(label, "Extract now");
+		assert.ok(!tag.includes('disabled=""'));
+		assert.ok(!html.includes('data-testid="coverage-ring-running"'));
+		assert.ok(!detail().includes("coverage-ring-refused"), "not refused: no line");
+		assert.ok(!refused({ running: true }).includes("coverage-ring-refused"), "a run in flight: the line yields");
+		assert.ok(!refused({}, true).includes("coverage-ring-refused"), "a new attempt pending: the line yields");
+		assert.ok(!refused({ uncoveredCount: 0, uncoveredTokens: 0 }).includes("coverage-ring-refused"), "nothing left: the line yields");
 	});
 });

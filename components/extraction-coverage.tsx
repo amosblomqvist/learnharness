@@ -29,7 +29,9 @@ import { resolveSettings } from "@/src/core";
  * (409 = already running, BENIGN — the trigger raced us; the dock's
  * start-site nudge seam refreshes either way), behind both surfaces: the
  * menu block's Extract and the ring popover's Extract now (owner,
- * 2026-12-01).
+ * 2026-12-01). Both stand down at the coverage read right after the POST,
+ * and both say "Extraction couldn't start" when an accepted run never
+ * registered (owner, 2026-12-02).
  */
 
 /** Client-safe mirror of the server's SessionCoverage (src/server/chats.ts
@@ -85,22 +87,56 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 }
 
 /** The manual-extract seam, shared by both surfaces. 409 is BENIGN (the
- *  run is already in flight) — returns "running" so the caller flips to the
- *  optimistic/running state instead of an error. Returns false only on a
- *  real failure, where the caller reverts. */
-async function requestExtract(chatId: string): Promise<boolean> {
+ *  run is already in flight) — "running", not an error. An accepted (202)
+ *  run the route found unregistered as it answered (`registered: false`:
+ *  refused before any batch, or nothing to do) is "unregistered". "failed"
+ *  only on a real failure (transport, 4xx/5xx), where the caller reverts. */
+async function requestExtract(chatId: string): Promise<"started" | "unregistered" | "running" | "failed"> {
 	try {
 		const res = await fetch("/api/graph/coverage/extract", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ chatId }),
 		});
-		if (!res.ok && res.status !== 409) return false;
-		return true; // 202 started, or 409 already-running — both "running"
+		if (res.status === 409) return "running";
+		if (!res.ok) return "failed";
+		const body = (await res.json().catch(() => null)) as { registered?: unknown } | null;
+		return body?.registered === false ? "unregistered" : "started";
 	} catch {
-		return false;
+		return "failed";
 	}
 }
+
+/** Nothing left to extract: the surfaces' resting state. */
+function fullyCovered(coverage: SessionCoverage): boolean {
+	return coverage.uncoveredTokens === 0 && coverage.uncoveredCount === 0;
+}
+
+/** Extract, as both surfaces run it (the stand-down rule, owner
+ *  2026-12-02): the POST, the dock nudge once the run is registered, then
+ *  ONE coverage read — the truth the optimistic "Running" stands down at.
+ *  The pipeline registers a run before its first await, so the POST
+ *  answers with it registered (a 409 means one already is), and that read
+ *  shows it running, or a run already over. `refused`: the route reported
+ *  the accepted run unregistered (refuseIfStagesUnready in
+ *  src/agent/subagents/extraction.ts — the route only logs the reason) and
+ *  the read still finds something uncovered with nothing running — the
+ *  surfaces say "Extraction couldn't start". A run that registered and
+ *  then failed did start: no line. `coverage` is null when the read failed
+ *  (callers keep what they show; no line either). */
+async function extractAndRead(
+	chatId: string,
+	refreshActivity: () => void,
+): Promise<{ coverage: SessionCoverage | null; refused: boolean }> {
+	const outcome = await requestExtract(chatId);
+	refreshActivity();
+	const coverage = await fetchCoverage(chatId);
+	const refused = outcome === "unregistered" && coverage !== null && !coverage.running && !fullyCovered(coverage);
+	return { coverage, refused };
+}
+
+/** The refused-run line, shared by both surfaces (owner, 2026-12-02). */
+const EXTRACTION_REFUSED_TEXT = "Extraction couldn't start";
 
 // ─── The sidebar context menu's coverage block ──────────────────────────────
 
@@ -111,34 +147,34 @@ async function requestExtract(chatId: string): Promise<boolean> {
  * two session-management actions). Fetched ON MENU OPEN (the block mounts
  * with the menu — on-demand, never eagerly), polled at 2s while a run is
  * in flight so the numbers settle live. No coverage (fetch failed, 404):
- * the whole block renders nothing — no fake zeros.
+ * the whole block renders nothing — no fake zeros. Extract follows the
+ * ring's stand-down rule (extractAndRead, owner 2026-12-02): "Running"
+ * ends at the coverage read right after the POST answers, and a refused
+ * run says so until the next click, or the menu closes or retargets (no
+ * other read lands meanwhile: the poll runs only while a run is in
+ * flight).
  */
 export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	const refreshActivity = useActivity().refresh;
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
-	const [extracting, setExtracting] = useState(false); // optimistic until the server says running
-	const lastUncoveredRef = useRef<number | null>(null);
+	const [extracting, setExtracting] = useState(false); // optimistic until the read after the POST
+	const [refused, setRefused] = useState(false);
+	// The menu retargets another session in place (sidebar.tsx mounts the
+	// block without a key) while a click may be pending: that click's answer
+	// must not land on the new one (the retarget effect below resets it).
+	const chatIdRef = useRef(chatId);
+	chatIdRef.current = chatId;
 
 	const load = useCallback(async () => {
 		const next = await fetchCoverage(chatId);
-		if (next === null) return;
-		// The optimistic state stands down once the server says running, or
-		// once the fold moved coverage (the run finished).
-		if (
-			next.running ||
-			(lastUncoveredRef.current !== null && next.uncoveredTokens !== lastUncoveredRef.current)
-		) {
-			setExtracting(false);
-		}
-		lastUncoveredRef.current = next.uncoveredTokens;
-		setCoverage(next);
+		if (next !== null) setCoverage(next);
 	}, [chatId]);
 
 	// On MENU OPEN (the block mounts with the menu — on-demand, never
 	// eagerly): one read, then the 2s poll below takes over while running.
 	useEffect(() => {
-		lastUncoveredRef.current = null;
 		setExtracting(false);
+		setRefused(false);
 		void load();
 	}, [load]);
 
@@ -149,47 +185,50 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
-		if (coverage?.running !== true && !extracting) return;
+		if (coverage?.running !== true) return;
 		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [load, coverage?.running, extracting]);
+	}, [load, coverage?.running]);
 
 	if (coverage === null) return null;
 
 	const onExtract = async () => {
+		setRefused(false);
 		setExtracting(true);
-		// The dock's start-site nudge (the 202 registers the run before the
-		// response; a 409 means one is already in flight) — refresh so the
-		// run surfaces at once either way.
-		refreshActivity();
-		const started = await requestExtract(chatId);
-		if (!started) setExtracting(false);
-		void load();
+		const read = await extractAndRead(chatId, refreshActivity);
+		if (chatIdRef.current !== chatId) return;
+		if (read.coverage !== null) setCoverage(read.coverage);
+		setRefused(read.refused);
+		setExtracting(false);
 	};
 	return (
 		<CoverageMenuBody
 			coverage={coverage}
 			extracting={extracting}
+			refused={refused}
 			onExtract={() => void onExtract()}
 		/>
 	);
 }
 
 /** The block's presentational core (exported for static-render tests):
- *  the numbers, the running pulse, and the Extract affordance with its
- *  optimistic "Running" state. */
+ *  the numbers, the running pulse, the refused-run line, and the Extract
+ *  affordance with its optimistic "Running" state. */
 export function CoverageMenuBody({
 	coverage,
 	extracting,
+	refused = false,
 	onExtract,
 }: {
 	coverage: SessionCoverage;
-	/** Click-pending (optimistic) until the server says running. */
+	/** Click-pending (optimistic) until the coverage read after the POST. */
 	extracting: boolean;
+	/** The last Extract was accepted but the run never registered. */
+	refused?: boolean;
 	onExtract: () => void;
 }) {
 	const busy = coverage.running || extracting;
-	const complete = coverage.uncoveredTokens === 0 && coverage.uncoveredCount === 0;
+	const complete = fullyCovered(coverage);
 	return (
 		<div data-testid="ctx-coverage" className="flex flex-col gap-1 px-2.5 pt-1 pb-2">
 			{busy ? (
@@ -207,6 +246,11 @@ export function CoverageMenuBody({
 					<span className="tabular-nums text-muted-foreground">
 						{coverage.uncoveredCount} message{coverage.uncoveredCount === 1 ? "" : "s"} unextracted
 					</span>
+				</span>
+			)}
+			{refused && !busy && !complete && (
+				<span role="alert" data-testid="ctx-coverage-refused" className="text-destructive">
+					{EXTRACTION_REFUSED_TEXT}
 				</span>
 			)}
 			<button
@@ -254,10 +298,19 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [open, setOpen] = useState(false);
 	const [extracting, setExtracting] = useState(false); // optimistic until the read after the POST
+	// The last Extract now was refused; cleared by the next click, a read
+	// that finds a run in flight, and closing the popover (the menu block's
+	// state dies with the menu). Not by opening it: a refusal that lands
+	// while the popover is closed shows when it reopens.
+	const [refused, setRefused] = useState(false);
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
-	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), { layerRootRef: panelRef });
+	const close = () => {
+		setOpen(false);
+		setRefused(false);
+	};
+	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, close, { layerRootRef: panelRef });
 
 	// The activity/refresh chain (the dispatch's seam): runs can fire from
 	// OTHER surfaces (the sidebar menu's Extract, the turn pipeline, another
@@ -303,6 +356,11 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 		return () => clearInterval(timer);
 	}, [chatId, coverage?.running]);
 
+	// A run seen in flight (from any surface) makes "couldn't start" stale.
+	useEffect(() => {
+		if (coverage?.running) setRefused(false);
+	}, [coverage?.running]);
+
 	// Popover open: one fresh read, so the numbers are not the last turn
 	// settle's. A failed read keeps the numbers on screen (the poll's rule).
 	useEffect(() => {
@@ -320,19 +378,16 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	// read (no fake zeros — the doctrine).
 	if (graph === null || !graph.enabled || coverage === null) return null;
 
-	// Extract now: the context-menu block's seam and optimistic "Running".
-	// The POST registers the run before it answers (a 409 means one is
-	// already registered), so the read right after it is the truth — the
-	// running flag, or a run already over (a refused one leaves coverage as
-	// it was) — and the optimistic state stands down there. The ring
-	// outlives the popover, so it must not wait for a change that may never
-	// come.
+	// Extract now: the context-menu block's seam, optimistic "Running" and
+	// stand-down rule (extractAndRead): the optimistic state ends at the
+	// read right after the POST. The ring outlives the popover, so it must
+	// not wait for a change that may never come.
 	const onExtract = async () => {
+		setRefused(false);
 		setExtracting(true);
-		await requestExtract(chatId);
-		refreshActivity();
-		const next = await fetchCoverage(chatId);
-		if (next !== null) setCoverage(next);
+		const read = await extractAndRead(chatId, refreshActivity);
+		if (read.coverage !== null) setCoverage(read.coverage);
+		setRefused(read.refused);
 		setExtracting(false);
 	};
 	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
@@ -346,7 +401,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 				<button
 					type="button"
 					data-testid="coverage-ring"
-					onClick={() => setOpen((o) => !o)}
+					onClick={() => (open ? close() : setOpen(true))}
 					aria-expanded={open}
 					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
 				>
@@ -366,6 +421,7 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 						coverage={coverage}
 						chunkTokens={graph.chunkTokens}
 						extracting={extracting}
+						refused={refused}
 						onExtract={() => void onExtract()}
 					/>
 				</div>
@@ -404,21 +460,25 @@ export function CoverageRingGlyph({ fill, running }: { fill: number; running: bo
 /** The popover body (exported for static-render tests): the exact numbers —
  *  covered/uncovered tokens, message coverage, the threshold, the last
  *  fold's age — and Extract now, with the context-menu block's states:
- *  "Running" while busy, resting when nothing is uncovered. */
+ *  "Running" while busy, resting when nothing is uncovered, and the
+ *  refused-run line. */
 export function CoverageRingDetail({
 	coverage,
 	chunkTokens,
 	extracting,
+	refused = false,
 	onExtract,
 }: {
 	coverage: SessionCoverage;
 	chunkTokens: number;
 	/** Click-pending (optimistic) until the coverage read after the POST. */
 	extracting: boolean;
+	/** The last Extract now was accepted but the run never registered. */
+	refused?: boolean;
 	onExtract: () => void;
 }) {
 	const busy = coverage.running || extracting;
-	const complete = coverage.uncoveredTokens === 0 && coverage.uncoveredCount === 0;
+	const complete = fullyCovered(coverage);
 	return (
 		<>
 			<div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -462,6 +522,11 @@ export function CoverageRingDetail({
 					</div>
 				)}
 			</div>
+			{refused && !busy && !complete && (
+				<p role="alert" data-testid="coverage-ring-refused" className="mt-2 text-destructive">
+					{EXTRACTION_REFUSED_TEXT}
+				</p>
+			)}
 			<button
 				type="button"
 				data-testid="coverage-ring-extract"

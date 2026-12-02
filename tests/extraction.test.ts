@@ -423,6 +423,22 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		off();
 	});
 
+	it("a run registers before its first await (the coverage route's `registered` and the surfaces' refusal line rest on it)", async () => {
+		const { chatId } = fixtureChat();
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: memoryLedgers(),
+			extractor: submitModel("submit_findings", FINDINGS),
+			auditor: submitModel("submit_review", { links: [] } satisfies AuditVerdicts),
+		});
+		const run = pipeline.runExtraction(chatId);
+		assert.ok(
+			extractionStatuses().some((r) => r.kind === "chat" && r.chatId === chatId),
+			"registered synchronously, before runExtraction returns its promise",
+		);
+		await run;
+	});
+
 	it("stringified-payload heal (owner, 2026-09-28): propositions arriving as ONE JSON string still validate and merge", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
