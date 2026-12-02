@@ -1119,9 +1119,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				return { nodes: 0, chains: 0 };
 			}
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
-			// The batcher's one rule (owner, Wave D): a tool-call message and
-			// its result message(s) are INSEPARABLE — one chunk, covered
-			// together, read together (core/coverage.ts batchRuns).
+			// The batcher (core/coverage.ts batchRuns): the uncovered
+			// teacher-prose messages, oldest first, greedily filled up to the
+			// chunk budget by their CJK-aware token estimate — a message is
+			// never split; one larger than the budget is a batch of its own.
 			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
@@ -1239,8 +1240,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	/** Chunk the notes text under the same budget the chat path uses
 	 * (owner, 2026-09-28: the whole-file-in-one-call design collapsed a
 	 * weak model — 26 propositions, structure bleed mid-emission).
-	 * Greedy by line, chars/4 like every other estimate in the app; a
-	 * single over-budget line rides alone (never split a line). */
+	 * Greedy by line, by a flat chars/4 — deliberately: coverage and
+	 * personal memory use the CJK-aware estimate (src/core/token-estimate.ts),
+	 * notes chunking keeps chars/4 (owner, 2026-12-01). A single over-budget
+	 * line rides alone (never split a line). */
 	function chunkNotes(text: string, budget: number): string[] {
 		if (text.trim().length === 0) return [];
 		const out: string[] = [];
