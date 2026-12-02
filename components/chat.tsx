@@ -73,6 +73,7 @@ import {
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
+import { PlanApprovalCard } from "@/components/plan-approval-card";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { ArrowRightIcon, BookUserIcon, DumbbellIcon, LightbulbIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
@@ -138,6 +139,10 @@ import {
 	findPendingToolCall,
 	phaseAt3,
 	phaseTimeline,
+	planAwaitsApproval,
+	planRevisionMessage,
+	PLAN_APPROVAL_TEXT,
+	type PlanNodeComment,
 	teachStepIndex,
 	toolQuestionKind,
 	normalizeQuizType,
@@ -1443,6 +1448,42 @@ export function Chat({
 	// (invisible, clickable) button in the bottom-right whenever a question
 	// was pending with no plan yet (owner report, UI round 2026-10-01).
 	const hasPlan = useMemo(() => planExists(messages), [messages]);
+	/* THE PLAN APPROVAL CARD (owner, 2026-12-02): the presented plan waits
+	 * for his go-ahead — the card takes the composer's slot until he sends
+	 * anything. Node comments live here (memory only) until a send is
+	 * accepted; a chip click reopens the popup on that node's editor. */
+	const awaitingPlan = kind === "teach" && !busy && !compacting && !pending && !pluginOwnsDock && !activeProblem && !error
+		&& !endsInFailedTurn(nativeMessages) && planAwaitsApproval(messages, phases.at(-1) ?? "probe", hasPlan);
+	const [planComments, setPlanComments] = useState<PlanNodeComment[]>([]);
+	const planCommentsRef = useRef(planComments);
+	planCommentsRef.current = planComments;
+	const [planCommentFocus, setPlanCommentFocus] = useState<string | null>(null);
+	useEffect(() => { setPlanComments([]); setPlanCommentFocus(null); }, [chatId]);
+	const changePlanComment = useCallback((nodeId: string, title: string, text: string | null) => {
+		setPlanComments((current) => {
+			const rest = current.filter((comment) => comment.nodeId !== nodeId);
+			if (text === null) return rest;
+			const at = current.findIndex((comment) => comment.nodeId === nodeId);
+			const next = { nodeId, title, text };
+			return at < 0 ? [...rest, next] : [...current.slice(0, at), next, ...current.slice(at + 1)];
+		});
+	}, []);
+	const startTeaching = () => {
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		void prepareText(PLAN_APPROVAL_TEXT, () => setPlanComments([]));
+	};
+	const revisePlan = () => {
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		// Text alone is an ordinary composer send (it clears the draft itself).
+		if (planCommentsRef.current.length === 0) { onSend(); return; }
+		void finishDictation().then(() => {
+			const note = textRef.current;
+			void prepareText(planRevisionMessage(planCommentsRef.current, note), () => {
+				setPlanComments([]);
+				if (textRef.current === note) applyText("");
+			});
+		});
+	};
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
 	// turn settle — the moment this session's uncovered mass changes.
 	const [coverageTick, setCoverageTick] = useState(0);
@@ -2346,7 +2387,22 @@ export function Chat({
 							)
 						)
 					}
-					composer={
+					composer={awaitingPlan ? (
+						<PlanApprovalCard
+							value={textRef.current}
+							revision={composerDraftRevision}
+							onChange={recordComposerText}
+							inputRef={composerInputRef}
+							onEscape={dictation.active ? dictation.cancel : undefined}
+							comments={planComments}
+							onOpenPlan={() => setPlanOpen(true)}
+							onOpenComment={(nodeId) => { setPlanCommentFocus(nodeId); setPlanOpen(true); }}
+							onRemoveComment={(nodeId) => changePlanComment(nodeId, "", null)}
+							onStart={startTeaching}
+							onRevise={revisePlan}
+							sendAllowed={sendAllowed}
+						/>
+					) : (
 						<ChatSessionComposer
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
@@ -2370,7 +2426,7 @@ export function Chat({
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
-					}
+					)}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
@@ -2444,7 +2500,18 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && (
+					<PlanPopup
+						key={planCommentFocus ?? "plan"}
+						messages={messages}
+						onClose={() => { setPlanOpen(false); setPlanCommentFocus(null); }}
+						commenting={awaitingPlan ? {
+							comments: new Map(planComments.map((comment) => [comment.nodeId, comment.text])),
+							onChange: changePlanComment,
+							initialNodeId: planCommentFocus,
+						} : undefined}
+					/>
+				)}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{askTarget && <AskTeacherPopover target={askTarget} blocked={askPopoverBlocked} onSend={sendSelectionQuestion} onClose={closeAsk} />}
 				{citationEdit && (
