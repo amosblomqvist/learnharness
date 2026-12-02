@@ -224,3 +224,28 @@ test("wire behavior survives validated refresh and offline restore; mixed shard 
 	fs.writeFileSync(snapshot, "invalid json");
 	assert.deepEqual(startupModels(scratch), [null, null, null]);
 });
+
+test("compat flags added in Pi 1.7 are accepted for Google and Mistral rows and unknown flags still fail closed", async (t) => {
+	delete process.env.BASETEN_API_KEY;
+	delete process.env.XAI_API_KEY;
+	process.env.GEMINI_API_KEY = "synthetic-gemini-key";
+	process.env.MISTRAL_API_KEY = "synthetic-mistral-key";
+	const google = {
+		...row, id: "test-google-strict", provider: "google", api: "google-generative-ai",
+		baseUrl: "https://generativelanguage.googleapis.com/v1beta", compat: { supportsStrictMode: true },
+	};
+	const mistral = {
+		...row, id: "test-mistral-strict", provider: "mistral", api: "mistral-conversations",
+		baseUrl: "https://api.mistral.ai", compat: { supportsStrictMode: false, supportsMidConvoSystemMessages: true },
+	};
+	const shards = new Map<string, unknown[]>([["google", [google]], ["mistral", [mistral]]]);
+	t.mock.method(globalThis, "fetch", async (url: URL) => Response.json(shards.get(url.pathname.split("/").at(-1)!)));
+	assert.equal(await refreshModelCatalog(), "updated");
+	assert.deepEqual(piModels().getModel("google", google.id)?.compat, { supportsStrictMode: true });
+	assert.deepEqual(piModels().getModel("mistral", mistral.id)?.compat, mistral.compat);
+
+	const good = fs.readFileSync(snapshot, "utf-8");
+	shards.set("google", [{ ...google, id: "test-google-unknown", compat: { supportsStrictMode: true, notAPiFlag: true } }]);
+	await assert.rejects(refreshModelCatalog());
+	assert.equal(fs.readFileSync(snapshot, "utf-8"), good);
+});

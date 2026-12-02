@@ -94,7 +94,12 @@ const anthropicCompat = z.strictObject({
 	allowEmptySignature: flag, supportsStrictTools: flag, supportsMidConvoEffort: flag,
 	supportsMidConvoSystemMessages: flag, supportsMidConvoToolChanges: flag, supportsMessageThreads: flag,
 });
-const mistralCompat = z.strictObject({ supportsMidConvoSystemMessages: flag });
+const mistralCompat = z.strictObject({ supportsMidConvoSystemMessages: flag, supportsStrictMode: flag });
+const googleCompat = z.strictObject({ supportsStrictMode: flag });
+const bedrockCompat = z.strictObject({ supportsStrictMode: flag, supportsReasoningReplay: flag });
+const systemOneCompat = z.strictObject({
+	imageInput: z.enum(["assets", "images", "state-image-urls"]).optional(), sendImageOptInHeader: flag,
+});
 const noCompat = z.strictObject({});
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -130,9 +135,12 @@ function checkedCompat(api: Api, baselines: readonly Model<Api>[], raw: unknown)
 		}
 		default:
 			if (chatTemplateArgs !== undefined || chatTemplateKwargs !== undefined) throw new Error("Unexpected pi.dev model template");
-			if (api === "openai-responses") return responsesCompat.parse(claims);
+			if (api === "openai-responses" || api === "azure-openai-responses" || api === "openai-codex-responses") return responsesCompat.parse(claims);
 			if (api === "anthropic-messages") return anthropicCompat.parse(claims);
 			if (api === "mistral-conversations") return mistralCompat.parse(claims);
+			if (api === "google-generative-ai" || api === "google-vertex") return googleCompat.parse(claims);
+			if (api === "bedrock-converse-stream") return bedrockCompat.parse(claims);
+			if (api === "typesafe-system-one" || api === "cloudflare-workers-ai-system-one") return systemOneCompat.parse(claims);
 			noCompat.parse(claims);
 			return undefined;
 	}
