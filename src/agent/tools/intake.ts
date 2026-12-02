@@ -1,7 +1,8 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { hasUnresolvedQuestion } from "../../core/native-messages.ts";
-import { askUserQuestionTool } from "../tools.ts";
+import { askUserQuestionTool, questionAttachmentContext } from "../tools.ts";
+import { withQuestionAttachments, type QuestionAttachmentContext } from "./question-attachments.ts";
 import { readTool } from "./read.ts";
 import { lsTool } from "./ls.ts";
 import { findTool } from "./find.ts";
@@ -31,6 +32,8 @@ export interface IntakeToolContext {
 	jobs?: JobToolContext;
 	/** The map readers, when the graph-tools gate is open. */
 	graph?: GraphToolContext;
+	/** Question attachments (snapshots onto this session). Absent (tests) = unresolved. */
+	attachments?: Pick<QuestionAttachmentContext, "chatId" | "chatStore" | "jobStore" | "cropFigure">;
 }
 
 export function intakeTools(ctx: IntakeToolContext): Record<string, AgentTool<any>> {
@@ -50,7 +53,7 @@ export function intakeTools(ctx: IntakeToolContext): Record<string, AgentTool<an
 		},
 	};
 	return healToolRecord({
-		ask_user_question: askUserQuestionTool,
+		ask_user_question: ctx.attachments ? withQuestionAttachments(askUserQuestionTool, questionAttachmentContext(ctx.attachments)) : askUserQuestionTool,
 		read: readTool,
 		ls: lsTool,
 		find: findTool,

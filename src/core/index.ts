@@ -29,6 +29,7 @@ export * from "./source-label.ts";
 export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
+export * from "./question-attachments.ts";
 export * from "./question-assist.ts";
 export * from "./answer-assist.ts";
 export * from "./practice-offer.ts";

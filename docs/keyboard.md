@@ -54,7 +54,7 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
 
 - **Tab** does not use the browser's normal focus traversal. On composer-bearing
   pages it cycles the live text fields forward, wrapping to the first. In a
-  session the order is reading-thinking → active dock fields → the question's
+  session the order is active dock fields → the question's
   ask box → composer, including only fields currently mounted. From elsewhere it enters the first
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
@@ -84,8 +84,8 @@ fallback Esc cancellation.
   pointer-clicked transcript button does not steal this submit. Keyboard-focused
   buttons and buttons in open menus/dialogs retain native Enter activation.
 - When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+  hidden answer. Starting dictation also opens it; the speech lands in its
+  **Your thinking**.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields own their Enter; Find navigation never submits an answer.
 

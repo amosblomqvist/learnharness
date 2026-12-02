@@ -44,6 +44,9 @@ export interface ServerEvents {
 	/** A question-helper entry (hint, grade) was saved. Open views refetch
 	 *  GET /api/chats/:id/question-assist. */
 	"question-assist-changed": { chatId: string };
+	/** A question's resolved attachments changed (snapshot saved, crop
+	 *  finished). Open views refetch GET /api/chats/:id/question-attachments. */
+	"question-attachments-changed": { chatId: string };
 	/** Personal memory changed (any writer). Refetch GET /api/memory. */
 	"memory-changed": Record<string, never>;
 	/** The project registry changed (a project created, renamed, its
@@ -74,6 +77,7 @@ export const SERVER_EVENT_TYPES = [
 	"compaction-changed",
 	"side-chats-changed",
 	"question-assist-changed",
+	"question-attachments-changed",
 	"memory-changed",
 	"projects-changed",
 	"plugins-changed",

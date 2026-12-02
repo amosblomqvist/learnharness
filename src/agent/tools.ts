@@ -26,6 +26,7 @@ import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
+import { withQuestionAttachments, type QuestionAttachmentContext } from "./tools/question-attachments.ts";
 import { offerPracticeToolFor } from "./tools/practice-offer.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
@@ -267,6 +268,19 @@ export const probeExplainTool: AgentTool<typeof explainInputBase> = {
 	},
 };
 
+/** The attachment seam for one session's question tools: snapshots land on
+ *  the session; pdf figures crop through the injected seam (chat-handler
+ *  resolves the visual maker's engine — the agent layer never reads settings). */
+export function questionAttachmentContext(ctx: Pick<QuestionAttachmentContext, "chatId" | "chatStore" | "jobStore" | "cropFigure">): QuestionAttachmentContext {
+	return ctx;
+}
+
+/** Wrap every question tool of a registry with the attachment boundary. */
+function attachQuestionTools(tools: Record<string, AgentTool<any>>, ctx: QuestionAttachmentContext): Record<string, AgentTool<any>> {
+	const QUESTION_TOOL_NAMES = new Set(["quiz", "probe", "explain", "recall", "ask_user_question"]);
+	return Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, QUESTION_TOOL_NAMES.has(name) ? withQuestionAttachments(tool, ctx) : tool]));
+}
+
 /** The prober's registry context: the probe's own needs (probe_done —
  *  ProbeDoneContext) PLUS the job-dispatch wiring, since the owner ruling
  *  (2026-09-20) puts research + pdf in the probe phase's registry too. */
@@ -277,6 +291,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Background crop of a question's pdf figure (absent = whole page). */
+	cropFigure?: QuestionAttachmentContext["cropFigure"];
 	/** The prober's graph-map reader (wave 7): present = the two map tools
 	 *  (list_sessions / list_propositions) are registered. The composition
 	 *  root passes it only when graphToolsEnabled(effective) — the graph
@@ -320,8 +336,10 @@ export function createProberTools(
 	// AgentTool record BEFORE the filter (a conditional spread of two
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
-	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool }; // Mixed keeps the multiple-choice probe
+	const quizzing: Record<string, AgentTool<any>> = attachQuestionTools(
+		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool }, // Mixed keeps the multiple-choice probe
+		questionAttachmentContext({ chatId: ctx.chatId, chatStore: ctx.chatStore, jobStore: ctx.jobStore, cropFigure: ctx.cropFigure }),
+	);
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -329,7 +347,7 @@ export function createProberTools(
 		...filterEnabledTools(
 			{
 				...quizzing,
-				ask_user_question: askUserQuestionTool,
+				ask_user_question: withQuestionAttachments(askUserQuestionTool, questionAttachmentContext({ chatId: ctx.chatId, chatStore: ctx.chatStore, jobStore: ctx.jobStore, cropFigure: ctx.cropFigure })),
 				// The learner-filesystem set is always-on (user-decided 2026-09,
 				// sources v1): the prober inspects and LOCATES learner-referenced
 				// files while assessing the edge. Read-only by construction.
@@ -412,6 +430,8 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Background crop of a question's pdf figure (absent = whole page). */
+	cropFigure?: QuestionAttachmentContext["cropFigure"];
 	/** The learner-memory reader (same gate as the prober's). */
 	memory?: MemoryToolContext;
 }
@@ -456,16 +476,19 @@ export function createTeacherTools(
 	// Same widening as the prober's (see above) — the conditional spread of
 	// two differently-typed literals collapses into an unusable union type.
 	// Mixed arms BOTH for the teacher (owner 2026-12-01); the prober stays on probe.
-	const quizzing: Record<string, AgentTool<any>> =
+	const attachments = questionAttachmentContext({ chatId: ctx.chatId, chatStore: ctx.chatStore, jobStore: ctx.jobStore, cropFigure: ctx.cropFigure });
+	const quizzing: Record<string, AgentTool<any>> = attachQuestionTools(
 		mechanics === "free" ? { explain: teachExplainToolFor(ctx) }
 			: mechanics === "mixed" ? { quiz: teachQuizToolFor(ctx), explain: teachExplainToolFor(ctx, { numeric: true }) }
-				: { quiz: teachQuizToolFor(ctx) };
+				: { quiz: teachQuizToolFor(ctx) },
+		attachments,
+	);
 	// healToolRecord — same standard as the prober's registry (above).
 	return healToolRecord(
 		filterEnabledTools(
 			{
 			...quizzing,
-			ask_user_question: askUserQuestionTool,
+			ask_user_question: withQuestionAttachments(askUserQuestionTool, attachments),
 			// The learner-filesystem set is always-on (user-decided 2026-09,
 			// sources v1): the teacher locates and reads learner-referenced
 			// files on its own terms — nothing auto-injects. Read-only by

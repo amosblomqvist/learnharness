@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ChatInput } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
@@ -24,7 +24,7 @@ interface PluginQuestionDockProps {
 	viewReader?: import("./session-view-readers").ViewReaderRef<{ available: boolean }>;
 	snapshot: PluginQuestionSnapshot; chatId: string; draft: PluginQuestionDraft; expanded: boolean; reveal: boolean; onExpand(): void;
 	prepareSubmission?: PreparePluginQuestionSubmission;
-	ready: boolean; reconciliation: "ready" | "syncing" | "failed"; available: boolean; readingRef: RefObject<HTMLDivElement | null>;
+	ready: boolean; reconciliation: "ready" | "syncing" | "failed"; available: boolean;
 	onMicAvailable(available: boolean): void; send(input: ChatInput): Promise<boolean>; dismiss(): Promise<void>;
 }
 export function PluginQuestionDock(props: PluginQuestionDockProps) {
@@ -34,7 +34,7 @@ export function PluginQuestionDock(props: PluginQuestionDockProps) {
 }
 
 /** Host-only component seam for deterministic DOM/capture fixtures, not SDK. */
-export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, readingRef, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
+export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
 	const controller = useOptionalInteractionLayers();
 	const root = useRef<HTMLDivElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
@@ -54,7 +54,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		viewReader.current = read;
 		return () => { if (viewReader.current === read) viewReader.current = null; };
 	}, [viewReader]);
-	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, draft.answer, draft.thinking, draft.readingThinking, failed, available, registration]);
+	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, draft.answer, draft.thinking, failed, available, registration]);
 	const key = pluginQuestionOccurrenceKey(snapshot.occurrence);
 	const canonicalReady = reconciliation === "ready";
 	// Unknown availability during reconciliation is not revocation. Retain
@@ -98,7 +98,6 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 				if (!valid() || now.draft.answer.status !== "ready") throw new Error("Question is no longer ready");
 				return { type: "plugin-question-answer", questionId: now.snapshot.questionId, occurrence: now.snapshot.occurrence, answer: now.draft.answer.value,
 					...(now.snapshot.showThinking ? { thinking: now.draft.thinking } : {}),
-					...(now.snapshot.variant === "teach" && now.snapshot.input.type === "check" ? { readingThinking: now.draft.readingThinking } : {}),
 				};
 			};
 			if (prepareSubmission) await prepareSubmission(capture, valid);
@@ -116,9 +115,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		submit: () => { void latestSubmit.current(); },
 		cycle: key => {
 			const active = document.activeElement;
-			const hasReading = current.current.snapshot.variant === "teach" && current.current.snapshot.input.type === "check";
 			const chain = [
-				...(hasReading && readingRef.current ? [{ contains: () => readingRef.current === active || !!readingRef.current?.contains(active), focus: () => readingRef.current?.focus() }] : []),
 				...(current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && lease.current?.mounted ? [{ contains: () => !!editor.current?.contains(active), focus: () => lease.current?.focus() }] : []),
 				...(current.current.snapshot.showThinking && thinking.current ? [{ contains: () => thinking.current === active || !!thinking.current?.contains(active), focus: () => thinking.current?.focus() }] : []),
 			];
@@ -128,7 +125,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 			if (key === "Escape" && chain.length === 1) { if (active instanceof HTMLElement) active.blur(); return; }
 			const index = chain.findIndex(field => field.contains()); chain[(index + 1) % chain.length]!.focus();
 		},
-	}), [controller, readingRef]);
+	}), [controller]);
 
 	const speechLease = snapshot.showThinking ? null : lease.current;
 	const append = useCallback(async (text: string) => {

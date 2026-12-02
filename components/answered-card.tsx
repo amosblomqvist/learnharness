@@ -1,5 +1,6 @@
 "use client";
 
+import { QuestionAttachmentList } from "@/components/question-attachments";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceRail } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
@@ -245,6 +246,9 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						<StatusBadge text="incorrect" color="var(--lh-error)" />
 					))}
 			</div>
+			{/* The question's attachments (owner 2026-12-02): above its text,
+			    re-rendered from the original call and the session's snapshots. */}
+			{toolCallId && <QuestionAttachmentList toolCallId={toolCallId} input={input} variant="answered" />}
 			<div ref={questionTextRef} className="mb-3 font-medium">
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 			</div>

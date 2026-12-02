@@ -14,6 +14,8 @@ import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
+import { runFigureCropper } from "../agent/subagents/figure-cropper.ts";
+import type { PdfFigureSource } from "../agent/tools/pdf-figure.ts";
 import { createExtractionPipeline, type ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
@@ -200,6 +202,14 @@ function promptKindOf(kind: ChatRecord["kind"]): "practice" | "intake" | "teache
 function resolveEngine(role: ModelRole): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
+}
+
+/** Question attachments' background pdf crop (owner 2026-12-02): the visual
+ *  maker's engine, resolved fresh per crop like a job's; no engine = the
+ *  whole page stays. */
+function cropQuestionFigure(source: PdfFigureSource, figure: string, chatId: string) {
+	const engine = resolveEngine("visualMaker");
+	return engine ? runFigureCropper(source, figure, { engine, chatId }) : Promise.resolve(null);
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -795,6 +805,7 @@ export async function handleChatInput(
 							searchAvailable,
 						},
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: sessionGraph } } : {}),
+						attachments: { chatId, chatStore: stores.chatStore, jobStore: stores.jobStore, cropFigure: cropQuestionFigure },
 					},
 					agentOpts,
 				)
@@ -833,6 +844,7 @@ export async function handleChatInput(
 						// The registry drop's signal (2026-09-20): no live engine
 						// = no research tool in the teacher's registry.
 						searchAvailable,
+						cropFigure: cropQuestionFigure,
 						...memoryTools,
 					},
 					agentOpts,
@@ -848,6 +860,7 @@ export async function handleChatInput(
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
 						searchAvailable,
+						cropFigure: cropQuestionFigure,
 						// The map reader (wave 7): the prober reads the learner's
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.

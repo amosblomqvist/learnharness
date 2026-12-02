@@ -528,7 +528,7 @@ function toolText(toolCallId: string, toolName: string, value: string): ToolResu
 /** One raw model call (no agent loop): drain the event stream to the final
  *  AssistantMessage; provider errors and aborts throw so the loop's catch
  *  path keeps its old generateText semantics. */
-async function streamOnce(
+export async function streamOnce(
 	engine: PiEngine,
 	systemPrompt: string,
 	messages: Message[],

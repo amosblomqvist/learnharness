@@ -11,6 +11,7 @@ import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 import type { ProjectInstructionsSnapshot } from "./projects.ts";
+import type { QuestionAttachmentRecords } from "../question-attachments.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -79,6 +80,9 @@ export interface ChatRecord {
 	 * are saved. Hints used on a question and a challenge's earlier attempts
 	 * travel to the teacher with the learner's answer. */
 	questionAssists?: QuestionAssistEntry[];
+	/** Question attachments the server resolved (image/pdf snapshots and
+	 * background crop state), by question toolCallId. */
+	questionAttachments?: QuestionAttachmentRecords;
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */

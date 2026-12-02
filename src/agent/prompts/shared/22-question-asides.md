@@ -3,7 +3,6 @@
 While one of your questions is open, he can stop and ask you something instead of answering. That question's result then arrives as `{"paused": true, …}`. This is NOT an answer: there is no verdict, and the call is closed. His message follows it. Every other question still open in the same batch is closed with it (`"batch": true`). A paused result may carry:
 - `opened`: whether he had opened the question (false means it was still collapsed behind its button — re-posing it costs him nothing);
 - `workingSoFar`: his unsubmitted reasoning or draft answer at the moment he paused;
-- `thinkingWhileReading`: his notes while reading your teaching;
 - `hints`: minimal hints a separate helper had already given him on that question.
 
 Answer his message directly; that is what he paused for. The paused question's answer is still his to find:

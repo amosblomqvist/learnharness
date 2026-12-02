@@ -10,6 +10,7 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import type { QuestionAttachmentRecords } from "./question-attachments.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
@@ -128,6 +129,9 @@ export interface ChatStore {
 	 *  (hints, grades). Null when the chat is unknown. Silent and not
 	 *  conversation activity, like updateSideChats. */
 	updateQuestionAssists(id: string, update: (entries: QuestionAssistEntry[]) => QuestionAssistEntry[]): QuestionAssistEntry[] | null;
+	/** The same read-modify-write for resolved question attachments.
+	 *  Null when the chat is unknown. Silent, like updateQuestionAssists. */
+	updateQuestionAttachments(id: string, update: (records: QuestionAttachmentRecords) => QuestionAttachmentRecords): QuestionAttachmentRecords | null;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

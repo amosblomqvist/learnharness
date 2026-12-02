@@ -21,6 +21,7 @@ import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
 import { expandCitationsForModel } from "./citations.ts";
 import type { PluginSubmissionImages } from "./plugin-submissions.ts";
+import { questionAttachmentFields } from "./question-attachments.ts";
 import type { AnswerAssist, ChallengeAttempt, QuestionHintSnapshot } from "./contracts/chat.ts";
 
 // ─── shared types ───────────────────────────────────────────────────────────
@@ -192,6 +193,7 @@ export const quizInputBase = Type.Object({
 	details: Type.Optional(
 		Type.String({ description: "Optional extra context or instructions shown under the question." }),
 	),
+	...questionAttachmentFields,
 });
 
 // The TEACH-side quiz object: the shared base + the plan-position field
@@ -318,6 +320,7 @@ export const explainInputBase = Type.Object({
 	details: Type.Optional(
 		Type.String({ description: "Optional extra context or instructions shown under the question." }),
 	),
+	...questionAttachmentFields,
 });
 
 /** The TEACH-side explain object: base + the plan-position field (same
@@ -414,6 +417,7 @@ export const askInputSchema = Type.Object({
 	multiSelect: Type.Optional(
 		Type.Boolean({ description: "Set to true to allow multiple answers to the same question." }),
 	),
+	...questionAttachmentFields,
 });
 // Ask's option sanity (labels non-empty, values distinct — ask is not
 // graded, but duplicate values break the dock's value keying) runs at the

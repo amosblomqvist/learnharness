@@ -45,6 +45,7 @@ Each `chats/*.json` file is an object with:
 | `projectId` | The project the session belongs to; absent means the default project (`default`) |
 | `projectInstructions` | Optional `{at, text}`: the project's instructions as they were when the session was created or last moved. Fixed for the session's life |
 | `questionAssists` | Optional saved calls of the question helper while a question was open: a hint (`op: hint`; `hint`, plus the learner's `request` and highlighted `focus`) or a check of a submitted answer (`op: grade`; the `answer` checked, the `grade` `{correct, feedback}`, and on a challenge `attempt: true` for a wrong try that did not end it, with the `hint` shown after it), each with its `toolCallId`, `at` and `model` (absent when no model was called). Hints used on a question are also copied onto its answer as `hints`, and a challenge's attempts as `assist.attempts` |
+| `questionAttachments` | Optional, by question `toolCallId`: what the server resolved for the question's `image`/`pdf` attachments — `index` (position in the call's `attachments`), the image `snapshotId` (in `imageSnapshots`), `width`, `height`, and for a pdf item with `figure` the background `crop` state (`running`, `done`, or `failed`, when the whole page stays). Text and visual attachments live only in the call arguments |
 | `version` | Format stamp; absent means v1 |
 | `messages` | Complete stored chronological history, including custom app markers |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |
