@@ -113,7 +113,6 @@ class TableWidget extends WidgetType {
 	}
 
 	toDOM(): HTMLElement {
-		if (this.kind === "mermaid") trackChartView(view);
 		const wrap = document.createElement("div");
 		wrap.className = this.quoted ? "lh-note-table lh-note-quote" : "lh-note-table";
 		const table = wrap.appendChild(document.createElement("table"));
@@ -255,6 +254,7 @@ class BlockWidget extends WidgetType {
 	}
 
 	toDOM(view: EditorView): HTMLElement {
+		if (this.kind === "mermaid") trackChartView(view);
 		if (this.kind === "mermaid") trackChartView(view);
 		const wrap = document.createElement("div");
 		wrap.className = this.quoted ? `lh-note-${this.kind}-block lh-note-quote` : `lh-note-${this.kind}-block`;
