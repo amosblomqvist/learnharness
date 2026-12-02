@@ -340,9 +340,19 @@ function learnerContentText(content: unknown): string {
 	return parts.join("\n");
 }
 
+/** One "[image]" marker per image a practice-thinking marker carries. Its
+ * images live only in details.images (newThinkingMessage); the content is
+ * the text alone. */
+function thinkingImageMarkers(marker: LhMarkerMessage): string[] {
+	const images = (marker.details as { images?: unknown } | null)?.images;
+	return Array.isArray(images) ? images.map(() => "[image]") : [];
+}
+
 /** Serialize a message span as labeled text for the summarizer. Tool
  * results truncate at ~2k chars (the kept tail carries them verbatim for
- * the model; the SUMMARY only needs their gist). */
+ * the model; the SUMMARY only needs their gist). Images in learner
+ * messages, tool results (answers with images) and practice-thinking notes
+ * read as "[image]", never their base64. */
 export function serializeForSummary(messages: readonly LhMessage[]): string {
 	const lines: string[] = [];
 	for (const m of messages) {
@@ -362,7 +372,7 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 		} else if (role === "toolResult") {
 			const result = m as ToolResultMessage;
 			const text = result.content
-				.map((c) => (c.type === "text" ? c.text : JSON.stringify(c)))
+				.map((c) => (c.type === "text" ? c.text : c.type === "image" ? "[image]" : JSON.stringify(c)))
 				.join("\n");
 			lines.push(
 				`[RESULT for ${result.toolName}${result.isError ? " (error)" : ""}] ${
@@ -374,7 +384,9 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 			if (marker.customType === "plan-block") continue; // UI-only
 			if (marker.customType === "side-question" && !marker.content) continue;
 			if (marker.customType === "side-question") lines.push(`[LEARNER–HELPER CONVERSATION] ${citationsToReadableText(marker.content)}`);
-			else lines.push(`[SYSTEM NOTE] ${marker.customType === "practice-thinking" ? citationsToReadableText(marker.content) : marker.content}`);
+			else if (marker.customType === "practice-thinking") {
+				lines.push(`[SYSTEM NOTE] ${[citationsToReadableText(marker.content), ...thinkingImageMarkers(marker)].join("\n")}`);
+			} else lines.push(`[SYSTEM NOTE] ${marker.content}`);
 		}
 	}
 	return lines.join("\n\n");

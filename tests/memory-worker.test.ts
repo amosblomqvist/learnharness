@@ -24,6 +24,8 @@ const { MEMORY_DIR } = await import("../config.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { memoryStore } = await import("../src/store/memory.ts");
 const { applyMemoryOps, emptyMemory, memoryLimits } = await import("../src/core/memory.ts");
+const { nativeAnswerContent, newThinkingMessage } = await import("../src/core/native-messages.ts");
+const { THINKING_LABEL } = await import("../src/core/contracts/chat.ts");
 const { ModelsNotConfiguredError, ProviderKeyMissingError } = await import("../src/core/settings.ts");
 const {
 	abortMemoryUpdate, createMemoryWorker, memoryBatches, memoryUpdateSettled, unprocessedStart, MEMORY_WORKER_INSTRUCTIONS,
@@ -186,6 +188,31 @@ describe("the memory worker", () => {
 		assert.ok(seen[0]!.user.includes(`[LEARNER] ${long("my sketch of the circuit")}\n[image]`));
 		assert.ok(!seen[0]!.user.includes("QkFTRTY0UElYRUxT"));
 		assert.equal(watermark(chatId), messages[1]!.id);
+	});
+
+	it("reads image-bearing answers and practice-thinking notes as [image] markers: the image data neither reaches the worker nor sizes a batch", async () => {
+		seedMemory();
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT".repeat(500), mimeType: "image/png" };
+		const answer = {
+			id: `r${seq++}`, role: "toolResult", toolCallId: "q1", toolName: "quiz",
+			content: nativeAnswerContent('{"choice":"B"}', { answer: [image] }), isError: false, timestamp: Date.now(),
+		} as never as LhMessage;
+		const thinking = newThinkingMessage("p1", "my sketch", [image, image]);
+		const question = learner(long("then a question"));
+		// The answer and the note are a few tokens each, so they share a batch
+		// (their base64 would have pushed each past the budget on its own).
+		assert.deepEqual(memoryBatches([answer, thinking, question], BUDGET).map((batch) => batch.length), [2, 1]);
+
+		const quiet = session([answer, thinking]);
+		assert.deepEqual(await worker([]).worker.run(quiet), { batches: 0, applied: 0 }, "the images alone do not reach the budget");
+
+		const chatId = session([answer, thinking, question]);
+		const { worker: w, seen } = worker([submit([], "a"), submit([], "b")]);
+		assert.deepEqual(await w.run(chatId), { batches: 2, applied: 0 });
+		assert.ok(seen[0]!.user.includes('[RESULT for quiz] {"choice":"B"}\nAnswer images:\n[image]'));
+		assert.ok(seen[0]!.user.includes(`[SYSTEM NOTE] ${THINKING_LABEL}:\nmy sketch\n[image]\n[image]`));
+		assert.ok(seen.every((call) => !call.user.includes("QkFTRTY0UElYRUxT")), "image data never reaches the worker");
+		assert.equal(watermark(chatId), question.id);
 	});
 
 	it("an empty submission changes nothing but still advances the watermark", async () => {

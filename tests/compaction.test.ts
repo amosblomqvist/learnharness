@@ -9,13 +9,16 @@ import {
 	compactionCutIndex,
 	estimateTokens,
 	keptIndexFor,
+	nativeAnswerContent,
 	newCompactionMarker,
+	newThinkingMessage,
 	newUserMessage,
 	planTreeToText,
 	serializeForSummary,
 	serializeCitation,
 	toLlmMessages,
 	COMPACTED_HISTORY_HEADER,
+	THINKING_LABEL,
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../src/core/index.ts";
@@ -343,6 +346,28 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 		assert.ok(text.includes("[TUTOR] nice"));
 		assert.ok(!text.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
 		assert.ok(serializeForSummary([newUserMessage("", [image])]).includes("[LEARNER] [image]"), "an image-only message");
+	});
+
+	it("serializes an answer result with images: each image an [image] marker, no base64, the label and truncation kept", () => {
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT".repeat(500), mimeType: "image/png" };
+		const answer = { ...resultFor("c1", ""), content: nativeAnswerContent('{"choice":"B"}', { answer: [image], thinking: [image] }) } as LhMessage;
+		const text = serializeForSummary([answer]);
+		assert.equal(text, '[RESULT for quiz] {"choice":"B"}\nAnswer images:\n[image]\nQuestion thinking images:\n[image]');
+		assert.ok(!text.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
+
+		const longResult = { ...resultFor("c2", ""), content: [{ type: "text", text: "y".repeat(5_000) }, image] } as LhMessage;
+		const truncated = serializeForSummary([longResult]);
+		assert.ok(truncated.startsWith("[RESULT for quiz] yyy"));
+		assert.ok(truncated.endsWith("…[truncated]"), "a long result still truncates");
+		assert.ok(!truncated.includes("QkFTRTY0UElYRUxT"));
+	});
+
+	it("serializes a practice-thinking note whose images live only in details: one [image] marker per image", () => {
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT", mimeType: "image/png" };
+		const withImages = serializeForSummary([newThinkingMessage("p1", "my sketch", [image, image])]);
+		assert.equal(withImages, `[SYSTEM NOTE] ${THINKING_LABEL}:\nmy sketch\n[image]\n[image]`);
+		assert.ok(!withImages.includes("QkFTRTY0UElYRUxT"));
+		assert.equal(serializeForSummary([newThinkingMessage("p1", "no pictures")]), `[SYSTEM NOTE] ${THINKING_LABEL}:\nno pictures`);
 	});
 
 	it("preserves legacy summary text when the caller has no separately supplied prior summary", () => {
