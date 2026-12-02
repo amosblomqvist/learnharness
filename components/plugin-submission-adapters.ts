@@ -1,8 +1,10 @@
-import type { AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages, QuestionData } from "../src/core/index.ts";
+import type { AnswerAssist, AnswerRequest, ChatInput, PluginSubmission, PluginSubmissionImages, QuestionData } from "../src/core/index.ts";
 export interface BuiltinSubmissionCapture {
 	question: QuestionData;
 	capture(): AnswerRequest;
 	isCurrent(): boolean;
+	/** The question helper's part of a checked answer (numeric, challenge). */
+	assist?: AnswerAssist;
 }
 export type PrepareBuiltinSubmission = (capture: BuiltinSubmissionCapture) => void;
 export type PrepareThinkingSubmission = (capture: () => string, onAccepted: (captured: string) => void) => void;

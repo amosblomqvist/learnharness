@@ -241,3 +241,93 @@ it("legacy unprovided scopes ignore their containing dialog, but reject hidden f
 	modal.hidden = true; assert.equal(isInteractionScopeEligible(get("own")), true);
 	get("own").hidden = true; assert.equal(isInteractionScopeEligible(get("own")), false);
 });
+
+// ─── the question's ask box ─────────────────────────────────────────────────
+
+import { QuestionAskBox } from "../components/question-ask-box.tsx";
+
+type BoxProps = Partial<React.ComponentProps<typeof QuestionAskBox>>;
+function box(props: BoxProps = {}) {
+	const calls = { ask: 0, hint: 0, escape: 0, change: [] as string[] };
+	const element = <QuestionAskBox value="why?" revision={0} onChange={(v) => calls.change.push(v)} canHint hintEnabled hintPending={false}
+		askDisabledReason={null} onAsk={() => { calls.ask++; }} onHint={() => { calls.hint++; }} onEscape={() => { calls.escape++; }} {...props} />;
+	return { calls, element };
+}
+const askField = () => document.querySelector<HTMLElement>("[data-testid='question-ask-box'] [data-file-path-input]")!;
+const quizInput = { question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" };
+
+it("ask box: Enter and Mod+Enter ask, Shift+Enter does not; an empty box asks nothing but still claims Enter", async () => {
+	const f = fixture();
+	const typed = box();
+	await f.render(typed.element);
+	let event = await f.key(askField(), "Enter"); assert.equal(event.defaultPrevented, true); assert.equal(typed.calls.ask, 1);
+	event = await f.key(askField(), "Enter", { ctrlKey: true }); assert.equal(typed.calls.ask, 2);
+	event = await f.key(askField(), "Enter", { shiftKey: true }); assert.equal(event.defaultPrevented, false); assert.equal(typed.calls.ask, 2);
+	const empty = box({ value: "  " });
+	await f.render(empty.element);
+	event = await f.key(askField(), "Enter"); assert.equal(event.defaultPrevented, true, "never falls through to submit the answer"); assert.equal(empty.calls.ask, 0);
+});
+
+it("ask box: a disabled Ask (busy, compacting, preparing) neither asks on Enter nor enables the button, and the footer says why", async () => {
+	const f = fixture();
+	const off = box({ askDisabledReason: "Wait for the teacher to finish" });
+	await f.render(off.element);
+	const event = await f.key(askField(), "Enter"); assert.equal(event.defaultPrevented, true); assert.equal(off.calls.ask, 0);
+	assert.ok(get("question-ask-button").hasAttribute("disabled"));
+	assert.match(get("question-ask-box").textContent!, /Wait for the teacher to finish/);
+	assert.equal(get("question-hint-button").hasAttribute("disabled"), false, "Hint never starts a turn, so it is not gated by the busy reason");
+});
+
+it("ask box: Esc is claimed (stops dictation, never reaches the dismiss/abort ladder)", async () => {
+	const f = fixture();
+	const b = box();
+	await f.render(b.element);
+	const event = await f.key(askField(), "Escape");
+	assert.equal(event.defaultPrevented, true); assert.equal(b.calls.escape, 1);
+	assert.equal(f.controller().isEscapeOwned(event as unknown as KeyboardEvent), true);
+});
+
+it("ask box: Hint is hidden when the question takes none, disabled until enabled, and the buttons never take focus", async () => {
+	const f = fixture();
+	await f.render(box({ canHint: false }).element);
+	assert.equal(document.querySelector("[data-testid='question-hint-button']"), null);
+	const hint = box({ hintEnabled: false });
+	await f.render(hint.element);
+	assert.ok(get("question-hint-button").hasAttribute("disabled"));
+	const live = box();
+	await f.render(live.element);
+	const down = new f.dom.window.Event("mousedown", { bubbles: true, cancelable: true });
+	await act(async () => { get("question-hint-button").dispatchEvent(down); });
+	assert.equal(down.defaultPrevented, true, "pressing a button keeps focus (and the dictation claim) in the box");
+	await act(async () => { get("question-hint-button").dispatchEvent(new f.dom.window.Event("click", { bubbles: true })); });
+	assert.equal(live.calls.hint, 1);
+	await act(async () => { get("question-ask-button").dispatchEvent(new f.dom.window.Event("click", { bubbles: true })); });
+	assert.equal(live.calls.ask, 1);
+});
+
+it("ask box: a pending hint disables Hint", async () => {
+	const f = fixture();
+	await f.render(box({ hintPending: true }).element);
+	assert.ok(get("question-hint-button").hasAttribute("disabled"));
+});
+
+it("ask box: the expanded card's row machine ignores keys typed in the box, and the box is reachable by Enter without submitting", async () => {
+	const f = fixture(); let submitted = 0;
+	const b = box();
+	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={quizInput} expanded onExpand={() => {}} onSubmit={() => { submitted++; }} dictationClaim={false} />{b.element}</>);
+	// Plain Tab in the box is not the card's (it would pull focus to the rows).
+	askField().focus(); await f.key(askField(), "Tab"); assert.equal(f.focus(), askField());
+	// Arrows, Space and Enter typed in the box never walk or act on the rows.
+	await f.key(askField(), "ArrowDown"); assert.equal(document.querySelector("[data-kbdrow='0']")!.className.includes("ring-1"), false);
+	await f.key(askField(), "Enter"); assert.equal(submitted, 0);
+	assert.equal(b.calls.ask, 1);
+});
+
+it("ask box: global Enter-submits ignores Enter on the box's buttons", async () => {
+	const f = fixture(); let submits = 0;
+	function Host() { const ref = useRef<HTMLDivElement>(null); useEnterSubmits(() => { submits++; }, ref); return <div ref={ref}>{box().element}</div>; }
+	await f.render(<Host />);
+	await f.key(get("question-hint-button"), "Enter"); assert.equal(submits, 0);
+	await f.key(document.body, "Enter"); assert.equal(submits, 1, "the control: Enter elsewhere in the card's scope still submits");
+});
+

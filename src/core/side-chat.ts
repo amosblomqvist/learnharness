@@ -352,8 +352,9 @@ function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<s
 function quizHeading(answer: QuestionAnswerData, tool: string): string {
 	if (tool === "probe") return "Probe";
 	if (tool === "recall") return "Recall question";
-	if (tool === "explain") return "Explain question";
+	if (tool === "explain") return answer.questionType === "challenge" ? "Challenge question" : answer.format === "numeric" ? "Numeric question" : "Explain question";
 	if (tool === "ask_user_question") return "Question to the learner";
+	if (answer.questionType === "challenge") return "Challenge question";
 	return answer.questionType === "predict" ? "Prediction question" : "Check question";
 }
 
@@ -362,6 +363,8 @@ function quizHeading(answer: QuestionAnswerData, tool: string): string {
 function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<string, unknown> | undefined): string | null {
 	const answer = result.details as QuestionAnswerData | undefined;
 	if (!answer || typeof answer !== "object" || typeof answer.questionText !== "string") return null;
+	// A paused question is no answer: it reads like an open one, the key hidden.
+	if (answer.aside) return pausedQuestionMarkdown(result, answer, input);
 	const lines: string[] = [`### ${quizHeading(answer, result.toolName)} (answered)`];
 	if (typeof answer.readingThinking === "string" && answer.readingThinking.trim()) {
 		lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
@@ -371,6 +374,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	if (details) lines.push(details);
 	if (answer.dismissed) {
 		lines.push("The learner skipped this question.");
+		lines.push(...attemptLines(answer));
 		return lines.join("\n\n");
 	}
 	const chosen = new Set((answer.answers ?? []).map((a) => a.index));
@@ -391,9 +395,14 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	if (answer.other) lines.push(`The learner wrote their own option: "${answer.other}"`);
 	if (answer.text) lines.push(`The learner answered: "${answer.text}"`);
 	if (answer.dontKnow) lines.push("The learner answered \"I don't know\".");
-	if (isQuiz && !answer.dontKnow && typeof answer.correct === "boolean") {
+	if (answer.assist?.gaveUp) lines.push("The learner asked to see the answer.");
+	else if (!answer.dontKnow && typeof answer.correct === "boolean") {
 		lines.push(`Verdict: ${answer.correct ? "correct" : "incorrect"}.`);
 	}
+	const grade = answer.assist?.grade;
+	if (grade && "error" in grade) lines.push("The answer was not graded automatically.");
+	else if (grade?.feedback) lines.push(`*The grader's feedback, shown to the learner:* ${grade.feedback}`);
+	lines.push(...attemptLines(answer));
 	if (typeof answer.confidence === "number") lines.push(`The learner's stated confidence: ${answer.confidence}%.`);
 	const thinking = answer.thinking ?? answer.note;
 	if (typeof thinking === "string" && thinking.trim()) lines.push(`*The learner's thinking:* ${thinking.trim()}`);
@@ -402,13 +411,44 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	return lines.join("\n\n");
 }
 
+/** A challenge's earlier attempts with the hints he saw after each. */
+function attemptLines(answer: QuestionAnswerData): string[] {
+	const attempts = answer.assist?.attempts;
+	if (!Array.isArray(attempts) || attempts.length === 0) return [];
+	return [`*His earlier attempts (all wrong):*\n${attempts.map((attempt, i) => {
+		const said = attempt.answer?.dontKnow ? "\"I don't know\""
+			: attempt.answer?.answers?.length ? attempt.answer.answers.map((a) => a.label).join("; ")
+			: `"${attempt.answer?.text ?? ""}"`;
+		return [`${i + 1}. ${said}`, attempt.feedback ? ` — ${attempt.feedback}` : "", attempt.hint ? ` Hint shown: ${attempt.hint}` : ""].join("");
+	}).join("\n")}`];
+}
+
+/** A question the learner paused to ask the teacher: the learner-visible
+ *  half, what he had written and the hints he had — never the key. */
+function pausedQuestionMarkdown(result: ToolResultMessage, answer: QuestionAnswerData, input: Record<string, unknown> | undefined): string | null {
+	const text = openQuestionMarkdown(result.toolName, input, result.toolCallId, "PAUSED question — the learner paused it to ask the teacher (its answer key is hidden from you)");
+	if (!text) return null;
+	const lines = [text];
+	if (answer.aside?.role === "asked") {
+		if (typeof answer.readingThinking === "string" && answer.readingThinking.trim()) lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
+		if (answer.aside.working?.trim()) lines.push(`*His unsubmitted working:* ${answer.aside.working.trim()}`);
+		if (answer.hints?.length) lines.push(`*Hints he had been given:*\n${answer.hints.map((h, i) => `${i + 1}. ${h.text}`).join("\n")}`);
+	}
+	return lines.join("\n\n");
+}
+
 /** An OPEN question: the learner-visible half only — never the key. */
-function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string): string | null {
+function openQuestionMarkdown(
+	tool: string,
+	input: unknown,
+	toolCallId: string,
+	heading = "OPEN question — the learner has not answered it yet (its answer key is hidden from you)",
+): string | null {
 	if (!input || typeof input !== "object") return null;
 	const args = input as Record<string, unknown>;
 	const question = typeof args.question === "string" ? args.question.trim() : "";
 	if (!question) return null;
-	const lines = ["### OPEN question — the learner has not answered it yet (its answer key is hidden from you)", `**Q:** ${question}`];
+	const lines = [`### ${heading}`, `**Q:** ${question}`];
 	const details = typeof args.details === "string" ? args.details.trim() : "";
 	if (details) lines.push(details);
 	if (tool !== "explain" && tool !== "recall") {

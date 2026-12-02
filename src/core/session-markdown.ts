@@ -73,6 +73,35 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** What a question result says about the pause and the hints used on it. */
+function asideLines(details: unknown): { paused: boolean; hints: string[] } {
+	const d = details as { aside?: { role?: string }; hints?: Array<{ text?: unknown }> } | null | undefined;
+	const hints = Array.isArray(d?.hints) ? d.hints.map((h) => (typeof h?.text === "string" ? h.text.trim() : "")).filter(Boolean) : [];
+	return { paused: !!d?.aside, hints };
+}
+
+/** The learner-visible tail every question outcome shares. */
+function withAside(body: string[], details: unknown): string[] {
+	const { paused, hints } = asideLines(details);
+	if (paused) body.push("The learner paused this question to ask the teacher.");
+	if (hints.length > 0) body.push(`Hints used (${hints.length}):\n${hints.map((h, i) => `${i + 1}. ${h}`).join("\n")}`);
+	return body;
+}
+
+/** A challenge's earlier attempts (each with the hint he saw after it). */
+function attemptLines(details: unknown): string[] {
+	const attempts = (details as { assist?: { attempts?: unknown } } | null | undefined)?.assist?.attempts;
+	if (!Array.isArray(attempts) || attempts.length === 0) return [];
+	const lines = attempts.map((raw, i) => {
+		const a = raw as { answer?: { dontKnow?: boolean; text?: string; answers?: Array<{ label?: string }> }; feedback?: string; hint?: string } | null;
+		const said = a?.answer?.dontKnow ? "\"I don't know\""
+			: a?.answer?.answers?.length ? a.answer.answers.map((o) => o?.label ?? "").join("; ")
+			: `"${a?.answer?.text ?? ""}"`;
+		return `${i + 1}. ${said}${a?.feedback ? ` — ${a.feedback}` : ""}${a?.hint ? ` (hint: ${a.hint})` : ""}`;
+	});
+	return [`Earlier attempts (${attempts.length}, not correct):\n${lines.join("\n")}`];
+}
+
 /** One tool result's learner-visible outcome, rendered as body lines. */
 function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { heading: string; body: string[] } {
 	const pluginAnswer = readPluginQuestionAnswer(result.details);
@@ -100,6 +129,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 				answers: string[];
 				other: string;
 				dismissed: boolean;
+				assist: { gaveUp?: boolean };
 		  }>
 		| undefined;
 
@@ -119,13 +149,18 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 						: "Recall check"; // explain — the teach free-recall name
 		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
 		const body = [`**Q:** ${question}`];
+		const typed = typeof out?.text === "string" && out.text.trim() ? out.text.trim() : "";
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
+		else if (out?.assist?.gaveUp) body.push("The learner asked to see the answer.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
-		else if (out?.correct === true) body.push("The learner answered correctly.");
-		else if (out?.correct === false) body.push("The learner answered incorrectly.");
-		else if (typeof out?.text === "string" && out.text.trim()) body.push(`The learner answered in his own words: ${out.text.trim()}`);
+		else if (typeof out?.correct === "boolean") {
+			body.push(out.correct ? "The learner answered correctly." : "The learner answered incorrectly.");
+			// A graded typed answer (numeric, free-answer challenge) keeps his words.
+			if (typed) body.push(`His answer: ${typed}`);
+		} else if (typed) body.push(`The learner answered in his own words: ${typed}`);
 		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
-		return { heading, body };
+		body.push(...attemptLines(result.details));
+		return { heading, body: withAside(body, result.details) };
 	}
 
 	const pluginProblem = readPluginProblemSnapshot((result.details as { pluginProblem?: unknown } | undefined)?.pluginProblem);
@@ -166,7 +201,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		else if (chosen.length > 0) body.push(`The learner chose: ${chosen.join(", ")}`);
 		else if (out?.dismissed === true) body.push("The learner skipped this question.");
 		if (typeof out?.note === "string" && out.note) body.push(`*(his thinking: ${out.note})*`);
-		return { heading: "Question", body };
+		return { heading: "Question", body: withAside(body, result.details) };
 	}
 
 	// Parity with the line builder: other clean tool results are one line.

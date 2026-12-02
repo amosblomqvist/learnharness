@@ -235,7 +235,8 @@ LABELS = {
     "statement": "Problem statement", "options": "Options (source order/indexes, not re-shuffled)",
     "answers": "Learner answers (stored display labels/indexes)", "text": "Text",
     "other": "Learner Other answer", "dontKnow": "Learner don't know",
-    "dismissed": "Skipped/dismissed", "confidence": "Learner confidence (raw 0–100)",
+    "dismissed": "Skipped/dismissed",
+    "aside": "Question paused (the learner asked the teacher; not an answer)", "hints": "Hints the learner used on this question", "confidence": "Learner confidence (raw 0–100)",
     "thinking": "Learner thinking on the question", "note": "Learner note (legacy thinking)",
     "readingThinking": "Learner thinking while reading (separate channel)",
     "thinkingWhileReading": "Learner thinking while reading (separate channel; content fallback)",
@@ -243,6 +244,10 @@ LABELS = {
     "correctAnswer": "Teacher-authored stored answer key / committed solution",
     "committed": "Teacher-authored committed solution", "modelSolution": "Teacher-authored model solution",
     "explanation": "Teacher-authored explanation", "verdict": "Teacher-authored verdict",
+    "assist": "Question helper's part (challenge attempts, give-up, grade)",
+    "attempts": "Earlier wrong challenge attempts (each with the hint shown after it)",
+    "gaveUp": "Learner asked to see the answer", "grade": "Question helper's grade of the typed answer",
+    "feedback": "Grader feedback shown to the learner", "hint": "Hint shown to the learner",
 }
 
 

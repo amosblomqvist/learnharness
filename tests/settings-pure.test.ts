@@ -484,4 +484,16 @@ describe("composeQuizMechanics (the segmented control's write)", () => {
 			assert.deepEqual(after.prompts, before.prompts, "the prompts map carries verbatim");
 		}
 	});
+
+	it("Mixed writes mixed:true together with explain:true; the other picks clear mixed", () => {
+		const before: AgentSettings = { tools: { research: false, mixed: true } } as AgentSettings;
+		const mixed = composeQuizMechanics(before, "mixed");
+		assert.deepEqual(mixed.tools, { research: false, explain: true, mixed: true });
+		for (const pick of ["free", "choice"] as const) {
+			const after = composeQuizMechanics(before, pick);
+			assert.equal(after.tools?.mixed, false, `${pick} clears mixed`);
+			assert.equal(after.tools?.explain, pick === "free");
+			assert.equal(after.tools?.research, false);
+		}
+	});
 });

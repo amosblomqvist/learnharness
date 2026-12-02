@@ -30,6 +30,7 @@ import type {
 	CoverageEntry,
 	SessionCheckpoint,
 	SideChatThread,
+	QuestionAssistEntry,
 	TurnUsage,
 	NotesSource,
 } from "./contracts.ts";
@@ -113,6 +114,10 @@ export interface ChatStore {
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
 	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+	/** The same read-modify-write for the question helper's saved calls
+	 *  (hints, grades). Null when the chat is unknown. Silent and not
+	 *  conversation activity, like updateSideChats. */
+	updateQuestionAssists(id: string, update: (entries: QuestionAssistEntry[]) => QuestionAssistEntry[]): QuestionAssistEntry[] | null;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────

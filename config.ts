@@ -62,7 +62,9 @@ export type ModelRole =
 	| "memoryManager"
 	| "memoryWorker"
 	// The one-shot that names a session (cheap slot, lowest thinking level).
-	| "sessionTitle";
+	| "sessionTitle"
+	// The helper that gives a learner a hint on an open question (cheap slot).
+	| "questionAssist";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction

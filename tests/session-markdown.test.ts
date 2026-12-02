@@ -101,6 +101,20 @@ describe("messageMarkdown", () => {
 		assert.match(md, /The learner answered in his own words: it never strays far/);
 	});
 
+	it("a graded typed answer keeps his words; a challenge lists its attempts; a give-up says so", () => {
+		const numeric = messageMarkdown(result("r1", "e1", "explain", { questionText: "Divider output?", text: "1.7 V", correct: true, assist: { grade: { correct: true, feedback: "ok" } } }), "r1")!;
+		assert.match(numeric, /The learner answered correctly\./);
+		assert.match(numeric, /His answer: 1\.7 V/);
+		const challenge = messageMarkdown(result("r2", "q1", "quiz", {
+			questionText: "Which is continuous?", correct: true, dontKnow: false,
+			assist: { attempts: [{ answer: { answers: [{ index: 1, label: "Alpha", value: "a" }] }, hint: "Check the point.", at: "t" }, { answer: { dontKnow: true }, at: "t2" }] },
+		}), "r2")!;
+		assert.match(challenge, /Earlier attempts \(2, not correct\):\n1\. Alpha \(hint: Check the point\.\)\n2\. "I don't know"/);
+		const gaveUp = messageMarkdown(result("r3", "q1", "quiz", { questionText: "Which is continuous?", correct: false, dontKnow: false, assist: { gaveUp: true } }), "r3")!;
+		assert.match(gaveUp, /The learner asked to see the answer\./);
+		assert.doesNotMatch(gaveUp, /answered incorrectly/);
+	});
+
 	it("probe-phase questions export under their own names (owner, 2026-10-09)", () => {
 		const probe = messageMarkdown(
 			result("r1", "p1", "probe", { questionText: "What is a derivative?", correct: true, dontKnow: false }),

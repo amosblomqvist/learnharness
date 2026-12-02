@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
-import { createSideQuestionActions, SideThreadBody, sideThreadPlaceholder, type SideThreadHandlers } from "../components/side-thread.tsx";
+import { SideThreadBody, sideThreadPlaceholder, type SideThreadHandlers } from "../components/side-thread.tsx";
 import type { SideThreadState } from "../components/use-side-thread.ts";
 
 const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [
@@ -73,13 +73,5 @@ describe("floating/docked raw side conversation", () => {
 		assert.equal(sideThreadPlaceholder({ ...state, messages: [] }), "Ask a side question…");
 		assert.equal(sideThreadPlaceholder(state), "Ask a follow-up…");
 		assert.equal(sideThreadPlaceholder({ ...state, pendingPassage: { text: "Quote", sourceMessageId: "lesson" } }), "Ask about this passage…");
-	});
-});
-
-describe("side entry points", () => {
-	it("has one quiet selection Ask action, independent of whether a companion is already open", () => {
-		const actions = createSideQuestionActions({ open() {} });
-		assert.deepEqual(actions.map((action) => action.label), ["Ask"]);
-		assert.equal(actions[0]!.visible({ messageId: "lesson", range: render().createRange(), selector: { text: "Words", start: 0, end: 5, prefix: "", suffix: "" } }), true);
 	});
 });

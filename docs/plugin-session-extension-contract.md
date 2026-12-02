@@ -50,7 +50,7 @@ coercion, trimming or truthiness filtering.
 | --- | --- |
 | `text` | `channels:["content"]` |
 | `thinking` | `problem:{occurrence,statement}`, `channels:["content"]` |
-| `answer` | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType`, actual displayed options/stable values; applicable answer/thinking/reading channels |
+| `answer` | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType` (`predict`, `check` or `challenge`, on teach-phase multiple-choice and free-response questions), actual displayed options/stable values; applicable answer/thinking/reading channels |
 | `plugin-question-answer` | `question:{questionId,occurrence,pluginId,typeId,contractVersion,label,variant,showThinking}`; applicable answer/thinking/reading channels |
 | `plugin-problem-submission` | `problem:{problemId,occurrence,pluginId,typeId,contractVersion,label,statement}`; `channels:["submission","thinking"]` |
 

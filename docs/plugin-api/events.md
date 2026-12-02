@@ -67,6 +67,9 @@ export interface ServerEvents {
     "side-chats-changed": {
         chatId: string;
     };
+    "question-assist-changed": {
+        chatId: string;
+    };
     "memory-changed": Record<string, never>;
     "plugins-changed": Record<string, never>;
     "plugin-message": {
@@ -99,6 +102,8 @@ export interface ServerEvents {
 - ["compaction-changed".running](#serverevents-compaction-changedrunning)
 - ["side-chats-changed"](#serverevents-side-chats-changed)
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
+- ["question-assist-changed"](#serverevents-question-assist-changed)
+- ["question-assist-changed".chatId](#serverevents-question-assist-changedchatid)
 - ["memory-changed"](#serverevents-memory-changed)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["plugin-message"](#serverevents-plugin-message)
@@ -269,6 +274,23 @@ GET /api/chats/:id/side-chats. Closing never deletes it.
 ```
 
 ### ServerEvents "side-chats-changed".chatId
+
+```ts
+chatId: string;
+```
+
+### ServerEvents "question-assist-changed"
+
+A question-helper entry (hint, grade) was saved. Open views refetch
+GET /api/chats/:id/question-assist.
+
+```ts
+"question-assist-changed": {
+    chatId: string;
+};
+```
+
+### ServerEvents "question-assist-changed".chatId
 
 ```ts
 chatId: string;

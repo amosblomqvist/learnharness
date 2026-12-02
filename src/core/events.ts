@@ -41,6 +41,9 @@ export interface ServerEvents {
 	/** A side conversation changed. Notify-then-fetch: open views refetch
 	 *  GET /api/chats/:id/side-chats. Closing never deletes it. */
 	"side-chats-changed": { chatId: string };
+	/** A question-helper entry (hint, grade) was saved. Open views refetch
+	 *  GET /api/chats/:id/question-assist. */
+	"question-assist-changed": { chatId: string };
 	/** Personal memory changed (any writer). Refetch GET /api/memory. */
 	"memory-changed": Record<string, never>;
 	/** Plugin availability/lifecycle changed; refetch installed packages. */
@@ -66,6 +69,7 @@ export const SERVER_EVENT_TYPES = [
 	"record-changed",
 	"compaction-changed",
 	"side-chats-changed",
+	"question-assist-changed",
 	"memory-changed",
 	"plugins-changed",
 	"plugin-message",

@@ -29,7 +29,7 @@ import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
 import { createTeacherTools } from "../src/agent/tools.ts";
 import { handleChatInput, handleChatRequest } from "../src/server/chat-handler.ts";
 import { effectiveSettings } from "../src/server/stores.ts";
-import { isTurnRunning } from "../src/server/turn-liveness.ts";
+import { beginTurn, endTurn, isTurnRunning } from "../src/server/turn-liveness.ts";
 import { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unregisterLiveAgent } from "../src/server/jobs.ts";
 import { SessionModel } from "../components/session-core.ts";
 import { buildSubagentSteer } from "../src/core/contracts.ts";
@@ -37,7 +37,7 @@ import { abortTurn, runningTurn, settledTurnResponse } from "../src/server/turn-
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
-import { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage } from "../src/core/native-messages.ts";
+import { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage, reconstructRequestCause, toLlmMessages } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -962,8 +962,14 @@ describe("mid-turn navigation (turn liveness + write-ahead)", () => {
 		await view1; // finish → onFinish → endTurn
 		assert.equal(isTurnRunning(chat.id), false, "registry cleared at finish");
 
+		// The finished turn left its quiz open: plain text would silently kill the
+		// question, so the server refuses it. The answer is the next input.
 		const res3 = await handleChatRequest(post(chat.id, { type: "text", text: "teach me the solar system" }), agentFactory(engine));
-		assert.equal(res3.status, 200, "the next turn is accepted after the previous finished");
+		assert.equal(res3.status, 400, "text while a quiz dangles is refused");
+		assert.match(((await res3.json()) as { error: string }).error, /Answer, ask about, or dismiss the open question first/);
+		assert.equal(danglingQuestionOf(chatStore.getChat(chat.id)!.messages)?.toolCallId, "call-1", "the refused text left the question open");
+		const res4 = await handleChatRequest(post(chat.id, { type: "answer", toolCallId: "call-1", answer: gradedAnswer(QUIZ_INPUT, ["Mercury"]) }), agentFactory(engine));
+		assert.equal(res4.status, 200, "the next turn is accepted after the previous finished");
 		await drainRunning(chat.id);
 	});
 
@@ -1740,6 +1746,116 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 		assert.equal(askPart?.output?.kind, "ask", "the ask card keeps its own answer");
 		assert.equal(quizPart?.state, "output-available");
 		assert.equal(quizPart?.output?.kind, "quiz", "the quiz card got ITS answer (the pre-fix bug: it landed on the ask card)");
+	});
+});
+
+// ─── asking while a question is open (the question-aside input) ───────────
+
+describe("question-aside: the learner pauses an open question to ask the teacher", () => {
+	const ASK_INPUT = { question: "Which topic should this test session cover next?", options: [{ label: "Chemistry" }, { label: "History" }] };
+	const asideInput = (toolCallId: string, extra: Record<string, unknown> = {}) => ({ type: "question-aside", toolCallId, text: "Wait, what does closest mean here?", ...extra });
+	const roles = (messages: unknown[]) => (messages as Array<{ role?: string }>).map((m) => m.role);
+	const batchTeacher = (reply: string) => scriptedTeacher(() => [
+		() => fauxAssistantMessage([fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" }), fauxToolCall("ask_user_question", ASK_INPUT, { id: "call-2" })], { stopReason: "toolUse" }),
+		() => fauxAssistantMessage([fauxText(reply)]),
+	]);
+
+	it("closes the quiz with a paused result and runs one foreground teacher turn", async () => {
+		const { engine, calls } = scriptedTeacher((c) => [
+			defaultLesson(c)[0]!,
+			(context) => {
+				calls.push(context.messages.map((m) => JSON.stringify((m as { content: unknown }).content)));
+				return fauxAssistantMessage([fauxText("Closest means smallest orbit.")]);
+			},
+		]);
+		const chat = createConfiguredChat("Test: question aside");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "teach me the solar system" }), agentFactory(engine));
+		await drainTurn(post(chat.id, asideInput("call-1", { opened: false, working: "maybe Venus", readingThinking: "orbits" })), agentFactory(engine));
+		const saved = chatStore.getChat(chat.id)!;
+		assert.deepEqual(roles(saved.messages), ["user", "assistant", "toolResult", "user", "assistant"], "call, paused result, his message, the reply");
+		assert.equal(danglingQuestionOf(saved.messages), null);
+		const paused = JSON.parse(((saved.messages[2] as { content: Array<{ text: string }> }).content)[0]!.text);
+		assert.deepEqual(paused, { kind: "quiz", paused: true, opened: false, workingSoFar: "maybe Venus", thinkingWhileReading: "orbits" });
+		const prompt = calls[1]!.join("\n");
+		assert.match(prompt, /paused/);
+		assert.doesNotMatch(prompt, /"correct":|"confidence"|dismissed/, "no verdict or selection was sent");
+		assert.equal(reconstructRequestCause(saved.messages), "foreground");
+		assert.equal(JSON.stringify(toLlmMessages(saved.messages)).includes("interrupted"), false, "nothing needed an interrupted result");
+	});
+
+	it("closes a parallel batch: an answered sibling keeps its answer, the paused one is asked", async () => {
+		const { engine } = batchTeacher("Let me explain.");
+		const chat = createConfiguredChat("Test: question aside batch");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "two questions" }), agentFactory(engine));
+		// The quiz is answered first (the wake is deferred), then he pauses the ask.
+		await drainTurn(post(chat.id, { type: "answer", toolCallId: "call-1", answer: gradedAnswer(QUIZ_INPUT, ["Mercury"]) }), agentFactory(engine));
+		await drainTurn(post(chat.id, asideInput("call-2")), agentFactory(engine));
+		const saved = chatStore.getChat(chat.id)!;
+		assert.deepEqual(roles(saved.messages), ["user", "assistant", "toolResult", "toolResult", "user", "assistant"]);
+		assert.equal((saved.messages[2] as { details: { aside?: unknown } }).details.aside, undefined, "the answered sibling keeps its answer");
+		assert.deepEqual((saved.messages[3] as { details: { aside: { role: string } } }).details.aside, { role: "asked" });
+	});
+
+	it("pausing the first question closes its answerable sibling with it", async () => {
+		const { engine } = batchTeacher("Sure.");
+		const chat = createConfiguredChat("Test: question aside both");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "two questions" }), agentFactory(engine));
+		await drainTurn(post(chat.id, asideInput("call-1")), agentFactory(engine));
+		const saved = chatStore.getChat(chat.id)!;
+		assert.deepEqual(roles(saved.messages), ["user", "assistant", "toolResult", "toolResult", "user", "assistant"]);
+		assert.deepEqual(saved.messages.slice(2, 4).map((m) => (m as { details: { aside: { role: string } } }).details.aside.role), ["asked", "batch"]);
+		assert.equal(danglingQuestionOf(saved.messages), null);
+	});
+
+	it("is refused with 400 for a question that is not open, and with 409 while a turn runs", async () => {
+		const { engine } = scriptedTeacher(defaultLesson);
+		const chat = createConfiguredChat("Test: question aside refusals");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "teach me" }), agentFactory(engine));
+		const missing = await handleChatRequest(post(chat.id, asideInput("nope")), agentFactory(engine));
+		assert.equal(missing.status, 400);
+		assert.match(((await missing.json()) as { error: string }).error, /no longer pending/);
+		assert.equal(beginTurn(chat.id), true, "a turn is running (the posing turn settling, or a wake)");
+		try {
+			const busy = await handleChatRequest(post(chat.id, asideInput("call-1")), agentFactory(engine));
+			assert.equal(busy.status, 409);
+			assert.notEqual(danglingQuestionOf(chatStore.getChat(chat.id)!.messages), null, "the refused aside left the question open");
+		} finally {
+			endTurn(chat.id);
+		}
+	});
+
+	it("keeps the question paused when the aside turn fails", async () => {
+		const { engine } = scriptedTeacher(defaultLesson);
+		const chat = createConfiguredChat("Test: question aside failure");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "teach me" }), agentFactory(engine));
+		const failing = createFauxCore({});
+		failing.setResponses([() => fauxAssistantMessage([], { stopReason: "error", errorMessage: "boom" })]);
+		const failEngine: PiEngine = { model: failing.getModel(), streamFn: failing.streamSimple };
+		await drainTurn(post(chat.id, asideInput("call-1")), agentFactory(failEngine));
+		const saved = chatStore.getChat(chat.id)!;
+		assert.equal(danglingQuestionOf(saved.messages), null, "nothing re-poses and nothing reopens");
+		assert.notEqual((saved.messages[2] as { details: { aside?: unknown } }).details.aside, undefined);
+	});
+	it("a job result parked behind the open quiz rides the aside turn, after the paused results", { timeout: 15000 }, async () => {
+		const { engine } = scriptedTeacher((c) => [defaultLesson(c)[0]!, () => fauxAssistantMessage([fauxText("Closest means smallest orbit.")])]);
+		const chat = createConfiguredChat("Test: question aside parked job");
+		createdChats.push(chat.id);
+		await drainTurn(post(chat.id, { type: "text", text: "teach me the solar system" }), agentFactory(engine));
+		assert.notEqual(danglingQuestionOf(chatStore.getChat(chat.id)!.messages), null, "the quiz is open");
+		const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "call-1" });
+		const steer = buildSubagentSteer(job, { brief: "The Mercury answer, with sources.", sources: [{ title: "NASA", url: "https://nasa.gov" }] });
+		void deliverJobResult(steer); // parked: a question is open, no wake turn may start
+		await drainTurn(post(chat.id, asideInput("call-1")), agentFactory(engine));
+		const saved = chatStore.getChat(chat.id)!;
+		const at = saved.messages.findIndex((m) => (m as { id?: string }).id === steer.id);
+		assert.ok(at > 2, "the job marker is in the record, after the paused result");
+		assert.equal(saved.messages.filter((m) => (m as { id?: string }).id === steer.id).length, 1);
+		assert.equal(roles(saved.messages).slice(0, 3).join(), "user,assistant,toolResult");
 	});
 });
 

@@ -6,6 +6,7 @@ import {
 	askOptionProblems,
 	explainInputBase,
 	explainInputObject,
+	explainMixedInputObject,
 	explainInputProblems,
 	parseOptionsIfString,
 	probeQuizInputSchema,
@@ -25,6 +26,7 @@ import { lsTool } from "./tools/ls.ts";
 import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
+import { offerPracticeToolFor } from "./tools/practice-offer.ts";
 import { healToolRecord } from "./tools/heal.ts";
 import type { GraphStore } from "../core/ports.ts";
 
@@ -149,7 +151,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
 		"Unlike ask_user_question (which collects preferences/decisions with no right answer), " +
 		delta.name +
 		" always has a " +
-		"correct answer supplied by you, marks the learner's selection right/wrong, reveals the correct answer, and " +
+		"correct answer supplied by you, marks the learner's selection right/wrong, reveals the correct answer (a challenge reveals only when it ends), and " +
 		"can show an explanation. Options-only: single-select or multi-select, plus an automatic 'I don't know' " +
 		"choice so the learner can signal a genuine gap instead of guessing. An always-present optional thinking " +
 		"field lets the learner attach his reasoning to ANY answer; it reaches you only when non-empty. " +
@@ -179,7 +181,7 @@ function quizDescription(delta: { name: "quiz" | "probe"; nodeId: boolean; types
  *  (near-miss reading, genuine gaps) lives in the shared prompt chunk.
  *  `name`: the teach tool self-references as explain, the probe variant
  *  as recall (owner 2026-10-09). */
-function explainDescription(name: "explain" | "recall", nodeId: boolean): string {
+function explainDescription(name: "explain" | "recall", nodeId: boolean, numeric = false): string {
 	return (
 		"Ask the learner to EXPLAIN something in his own words — a graded check with NO options: he types a free-text " +
 		"answer. Unlike ask_user_question (no right answer), " +
@@ -187,9 +189,12 @@ function explainDescription(name: "explain" | "recall", nodeId: boolean): string
 		" always has one. THE COMMITMENT RULE: " +
 		"correctAnswer is the FULL correct answer in your own words, reasoning included, COMMITTED before he ever " +
 		"sees the question. When his answer returns, grade it strictly against the commitment — never revise it " +
-		"after seeing his words. He sees the committed answer on submit. " +
+		"after seeing his words. He sees the committed answer on submit (a challenge: when it ends). " +
 		(nodeId
 			? "Set `nodeId` (required) to the plan node this question is about — validated at call time against the session's plan map. "
+			: "") +
+		(numeric
+			? "Optional `format: \"numeric\"` for an answer that is one value: he types it in a one-line field, an automatic grader compares it with your committed `finalAnswer` (required with this format) and shows him the verdict and your committed answer; the result carries `correct` and `graderFeedback`. "
 			: "")
 	);
 }
@@ -220,12 +225,14 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
 	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	opts: { numeric?: boolean } = {},
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
 		label: "explain",
-		description: explainDescription("explain", true),
-		parameters: explainInputObject,
+		description: explainDescription("explain", true, opts.numeric === true),
+		// The numeric-capable schema (Mixed) is a superset of the plain one.
+		parameters: (opts.numeric ? explainMixedInputObject : explainInputObject) as typeof explainInputObject,
 		prepareArguments: prepareQuestionArguments,
 		executionMode: "sequential",
 		execute: async (_toolCallId, input) => {
@@ -314,7 +321,7 @@ export function createProberTools(
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool }; // Mixed keeps the multiple-choice probe
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -426,15 +433,15 @@ export interface TeacherToolContext extends PlanToolContext {
  *  managed, NOT individually toggleable: quiz/explain never pass through
  *  filterEnabledTools (the 2026-09-19 wedge ruling stands — a quiz-less
  *  prober collapses its assessment flow). */
-export function quizMechanics(enabled?: EnabledTools): "choice" | "free" {
-	return enabled?.explain === true ? "free" : "choice";
+export function quizMechanics(enabled?: EnabledTools): "choice" | "free" | "mixed" {
+	return enabled?.mixed === true ? "mixed" : enabled?.explain === true ? "free" : "choice";
 }
 
 /** Strip the mechanics keys so filterEnabledTools can never drop the
  *  quizzing tools (the derivation above is their only switch). */
 function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 	if (!enabled) return undefined;
-	const { explain: _e, quiz: _q, ...rest } = enabled;
+	const { explain: _e, mixed: _m, quiz: _q, ...rest } = enabled;
 	return rest;
 }
 
@@ -448,8 +455,11 @@ export function createTeacherTools(
 	const mechanics = quizMechanics(enabled);
 	// Same widening as the prober's (see above) — the conditional spread of
 	// two differently-typed literals collapses into an unusable union type.
+	// Mixed arms BOTH for the teacher (owner 2026-12-01); the prober stays on probe.
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { explain: teachExplainToolFor(ctx) } : { quiz: teachQuizToolFor(ctx) };
+		mechanics === "free" ? { explain: teachExplainToolFor(ctx) }
+			: mechanics === "mixed" ? { quiz: teachQuizToolFor(ctx), explain: teachExplainToolFor(ctx, { numeric: true }) }
+				: { quiz: teachQuizToolFor(ctx) };
 	// healToolRecord — same standard as the prober's registry (above).
 	return healToolRecord(
 		filterEnabledTools(
@@ -469,6 +479,7 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...(ctx.memory ? { memory_read: memoryReadTool(ctx.memory) } : {}),
 			...planTools(ctx),
+			offer_practice: offerPracticeToolFor(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 		},
 		withoutMechanics(enabled),

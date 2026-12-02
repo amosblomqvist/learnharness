@@ -29,7 +29,10 @@
  */
 
 import type { QuestionAnswerData } from "./question-core.ts";
+import type { QuestionAssistEntry } from "./contracts/chat.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import { ChatInputError } from "./chat-input-error.ts";
+import { questionAsideAppends, withAssist } from "./question-assist.ts";
 import { validatePluginSubmissionImageArray, validatePluginSubmissionImages, type PluginSubmissionImages, type PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
@@ -62,6 +65,12 @@ export type ChatInput =
 	| PluginProblemSubmissionInput
 	| { type: "text"; text: string; images?: ImageContent[] }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: PluginSubmissionOccurrence }
+	/** The learner pauses an open builtin question to ask the teacher:
+	 *  the question closes with a paused result (no selection, confidence,
+	 *  key or verdict), siblings in its batch close with it, and `text`
+	 *  follows as his message. `opened`, `working` and `readingThinking`
+	 *  tell the teacher what he had done on the question. Text only. */
+	| { type: "question-aside"; toolCallId: string; text: string; opened?: boolean; working?: string; readingThinking?: string }
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
 	| { type: "retry" }
@@ -157,7 +166,7 @@ export function parseUserSteerInput(input: unknown): UserSteerInput {
 /** The native appends a dismissal makes (pure — same orphan discipline
  *  as answers: the call must be a DANGLING question call, or — the
  *  practice variant — the ACTIVE problem). */
-export function dismissAppends(record: { messages: LhMessage[] }, input: DismissInput): LhMessage[] {
+export function dismissAppends(record: { messages: LhMessage[]; questionAssists?: QuestionAssistEntry[] }, input: DismissInput): LhMessage[] {
 	assertPluginQuestionInputAllowed(record.messages, input);
 	if (input.type === "dismiss-plugin-question") throw new ChatInputError("Plugin question dismissal requires canonical server validation");
 	if (input.type === "dismiss-problem") {
@@ -174,11 +183,11 @@ export function dismissAppends(record: { messages: LhMessage[] }, input: Dismiss
 	if (input.answer.kind !== toolQuestionKind(pending.tool)) {
 		throw new ChatInputError("dismiss input's answer kind does not match the question");
 	}
-	return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+	// The hints he used, and a challenge's earlier attempts, go to the teacher with the skip.
+	return [newAnswerResult(input.toolCallId, pending.tool, withAssist(input.answer, record, pending))];
 }
 
-/** A malformed input event (the honest 400 — the orphan-trap discipline). */
-export class ChatInputError extends Error {}
+export { ChatInputError };
 
 /** New-question gate only: builtin semantics/settings are unchanged. Call
  * before effects and again against saved truth. New protocol requests still
@@ -259,6 +268,21 @@ export function parseChatInput(input: unknown): ChatInput {
 			const { images: _images, ...fields } = answer;
 			return { type: "answer", toolCallId: i.toolCallId, answer: { ...fields, ...(images ? { images } : {}) }, ...(occurrence ? { occurrence } : {}) };
 		}
+		case "question-aside": {
+			if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) throw new ChatInputError("question-aside input requires toolCallId");
+			if (typeof i.text !== "string" || !i.text.trim()) throw new ChatInputError("question-aside input requires non-empty text");
+			if (i.images !== undefined) throw new ChatInputError("question-aside input is text only");
+			for (const key of ["working", "readingThinking"] as const) {
+				if (i[key] !== undefined && typeof i[key] !== "string") throw new ChatInputError(`question-aside ${key} must be text`);
+			}
+			if (i.opened !== undefined && typeof i.opened !== "boolean") throw new ChatInputError("question-aside opened must be true or false");
+			return {
+				type: "question-aside", toolCallId: i.toolCallId, text: i.text,
+				...(i.opened !== undefined ? { opened: i.opened as boolean } : {}),
+				...(typeof i.working === "string" && i.working.trim() ? { working: i.working } : {}),
+				...(typeof i.readingThinking === "string" && i.readingThinking.trim() ? { readingThinking: i.readingThinking } : {}),
+			};
+		}
 		case "continue":
 			return { type: "continue" };
 		case "retry":
@@ -297,7 +321,7 @@ export function parseChatInput(input: unknown): ChatInput {
  * double-answering.
  */
 export function inputAppends(
-	record: { messages: LhMessage[]; kind?: string },
+	record: { messages: LhMessage[]; kind?: string; questionAssists?: QuestionAssistEntry[] },
 	input: ChatInput,
 ): LhMessage[] {
 	assertPluginQuestionInputAllowed(record.messages, input);
@@ -308,13 +332,21 @@ export function inputAppends(
 		case "plugin-question-answer":
 			throw new ChatInputError("Plugin question answers require canonical server validation");
 		case "text":
+			// Plain text cannot close an open question: it would silently turn
+			// the question into an interrupted one and the learner's later
+			// answer into a 400. He answers, dismisses or asks about it
+			// (question-aside). A malformed-only batch has no open question and
+			// still accepts text.
+			if (danglingQuestionOf(record.messages)) throw new ChatInputError("Answer, ask about, or dismiss the open question first.");
 			return [...dismissalConclusion(record), newUserMessage(input.text, input.images)];
+		case "question-aside":
+			return questionAsideAppends(record, input);
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {
 				throw new ChatInputError("answer input targets no pending question call");
 			}
-			return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
+			return [newAnswerResult(input.toolCallId, pending.tool, withAssist(input.answer, record, pending))];
 		}
 		case "continue":
 			return dismissalConclusion(record);
@@ -346,6 +378,13 @@ export function inputAppends(
 			return [...dismissalConclusion(record), newNextMessage()];
 		}
 	}
+}
+
+/** Inputs that resolve an open question: the side-helper exchanges waiting
+ *  for delivery land AFTER their results, never between a call and its
+ *  result. Every other input puts them before its own appends. */
+export function sideEntriesFollowAppends(type: TurnInput["type"]): boolean {
+	return type === "answer" || type === "retry-question" || type === "plugin-question-answer" || type === "question-aside";
 }
 
 /** Reusable post-await guard against canonical saved truth. Legacy text-only

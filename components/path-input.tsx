@@ -33,6 +33,8 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 	fileInsertion?: boolean;
 	/** Native text-input semantics: strip CR/LF and leave Enter to the caller. */
 	singleLine?: boolean;
+	/** Not editable for now (the text stays, and still follows `value`). */
+	readOnly?: boolean;
 };
 
 type Controller = {
@@ -51,7 +53,7 @@ export function pathInputClassName(singleLine: boolean): string {
 }
 
 export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(function PathInput({
-	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, fileInsertion = true, singleLine = false, className,
+	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, fileInsertion = true, singleLine = false, readOnly = false, className,
 	onKeyDown, onFocus, onBlur, onInput, onPaste, onCopy, onCut,
 	onCompositionStart, onCompositionEnd, ...props
 }, forwardedRef) {
@@ -341,7 +343,8 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			aria-label={props["aria-label"] ?? placeholder}
 			aria-multiline={singleLine ? "false" : "true"}
 			aria-placeholder={placeholder}
-			contentEditable
+			aria-readonly={readOnly || undefined}
+			contentEditable={!readOnly}
 			suppressContentEditableWarning
 			data-file-path-input={fileInsertion ? "" : undefined}
 			data-empty={initial.current.value.length === 0 ? "true" : "false"}

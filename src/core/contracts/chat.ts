@@ -67,6 +67,11 @@ export interface ChatRecord {
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
 	sideChats?: SideChatThread[];
+	/** Calls made by the question helper while the learner works on a
+	 * question (hints, and checks of submitted answers). Only successful calls
+	 * are saved. Hints used on a question and a challenge's earlier attempts
+	 * travel to the teacher with the learner's answer. */
+	questionAssists?: QuestionAssistEntry[];
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
@@ -192,6 +197,93 @@ export interface SideChatThread {
 	contextSnapshot?: SideChatMessage[];
 }
 
+/** One saved call of the question helper: a model that sees the open
+ * question and its hidden answer and helps the learner without revealing it. */
+export interface QuestionAssistEntry {
+	/** `qa_<base36 time>_<8 hex>`. Also the `id` and `messageId` of the call's `TurnUsage`. */
+	id: string;
+	/** Client-minted idempotency key: a repeated request returns this entry. */
+	requestId: string;
+	/** The open question call the helper was asked about. */
+	toolCallId: string;
+	/** The assistant message that posed the call; call ids can repeat across messages. */
+	messageId?: string;
+	tool: "quiz" | "probe" | "explain" | "recall";
+	/** `hint`: a hint he asked for. `grade`: a submitted answer checked
+	 * (a numeric answer, or any answer to a challenge problem). */
+	op: "hint" | "grade";
+	/** ISO time. */
+	at: string;
+	/** Provider-qualified model that answered ("provider:id"). Absent when no
+	 * model was called: a multiple-choice challenge answer is checked against
+	 * the key, and one that gets no hint involves no model. */
+	model?: string;
+	/** Hint: what the learner wrote with the request. */
+	request?: string;
+	/** Hint: the part of the question the learner highlighted. */
+	focus?: { text: string; part: "question" | "context" | "option" };
+	/** The hint he was shown: one he asked for (`op: "hint"`), or the one that
+	 * followed a wrong challenge answer (`op: "grade"`). */
+	hint?: string;
+	/** `op: "grade"`: the answer that was checked. */
+	answer?: QuestionAssistAnswer;
+	/** `op: "grade"`: the verdict. `feedback` is the grader's one sentence on
+	 * a typed answer (empty for a multiple-choice answer). */
+	grade?: { correct: boolean; feedback: string };
+	/** Challenge only: `answer` was wrong and the challenge went on, so this is
+	 * one of his earlier attempts. Absent on the answer that ended it. */
+	attempt?: true;
+}
+
+/** A learner's answer as the question helper checked it. */
+export interface QuestionAssistAnswer {
+	/** Multiple choice: the options he picked, in display order. */
+	answers?: { index: number; label: string; value: string }[];
+	/** Multiple choice: he chose "I don't know". */
+	dontKnow?: true;
+	/** A typed answer (free answer or numeric). */
+	text?: string;
+	/** Multiple choice: his stated confidence (0-100). */
+	confidence?: number;
+	/** His reasoning when he submitted it. */
+	thinking?: string;
+}
+
+/** One earlier wrong attempt at a challenge problem, as it travels with his
+ * final answer (or his dismissal). */
+export interface ChallengeAttempt {
+	answer: QuestionAssistAnswer;
+	/** The grader's one sentence on a typed answer. */
+	feedback?: string;
+	/** The hint he was shown after it; absent when no hint was left. */
+	hint?: string;
+	/** ISO time. */
+	at: string;
+}
+
+/** What the question helper contributed to an answer, stamped by the server
+ * from the saved calls when the answer or dismissal is recorded. */
+export interface AnswerAssist {
+	/** Challenge: his earlier wrong attempts, oldest first. */
+	attempts?: ChallengeAttempt[];
+	/** Challenge: he ended it with Show answer. */
+	gaveUp?: true;
+	/** A typed answer graded by the helper (numeric, or a free-answer
+	 * challenge), or `error` when it went ungraded and the teacher grades it. */
+	grade?: { correct: boolean; feedback: string; model?: string } | { error: string };
+}
+
+/** A hint the learner used on a question, as it travels with his answer. */
+export interface QuestionHintSnapshot {
+	text: string;
+	/** What he asked for with the hint. */
+	request?: string;
+	/** The part of the question he highlighted. */
+	focus?: string;
+	/** ISO time. */
+	at: string;
+}
+
 /** Persisted token accounting for one model call. Undefined means the
  * provider did not report that field; absence must not be interpreted as zero. */
 export interface CallUsage {
@@ -226,11 +318,16 @@ export interface CallUsage {
  * - `"title"`: one session-title model call (the automatic title after the
  *   first turn, or Regenerate title). `messageId` is the last transcript
  *   message the title model was shown.
+ * - `"hint"`: one question-helper hint the learner asked for on an open
+ *   question. `id` and `messageId` are the helper call's entry id.
+ * - `"grade"`: one question-helper check of a submitted answer (a numeric
+ *   answer, or an answer to a challenge problem), including the hint a wrong
+ *   challenge answer gets. `id` and `messageId` are the entry id.
  *
  * Open-ended: later versions add values. Read an entry with an unrecognized
  * kind as a non-conversation call: its cost still counts toward the session,
  * but it is not one of the session's turns. */
-export type TurnUsageKind = "keep-warm" | "title" | (string & {});
+export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | (string & {});
 
 /** Usage for one native conversation-handler invocation, including user and
  * wake turns. A tool-using turn may span several separately billed model calls.

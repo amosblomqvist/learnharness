@@ -66,6 +66,9 @@ export async function runSubmitAgent<T>(opts: {
 	maxTurns?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** A learner is waiting on this call: skip the background worker request
+	 *  queue (see runSubagent). */
+	bypassWorkerRequestAdmission?: boolean;
 	/** Weak-model argument heal at pi's prepareArguments seam (runs BEFORE
 	 *  TypeBox validation — the sanctioned shim point). Identity by
 	 *  default; extraction wires healStringifiedArrays here. */
@@ -113,6 +116,7 @@ export async function runSubmitAgent<T>(opts: {
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
+			bypassWorkerRequestAdmission: opts.bypassWorkerRequestAdmission,
 			onAssistantMessage: (message, step) =>
 				opts.onStep(
 					message.usage,

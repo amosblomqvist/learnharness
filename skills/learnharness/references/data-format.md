@@ -39,6 +39,7 @@ Each `chats/*.json` file is an object with:
 | `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
 | `kind` | `teach`, `practice` or `intake`; absent means `teach`. An intake session is the memory interview, not a lesson |
 | `memorySnapshot` | Optional `{at, text}`: the learner-memory index a teaching or practice session started with. Fixed for the session's life |
+| `questionAssists` | Optional saved calls of the question helper while a question was open: a hint (`op: hint`; `hint`, plus the learner's `request` and highlighted `focus`) or a check of a submitted answer (`op: grade`; the `answer` checked, the `grade` `{correct, feedback}`, and on a challenge `attempt: true` for a wrong try that did not end it, with the `hint` shown after it), each with its `toolCallId`, `at` and `model` (absent when no model was called). Hints used on a question are also copied onto its answer as `hints`, and a challenge's attempts as `assist.attempts` |
 | `version` | Format stamp; absent means v1 |
 | `messages` | Complete stored chronological history, including custom app markers |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |
@@ -110,16 +111,19 @@ Important answer-detail fields:
 | Field | Meaning |
 | --- | --- |
 | `kind` | `quiz`, `ask`, or `explain` |
-| `tool`, `questionType` | Optional tool/role snapshots; a quiz can be `predict` or `check` |
+| `tool`, `questionType`, `format` | Optional tool/role snapshots; a quiz or explain can be `predict`, `check` or `challenge`; `format: numeric` marks a one-value explain answer |
 | `questionText`, `options` | Question and displayed-option snapshots |
 | `answers` | Selected `{label, value, index}` tuples; index is 1-based **display order** |
 | `text`, `other` | Free-text response or ask's Other answer |
 | `dontKnow`, `dismissed` | Explicit don't-know or skipped state |
+| `aside` | Present when the learner paused the question to ask the teacher: `{role: asked or batch, opened?, working?}`. This is not an answer: it has no selection, grading, key or confidence, and the teacher's reply follows the learner's message |
+| `hints` | Hints the learner used on this question: `{text, request?, focus?, at}` in order. Present on answers, skips and paused questions |
+| `assist` | The question helper's part: `attempts` (a challenge's earlier wrong tries `{answer, feedback?, hint?, at}`, also on a skip), `gaveUp` (he pressed Show answer), `grade` (`{correct, feedback}` for a typed answer the helper graded, or `{error}` when it went ungraded) |
 | `thinking` | Learner reasoning about the question |
 | `note` | Legacy name for that same channel; use `thinking ?? note` |
 | `readingThinking` | Separate learner thinking while reading the teaching |
 | `confidence` | Self-reported 0–100 probability that the selected quiz answer is correct |
-| `correct`, `correctIndices` | Mechanical quiz grading in displayed-option order |
+| `correct`, `correctIndices` | Mechanical quiz grading in displayed-option order; on an explain answer, `correct` is the helper's grade of a numeric or challenge answer |
 | `committed`, `explanation` | Teacher's committed answer / quiz explanation, not learner speech |
 | `answeredAt` | ISO answer timestamp |
 

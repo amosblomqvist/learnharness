@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,10 @@ import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
 import { cn } from "@/lib/utils";
 import {
+	applyAssist,
+	assistMode,
 	buildAnswer,
+	unchangedSinceAttempt,
 	toClientQuestion,
 	normalizeQuizType,
 	CONFIDENCE_STOPS,
@@ -33,6 +36,7 @@ import {
 	type AskToolInput,
 	type DockSelection,
 	type ExplainToolInput,
+	type AnswerAssist,
 	type QuestionAnswerData,
 	type QuestionFormDraft,
 	type QuestionData,
@@ -53,7 +57,11 @@ import {
 	type QuestionLayout,
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
+import { QUESTION_PART_ATTRIBUTE, QUESTION_SOURCE_ATTRIBUTE } from "@/components/selection-text";
+import { beginLabelPress, labelPressOutcome, type LabelPress } from "@/components/option-label-select";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
+import { AnswerAssistStrip } from "@/components/answer-assist-strip";
+import { CHALLENGE_HINT_UNAVAILABLE, useAnswerAssist, type DockAnswerAssist } from "@/components/use-answer-assist";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
@@ -83,14 +91,19 @@ const QC_CONFIDENCE_TRACK = "relative h-4 min-w-0 flex-1";
 // it, splitting their spare width across both sides.
 const QC_CONFIDENCE_VALUE = "w-[4ch] shrink-0 text-center font-mono text-sm tabular-nums";
 
-/** The question card's label: the tool's own name for probe-phase calls. */
-export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
+/** The question card's label: the tool's own name for probe-phase calls; a
+ *  challenge and a numeric question by what they are. */
+export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined, format?: string): string {
 	if (tool === "probe") return "Probe";
 	if (tool === "recall") return "Recall";
+	if ((kind === "quiz" || kind === "explain") && questionType === "challenge") return "Challenge";
 	if (kind === "quiz") return questionType === "predict" ? "Prediction" : "Check";
-	if (kind === "explain") return "Explain";
+	if (kind === "explain") return format === "numeric" ? "Numeric" : "Explain";
 	return "Question";
 }
+
+/** The numeric answer field's placeholder. */
+const NUMERIC_PLACEHOLDER = "A number — with its unit if it has one";
 
 /** What an answered card knows of the question it answered. Rendered
  *  content (question, context, option labels) is the card's own LIVE
@@ -220,6 +233,18 @@ export interface QuestionDockProps {
 	layoutRequest?: QuestionLayoutRequest | null;
 	/** Reports the solved layout (null when off or unmounted). */
 	onLayout?: (layout: QuestionLayout | null) => void;
+	/** The card's hint list: full width between the question area and the
+	 *  form, outside the adaptive layout's measured question part. */
+	assistSlot?: ReactNode;
+	/** The card's root element once mounted (null on unmount): the viewport
+	 *  of the highlight-to-hint toolbar. Passing it also makes the option
+	 *  labels selectable text sources of their own: a drag that selects
+	 *  label text no longer toggles the option (a plain click still does). */
+	onQuestionRoot?: (element: HTMLElement | null) => void;
+	/** The question helper that checks a numeric answer, and a challenge's
+	 *  answers before one ends it (attempts, hints, Show answer). Absent =
+	 *  every answer is submitted as it stands. */
+	answerAssist?: DockAnswerAssist;
 }
 
 export function QuestionDock({
@@ -243,6 +268,9 @@ export function QuestionDock({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	assistSlot,
+	onQuestionRoot,
+	answerAssist,
 }: QuestionDockProps) {
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
@@ -265,6 +293,8 @@ export function QuestionDock({
 	if (!parsed) {
 		return <MalformedQuestion />;
 	}
+	const role = canonical === "quiz" || canonical === "explain" ? normalizeQuizType((parsed as { type?: unknown }).type) : undefined;
+	const numeric = canonical === "explain" && (parsed as { format?: unknown }).format === "numeric";
 	return (
 		<>
 			{!expanded && (
@@ -274,12 +304,8 @@ export function QuestionDock({
 					onExpand={onExpand}
 					variant={reveal ? "reveal" : "collapsed"}
 					toolLabel={toolLabel}
-					label={
-						(canonical === "quiz" || canonical === "explain") &&
-						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
-							? "Prediction"
-							: undefined
-					}
+					label={role === "predict" ? "Prediction" : role === "challenge" ? "Challenge" : numeric ? "Numeric" : undefined}
+					revealTitle={role === "challenge" ? "Challenge problem" : undefined}
 				/>
 			)}
 			<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
@@ -302,6 +328,9 @@ export function QuestionDock({
 					compactionRunning={compactionRunning}
 					layoutRequest={layoutRequest}
 					onLayout={onLayout}
+					assistSlot={assistSlot}
+					onQuestionRoot={onQuestionRoot}
+					answerAssist={answerAssist}
 				/>
 			</div>
 		</>
@@ -319,6 +348,7 @@ export function QuestionDockBar({
 	variant = "collapsed",
 	label,
 	toolLabel,
+	revealTitle = "Check your understanding",
 }: {
 	toolName: "quiz" | "ask_user_question" | "explain";
 	question: string;
@@ -331,6 +361,8 @@ export function QuestionDockBar({
 	/** The chip's TOOL display name (owner 2026-10-09): probe-phase calls
 	 *  label Probe/Recall — the phase boundary visible in the composer. */
 	toolLabel?: string;
+	/** The reveal invitation's title ("Challenge problem" for a challenge). */
+	revealTitle?: string;
 }) {
 	if (variant === "reveal") {
 		return (
@@ -344,7 +376,7 @@ export function QuestionDockBar({
 					<PlayIcon className="size-3.5" />
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block text-sm font-medium">Check your understanding</span>
+					<span className="block text-sm font-medium">{revealTitle}</span>
 					<span className="block text-xs text-muted-foreground">
 						<QuestionPreview>{question}</QuestionPreview>
 					</span>
@@ -397,10 +429,19 @@ function QuestionDockForm({
 	workingRef,
 	layoutRequest,
 	onLayout,
+	assistSlot,
+	onQuestionRoot,
+	answerAssist,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		onQuestionRoot?.(rootRef.current);
+		return () => onQuestionRoot?.(null);
+	}, [onQuestionRoot]);
+	// The press that ends in an option's click, when it began in its label text.
+	const labelPress = useRef<LabelPress | null>(null);
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
 	const confidenceRef = useRef<HTMLDivElement>(null);
@@ -429,8 +470,9 @@ function QuestionDockForm({
 			id: toolCallId,
 			kind,
 			// The role (owner 2026-10-03): predict questions gate by it in the
-			// view (never collapsed) and the answered card tucks the explanation.
-			questionType: kind === "quiz" ? normalizeQuizType((input as { type?: unknown }).type) : undefined,
+			// view (never collapsed) and the answered card tucks the explanation;
+			// a challenge (quiz or explain) labels and lists its attempts.
+			questionType: kind === "quiz" || kind === "explain" ? normalizeQuizType((input as { type?: unknown }).type) : undefined,
 			question: input.question,
 			context: input.details,
 			mode,
@@ -450,9 +492,15 @@ function QuestionDockForm({
 			// One field, reasoning included — no separate explanation
 			// (owner ruling 2026-09-27).
 			q.committedAnswer = explainInput.correctAnswer;
+			if ((explainInput as { format?: unknown }).format === "numeric") q.format = "numeric";
 		}
 		return q;
 	}, [toolCallId, kind, input]);
+	// A numeric question keeps the text mode (one typed value) and adds the
+	// thinking field; the helper checks such answers, and a challenge's.
+	const numeric = qd.format === "numeric";
+	const ladder = useAnswerAssist({ mode: assistMode(toolName, input, phase), assist: answerAssist, toolCallId, typed: qd.mode === "text" });
+	const checking = ladder.state.status === "checking";
 
 	// The selection state machine lives in question-core (pure, tested):
 	// single-select displaces, multi-select coexists — picking the ask
@@ -465,8 +513,8 @@ function QuestionDockForm({
 	const [text, setText] = useState(initialDraft?.text ?? "");
 	// Mirrors the working out for the side thread (nudges respond to it).
 	useEffect(() => {
-		if (workingRef) workingRef.current = (qd.mode === "text" ? text : thinking).trim();
-	}, [workingRef, qd.mode, text, thinking]);
+		if (workingRef) workingRef.current = (numeric ? [text.trim(), thinking.trim()].filter(Boolean).join("\n\n") : qd.mode === "text" ? text : thinking).trim();
+	}, [workingRef, qd.mode, numeric, text, thinking]);
 	useEffect(() => () => { if (workingRef) workingRef.current = ""; }, [workingRef]);
 	/* Refs MIRROR the two dictation-target fields ("nothing gets lost"
 	 * round, owner 2026-10-01): the run's flush lands via setState, which
@@ -492,7 +540,8 @@ function QuestionDockForm({
 				// Ref-first (see the refs block above): the join is computed from
 				// the mirror, then both mirrors agree with state — a submit
 				// resuming post-finish reads the tail, never a stale closure.
-				if (qd.mode === "text") {
+				// A numeric answer is one typed value: speech is his reasoning.
+				if (qd.mode === "text" && !numeric) {
 					const v = joinDictation(answerTextRef.current, t);
 					answerTextRef.current = v;
 					setText(v);
@@ -502,21 +551,28 @@ function QuestionDockForm({
 					setThinking(v);
 				}
 			},
-			[qd.mode],
+			[qd.mode, numeric],
 		),
 		// Released while a teach check sits unrevealed (owner 2026-10-03):
 		// the reading-thinking field owns dictated speech during the reading.
 		dictationClaim,
 	);
 
-	const toggle = (idx: number) => setSel(toggleOption(selectMode, sel, idx));
+	// While the helper checks an answer the card holds still.
+	const toggle = (idx: number) => { if (!checking) setSel(toggleOption(selectMode, sel, idx)); };
 
 	const nativeCanSubmit =
 		qd.mode === "text"
 			? text.trim().length > 0
 			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
 
-	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
+	// A checked answer needs its own: typed text or a selection (drawing-pad
+	// ink alone does not do), and after a wrong typed attempt a changed text.
+	const canSubmit = ladder.mode !== "none"
+		? nativeCanSubmit && !(qd.mode === "text" && unchangedSinceAttempt(text, ladder.lastAttemptText))
+		: nativeCanSubmit || hasPendingInput?.(qd) === true;
+	// The helper must see the question (posing turn saved) and be free.
+	const assistHeld = ladder.mode !== "none" && (checking || !answerAssist?.ready || answerAssist.busy);
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -537,6 +593,10 @@ function QuestionDockForm({
 	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, sel, other, text, thinking, confIdx, viewPresentationKey]);
 	const submit = () => {
 		if (!canSubmit || compactionRunning || preparing) return;
+		if (ladder.mode !== "none") {
+			if (!assistHeld) void assistSubmit();
+			return;
+		}
 		if (onPrepareSubmission) {
 			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
 			return;
@@ -560,7 +620,7 @@ function QuestionDockForm({
 			values: [...sel.selected].map((i) => qd.options[i]!.value),
 			other: sel.otherSelected ? other : undefined,
 			text: qd.mode === "text" ? answerTextRef.current : undefined,
-			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
+			thinking: qd.mode !== "text" || numeric ? thinkingTextRef.current.trim() || undefined : undefined,
 			// Always sent on quiz answers (owner: 50 must mean 50, never
 			// "untouched"); buildAnswer drops it on "I don't know".
 			confidence: kind === "quiz" ? CONFIDENCE_STOPS[confIdx] : undefined,
@@ -579,6 +639,52 @@ function QuestionDockForm({
 	const doSubmit = () => {
 		if (!canSubmit) return;
 		onSubmit(buildAnswer(qd, captureRequest(), toolName));
+	};
+
+	/* THE CHECKED ANSWER (numeric questions, challenges): dictation finishes
+	 * first, the request is frozen, and the helper checks THAT answer; the
+	 * submission that follows carries the frozen request, never a re-read of
+	 * fields that may have changed while it was being checked. A wrong
+	 * challenge answer that does not end it is an attempt: the selection
+	 * clears (thinking stays), a typed answer stays to be edited. */
+	const isCurrent = () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller);
+	const finalSubmit = (frozen: AnswerRequest, helped: AnswerAssist) => {
+		// The attempts ride along for the card shown at once; the server
+		// stamps its own from the saved entries.
+		const assist = ladder.attempts.length > 0 ? { ...helped, attempts: [...ladder.attempts] } : helped;
+		// Show answer has no answer to intercept (the plugin path requires one).
+		if (assist.gaveUp || !onPrepareSubmission) {
+			onSubmit(applyAssist(buildAnswer(qd, assist.gaveUp ? { thinking: frozen.thinking } : frozen, toolName), assist));
+			return;
+		}
+		onPrepareSubmission({ question: qd, isCurrent, capture: () => { captureRequest(); return frozen; }, assist });
+	};
+	// By call id, not object identity: a record sync re-copies the question's
+	// input (a new qd) while the same question is still being checked.
+	const stillHere = () => mounted.current && currentQuestion.current.id === qd.id;
+	const assistSubmit = async () => {
+		if (isDictationActive()) await finishDictation();
+		if (!stillHere()) return;
+		const frozen = captureRequest();
+		await ladder.check(frozen, {
+			current: stillHere,
+			submit: (assist) => finalSubmit(frozen, assist),
+			attempted: () => {
+				if (qd.mode === "text") return;
+				setSel(emptyDockSelection());
+				setConfIdx(DEFAULT_CONFIDENCE_INDEX);
+				onSaveDraft?.({ selection: emptyDockSelection(), thinking: thinkingTextRef.current, other: formValues.current.other, text: answerTextRef.current, confidenceIndex: DEFAULT_CONFIDENCE_INDEX });
+			},
+		});
+	};
+	// Show answer submits directly: it waits for what a submission waits for.
+	const showAnswerHeld = checking || !!preparing || compactionRunning || !answerAssist?.ready || answerAssist.busy;
+	const showAnswer = async () => {
+		if (showAnswerHeld) return;
+		if (isDictationActive()) await finishDictation();
+		if (!stillHere()) return;
+		const frozen = captureRequest();
+		ladder.giveUp((assist) => finalSubmit(frozen, assist));
 	};
 
 	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): the same
@@ -615,6 +721,7 @@ function QuestionDockForm({
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
 	const kbdAct = (idx: number) => {
+		if (checking) return;
 		if (idx < optionCount) toggle(idx);
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
@@ -651,6 +758,9 @@ function QuestionDockForm({
 			// treat that as a claim. Eligibility, not focus alone, owns rows.
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
 			const t = e.target as HTMLElement | null;
+			// The ask box sits beside the card (not in it): its keys are its own,
+			// Tab included (the page's field cycle reaches it).
+			if (t?.closest?.("[data-testid='question-ask-box']")) return;
 			// A TYPING field is where keys mean text (owner round 4): the
 			// thinking/answer fields, search boxes, renames — never a range
 			// input, whose focus after a click or drag must not kill the
@@ -699,7 +809,7 @@ function QuestionDockForm({
 				// SAME pattern as ↑/↓ over the rows — works wherever focus
 				// sits, no click-in, no focus ring. Dead on "I don't know"
 				// (the slider grays out and nothing is sent).
-				if (kind !== "quiz" || sel.dontKnow) return;
+				if (kind !== "quiz" || sel.dontKnow || checking) return;
 				e.preventDefault();
 				setConfIdx((i) =>
 					Math.min(
@@ -843,7 +953,7 @@ function QuestionDockForm({
 							max={100}
 							step={1}
 							value={CONFIDENCE_STOPS[confIdx]}
-							disabled={sel.dontKnow}
+							disabled={sel.dontKnow || checking}
 							aria-label="Confidence — the probability your selected answer is correct"
 							aria-valuetext={`${CONFIDENCE_STOPS[confIdx]} percent`}
 							title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
@@ -894,19 +1004,23 @@ function QuestionDockForm({
 	const questionPart = (
 		<div ref={questionPartRef} data-question-part="">
 			<div className={QC_LABEL}>
-				{questionCardLabel(toolName, kind, qd.questionType)}
+				{questionCardLabel(toolName, kind, qd.questionType, qd.format)}
 				{qd.mode === "multi-select" && " · select all that apply"}
 			</div>
-			<div className={QC_QUESTION}>
+			<div className={QC_QUESTION} {...{ [QUESTION_SOURCE_ATTRIBUTE]: "question", [QUESTION_PART_ATTRIBUTE]: "question" }}>
 				<ToolContentResponse>{qd.question}</ToolContentResponse>
 			</div>
 			{qd.context && (
-				<div className={QC_CONTEXT}>
+				<div className={QC_CONTEXT} {...{ [QUESTION_SOURCE_ATTRIBUTE]: "context", [QUESTION_PART_ATTRIBUTE]: "context" }}>
 					<ToolContentResponse>{qd.context}</ToolContentResponse>
 				</div>
 			)}
 		</div>
 	);
+	// Highlight-to-hint watches this card: each option label is a text
+	// source of its own (unique id per option) and, unlike a bare button,
+	// can start a selection.
+	const labelSources = !!onQuestionRoot && kind === "quiz";
 	const optionList = qd.mode === "text" ? null : (
 		<div ref={optionsRef} data-question-options="">
 			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
@@ -920,7 +1034,17 @@ function QuestionDockForm({
 							role={qd.mode === "multi-select" ? "checkbox" : "radio"}
 							aria-checked={isSel}
 							data-kbdrow={i}
-							onClick={() => toggle(i)}
+							// A single-press drag that SELECTS label text (to ask for a hint
+							// on it) ends in this click: it must not also toggle the row.
+							// Double and triple clicks keep toggling per click, as before.
+							onPointerDown={labelSources ? (e) => { labelPress.current = beginLabelPress(e.currentTarget, e.target, e); } : undefined}
+							onClick={(e) => {
+								const outcome = labelPressOutcome(e.currentTarget, labelPress.current, e);
+								labelPress.current = null;
+								if (outcome === "selected") return;
+								if (outcome === "wobble") e.currentTarget.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
+								toggle(i);
+							}}
 							className={cn(
 								QC_OPTION_ROW,
 								isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
@@ -944,7 +1068,10 @@ function QuestionDockForm({
 									</span>
 								)}
 							</span>
-							<span>
+							<span
+								{...(labelSources ? { [QUESTION_SOURCE_ATTRIBUTE]: `option:${opt.value}`, [QUESTION_PART_ATTRIBUTE]: "option" } : {})}
+								className={labelSources ? "select-text" : undefined}
+							>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
@@ -966,9 +1093,9 @@ function QuestionDockForm({
 				{kind === "quiz" && (
 					<button
 						type="button"
-						onClick={() =>
-							setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }))
-						}
+						onClick={() => {
+							if (!checking) setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
+						}}
 						data-kbdrow={optionCount}
 						aria-pressed={sel.dontKnow}
 						className={cn(
@@ -1108,11 +1235,31 @@ function QuestionDockForm({
 				</div>
 			</div>
 
+			{/* A challenge's earlier attempts and the check's failure notice:
+			    full width, outside the adaptive layout's measured parts. */}
+			{ladder.mode === "ladder" && (
+				<AnswerAssistStrip attempts={ladder.attempts} letterOf={(index) => displayedOptionLetter(qd.optionOrder, index)}>
+					{ladder.state.status === "failed" && (
+						<div className="flex flex-wrap items-center gap-x-2 pt-1">
+							{ladder.state.reason === "hint" && <span data-testid="answer-not-correct" className="text-xs font-medium text-error">Not correct.</span>}
+							{ladder.state.reason === "hint" && ladder.state.feedback && <span className="text-xs text-muted-foreground">{ladder.state.feedback}</span>}
+							<p role="alert" data-testid="answer-check-error" className="text-xs text-destructive">
+								{ladder.state.reason === "hint" ? CHALLENGE_HINT_UNAVAILABLE : ladder.state.message}
+							</p>
+							<Button type="button" variant="ghost" size="xs" data-testid="answer-check-retry" disabled={preparing || answerAssist?.busy} onClick={ladder.retry}>Retry</Button>
+						</div>
+					)}
+				</AnswerAssistStrip>
+			)}
+
+			{assistSlot}
+
 			{/* The learner's half of the dock — a composer TWIN: a labeled, bordered
 			    field with Submit docked inside, exactly like the chat composer's
 			    send. Select modes get "Your thinking" (Enter makes a newline — it
 			    is for dumping, soon dictated; the button submits); text mode
-			    keeps "Your answer" with Enter-to-submit. */}
+			    keeps "Your answer" with Enter-to-submit. A numeric question has
+			    both: a one-line answer above, then the thinking field. */}
 			<form
 				className="border-t border-border/60 p-1.5"
 				onSubmit={(e) => {
@@ -1120,15 +1267,50 @@ function QuestionDockForm({
 					submit();
 				}}
 			>
+				{numeric && (
+					<div
+						data-testid="numeric-answer-field"
+						className="mb-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					>
+						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
+						<PathInput
+							singleLine
+							readOnly={checking}
+							value={text}
+							onValueChange={(value) => {
+								answerTextRef.current = value;
+								setText(value);
+							}}
+							onKeyDown={(e) => {
+								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+								if (e.key === "Escape" && onEscape) {
+									e.preventDefault();
+									e.stopPropagation();
+									controller?.claimEscape(e);
+									onEscape();
+									return;
+								}
+								// One line: every Enter submits.
+								if (e.key === "Enter") {
+									e.preventDefault();
+									submit();
+								}
+							}}
+							placeholder={NUMERIC_PLACEHOLDER}
+							className="lh-input w-full bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+						/>
+					</div>
+				)}
 				<div
-					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
+					data-testid={qd.mode === "text" && !numeric ? "answer-field" : "thinking-field"}
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{qd.mode === "text" ? "Your answer" : "Your thinking"}
+						{qd.mode === "text" && !numeric ? "Your answer" : "Your thinking"}
 					</div>
-					{qd.mode === "text" ? (
+					{qd.mode === "text" && !numeric ? (
 						<PathInput
+							readOnly={checking}
 							value={text}
 							onValueChange={(value) => {
 								answerTextRef.current = value;
@@ -1159,6 +1341,7 @@ function QuestionDockForm({
 					) : (
 						<PathInput
 							ref={thinkingRef}
+							readOnly={checking}
 							value={thinking}
 							onValueChange={(value) => {
 								thinkingTextRef.current = value;
@@ -1197,13 +1380,26 @@ function QuestionDockForm({
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
+						{ladder.mode === "ladder" && (
+							// A challenge can be ended at any time: the answer shows.
+							<Button
+								type="button"
+								variant="ghost"
+								data-testid="show-answer"
+								disabled={showAnswerHeld}
+								onClick={() => { void showAnswer(); }}
+								className="ml-auto h-9 rounded-[6px] px-3 text-sm"
+							>
+								Show answer
+							</Button>
+						)}
 						<Button
 							type="submit"
 							data-lh-primary=""
-							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							disabled={!canSubmit || compactionRunning || preparing || assistHeld}
+							className={cn(ladder.mode !== "ladder" && "ml-auto", "h-9 rounded-[6px] px-3.5 text-sm font-medium")}
 						>
-							Submit answer
+							{checking ? "Checking…" : "Submit answer"}
 						</Button>
 					</div>
 				</div>

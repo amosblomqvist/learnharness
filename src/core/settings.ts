@@ -349,6 +349,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	memoryManager: "strong", // the learner's own instruction: judgment over cost
 	memoryWorker: "cheap", // runs after every few thousand tokens of session
 	sessionTitle: "cheap", // one short call per session: no per-role override, no settings UI
+	questionAssist: "cheap", // a hint while the learner waits: foreground, no per-role override, no settings UI
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login

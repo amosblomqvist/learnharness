@@ -29,8 +29,11 @@
  * call's ToolResultMessage — appended natively at answer time. The
  * synthetic "question posed" placeholder is an in-memory loop device
  * (Wave A's terminate) and is never persisted: the record ends at the
- * unanswered call in the pose→answer window, where no turn can run (the
- * question gate holds steers; a POST would 409).
+ * unanswered call in the pose→answer window. Only an answer, a dismissal or
+ * an aside (the learner pauses the question to ask the teacher: a paused
+ * result for every open call, then his message) closes it; the server
+ * refuses plain text while an answerable question is open, and a steer
+ * cannot reach it (the question gate holds steers).
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -815,9 +818,9 @@ export const danglingPluginQuestionOf = pendingPluginQuestionOf;
  *  result in the tail — never a failed generation or malformed fragment. */
 export function danglingQuestionOf(
 	messages: readonly LhMessage[],
-): { toolCallId: string; tool: string; input: unknown } | null {
+): { toolCallId: string; messageId: string; tool: string; input: unknown } | null {
 	const question = questionCallsOf(messages).find(call => call.status === "answerable");
-	return question ? { toolCallId: question.toolCallId, tool: question.tool, input: question.input } : null;
+	return question ? { toolCallId: question.toolCallId, messageId: question.messageId, tool: question.tool, input: question.input } : null;
 }
 
 /** The same authority, retaining native boundaries for the client dock.
@@ -845,6 +848,12 @@ export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuesti
 		messageId: question.messageId, contentIndex: question.contentIndex,
 		key: occurrences > 1 ? JSON.stringify([question.messageId, question.contentIndex, question.toolCallId]) : question.toolCallId,
 	};
+}
+
+/** The history as the server will see it: the client's transient question
+ *  acknowledgements are loop devices, not results. */
+export function withoutLiveQuestionPlaceholders(messages: readonly LhMessage[]): LhMessage[] {
+	return messages.filter(message => !isLiveQuestionPlaceholder(message));
 }
 
 /** Only the transient c_ result with the questionResult contract qualifies.

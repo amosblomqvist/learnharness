@@ -75,7 +75,8 @@ channels, and the existing opaque surface target. It is **not** a submission att
 - **`text`**: the existing ordinary-content target. The retained draft is `view.composer.text`.
 - **`answer`**: the native learner-facing `question`, with actual displayed/shuffled option
   order, Markdown context, applicable option descriptions, exact occurrence, and optional
-  `questionType`. Adds `expanded`, `revealed`, `available`, and `draft`.
+  `questionType` (the teaching role, `predict`, `check` or `challenge`, on teach-phase multiple-choice
+  and free-response questions). Adds `expanded`, `revealed`, `available`, and `draft`.
   `PluginNativeQuestionViewDraft` contains `dontKnow`, stable selected `values`,
   `otherSelected`, `other`, `text`, `thinking`, `readingThinking`, and optional displayed
   numeric `confidence`. Other text survives even when its row is not selected. Values

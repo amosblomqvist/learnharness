@@ -201,11 +201,13 @@ export function composeWorkerRequestConcurrency(
 
 /** The quizzing mechanics (owner 2026-09-27): a segmented control, not a
  *  toggle — exactly one mechanic is ever active. `explain: true` arms
- *  free-recall (explain in, quiz out); anything else is multiple choice.
+ *  free-recall (explain in, quiz out); `mixed: true` arms both and wins
+ *  over `explain`; anything else is multiple choice. Both keys are always
+ *  written together, so a contradictory pair is never persisted.
  *  `quiz` itself is never written (mechanics-managed — see quizMechanics
  *  in agent/tools.ts). Pure — exported for tests. */
-export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free"): AgentSettings {
-	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free" | "mixed"): AgentSettings {
+	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" || mechanics === "mixed", mixed: mechanics === "mixed" } };
 }
 
 /** Compose the prober graph-tools toggle (wave 7): its own key in the
@@ -837,18 +839,21 @@ export function AgentSection({
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).
-				    Persisted as agent.tools.explain; absent = Multiple choice. */}
+				    Persisted as agent.tools.explain (+ mixed, which wins); absent =
+				    Multiple choice. Mixed: the teacher picks per question. */}
 				{(() => {
-					const free = agent?.tools?.explain === true;
+					const mechanic = agent?.tools?.mixed === true ? "mixed" : agent?.tools?.explain === true ? "free" : "choice";
 					return (
 						<SettingsRow
 							label="Quizzing"
-							hint="How both tutors check your understanding"
+							hint={mechanic === "mixed"
+								? "The tutor picks multiple choice, free response or a numeric answer for each question; probing stays multiple choice."
+								: "How both tutors check your understanding"}
 							testid="quiz-mechanics-row"
 						>
 							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
-								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
-								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }, { value: "mixed", label: "Mixed" }]}
+								value={mechanic} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
 						</SettingsRow>
 					);
 				})()}

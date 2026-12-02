@@ -151,10 +151,12 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "offsetWidth", { configu
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return Number(this.dataset.scrollHeight ?? 0); } });
 
 const ignoreHeight = () => {};
-function Fixture({ expanded = true, practice = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout }: {
+function Fixture({ expanded = true, practice = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout, askBox = false }: {
 	expanded?: boolean; practice?: boolean; enabled?: boolean; inspected?: (block: HTMLDivElement) => void;
 	onHeight?: (height: number) => void;
 	onLayout?: () => void;
+	/** DockOverlay's question extras: the hint slot in the card, the ask box after it. */
+	askBox?: boolean;
 }) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const blockRef = useRef<HTMLDivElement>(null);
@@ -172,7 +174,9 @@ function Fixture({ expanded = true, practice = false, enabled = true, inspected,
 		<div ref={viewportRef} data-part="viewport"><div ref={bodyRef} data-part="body">
 			<div ref={shellRef} data-part="shell"><div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
 				{practice ? <PracticeDock problemCallId="p1" input={{ statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
-					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />}
+					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}}
+						assistSlot={askBox ? <div data-testid="hints-slot" /> : undefined} />}
+				{askBox && <div data-testid="question-ask-box" />}
 			</div></div>
 		</div></div><div data-testid="toolbar" />
 	</div></>;
@@ -189,6 +193,20 @@ async function withFixture(run: (host: HTMLElement, render: (props?: React.Compo
 const part = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-part="${name}"]`)!;
 
 describe("measured question/practice DOM and observer lifecycle", () => {
+	it("the ask box and the hint list count as answer chrome: the question's cap shrinks by their height", async () => {
+		await withFixture(async (host, render) => {
+			await render({ askBox: true });
+			const box = host.querySelector('[data-testid="question-ask-box"]')!;
+			const hints = host.querySelector('[data-testid="hints-slot"]')!;
+			assert.ok(part(host, "content").contains(box), "the box is inside the measured content");
+			assert.ok(part(host, "content").contains(hints));
+			assert.equal(hints.closest("[data-dock-scroll-area], [data-question-part]"), null, "hints sit outside the adaptive question part");
+			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "406px");
+			Object.assign(sizes, { content: 848 });
+			await act(async () => observers.at(-1)!.callback());
+			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "358px", "48px of box and hints come off the question");
+		});
+	});
 	it("applies constraints before the morph layout effect and handles classic scrollbar insets", async () => {
 		await withFixture(async (host, render) => {
 			await render({ inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });

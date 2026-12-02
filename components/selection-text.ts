@@ -39,9 +39,15 @@ function besideBlock(node: Node): boolean {
 	return neighbours.some((sibling) => sibling?.nodeType === 1 && isBlock(sibling as Element));
 }
 
-export function sourceElements(viewport: ParentNode, messageId: string): Element[] {
-	return Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).filter((element) => element.getAttribute(SOURCE_ATTRIBUTE) === messageId);
+export function sourceElements(viewport: ParentNode, messageId: string, attribute: string = SOURCE_ATTRIBUTE): Element[] {
+	return Array.from(viewport.querySelectorAll(`[${attribute}]`)).filter((element) => element.getAttribute(attribute) === messageId);
 }
+
+/** The question card marks its own text sources with this attribute: one
+ *  unique id per marked element (question, context, option:<value>), the
+ *  kind of part in QUESTION_PART_ATTRIBUTE. */
+export const QUESTION_SOURCE_ATTRIBUTE = "data-question-source";
+export const QUESTION_PART_ATTRIBUTE = "data-question-source-part";
 
 export function readSourceText(sources: readonly Element[]): { text: string; chunks: TextChunk[] } {
 	let text = "";
@@ -138,9 +144,33 @@ export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "
 // ─── browser-only: live selections and ranges ────────────────────────────────
 
 export interface CapturedSelection {
+	/** The source id: a tutor message id, or (attribute mode) the card source id. */
 	messageId: string;
 	range: Range;
 	selector: TextSelector;
+	/** Attribute mode: the kind of the marked source (its part attribute). */
+	part?: string;
+}
+
+export interface CaptureOptions {
+	/** Source marker to read instead of the tutor-message one. Such a selection
+	 *  must start and end inside ONE marked element: it may run past it only
+	 *  over text that is not selected (a triple-click's range ends at the start
+	 *  of the next block). There are no live-message ids to refuse. */
+	attribute?: string;
+}
+
+/** Does the range select visible characters inside `root` but outside `source`? */
+function selectsTextOutside(root: Node, source: Element, range: Range): boolean {
+	if (root === source) return false;
+	if (root.nodeType === 3) {
+		if (!range.intersectsNode(root)) return false;
+		const data = (root as Text).data;
+		const from = root === range.startContainer ? range.startOffset : 0;
+		const to = root === range.endContainer ? range.endOffset : data.length;
+		return /\S/.test(data.slice(from, to));
+	}
+	return Array.from(root.childNodes).some((child) => selectsTextOutside(child, source, range));
 }
 
 function selectableSlice(chunk: TextChunk, range: Range): boolean {
@@ -155,30 +185,38 @@ function selectableSlice(chunk: TextChunk, range: Range): boolean {
 	return to > from;
 }
 
-export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+export function captureSelection(viewport: Element, selection: Selection | null, options: CaptureOptions = {}): CapturedSelection | null {
 	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+	const attribute = options.attribute ?? SOURCE_ATTRIBUTE;
+	const strict = attribute !== SOURCE_ATTRIBUTE;
 	const range = selection.getRangeAt(0).cloneRange();
 	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
 	// The start decides the source, like T3; a selection that begins outside
 	// any message (e.g. a triple-click from the row above) resolves via its
 	// first selected text instead.
-	let source = startElement?.closest(`[${SOURCE_ATTRIBUTE}]`) ?? null;
-	if (!source) {
-		source = Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).find((element) => range.intersectsNode(element)) ?? null;
+	let source = startElement?.closest(`[${attribute}]`) ?? null;
+	if (!source && !strict) {
+		source = Array.from(viewport.querySelectorAll(`[${attribute}]`)).find((element) => range.intersectsNode(element)) ?? null;
 	}
 	if (!source || !viewport.contains(source)) return null;
-	const messageId = source.getAttribute(SOURCE_ATTRIBUTE);
+	const messageId = source.getAttribute(attribute);
 	// Live (still streaming) messages carry c_ ids replaced at persist.
-	if (!messageId || messageId.startsWith("c_")) return null;
-	const { text, chunks } = readSourceText(sourceElements(viewport, messageId));
+	if (!messageId || (!strict && messageId.startsWith("c_"))) return null;
+	const { text, chunks } = readSourceText(sourceElements(viewport, messageId, attribute));
 	const selected = chunks.filter((chunk) => selectableSlice(chunk, range));
 	const first = selected[0];
 	const last = selected.at(-1);
 	if (!first || !last) return null;
-	// The end must not leave this message (another message or the page).
-	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
-	const endSource = endElement?.closest(`[${SOURCE_ATTRIBUTE}]`);
-	if (endSource && endSource.getAttribute(SOURCE_ATTRIBUTE) !== messageId) return null;
+	if (strict) {
+		// One marked source: nothing selected past it (an end at offset 0 of
+		// the next block selects nothing there), and never past the viewport.
+		if (!viewport.contains(range.endContainer) || selectsTextOutside(viewport, source, range)) return null;
+	} else {
+		// The end must not leave this message (another message or the page).
+		const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
+		const endSource = endElement?.closest(`[${attribute}]`);
+		if (endSource && endSource.getAttribute(attribute) !== messageId) return null;
+	}
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);
@@ -186,7 +224,8 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { messageId, range: tight, selector };
+	const part = strict ? source.getAttribute(QUESTION_PART_ATTRIBUTE) : null;
+	return { messageId, range: tight, selector, ...(part ? { part } : {}) };
 }
 
 /** Re-find a quote in the live transcript; null when gone or ambiguous. */

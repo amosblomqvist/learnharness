@@ -103,13 +103,20 @@ function selectionVisible(range: Range, viewport: HTMLElement): boolean {
 }
 
 /** The floating toolbar over a tutor-text selection inside `viewport`. */
-export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement | null; actions: readonly SelectionAction[] }) {
+export function SelectionToolbar({ viewport, actions, capture: captureFn = captureSelection }: {
+	viewport: HTMLElement | null;
+	actions: readonly SelectionAction[];
+	/** How a selection inside the viewport is read (default: tutor text). */
+	capture?: (viewport: HTMLElement, selection: Selection | null) => CapturedSelection | null;
+}) {
 	const controller = useOptionalInteractionLayers();
 	const [state, setState] = useState<{ capture: CapturedSelection; position: SelectionActionPoint } | null>(null);
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const observerRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
 	const actionsRef = useRef(actions);
 	actionsRef.current = actions;
+	const captureRef = useRef(captureFn);
+	captureRef.current = captureFn;
 
 	// Clamp inside the window once the real size is known, before paint.
 	useLayoutEffect(() => {
@@ -127,7 +134,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		const unsubscribe = controller?.subscribe(() => { if (!eligible()) clear(); });
 		const update = (pointer: SelectionActionPoint | null) => {
 			if (!eligible()) { clear(); return; }
-			const capture = captureSelection(viewport, window.getSelection());
+			const capture = captureRef.current(viewport, window.getSelection());
 			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) { clear(); return; }
 			const viewportRect = viewport.getBoundingClientRect();
 			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) { clear(); return; }

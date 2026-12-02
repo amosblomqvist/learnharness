@@ -157,6 +157,55 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /correctAnswer|"dq"/);
 	});
 
+	it("an answered challenge reads its verdict, the grader's sentence, the attempts and their hints; a give-up says so", () => {
+		const challenge = { type: "challenge", nodeId: "n", question: "Why does it settle?", correctAnswer: "Damping removes energy." };
+		const answered = core.applyAssist({ kind: "explain", tool: "explain", questionType: "challenge", questionText: challenge.question, dontKnow: false, answers: [], text: "Energy leaves each swing.", answeredAt: "t" }, {
+			attempts: [{ answer: { text: "Friction." }, feedback: "Name the mechanism.", hint: "Where does the energy go?", at: "t1" }],
+			grade: { correct: true, feedback: "Right: energy leaves each cycle." },
+		});
+		const doc = sideChatLessonDocument([assistant([text("Damping."), call("q1", "explain", challenge)]), result("q1", "explain", answered)]);
+		assert.match(doc, /### Challenge question \(answered\)/);
+		assert.match(doc, /Verdict: correct\./);
+		assert.match(doc, /The grader's feedback, shown to the learner:\* Right: energy leaves each cycle\./);
+		assert.match(doc, /1\. "Friction\." — Name the mechanism\. Hint shown: Where does the energy go\?/);
+		const gaveUp = core.applyAssist({ kind: "quiz", tool: "quiz", questionType: "challenge", questionText: QUIZ_ARGS.question, dontKnow: false, answers: [], answeredAt: "t" }, { gaveUp: true });
+		const doc2 = sideChatLessonDocument([assistant([text("x"), call("q2", "quiz", { ...QUIZ_ARGS, type: "challenge" })]), result("q2", "quiz", gaveUp)]);
+		assert.match(doc2, /The learner asked to see the answer\./);
+		assert.doesNotMatch(doc2, /Verdict/);
+	});
+
+	it("an open numeric question never shows its committed value", () => {
+		const doc = sideChatLessonDocument([assistant([text("Dividers."), call("q1", "explain", { type: "check", nodeId: "n", format: "numeric", question: "What is the output?", correctAnswer: "SECRET-WORKED", finalAnswer: "SECRET-VALUE" })])]);
+		assert.match(doc, /What is the output\?/);
+		assert.doesNotMatch(doc, /SECRET-WORKED|SECRET-VALUE/);
+		const answered = core.applyAssist({ kind: "explain", tool: "explain", format: "numeric", questionText: "What is the output?", dontKnow: false, answers: [], text: "1.7 V", answeredAt: "t" }, { grade: { error: "down" } });
+		const doc2 = sideChatLessonDocument([assistant([text("Dividers."), call("q1", "explain", { type: "check", nodeId: "n", format: "numeric", question: "What is the output?", correctAnswer: "w", finalAnswer: "v" })]), result("q1", "explain", answered)]);
+		assert.match(doc2, /### Numeric question \(answered\)/);
+		assert.match(doc2, /The answer was not graded automatically\./);
+	});
+
+	it("shows a paused question like an open one: no key, no explanation, no verdict, with his working and hints", () => {
+		const paused = core.asideAnswer("quiz", "quiz", QUIZ_ARGS.question, "asked", {
+			opened: true, working: "I lean to the secants", readingThinking: "notes while reading",
+			hints: [{ text: "Think about what h does.", at: "2026-01-01T00:00:00Z" }],
+		});
+		const batch = core.asideAnswer("explain", "explain", "Explain the slope.", "batch");
+		const doc = sideChatLessonDocument([
+			assistant([text("Derivatives measure change."), call("q1", "quiz", QUIZ_ARGS), call("q2", "explain", { type: "check", nodeId: "n", question: "Explain the slope.", correctAnswer: "SECRET-COMMITTED" })]),
+			result("q1", "quiz", paused),
+			result("q2", "explain", batch),
+		]);
+		assert.match(doc, /PAUSED question — the learner paused it to ask the teacher \(its answer key is hidden from you\)/);
+		assert.doesNotMatch(doc, /OPEN question/);
+		assert.match(doc, /Which limit defines the derivative\?/);
+		assert.match(doc, /- [AB]\. Difference quotient as h→0/);
+		assert.match(doc, /Explain the slope\./);
+		assert.match(doc, /I lean to the secants/);
+		assert.match(doc, /notes while reading/);
+		assert.match(doc, /1\. Think about what h does\./);
+		assert.doesNotMatch(doc, /SECRET-EXPLANATION|SECRET-COMMITTED|\(correct\)|Verdict|\(answered\)/);
+	});
+
 	it("uses the same letters before and after answering a probe, without spoiling the open answer", () => {
 		const id = "lettered-probe";
 		const posed = assistant([call(id, "probe", QUIZ_ARGS)]);
