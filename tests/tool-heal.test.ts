@@ -188,3 +188,73 @@ describe("the display mirror — raw records heal on read", () => {
 		assert.deepEqual(parsed ? coerceCorrectAnswer(parsed.correctAnswer, parsed.options.map((o) => o.value ?? o.label)) : [], ["parmenides"]);
 	});
 });
+
+describe("the CR padding shapes — weak-model argument padding", () => {
+	/** Real CR control characters (the model's JSON \r escape decoded),
+	 *  the shape that broke option labels at every ":,;": CommonMark
+	 *  renders a bare CR as a line ending. Synthetic content, byte shapes
+	 *  as observed in a recorded glm-5.3-flash session. */
+	const REAL_CR_LABEL = "验证损失不再下降\r:训练应当停止\r,否则开始过拟合";
+	const CLEAN_LABEL = "验证损失不再下降:训练应当停止,否则开始过拟合";
+
+	function paddedQuiz(label: string) {
+		return {
+			question: "训练在验证损失停止下降时应该做什么?",
+			options: [
+				{ label, value: "stop" },
+				{ label: "继续训练,接受过拟合", value: "continue" },
+			],
+			explanation: "验证损失回升是过拟合的信号,应当停止训练。",
+			correctAnswer: ["stop"],
+		};
+	}
+
+	it("strips real CR control characters inside nested option labels", () => {
+		const healed = healEncodedArguments(paddedQuiz(REAL_CR_LABEL), quizInputObject) as {
+			options: Array<{ label: string }>;
+		};
+		assert.equal(healed.options[0]?.label, CLEAN_LABEL);
+	});
+
+	it("keeps a CRLF as the legitimate break it looks like", () => {
+		const healed = healEncodedArguments(
+			{ question: "第一行\r\n第二行" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, "第一行\r\n第二行");
+	});
+
+	it("keeps CR + letters — the display-math marker for a CR-split command", () => {
+		// The presentation layer rebuilds "\right" from CR+"ight"; the heal
+		// must not eat that marker (the display-math newline rule's case).
+		const source = "Evaluate \\[\\left( a \right)\\] carefully.";
+		const healed = healEncodedArguments({ question: source }, quizInputObject) as {
+			question: string;
+		};
+		assert.equal(healed.question, source);
+	});
+
+	it("strips the literal backslash-r pair but keeps \\right and \\rho", () => {
+		const healed = healEncodedArguments(
+			{ question: String.raw`更新式\r \rho 与\right 呢\r?` },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, String.raw`更新式 \rho 与\right 呢?`);
+	});
+
+	it("keeps a LaTeX row break whose next cell starts with r", () => {
+		// `$…p&q\\r&s…$`: the second backslash + "r" is `\\` + content,
+		// never padding.
+		const matrix = String.raw`$\begin{pmatrix}p&q\\r&s\end{pmatrix}$`;
+		const healed = healEncodedArguments({ question: matrix }, quizInputObject) as {
+			question: string;
+		};
+		assert.equal(healed.question, matrix);
+	});
+
+	it("END-TO-END: parseQuizInput renders the padded record with clean labels", () => {
+		const parsed = parseQuizInput(paddedQuiz(REAL_CR_LABEL));
+		assert.ok(parsed, "the CR-padded record must parse");
+		assert.equal(parsed?.options[0]?.label, CLEAN_LABEL);
+	});
+});
