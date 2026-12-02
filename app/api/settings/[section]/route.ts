@@ -30,7 +30,7 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings, type PluginSourcesSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -148,6 +148,9 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
+	if (section === "pluginSources" && (sectionOut as PluginSourcesSettings).repositories === undefined) {
+		delete (next as Record<string, unknown>).pluginSources;
+	}
 	const stored = writeSettingsRecord(next);
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.

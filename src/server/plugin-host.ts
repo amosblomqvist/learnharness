@@ -12,7 +12,7 @@ import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import type { PluginAgentKind, PluginBackendContext, PluginBackendDocumentService, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginSubagentService, PluginToolContext, PluginTools, PluginWebService } from "../core/plugins.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
@@ -48,6 +48,9 @@ export interface PluginHostDependencies {
 	createServices(info: { manifest: PluginManifest; directory: string; dataDirectory: string; signal: AbortSignal; cleanup: (fn: PluginCleanup) => void }): {
 		learning: PluginLearningData; inference: PluginInference; agents: PluginAgentService; workers: PluginWorkerService;
 		createBackgroundTool: PluginBackendContext["createBackgroundTool"];
+		web?: PluginWebService;
+		subagents?: PluginSubagentService;
+		documents?: PluginBackendDocumentService;
 	};
 	/** One process-wide pure converter; no backend services are needed for uploads. */
 	convertDocument?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
@@ -387,8 +390,65 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
 				cleanup(() => services.agents.dispose());
 				cleanup(() => services.workers.dispose());
+				const defaultWebService: PluginWebService = {
+					status: () => ({ available: false, engine: null, reason: "Web service is unavailable" }),
+					async search() { throw new Error("Web search service is unavailable"); },
+					async fetch() { throw new Error("Web fetch service is unavailable"); },
+				};
+				const defaultSubagentService: PluginSubagentService = {
+					async readPdf() { throw new Error("Subagent PDF service is unavailable"); },
+					async research() { throw new Error("Subagent research service is unavailable"); },
+				};
+				const defaultDocumentService: PluginBackendDocumentService = {
+					async extractPdfText() { throw new Error("Document extraction service is unavailable"); },
+				};
+				const webSource = services.web ?? defaultWebService;
+				const subagentsSource = services.subagents ?? defaultSubagentService;
+				const documentsSource = services.documents ?? defaultDocumentService;
+				const combineSignal = (caller?: AbortSignal) =>
+					caller ? AbortSignal.any([activation.controller.signal, caller]) : activation.controller.signal;
+				const web: PluginWebService = {
+					status() { requireLive(); return webSource.status(); },
+					async search(query, count, options) {
+						requireLive();
+						const signal = combineSignal(options?.signal);
+						signal.throwIfAborted();
+						return webSource.search(query, count, { ...options, signal });
+					},
+					async fetch(url, options) {
+						requireLive();
+						const signal = combineSignal(options?.signal);
+						signal.throwIfAborted();
+						return webSource.fetch(url, { ...options, signal });
+					},
+				};
+				const subagents: PluginSubagentService = {
+					async readPdf(input) {
+						requireLive();
+						const signal = combineSignal(input?.signal);
+						signal.throwIfAborted();
+						return subagentsSource.readPdf({ ...input, signal });
+					},
+					async research(input) {
+						requireLive();
+						const signal = combineSignal(input?.signal);
+						signal.throwIfAborted();
+						return subagentsSource.research({ ...input, signal });
+					},
+				};
+				const documents: PluginBackendDocumentService = {
+					async extractPdfText(filePath, options) {
+						requireLive();
+						const signal = combineSignal(options?.signal);
+						signal.throwIfAborted();
+						return documentsSource.extractPdfText(filePath, { ...options, signal });
+					},
+				};
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
+					web,
+					subagents,
+					documents,
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();

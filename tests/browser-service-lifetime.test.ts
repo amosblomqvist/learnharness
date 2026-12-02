@@ -23,6 +23,7 @@ function helperFixture(connected = true, channel = true) {
 	const state = { quits: 0, exits: [] as number[], windows: 0, readinessCalls: 0, stdinReads: 0, signal: undefined as AbortSignal | undefined };
 	const logs: string[] = [];
 	const errors: string[] = [];
+	let userData = "/tmp/learnharness-browser-service/app-data/LearnHarness-forked";
 	// Match Electron 44's Windows override, not a native pipe.
 	const stdin = new Readable({ read() {} });
 	stdin.push(null);
@@ -33,6 +34,8 @@ function helperFixture(connected = true, channel = true) {
 	Object.defineProperty(process, "stdin", { get() { state.stdinReads++; return stdin; } });
 	const app = {
 		setName() {}, commandLine: { appendSwitch() {} }, whenReady: () => appReady,
+		getPath: (name: string) => name === "appData" ? "/tmp/learnharness-browser-service/app-data" : userData,
+		setPath: (_name: string, value: string) => { userData = value; }, setAppLogsPath() {},
 		quit() { state.quits++; }, exit(code: number) { state.exits.push(code); },
 	};
 	class FakeWindow {

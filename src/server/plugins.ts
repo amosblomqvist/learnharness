@@ -22,6 +22,8 @@ import { configureDirectoryAvailabilityResolver, directoryService } from "./dire
 import { workspaceKey } from "../core/organization.ts";
 import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
+import { createPluginDocumentService, createPluginSubagentService, createPluginWebService } from "./plugin-services.ts";
+import { searchProvider, searchStatus } from "./search.ts";
 import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -80,7 +82,16 @@ function runtime(): Runtime {
 				engineFor: inference.engineFor, onUsage: inference.onUsage, signal,
 				onChange: workerActivity,
 			});
+			const web = createPluginWebService({ signal, searchStatus, searchProvider });
+			const subagents = createPluginSubagentService({
+				signal, dataDirectory,
+				readSettings: () => stores.settingsStore.readSettings(),
+				engineFor: inference.engineFor, onUsage: inference.onUsage,
+				searchProvider,
+			});
+			const documents = createPluginDocumentService({ signal, dataDirectory });
 			return { learning, inference: inference.inference, agents, workers,
+				web, subagents, documents,
 				createBackgroundTool(context, definition) {
 					return createPluginBackgroundTool({
 						pluginId: manifest.id, context, definition, workers, signal, jobStore: stores.jobStore,

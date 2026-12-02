@@ -78,9 +78,13 @@ async function startCallbackServer(state, complete, signal, port = CALLBACK_PORT
 function availableModelsFromCatalog(models) {
 	const names = new Set();
 	for (const [key, entry] of Object.entries(models ?? {})) {
+		if (entry?.disabled === true || entry?.isInternal === true) continue;
 		const raw = typeof entry?.modelName === "string" && entry.modelName.trim() ? entry.modelName : key;
 		if (typeof raw !== "string" || !raw.trim()) continue;
-		names.add(raw.toLowerCase().replace(/^models\//, ""));
+		const normalized = raw.toLowerCase().replace(/^models\//, "");
+		if (/(?:-image|embedding)$/i.test(normalized) || /^(?:chat_|tab_|rev\d)/i.test(normalized)) continue;
+		const base = normalized.replace(/-(?:extra-low|low|medium|high|xhigh|thinking)$/i, "");
+		if (base) names.add(base);
 	}
 	return [...names];
 }

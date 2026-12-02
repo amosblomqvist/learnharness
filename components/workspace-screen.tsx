@@ -110,6 +110,8 @@ export function WorkspaceScreen({
 	const currentWorkspaceId = workspace?.id;
 	const currentPluginId = workspace?.pluginId;
 	const currentModeId = workspace?.modeId;
+	const mode = snapshot.modes?.find(item => item.pluginId === currentPluginId && item.id === currentModeId);
+	const showWorkspaceHeader = mode?.showWorkspaceHeader !== false;
 
 	const loadWorkspace = useCallback(async () => {
 		setScreenState((prev) => (prev === "server-error" || prev === "network-error" ? "loading" : prev));
@@ -261,7 +263,7 @@ export function WorkspaceScreen({
 
 	return (
 		<main data-testid="workspace-screen" className="flex h-dvh flex-col bg-background">
-			<TopBar>
+			{showWorkspaceHeader && <TopBar>
 				<div className="flex items-center gap-3 min-w-0 flex-1">
 					<Link
 						href="/"
@@ -319,7 +321,7 @@ export function WorkspaceScreen({
 						)}
 					</div>
 				</div>
-			</TopBar>
+			</TopBar>}
 
 			<div className="relative flex-1 min-h-0 min-w-0 flex flex-col w-full h-full overflow-hidden">
 				{screenState === "loading" && (

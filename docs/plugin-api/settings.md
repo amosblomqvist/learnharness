@@ -8,7 +8,7 @@
 - [BackgroundModelRole](#backgroundmodelrole) — supporting declaration
 - [MODEL_SLOTS](#model_slots) — supporting declaration
 - [ModelSlot](#modelslot) — supporting declaration
-- [ModelSlotName](#modelslotname) — supporting declaration
+- [ModelSlotName](#modelslotname)
 
 ## BACKGROUND_MODEL_ROLES
 
@@ -115,7 +115,7 @@ thinkingLevel?: ThinkingLevel;
 
 ## ModelSlotName
 
-Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+Public SDK type, exported as `ModelSlotName`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
 export type ModelSlotName = (typeof MODEL_SLOTS)[number];

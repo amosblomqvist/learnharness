@@ -39,10 +39,12 @@ import { useInteractionLayers, type CloseOutcome } from "@/components/interactio
 import { useOptionalServerEvent } from "@/components/server-events";
 import {
 	CURRENT_SETTINGS_VERSION,
+	resolveExpandByDefault,
 	resolveSettings,
 	type AgentSettings,
 	type AppearanceSettings,
 	type CompactionSettings,
+	type DisclosureKind,
 	type GraphSettings,
 	type SyncSettings,
 	type UserSettings,
@@ -57,7 +59,7 @@ import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
-import { AppearanceSection, GraphSection } from "./appearance-section.tsx";
+import { AppearanceSection, GraphSection, StartExpandedSwitches } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
 import { PluginsSection } from "./plugins-section.tsx";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
@@ -93,6 +95,9 @@ const DialogContext = createContext<{ open: (section?: string, row?: string) => 
 interface SettingsWriteOrder {
 	issued: number;
 	acknowledged: number;
+	pendingWrites: number;
+	inflight: Set<Promise<boolean>>;
+	disclosureSave?: Promise<void>;
 	record?: UserSettings;
 	fileAccessError?: string | null;
 	listeners: Set<(record: UserSettings, fileAccessError: string | null) => void>;
@@ -109,7 +114,7 @@ export function SettingsDialogProvider({
 }) {
 	const interactions = useInteractionLayers();
 	const layerId = useId();
-	const writeOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, listeners: new Set() });
+	const writeOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, pendingWrites: 0, inflight: new Set(), listeners: new Set() });
 	const [show, setShow] = useState(false);
 	const [landOn, setLandOn] = useState<SectionId>("keys");
 	const [landOnRow, setLandOnRow] = useState<string | null>(null);
@@ -195,7 +200,7 @@ export function SettingsDialogBody({
 }) {
 	const { onAppearanceChange } = useAppearance();
 	const inheritedWriteOrder = useContext(WriteOrderContext);
-	const standaloneWriteOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, listeners: new Set() });
+	const standaloneWriteOrder = useRef<SettingsWriteOrder>({ issued: 0, acknowledged: 0, pendingWrites: 0, inflight: new Set(), listeners: new Set() });
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
 	const { snapshot } = usePlugins();
 	const [record, setRecord] = useState<UserSettings | null | undefined>(
@@ -284,6 +289,10 @@ export function SettingsDialogBody({
 		const applyLoaded = (loaded: UserSettings | null, fileAccessError: string | null = null) => {
 			if (!alive) return;
 			const unchanged = authority.acknowledged === acknowledgedAtRead;
+			if (unchanged && loaded) {
+				authority.record = loaded;
+				authority.fileAccessError = fileAccessError;
+			}
 			setRecord(unchanged ? loaded : authority.record ?? loaded);
 			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
 		};
@@ -307,12 +316,14 @@ export function SettingsDialogBody({
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
 	 *  schema mistake caught by the validation surface). */
-	const write = useCallback(
+	const send = useCallback(
 		async (
 			section: "general" | "agent" | "models" | "appearance" | "graph" | "compaction" | "studyTime" | "sync",
 			body: object,
 		): Promise<boolean> => {
 			const ticket = ++writeOrder.current.issued;
+			const authority = writeOrder.current;
+			authority.pendingWrites++;
 			setError(null);
 			try {
 				const res = await fetch(`/api/settings/${section}`, {
@@ -350,10 +361,39 @@ export function SettingsDialogBody({
 			} catch (error) {
 				if (ticket === writeOrder.current.issued) setError(`${section}: ${error instanceof Error ? error.message : String(error)}`);
 				return false;
+			} finally {
+				authority.pendingWrites--;
 			}
 		},
 		[onAppearanceChange, writeOrder],
 	);
+
+	const write = useCallback(
+		(section: Parameters<typeof send>[0], body: object): Promise<boolean> => {
+			const inflight = writeOrder.current.inflight;
+			const request = send(section, body);
+			inflight.add(request);
+			void request.finally(() => inflight.delete(request));
+			return request;
+		},
+		[send, writeOrder],
+	);
+
+	// Each click flips the last acknowledged value. Keep the queue on the
+	// Settings host so closing and reopening the dialog cannot reorder saves.
+	// The body replaces the whole appearance section, so it is built only
+	// after every earlier write has been acknowledged, and a failed save
+	// never stalls the clicks queued behind it.
+	function toggleDisclosure(kind: DisclosureKind) {
+		const authority = writeOrder.current;
+		const save = async () => {
+			while (authority.inflight.size > 0) await Promise.allSettled([...authority.inflight]);
+			const appearance = authority.record?.appearance;
+			const open = resolveExpandByDefault(appearance?.expandByDefault)[kind];
+			await write("appearance", { ...appearance, expandByDefault: { ...appearance?.expandByDefault, [kind]: !open } });
+		};
+		authority.disclosureSave = (authority.disclosureSave ?? Promise.resolve()).then(save).catch(() => {});
+	}
 
 	const frame = (
 		<div
@@ -515,6 +555,7 @@ export function SettingsDialogBody({
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)
 										}
+										isSettingsSaving={() => writeOrder.current.pendingWrites > 0}
 										onSectionChange={(next: AgentSettings) =>
 											write("agent", next)
 										}
@@ -535,6 +576,7 @@ export function SettingsDialogBody({
 											write("appearance", next)
 										}
 									/>
+									<StartExpandedSwitches onToggle={toggleDisclosure} />
 								</SettingsSection>
 							)}
 							{active === "graph" && (

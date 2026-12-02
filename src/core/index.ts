@@ -27,6 +27,7 @@ export * from "./directory.ts";
 export type { SiblingEntry, OrganizationV2, ItemKey, OrganizationAction as OrganizationActionV2 } from "./organization.ts";
 export { chatKey, workspaceKey, canMoveFolderV2, folderIsEmpty as folderIsEmptyV2 } from "./organization.ts";
 export * from "./topic-organization.ts";
+export * from "./graph-filter.ts";
 export * from "./source-selection.ts";
 export * from "./source-label.ts";
 export * from "./render-settings.ts";

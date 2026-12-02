@@ -215,16 +215,54 @@ describe("notes editor", () => {
 		const text = [...view.contentDOM.querySelectorAll(".cm-line")].find((l) => l.textContent === "text")!;
 		for (const c of ["lh-note-quote", "lh-note-callout", "lh-note-callout-top", "lh-note-callout-bottom"]) assert.ok(text.classList.contains(c), c);
 	});
-	it("draws a mermaid block as a chart, showing its code until the chart is drawn", async () => {
+	it("draws a mermaid block as a chart, showing its code under the cursor", async () => {
 		const text = "```mermaid\ngraph TD; A-->B\n```\n\nafter";
 		const { view } = await mount(text);
 		const block = view.contentDOM.querySelector(".lh-note-mermaid-block");
 		assert.ok(block, "a chart block, not a code block");
 		assert.equal(view.contentDOM.querySelector(".lh-note-code-block"), null);
-		assert.equal(block.textContent, "graph TD; A-->B");
+		for (let i = 0; i < 50 && !view.contentDOM.querySelector(".lh-note-mermaid svg.pele"); i++) await new Promise((r) => setTimeout(r, 10));
+		assert.ok(view.contentDOM.querySelector(".lh-note-mermaid svg.pele"), "the chart is drawn with pele");
 		await focus(view);
 		view.dispatch({ selection: { anchor: 5 } });
 		assert.ok(view.contentDOM.textContent!.includes("```mermaid"), "the cursor in it shows its source");
+	});
+	it("gives two titled mermaid charts in one note distinct svg ids", async () => {
+		const chart = (title: string) => "```mermaid\ngraph TD\n  accTitle: " + title + "\n  accDescr: About " + title + "\n  A-->B\n```\n\n";
+		const { view } = await mount(chart("First chart") + chart("Second chart") + "after");
+		for (let i = 0; i < 100 && view.contentDOM.querySelectorAll(".lh-note-mermaid svg.pele").length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+		const svgs = [...view.contentDOM.querySelectorAll(".lh-note-mermaid svg.pele")];
+		assert.equal(svgs.length, 2, "both charts are drawn");
+		const ids = [...view.contentDOM.querySelectorAll(".lh-note-mermaid [id]")].map((el) => el.id);
+		assert.ok(ids.length >= 2, "the titled charts carry ids");
+		assert.equal(new Set(ids).size, ids.length, "no id is shared between the charts");
+	});
+	it("redraws charts when webfonts finish loading, and never touches a destroyed editor", async () => {
+		const fonts = (document as unknown as { fonts?: EventTarget }).fonts ?? new dom.window.EventTarget();
+		Object.defineProperty(document, "fonts", { value: fonts, configurable: true });
+		const drawn = async (view: InstanceType<typeof EditorView>, not?: Element) => {
+			for (let i = 0; i < 100; i++) {
+				const el = view.contentDOM.querySelector(".lh-note-mermaid svg.pele");
+				if (el && el !== not) return el;
+				await new Promise((r) => setTimeout(r, 10));
+			}
+			return null;
+		};
+		const { view } = await mount("```mermaid\ngraph TD; A-->B\n```\n\nafter");
+		const first = await drawn(view);
+		assert.ok(first, "the chart is drawn");
+		fonts.dispatchEvent(new dom.window.Event("loadingdone"));
+		const second = await drawn(view, first);
+		assert.ok(second && second !== first, "the chart is drawn again after fonts load");
+
+		let dispatched = 0;
+		const dispatch = view.dispatch.bind(view);
+		view.dispatch = ((...args: unknown[]) => (dispatched++, (dispatch as (...a: unknown[]) => void)(...args))) as typeof view.dispatch;
+		await cleanup!();
+		cleanup = null;
+		fonts.dispatchEvent(new dom.window.Event("loadingdone"));
+		await new Promise((r) => setTimeout(r, 50));
+		assert.equal(dispatched, 0, "a destroyed editor is not redrawn");
 	});
 	it("styles Markdown, with the marks the cursor shows", async () => {
 		const { view } = await mount("**bold** text");

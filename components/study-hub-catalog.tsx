@@ -8,9 +8,21 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { usePlugins } from "@/components/plugins";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
+import { PLUGIN_TRUST_WARNING, PLUGIN_TRUST_WARNING_STORAGE_KEY } from "@/components/settings/plugins-section";
+import { onSettingsSaved } from "@/components/settings-signal";
 import { HostDialog } from "@/components/host-dialog";
 import { HostMarkdown } from "@/components/host-markdown";
 import { InteractionLayersProvider, useOptionalInteractionLayers } from "@/components/interaction-layers";
+import {
+	StudyHubStoreCard,
+	flattenStoreModes,
+	resolveRemoteModeImage,
+	resolveStoreCardActionState,
+	type StoreCardActionState,
+	type StoreCatalogResult,
+	type StoreInstallResult,
+	type StoreModeItem,
+} from "@/components/study-hub-store";
 import { cn } from "@/lib/utils";
 import { formatBinding, fuzzyScore, type PluginModeMetadata } from "@/src/core";
 import {
@@ -82,7 +94,7 @@ export function getModeIcon(iconName?: string) {
 	}
 }
 
-function DifficultyDots({ difficulty }: { difficulty?: string }) {
+export function DifficultyDots({ difficulty }: { difficulty?: string }) {
 	const level = difficulty === "advanced" ? 3 : difficulty === "intermediate" ? 2 : 1;
 	return (
 		<span className="inline-flex items-center gap-0.5" aria-hidden="true">
@@ -403,6 +415,7 @@ export interface StudyHubCatalogProps {
 	manager?: {
 		createWorkspace(pluginId: string, modeId: string, title?: string): Promise<import("@/src/core").WorkspaceRecord>;
 		getModeRenderer?(pluginId: string, modeId: string): unknown;
+		setEnabled?(id: string, enabled: boolean): Promise<void>;
 		reload?(): Promise<void>;
 		refresh?(): Promise<void>;
 	} | null;
@@ -444,6 +457,7 @@ export function StudyHubCatalog({
 	const activeRouter = propRouter ?? safeRouter;
 	const layersController = useOptionalInteractionLayers();
 
+	const [sourceTab, setSourceTab] = useState<"local" | "store">("local");
 	const [searchQuery, setSearchQuery] = useState("");
 	const [selectedCategory, setSelectedCategory] = useState<string>("all");
 	const [selectedDifficulty, setSelectedDifficulty] = useState<string>("all");
@@ -457,6 +471,40 @@ export function StudyHubCatalog({
 	const [isDiffOpen, setIsDiffOpen] = useState(false);
 	const topicMenuRef = useRef<HTMLDivElement>(null);
 	const diffMenuRef = useRef<HTMLDivElement>(null);
+
+	const [storeCatalog, setStoreCatalog] = useState<StoreCatalogResult | null>(null);
+	const [isStoreLoading, setIsStoreLoading] = useState(false);
+	const [storeError, setStoreError] = useState<string | null>(null);
+	const storeHasLoadedRef = useRef(false);
+	const [installingPluginIds, setInstallingPluginIds] = useState<Set<string>>(() => new Set());
+	const [updatingPluginIds, setUpdatingPluginIds] = useState<Set<string>>(() => new Set());
+	const [activatingPlugins, setActivatingPlugins] = useState<
+		Record<string, { modeId?: string; launchAfter?: PluginModeMetadata; reloadSettled: boolean }>
+	>({});
+	const [activationErrors, setActivationErrors] = useState<Record<string, string>>({});
+	const [restartRequiredPluginIds, setRestartRequiredPluginIds] = useState<Set<string>>(() => new Set());
+	const [confirmOverwriteKey, setConfirmOverwriteKey] = useState<string | null>(null);
+	const [storeActionError, setStoreActionError] = useState<string | null>(null);
+	const [trustWarningDismissed, setTrustWarningDismissed] = useState(false);
+
+	useEffect(() => {
+		try {
+			if (window.localStorage.getItem(PLUGIN_TRUST_WARNING_STORAGE_KEY) === "1") {
+				setTrustWarningDismissed(true);
+			}
+		} catch {
+			// ignore storage errors
+		}
+	}, []);
+
+	const dismissTrustWarning = () => {
+		setTrustWarningDismissed(true);
+		try {
+			window.localStorage.setItem(PLUGIN_TRUST_WARNING_STORAGE_KEY, "1");
+		} catch {
+			// ignore storage errors
+		}
+	};
 
 	const scrollContainerRef = useRef<HTMLDivElement>(null);
 	const [pullDistance, setPullDistance] = useState(0);
@@ -505,6 +553,9 @@ export function StudyHubCatalog({
 	const [selectedReadmeMode, setSelectedReadmeMode] = useState<PluginModeMetadata | null>(null);
 	const [readmeContent, setReadmeContent] = useState<string | null>(null);
 	const [isLoadingReadme, setIsLoadingReadme] = useState(false);
+	const [selectedStoreReadmeItem, setSelectedStoreReadmeItem] = useState<StoreModeItem | null>(null);
+	const [storeReadmeContent, setStoreReadmeContent] = useState<string | null>(null);
+	const [isLoadingStoreReadme, setIsLoadingStoreReadme] = useState(false);
 	const [isLaunchPillVisible, setIsLaunchPillVisible] = useState(true);
 
 	const handleReadmeScroll = (e: React.UIEvent<HTMLDivElement>) => {
@@ -572,19 +623,63 @@ export function StudyHubCatalog({
 	const activeModeRenderers = propModeRenderers ?? snapshot?.modeRenderers ?? [];
 	const activePlugins = propPlugins ?? snapshot?.plugins ?? [];
 
+	const storeModes = useMemo(
+		() => flattenStoreModes(storeCatalog?.plugins ?? []),
+		[storeCatalog]
+	);
+	const storeModesRef = useRef(storeModes);
+	storeModesRef.current = storeModes;
+
+	const fetchStoreCatalog = async (refresh = false) => {
+		storeHasLoadedRef.current = true;
+		setIsStoreLoading(true);
+		setStoreError(null);
+		try {
+			const res = await fetch(refresh ? "/api/plugins/store?refresh=1" : "/api/plugins/store");
+			const data = await res.json().catch(() => null);
+			if (!res.ok) {
+				throw new Error(data?.error || `Failed to load plugin store (${res.status})`);
+			}
+			setStoreCatalog(data as StoreCatalogResult);
+		} catch (err) {
+			setStoreError(err instanceof Error ? err.message : "Failed to load plugin store");
+		} finally {
+			setIsStoreLoading(false);
+		}
+	};
+
+	useEffect(() => {
+		if (sourceTab === "store" && !storeHasLoadedRef.current) {
+			void fetchStoreCatalog(false);
+		}
+	}, [sourceTab]);
+
+	useEffect(() => {
+		return onSettingsSaved((section) => {
+			if (section === "pluginSources" && storeHasLoadedRef.current) {
+				void fetchStoreCatalog(false);
+			}
+		});
+	}, []);
+
+	const filterSourceModes = useMemo(
+		() => (sourceTab === "store" ? storeModes.map(item => item.mode) : activeModes),
+		[sourceTab, storeModes, activeModes]
+	);
+
 	const categories = useMemo(() => {
 		const set = new Set<string>();
-		for (const mode of activeModes) {
+		for (const mode of filterSourceModes) {
 			if (mode.category && mode.category.trim()) {
 				set.add(mode.category.trim());
 			}
 		}
 		return Array.from(set).sort((a, b) => a.localeCompare(b));
-	}, [activeModes]);
+	}, [filterSourceModes]);
 
 	const hasDifficulties = useMemo(() => {
-		return activeModes.some(m => !!m.difficulty);
-	}, [activeModes]);
+		return filterSourceModes.some(m => !!m.difficulty);
+	}, [filterSourceModes]);
 
 	const filteredModes = useMemo(() => {
 		const query = searchQuery.trim();
@@ -621,12 +716,50 @@ export function StudyHubCatalog({
 		});
 	}, [activeModes, searchQuery, selectedCategory, selectedDifficulty]);
 
+	const filteredStoreModes = useMemo(() => {
+		const query = searchQuery.trim();
+		return storeModes.filter(({ mode, plugin }) => {
+			if (selectedCategory !== "all" && mode.category !== selectedCategory) {
+				return false;
+			}
+			if (selectedDifficulty !== "all" && mode.difficulty !== selectedDifficulty) {
+				return false;
+			}
+			if (!query) return true;
+
+			const fields = [
+				mode.name,
+				mode.description,
+				mode.category,
+				plugin.name,
+				plugin.id,
+				mode.id,
+				...(mode.tags ?? []),
+				...(plugin.tags ?? []),
+				mode.activityType ?? "",
+			].filter(Boolean) as string[];
+
+			const score = fuzzyScore(query, ...fields);
+			return score !== null;
+		}).sort((a, b) => {
+			if (query) {
+				const scoreA = fuzzyScore(query, a.mode.name, a.mode.description, a.mode.category, a.plugin.name, ...(a.mode.tags ?? [])) ?? 0;
+				const scoreB = fuzzyScore(query, b.mode.name, b.mode.description, b.mode.category, b.plugin.name, ...(b.mode.tags ?? [])) ?? 0;
+				if (scoreB !== scoreA) return scoreB - scoreA;
+			}
+			return a.mode.name.localeCompare(b.mode.name);
+		});
+	}, [storeModes, searchQuery, selectedCategory, selectedDifficulty]);
+
 	const handleRetry = () => {
 		setLaunchError(null);
 		setRetryError(null);
+		setStoreActionError(null);
 		startRetryTransition(async () => {
 			try {
-				if (propOnRetry) {
+				if (sourceTab === "store") {
+					await fetchStoreCatalog(true);
+				} else if (propOnRetry) {
 					await propOnRetry();
 				} else if (activeManager?.reload) {
 					await activeManager.reload();
@@ -819,12 +952,14 @@ export function StudyHubCatalog({
 		};
 	}, [isRetrying, isLoading]);
 
-	const handleLaunch = async (mode: PluginModeMetadata) => {
+	const handleLaunch = async (mode: PluginModeMetadata, options?: { allowStoreMode?: boolean }) => {
 		const modeKey = getModeKey(mode.pluginId, mode.id);
 
 		const isModeStillPresent = activeModesRef.current.some(
 			m => m.pluginId === mode.pluginId && m.id === mode.id
-		);
+		) || (options?.allowStoreMode && storeModesRef.current.some(
+			item => item.mode.pluginId === mode.pluginId && item.mode.id === mode.id
+		));
 		if (!isModeStillPresent) {
 			setLaunchError({
 				modeKey,
@@ -904,6 +1039,230 @@ export function StudyHubCatalog({
 		}
 	};
 
+	useEffect(() => {
+		const errorEntries = Object.keys(activationErrors);
+		if (errorEntries.length > 0) {
+			for (const pluginId of errorEntries) {
+				const plugin = activePlugins.find(p => p.info.id === pluginId);
+				if (plugin?.phase === "active") {
+					const pluginModes = storeModesRef.current.filter(item => item.plugin.id === pluginId);
+					const allRenderersReady = pluginModes.length === 0 || pluginModes.every(item =>
+						activeModeRenderers.some(r => r.pluginId === pluginId && r.modeId === item.mode.id)
+						|| activeManager?.getModeRenderer?.(pluginId, item.mode.id) !== undefined
+					);
+					if (allRenderersReady) {
+						setActivationErrors(prev => {
+							if (!prev[pluginId]) return prev;
+							const next = { ...prev };
+							delete next[pluginId];
+							return next;
+						});
+					}
+				}
+			}
+		}
+
+		const entries = Object.entries(activatingPlugins);
+		if (entries.length === 0) return;
+
+		for (const [pluginId, entry] of entries) {
+			const plugin = activePlugins.find(p => p.info.id === pluginId);
+			const hasExpectedRenderer = entry.modeId
+				? (activeModeRenderers.some(r => r.pluginId === pluginId && r.modeId === entry.modeId)
+					|| activeManager?.getModeRenderer?.(pluginId, entry.modeId) !== undefined)
+				: true;
+
+			if (plugin?.phase === "active" && hasExpectedRenderer) {
+				setActivatingPlugins(prev => {
+					if (!prev[pluginId]) return prev;
+					const next = { ...prev };
+					delete next[pluginId];
+					return next;
+				});
+				setActivationErrors(prev => {
+					if (!prev[pluginId]) return prev;
+					const next = { ...prev };
+					delete next[pluginId];
+					return next;
+				});
+				if (entry.launchAfter) {
+					void handleLaunch(entry.launchAfter, { allowStoreMode: true });
+				}
+				continue;
+			}
+
+			if (entry.reloadSettled) {
+				let errMessage: string | null = null;
+				if (plugin?.phase === "error") {
+					errMessage = plugin.error || "Plugin activation failed";
+				} else if (plugin?.phase === "active" && !hasExpectedRenderer) {
+					errMessage = "Renderer unavailable after activation";
+				} else if (!plugin || (plugin.phase !== "loading" && plugin.phase !== "activating")) {
+					errMessage = "Plugin did not activate";
+				}
+
+				if (errMessage) {
+					setActivatingPlugins(prev => {
+						if (!prev[pluginId]) return prev;
+						const next = { ...prev };
+						delete next[pluginId];
+						return next;
+					});
+					setActivationErrors(prev => ({ ...prev, [pluginId]: errMessage! }));
+				}
+			}
+		}
+	}, [activatingPlugins, activationErrors, activePlugins, activeModeRenderers, activeManager]);
+
+	const handleStoreInstall = async (item: StoreModeItem, isUpdate: boolean) => {
+		const { plugin, mode } = item;
+		setStoreActionError(null);
+		setActivationErrors(prev => {
+			if (!prev[plugin.id]) return prev;
+			const next = { ...prev };
+			delete next[plugin.id];
+			return next;
+		});
+
+		const setBusy = isUpdate ? setUpdatingPluginIds : setInstallingPluginIds;
+		setBusy(prev => {
+			const next = new Set(prev);
+			next.add(plugin.id);
+			return next;
+		});
+
+		try {
+			const res = await fetch("/api/plugins/store/install", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sourceUrl: plugin.sourceUrl, pluginId: plugin.id }),
+			});
+			const data = await res.json().catch(() => null);
+			if (!res.ok) {
+				throw new Error(data?.error || `Failed to ${isUpdate ? "update" : "install"} plugin (${res.status})`);
+			}
+
+			const result = data as StoreInstallResult;
+			setBusy(prev => {
+				const next = new Set(prev);
+				next.delete(plugin.id);
+				return next;
+			});
+
+			if (result.restartRequired) {
+				setRestartRequiredPluginIds(prev => {
+					const next = new Set(prev);
+					next.add(plugin.id);
+					return next;
+				});
+				return;
+			}
+
+			setStoreCatalog(prev => {
+				if (!prev) return prev;
+				return {
+					...prev,
+					plugins: prev.plugins.map(p =>
+						p.id === plugin.id
+							? {
+								...p,
+								installedVersion: plugin.version,
+								installedEnabled: true,
+								installedSourceUrl: plugin.sourceUrl,
+								updateAvailable: p.sourceUrl === plugin.sourceUrl ? false : p.updateAvailable,
+							}
+							: p
+					),
+				};
+			});
+
+			setActivatingPlugins(prev => ({
+				...prev,
+				[plugin.id]: { modeId: mode.id, reloadSettled: false },
+			}));
+			try {
+				await activeManager?.reload?.();
+			} finally {
+				setActivatingPlugins(prev =>
+					prev[plugin.id]
+						? { ...prev, [plugin.id]: { ...prev[plugin.id], reloadSettled: true } }
+						: prev
+				);
+			}
+		} catch (err) {
+			setBusy(prev => {
+				const next = new Set(prev);
+				next.delete(plugin.id);
+				return next;
+			});
+			setStoreActionError(err instanceof Error ? err.message : `Failed to ${isUpdate ? "update" : "install"} plugin`);
+		}
+	};
+
+	const handleStoreEnableAndLaunch = async (item: StoreModeItem) => {
+		const { plugin, mode } = item;
+		setStoreActionError(null);
+		setActivationErrors(prev => {
+			if (!prev[plugin.id]) return prev;
+			const next = { ...prev };
+			delete next[plugin.id];
+			return next;
+		});
+		setActivatingPlugins(prev => ({
+			...prev,
+			[plugin.id]: { modeId: mode.id, launchAfter: mode, reloadSettled: false },
+		}));
+		try {
+			await activeManager?.setEnabled?.(plugin.id, true);
+		} catch (err) {
+			setStoreActionError(err instanceof Error ? err.message : "Failed to enable plugin");
+		} finally {
+			setActivatingPlugins(prev =>
+				prev[plugin.id]
+					? { ...prev, [plugin.id]: { ...prev[plugin.id], reloadSettled: true } }
+					: prev
+			);
+		}
+	};
+
+	const handleOpenStoreReadme = async (item: StoreModeItem) => {
+		if (wasPullingRef.current) return;
+		setSelectedStoreReadmeItem(item);
+		setIsLaunchPillVisible(true);
+		setIsLoadingStoreReadme(true);
+		setStoreReadmeContent(null);
+		try {
+			const params = new URLSearchParams({
+				readme: "1",
+				sourceUrl: item.plugin.sourceUrl,
+				pluginId: item.plugin.id,
+			});
+			const res = await fetch(`/api/plugins/store?${params.toString()}`);
+			if (res.ok) {
+				const data = await res.json();
+				if (data?.readme && typeof data.readme === "string" && data.readme.trim()) {
+					setStoreReadmeContent(data.readme);
+					return;
+				}
+			}
+		} catch {
+		} finally {
+			setIsLoadingStoreReadme(false);
+		}
+		const { mode, plugin } = item;
+		const fallbackLines = [
+			`# ${mode.name}`,
+			``,
+			mode.description || plugin.description || "",
+			``,
+			`**Plugin:** ${plugin.name} v${plugin.version}  `,
+			mode.category ? `**Topic:** ${mode.category}  ` : null,
+			mode.difficulty ? `**Difficulty:** ${mode.difficulty.charAt(0).toUpperCase() + mode.difficulty.slice(1)}  ` : null,
+			mode.activityType ? `**Activity:** ${mode.activityType.charAt(0).toUpperCase() + mode.activityType.slice(1)}  ` : null,
+		].filter(Boolean);
+		setStoreReadmeContent(fallbackLines.join("\n"));
+	};
+
 	const clearFilters = () => {
 		setSearchQuery("");
 		setSelectedCategory("all");
@@ -932,10 +1291,46 @@ export function StudyHubCatalog({
 	return (
 		<main data-testid="study-hub-page" className="relative flex h-dvh flex-col bg-background overflow-hidden">
 			<TopBar>
-				<div className="flex items-center gap-2 min-w-0">
+				<div className="relative flex flex-1 items-center justify-between gap-3 min-w-0">
 					<h1 data-testid="study-hub-title" className="font-title text-3xl tracking-tight text-foreground truncate">
 						Study Hub
 					</h1>
+					<div
+						role="tablist"
+						aria-label="Study Hub source"
+						className="flex h-7 items-center gap-0.5 rounded-full border border-border/70 bg-card/70 p-0.5 shadow-xs backdrop-blur shrink-0 sm:absolute sm:left-1/2 sm:-translate-x-1/2"
+					>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={sourceTab === "local"}
+							data-testid="study-hub-source-local"
+							onClick={() => setSourceTab("local")}
+							className={cn(
+								"h-full rounded-full px-3 text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								sourceTab === "local"
+									? "bg-accent text-foreground font-semibold shadow-xs"
+									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
+							)}
+						>
+							Local
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={sourceTab === "store"}
+							data-testid="study-hub-source-store"
+							onClick={() => setSourceTab("store")}
+							className={cn(
+								"h-full rounded-full px-3 text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								sourceTab === "store"
+									? "bg-accent text-foreground font-semibold shadow-xs"
+									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
+							)}
+						>
+							Store
+						</button>
+					</div>
 				</div>
 			</TopBar>
 
@@ -1002,6 +1397,230 @@ export function StudyHubCatalog({
 				</div>
 
 				<div className="space-y-6">
+				{sourceTab === "store" ? (
+					<div data-testid="study-hub-store-view" className="space-y-4">
+						{!trustWarningDismissed && (
+							<div
+								data-testid="study-hub-store-trust-warning"
+								className="flex items-start justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-muted-foreground leading-relaxed"
+							>
+								<p className="flex-1">{PLUGIN_TRUST_WARNING}</p>
+								<button
+									type="button"
+									onClick={dismissTrustWarning}
+									aria-label="Dismiss plugin trust warning"
+									data-testid="study-hub-store-trust-warning-dismiss"
+									className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-warning/20 hover:text-foreground cursor-pointer"
+								>
+									<XIcon className="size-3.5" aria-hidden="true" />
+								</button>
+							</div>
+						)}
+
+						{storeError && (
+							<div
+								role="alert"
+								data-testid="study-hub-store-error"
+								className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive flex items-start gap-3"
+							>
+								<AlertCircleIcon className="size-5 shrink-0 mt-0.5" />
+								<div className="flex-1 space-y-1">
+									<p className="font-medium text-sm">Failed to load plugin store</p>
+									<p className="text-xs opacity-90">{storeError}</p>
+								</div>
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => void fetchStoreCatalog(true)}
+									data-testid="study-hub-store-retry-button"
+									className="shrink-0 h-8 px-3 rounded-lg border-destructive/30 hover:bg-destructive/20 text-destructive cursor-pointer text-xs"
+								>
+									Retry
+								</Button>
+							</div>
+						)}
+
+						{storeActionError && (
+							<div
+								role="alert"
+								data-testid="study-hub-store-action-error"
+								className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive flex items-start justify-between gap-3"
+							>
+								<div className="flex items-start gap-3">
+									<AlertCircleIcon className="size-5 shrink-0 mt-0.5" />
+									<div className="space-y-1">
+										<p className="font-medium text-sm">Store Action Error</p>
+										<p className="text-xs opacity-90">{storeActionError}</p>
+									</div>
+								</div>
+								<button
+									type="button"
+									onClick={() => setStoreActionError(null)}
+									aria-label="Dismiss error"
+									className="p-1 rounded-md text-destructive hover:bg-destructive/20 cursor-pointer transition-colors"
+								>
+									<XIcon className="size-4" />
+								</button>
+							</div>
+						)}
+
+						{launchError && (
+							<div
+								role="alert"
+								data-testid="study-hub-launch-error"
+								className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-destructive flex items-start justify-between gap-3"
+							>
+								<div className="flex items-start gap-3">
+									<AlertCircleIcon className="size-5 shrink-0 mt-0.5" />
+									<div className="space-y-1">
+										<p className="font-medium text-sm">Launch Error</p>
+										<p className="text-xs opacity-90">{launchError.message}</p>
+									</div>
+								</div>
+								<button
+									type="button"
+									onClick={() => setLaunchError(null)}
+									aria-label="Dismiss error"
+									className="p-1 rounded-md text-destructive hover:bg-destructive/20 cursor-pointer transition-colors"
+								>
+									<XIcon className="size-4" />
+								</button>
+							</div>
+						)}
+
+						{storeCatalog?.repositories.filter(r => Boolean(r.error)).map(repo => (
+							<div
+								key={repo.id}
+								role="alert"
+								data-testid={`study-hub-store-repo-error-${repo.id}`}
+								className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-destructive flex items-start gap-2.5 text-xs"
+							>
+								<AlertCircleIcon className="size-4 shrink-0 mt-0.5" />
+								<div>
+									<span className="font-medium">{repo.label || repo.url}:</span>{" "}
+									<span className="opacity-90">{repo.error}</span>
+								</div>
+							</div>
+						))}
+
+						{isStoreLoading ? (
+							<div
+								data-testid="study-hub-store-loading"
+								className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4.5"
+							>
+								{[1, 2, 3].map(n => (
+									<div
+										key={n}
+										className="rounded-xl border border-border/40 bg-card p-4 sm:p-5 animate-pulse space-y-3"
+									>
+										<div className="flex items-start gap-3">
+											<div className="size-8 rounded-lg bg-muted/60 shrink-0" />
+											<div className="space-y-1.5 flex-1 min-w-0">
+												<div className="h-4 w-2/3 bg-muted/60 rounded" />
+												<div className="h-3 w-1/3 bg-muted/40 rounded" />
+											</div>
+										</div>
+										<div className="space-y-1.5 pt-1">
+											<div className="h-3 w-full bg-muted/40 rounded" />
+											<div className="h-3 w-4/5 bg-muted/40 rounded" />
+										</div>
+									</div>
+								))}
+							</div>
+						) : storeCatalog && (storeCatalog.repositories.length === 0 || storeModes.length === 0) ? (
+							<div
+								data-testid="study-hub-store-empty"
+								className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4"
+							>
+								<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border/40 bg-muted/40 text-muted-foreground">
+									<LayoutGridIcon className="size-6 stroke-[1.5]" />
+								</div>
+								<div className="space-y-1.5">
+									<h3 className="text-base font-semibold text-foreground">No Store Study Modes Available</h3>
+									<p className="text-xs text-muted-foreground leading-relaxed">
+										{storeCatalog.repositories.length === 0
+											? "No plugin source repositories are configured yet. Add a repository in Settings → Plugins to browse and install remote study modes."
+											: "The configured plugin repositories did not return any study modes."}
+									</p>
+								</div>
+								<div className="pt-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => openSettings("plugins")}
+										data-testid="study-hub-store-open-settings"
+										className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
+									>
+										Settings → Plugins
+									</Button>
+								</div>
+							</div>
+						) : storeModes.length > 0 && filteredStoreModes.length === 0 ? (
+							<div
+								data-testid="study-hub-no-results"
+								className="rounded-xl border border-border/50 bg-card p-10 sm:p-12 text-center max-w-md mx-auto space-y-4 study-hub-card-enter"
+							>
+								<div className="mx-auto flex size-12 items-center justify-center rounded-lg border border-border/40 bg-muted/40 text-muted-foreground">
+									<SearchIcon className="size-6 stroke-[1.5]" />
+								</div>
+								<div className="space-y-1.5">
+									<h3 className="text-base font-semibold text-foreground">No matching modes found</h3>
+									<p className="text-xs text-muted-foreground leading-relaxed">
+										No study modes match your search or filter criteria. Try adjusting your search query or removing active filters.
+									</p>
+								</div>
+								<div className="pt-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={clearFilters}
+										data-testid="study-hub-reset-search"
+										className="cursor-pointer rounded-lg border-border/50 text-xs font-medium hover:bg-muted/60"
+									>
+										Reset Filters
+									</Button>
+								</div>
+							</div>
+						) : filteredStoreModes.length > 0 ? (
+							<div
+								data-testid="study-hub-store-grid"
+								className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4.5 items-stretch"
+							>
+								{filteredStoreModes.map((item, index) => {
+									const actionState = resolveStoreCardActionState({
+										plugin: item.plugin,
+										mode: item.mode,
+										activePlugins,
+										activeModeRenderers,
+										activeManager,
+										installingPluginIds,
+										updatingPluginIds,
+										activatingPlugins,
+										activationErrors,
+										restartRequiredPluginIds,
+									});
+									const modeKey = getModeKey(item.mode.pluginId, item.mode.id);
+									return (
+										<StudyHubStoreCard
+											key={item.key}
+											style={{ animationDelay: `${Math.min(index * 40, 240)}ms` }}
+											item={item}
+											actionState={actionState}
+											isLaunching={launchingModeKeys.has(modeKey)}
+											isConfirmingOverwrite={confirmOverwriteKey === item.key}
+											onRequestConfirmOverwrite={setConfirmOverwriteKey}
+											onOpenReadme={handleOpenStoreReadme}
+											onInstall={handleStoreInstall}
+											onEnableAndLaunch={handleStoreEnableAndLaunch}
+											onLaunch={(mode) => void handleLaunch(mode, { allowStoreMode: true })}
+										/>
+									);
+								})}
+							</div>
+						) : null}
+					</div>
+				) : (
+				<>
 				{errorMessage && (
 					<div
 						role="alert"
@@ -1157,10 +1776,12 @@ export function StudyHubCatalog({
 						</div>
 					</div>
 				)}
+				</>
+				)}
 				</div>
 			</div>
 
-			{activeModes.length > 0 && (
+			{filterSourceModes.length > 0 && (
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5 z-20">
 					<div className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4 space-y-2.5">
 						{(categories.length > 1 || hasDifficulties) && (
@@ -1230,11 +1851,11 @@ export function StudyHubCatalog({
 													)}
 												>
 													<span>All topics</span>
-													<span className="text-xs font-mono text-muted-foreground/70 tabular-nums">({activeModes.length})</span>
+													<span className="text-xs font-mono text-muted-foreground/70 tabular-nums">({filterSourceModes.length})</span>
 												</button>
 
 												{categories.map(cat => {
-													const count = activeModes.filter(m => m.category === cat).length;
+													const count = filterSourceModes.filter(m => m.category === cat).length;
 													const isSelected = selectedCategory === cat;
 													return (
 														<button
@@ -1317,8 +1938,8 @@ export function StudyHubCatalog({
 											<div className="space-y-0.5">
 												{(["all", "beginner", "intermediate", "advanced"] as const).map(diff => {
 													const count = diff === "all"
-														? activeModes.length
-														: activeModes.filter(m => m.difficulty === diff).length;
+														? filterSourceModes.length
+														: filterSourceModes.filter(m => m.difficulty === diff).length;
 													if (diff !== "all" && count === 0) return null;
 													const isSelected = selectedDifficulty === diff;
 													return (
@@ -1557,6 +2178,205 @@ export function StudyHubCatalog({
 								)}
 							>
 								<span>Launch Mode</span>
+								<ArrowRightIcon className="size-3.5 sm:size-4" />
+							</button>
+						</div>
+					</HostDialog>
+				);
+
+				return layersController ? dialogElement : (
+					<InteractionLayersProvider>
+						{dialogElement}
+					</InteractionLayersProvider>
+				);
+			})()}
+
+			{selectedStoreReadmeItem && (() => {
+				const { plugin, mode } = selectedStoreReadmeItem;
+				const imageUrl = resolveRemoteModeImage(mode.image || plugin.image);
+				const actionState: StoreCardActionState = resolveStoreCardActionState({
+					plugin,
+					mode,
+					activePlugins,
+					activeModeRenderers,
+					activeManager,
+					installingPluginIds,
+					updatingPluginIds,
+					activatingPlugins,
+					activationErrors,
+					restartRequiredPluginIds,
+				});
+				const modeKey = getModeKey(mode.pluginId, mode.id);
+				const isLaunching = launchingModeKeys.has(modeKey);
+
+				let pillLabel = "Install";
+				let pillDisabled = false;
+				let pillOnClick = () => {};
+
+				switch (actionState.kind) {
+					case "core-conflict":
+						pillLabel = "Core conflict";
+						pillDisabled = true;
+						break;
+					case "incompatible":
+						pillLabel = `Requires v${actionState.minAppVersion}`;
+						pillDisabled = true;
+						break;
+					case "not-installable":
+						pillLabel = "Archive unavailable";
+						pillDisabled = true;
+						break;
+					case "restart-required":
+						pillLabel = "Restart required";
+						pillDisabled = true;
+						break;
+					case "installing":
+						pillLabel = "Installing…";
+						pillDisabled = true;
+						break;
+					case "updating":
+						pillLabel = "Updating…";
+						pillDisabled = true;
+						break;
+					case "activating":
+						pillLabel = "Activating…";
+						pillDisabled = true;
+						break;
+					case "activation-error":
+						pillLabel = actionState.message;
+						pillDisabled = true;
+						break;
+					case "update":
+						pillLabel = "Update";
+						pillOnClick = () => {
+							setSelectedStoreReadmeItem(null);
+							if (actionState.differentSource) {
+								setConfirmOverwriteKey(selectedStoreReadmeItem.key);
+								return;
+							}
+							void handleStoreInstall(selectedStoreReadmeItem, true);
+						};
+						break;
+					case "enable-and-launch":
+						pillLabel = "Enable & Launch";
+						pillOnClick = () => {
+							setSelectedStoreReadmeItem(null);
+							void handleStoreEnableAndLaunch(selectedStoreReadmeItem);
+						};
+						break;
+					case "launch":
+						pillLabel = isLaunching ? "Launching..." : "Launch Mode";
+						pillDisabled = !actionState.hasRenderer || Boolean(actionState.pluginError) || isLaunching;
+						pillOnClick = () => {
+							setSelectedStoreReadmeItem(null);
+							void handleLaunch(mode, { allowStoreMode: true });
+						};
+						break;
+					case "install":
+						pillLabel = "Install";
+						pillOnClick = () => {
+							setSelectedStoreReadmeItem(null);
+							if (actionState.differentSource) {
+								setConfirmOverwriteKey(selectedStoreReadmeItem.key);
+								return;
+							}
+							void handleStoreInstall(selectedStoreReadmeItem, false);
+						};
+						break;
+				}
+
+				const dialogElement = (
+					<HostDialog
+						open={Boolean(selectedStoreReadmeItem)}
+						onClose={() => setSelectedStoreReadmeItem(null)}
+						aria-label={`Documentation for ${mode.name}`}
+						backdropProps={{
+							"data-testid": "study-hub-store-readme-dialog-backdrop",
+							className: "fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 sm:p-6",
+						}}
+						frame={
+							<div
+								data-testid="study-hub-store-readme-dialog"
+								className="relative max-h-[88vh] w-full max-w-3xl flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+								onClick={(e) => e.stopPropagation()}
+							/>
+						}
+					>
+						<button
+							type="button"
+							onClick={() => setSelectedStoreReadmeItem(null)}
+							aria-label="Close documentation"
+							data-testid="study-hub-close-store-readme"
+							className="absolute top-3.5 right-3.5 z-30 size-8 sm:size-9 rounded-full flex items-center justify-center bg-background/80 hover:bg-background text-muted-foreground hover:text-foreground backdrop-blur-md border border-border/50 shadow-xs transition-colors cursor-pointer"
+						>
+							<XIcon className="size-4" />
+						</button>
+
+						<div onScroll={handleReadmeScroll} className="flex-1 overflow-y-auto">
+							<ReadmeModeBanner imageUrl={imageUrl} mode={mode} />
+
+							<div className="p-6 sm:p-7 space-y-5 pb-8">
+								<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground/80 pb-3 border-b border-border/30">
+									<span className="font-medium text-foreground/90">
+										{plugin.name} v{plugin.version}
+									</span>
+									<span className="text-border/70" aria-hidden="true">•</span>
+									<span>{plugin.sourceLabel || plugin.sourceUrl}</span>
+									{mode.difficulty && (
+										<>
+											<span className="text-border/70" aria-hidden="true">•</span>
+											<div className="inline-flex items-center gap-1.5 text-foreground/85 font-medium">
+												<DifficultyDots difficulty={mode.difficulty} />
+												<span className="capitalize">{mode.difficulty}</span>
+											</div>
+										</>
+									)}
+									{mode.activityType && (
+										<>
+											<span className="text-border/70" aria-hidden="true">•</span>
+											<span className="capitalize text-muted-foreground">{mode.activityType}</span>
+										</>
+									)}
+								</div>
+
+								{isLoadingStoreReadme ? (
+									<div
+										data-testid="study-hub-store-readme-loading"
+										className="animate-pulse space-y-4 py-2 select-none"
+									>
+										<div className="h-6 w-3/5 bg-muted/60 rounded-md" />
+										<div className="space-y-2 pt-1">
+											<div className="h-3.5 w-full bg-muted/40 rounded" />
+											<div className="h-3.5 w-[92%] bg-muted/40 rounded" />
+										</div>
+									</div>
+								) : storeReadmeContent ? (
+									<div className="prose prose-sm dark:prose-invert max-w-none text-foreground/90 leading-relaxed text-xs sm:text-sm">
+										<HostMarkdown text={storeReadmeContent} />
+									</div>
+								) : null}
+
+								<div className="h-20 shrink-0 select-none pointer-events-none" aria-hidden="true" />
+							</div>
+						</div>
+
+						<div className="absolute bottom-5 inset-x-0 flex justify-center z-20 pointer-events-none">
+							<button
+								type="button"
+								onClick={pillOnClick}
+								disabled={pillDisabled}
+								data-testid="study-hub-store-readme-action-button"
+								className={cn(
+									"pointer-events-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
+									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
+									"disabled:opacity-50 disabled:pointer-events-none",
+									isLaunchPillVisible
+										? "translate-y-0 opacity-100"
+										: "translate-y-14 opacity-0 pointer-events-none"
+								)}
+							>
+								<span>{pillLabel}</span>
 								<ArrowRightIcon className="size-3.5 sm:size-4" />
 							</button>
 						</div>

@@ -55,8 +55,11 @@ export function standardFontsDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "standard_fonts") + "/";
 }
 
-async function openDocument(filePath: string) {
-	return openBytes(new Uint8Array(await fs.readFile(filePath)));
+async function openDocument(filePath: string, signal?: AbortSignal) {
+	signal?.throwIfAborted();
+	const bytes = new Uint8Array(await fs.readFile(filePath));
+	signal?.throwIfAborted();
+	return openBytes(bytes, signal);
 }
 
 type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
@@ -251,12 +254,35 @@ function pageMarkdown(page: PdfPage): string {
 }
 
 /** pdf_extract: Markdown of the requested pages, `--- Page N ---` headed. */
-export async function pdfExtract(filePath: string, pageSpec: string): Promise<string> {
-	const { doc } = await openDocument(filePath);
-	const pages = parsePageSpec(pageSpec, doc.numPages);
-	if (pages.length === 0) return "No pages selected — page spec matched nothing.";
-	const converted = await documentToMarkdown(doc, pages);
-	return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
+export async function pdfExtract(
+	filePath: string,
+	pageSpec: string,
+	options?: { signal?: AbortSignal; maxPages?: number },
+): Promise<string> {
+	const signal = options?.signal;
+	signal?.throwIfAborted();
+	const { doc, task } = await openDocument(filePath, signal);
+	let failure: unknown;
+	try {
+		signal?.throwIfAborted();
+		if (options?.maxPages !== undefined && doc.numPages > options.maxPages) {
+			throw new Error(`PDF has ${doc.numPages} pages, exceeding maximum of ${options.maxPages} pages.`);
+		}
+		const pages = parsePageSpec(pageSpec, doc.numPages);
+		if (pages.length === 0) return "No pages selected — page spec matched nothing.";
+		const converted = await documentToMarkdown(doc, pages, signal);
+		signal?.throwIfAborted();
+		return converted.map((page) => `--- Page ${page.number} ---\n${pageMarkdown(page)}`).join("\n");
+	} catch (error) {
+		failure = error;
+		throw error;
+	} finally {
+		try {
+			await task.destroy();
+		} catch (error) {
+			if (!failure && !signal?.aborted) throw error;
+		}
+	}
 }
 
 export interface PdfSearchHit {

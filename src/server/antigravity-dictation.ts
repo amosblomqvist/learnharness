@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import * as core from "@cortexkit/antigravity-auth-core";
 import { AUTH_FILE } from "../../config.ts";
+import appIdentity from "../../electron/app-identity.json";
 import { DICTATION_LANGUAGES } from "../core/dictation.ts";
 import { codexDictationAuth } from "./codex-dictation.ts";
 
@@ -89,9 +90,9 @@ function findCredentialsPath(): string | null {
 	}
 	const candidates = [
 		path.join(path.dirname(AUTH_FILE), "google-antigravity-credentials.json"),
-		path.join(os.homedir(), ".config", "LearnHarness", "google-antigravity-credentials.json"),
-		path.join(os.homedir(), "Library", "Application Support", "LearnHarness", "google-antigravity-credentials.json"),
-		process.env.APPDATA ? path.join(process.env.APPDATA, "LearnHarness", "google-antigravity-credentials.json") : null,
+		path.join(os.homedir(), ".config", appIdentity.dataFolder, "google-antigravity-credentials.json"),
+		path.join(os.homedir(), "Library", "Application Support", appIdentity.dataFolder, "google-antigravity-credentials.json"),
+		process.env.APPDATA ? path.join(process.env.APPDATA, appIdentity.dataFolder, "google-antigravity-credentials.json") : null,
 	].filter((p): p is string => typeof p === "string");
 
 	for (const candidate of candidates) {
@@ -103,8 +104,8 @@ function findCredentialsPath(): string | null {
 export async function checkAntigravityAvailable(): Promise<boolean> {
 	try {
 		const credPath = findCredentialsPath();
-		if (!credPath || !fsSync.existsSync(credPath)) return false;
-		const raw = await fs.readFile(credPath, "utf8");
+		if (!credPath || !fsSync.existsSync(/*turbopackIgnore: true*/ credPath)) return false;
+		const raw = await fs.readFile(/*turbopackIgnore: true*/ credPath, "utf8");
 		const data = JSON.parse(raw) as StoredAntigravityFile;
 		const accounts = data.accounts ?? [];
 		const activeId = data.activeAccountId ?? data.activeId ?? null;
@@ -139,11 +140,11 @@ export async function checkCodexAvailable(): Promise<boolean> {
 export async function antigravityDictationAuth(signal?: AbortSignal): Promise<{ accessToken: string; projectId: string }> {
 	signal?.throwIfAborted();
 	const credPath = findCredentialsPath();
-	if (!credPath || !fsSync.existsSync(credPath)) {
+	if (!credPath || !fsSync.existsSync(/*turbopackIgnore: true*/ credPath)) {
 		throw new Error(LOGIN_ERROR);
 	}
 
-	const raw = await fs.readFile(credPath, "utf8");
+	const raw = await fs.readFile(/*turbopackIgnore: true*/ credPath, "utf8");
 	const data = JSON.parse(raw) as StoredAntigravityFile;
 	const accounts = data.accounts ?? [];
 	const activeId = data.activeAccountId ?? data.activeId ?? null;

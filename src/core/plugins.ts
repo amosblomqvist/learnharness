@@ -7,9 +7,15 @@ import type { TSchema } from "typebox";
 import type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
 import type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
+import type { PdfResult, ResearchResult } from "./contracts/jobs.ts";
+import type { SearchHit, SearchStatus } from "./search.ts";
+import type { ModelSlotName } from "./settings.ts";
 export type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
+export type { PdfResult, ResearchResult } from "./contracts/jobs.ts";
+export type { SearchHit, SearchStatus } from "./search.ts";
+export type { ModelSlotName } from "./settings.ts";
 import type { ServerEvent } from "./events.ts";
 import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
@@ -116,6 +122,21 @@ export interface PluginInference {
 	 * error/aborted stopReason. Setup/validation failures can reject; a resolved
 	 * message is not necessarily successful. Caller/activation cancellation applies. */
 	complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
+	/** Return the configured model slot assignments ("strong", "cheap", "vision"),
+	 * or null for any unconfigured slot. */
+	slots(): Promise<Record<ModelSlotName, PluginModelSpec | null>>;
+}
+export interface PluginWebService {
+	status(): SearchStatus;
+	search(query: string, count?: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]>;
+	fetch(url: string, options?: { signal?: AbortSignal }): Promise<string>;
+}
+export interface PluginSubagentService {
+	readPdf(input: { path: string; question: string; signal?: AbortSignal }): Promise<PdfResult>;
+	research(input: { question: string; signal?: AbortSignal }): Promise<ResearchResult>;
+}
+export interface PluginBackendDocumentService {
+	extractPdfText(path: string, options?: { pages?: string; signal?: AbortSignal }): Promise<string>;
 }
 export type PluginAgentKind = "prober" | "teacher" | "practice";
 /** Agent contributions are additive and apply to explicitly selected agent kinds. */
@@ -157,6 +178,12 @@ export interface PluginBackendContext {
 	agents: PluginAgentService;
 	/** Durable bounded tasks, independent of frontend views; can incur model cost. */
 	workers: PluginWorkerService;
+	/** Host-owned web search and URL fetching, scoped to activation. */
+	web: PluginWebService;
+	/** Host-owned research and PDF-reading subagents, scoped to activation. */
+	subagents: PluginSubagentService;
+	/** Host-owned backend document utilities, scoped to activation. */
+	documents: PluginBackendDocumentService;
 	/** Return a native Pi tool bound to this conversation turn. It acknowledges
 	 * worker acceptance immediately and delivers the terminal result later through
 	 * native job/steer handling. Host-derived identity forces background purpose;
@@ -215,6 +242,8 @@ export interface PluginModeDefinition {
 	image?: string;
 	/** Optional custom readme or extended markdown documentation for this mode. */
 	readme?: string;
+	/** Whether the host displays the workspace header. Defaults to true. */
+	showWorkspaceHeader?: boolean;
 	initializeWorkspace(context: PluginWorkspaceCreateContext): void | Promise<void>;
 }
 export interface PluginModeMetadata extends Omit<PluginModeDefinition, "initializeWorkspace"> {

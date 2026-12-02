@@ -229,6 +229,24 @@ test("native typing, token insertion/deletion and undo/redo share one history", 
 	assert.equal(f.value, "ab");
 });
 
+test("Mod+Y redoes a composer edit and never reaches Toggle all Why", async () => {
+	const f = await fixture("");
+	await f.nativeText("draft");
+	await f.event("keydown", { key: "z", ctrlKey: true });
+	assert.equal(f.value, "");
+	let toggles = 0;
+	const onWhy = () => { toggles++; };
+	window.addEventListener("lh:kbd-toggle-why", onWhy);
+	try {
+		const key = await f.event("keydown", { key: "y", ctrlKey: true });
+		assert.equal(key.defaultPrevented, true);
+		assert.equal(f.value, "draft");
+	} finally {
+		window.removeEventListener("lh:kbd-toggle-why", onWhy);
+	}
+	assert.equal(toggles, 0);
+});
+
 test("Cmd+Backspace delegates line extent to beforeinput instead of deleting just the final chip", async () => {
 	const source = "Explain `/tmp/notes.pdf`";
 	const f = await fixture(source);

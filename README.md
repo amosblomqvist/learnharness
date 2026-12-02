@@ -17,7 +17,7 @@
 </p>
 
 > [!NOTE]
-> ### LearnHarness Fork (v0.7.1)
+> ### LearnHarness Fork (v0.8.0)
 > This is an independent fork of [LearnHarness](https://github.com/amosblomqvist/learnharness).
 >
 > **Why this fork?**
@@ -27,9 +27,9 @@
 >
 > **macOS Build Notice (Unsigned):**
 > macOS builds (`.dmg` and `.zip`) are **unsigned and not notarized** because I am not an Apple Developer and do not pay the annual Apple Developer subscription fee.
-> - To launch the app on macOS, **right-click (or Control-click)** `LearnHarness.app` in Finder and select **Open**, or run in Terminal:
+> - To launch the app on macOS, **right-click (or Control-click)** `LearnHarness-forked.app` in Finder and select **Open**, or run in Terminal:
 >   ```bash
->   xattr -cr /Applications/LearnHarness.app
+>   xattr -cr /Applications/LearnHarness-forked.app
 >   ```
 >
 > **Data Loss Disclaimer:**

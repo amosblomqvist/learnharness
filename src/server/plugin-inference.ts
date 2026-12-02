@@ -1,14 +1,17 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type Usage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { PiEngine } from "../agent/models.ts";
+import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { markUnadmittedUsage, usageWasAdmitted, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import type { PluginCallPurpose, PluginModelSpec } from "../core/plugin-agents.ts";
 import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } from "../core/plugins.ts";
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
-import { providerKeyMissing } from "../core/settings.ts";
+import { providerKeyMissing, type ModelSlotName, type UserSettings } from "../core/settings.ts";
+import { resolveSlot } from "../core/settings-resolution.ts";
 import { isRestoreSwapping } from "../core/restore-gate.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 
@@ -18,6 +21,7 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
 	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	readSettings?: () => UserSettings | null | Promise<UserSettings | null>;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
@@ -83,13 +87,28 @@ export function createPluginInference(
 	const dependencies = (): Promise<PluginInferenceDeps> => {
 		check(signal);
 		if (injected) return Promise.resolve(injected);
-		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts")]).then(([catalog, models, keys]) => ({
+		return defaults ??= Promise.all([import("./model-catalog.ts"), import("../agent/models.ts"), import("./keys.ts"), import("./stores.ts")]).then(([catalog, models, keys, stores]) => ({
 			catalog: catalog.modelCatalog, providerKeyPresent: keys.providerKeyPresent, engineForSpec: models.piEngineForSpec,
+			readSettings: () => stores.stores.settingsStore.readSettings(),
 		}));
 	};
 	const catalog = async (caller = signal) => {
 		const deps = await bounded(dependencies(), caller);
 		return structuredClone(await bounded(deps.catalog(), caller));
+	};
+	const slots = async (caller = signal): Promise<Record<ModelSlotName, PluginModelSpec | null>> => {
+		const deps = await bounded(dependencies(), caller);
+		const settings = deps.readSettings ? await bounded(deps.readSettings(), caller) : null;
+		const project = (name: ModelSlotName): PluginModelSpec | null => {
+			const resolved = resolveSlot(settings?.models?.[name]);
+			if (!resolved) return null;
+			return {
+				provider: resolved.provider,
+				id: resolved.id,
+				...(resolved.thinkingLevel ? { thinkingLevel: resolved.thinkingLevel } : {}),
+			};
+		};
+		return { strong: project("strong"), cheap: project("cheap"), vision: project("vision") };
 	};
 	const available = async (spec: PluginModelSpec, caller: AbortSignal) => {
 		const deps = await bounded(dependencies(), caller);
@@ -198,7 +217,11 @@ export function createPluginInference(
 		const options = optionsFor(request.options), model = modelSpec(request.model), purpose = purposeOf(request.purpose);
 		const engine = await bounded(engineFor(model, purpose), combined);
 		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
-		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined });
+		// One-shot calls have no saved conversation. Own one routing identity per
+		// invocation (also stable across transport retries), never a plugin option.
+		// Claude Code must not retain/reuse a live process for a one-shot request.
+		const sessionId = model.provider === CLAUDE_CODE_PROVIDER ? undefined : randomUUID();
+		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, ...(sessionId ? { sessionId } : {}) });
 		for await (const event of source) {
 			if (event.type === "done" || event.type === "error") {
 				const message = event.type === "done" ? event.message : event.error;
@@ -208,7 +231,7 @@ export function createPluginInference(
 		}
 	};
 	return {
-		inference: { catalog: () => catalog(), stream, async complete(request) {
+		inference: { catalog: () => catalog(), slots: () => slots(), stream, async complete(request) {
 			let final: AssistantMessage | undefined;
 			for await (const event of stream(request)) {
 				if (event.type === "done") final = event.message;
