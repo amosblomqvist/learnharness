@@ -1,10 +1,12 @@
 /** Patch Pi's Anthropic adapter in node_modules so a mid-output server-side model fallback continues
  * on the fallback model instead of failing the turn ("Anthropic performed an unsupported mid-output
- * model fallback", pi-ai 1.7.0). Runs as the root package's postinstall, so dev, tests and the
- * standalone build (which traces node_modules) all load the patched file.
+ * model fallback", pi-ai 1.7.0), and so every attempt a fallback billed is recorded. Runs as the root
+ * package's postinstall, so dev, tests and the standalone build (which traces node_modules) all load
+ * the patched file.
  *
  * Every edit is a pinned exact-match replacement. An already-patched file is recognised by MARKER and
- * left alone; any other text means Pi changed, and the script fails so the upgrade gets reviewed.
+ * left alone; an installed v1 copy is upgraded in place (its pinned edits are reversed, then v2 is
+ * applied); any other text means Pi changed, and the script fails so the upgrade gets reviewed.
  *
  *   node scripts/patch-pi.mjs            patch the installed pi-ai
  *   node scripts/patch-pi.mjs <file...>  patch the given copies (tests) */
@@ -12,7 +14,8 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MARKER = "[learnharness patch-pi: mid-output-fallback v1]";
+export const MARKER = "[learnharness patch-pi: mid-output-fallback v2]";
+export const MARKER_V1 = "[learnharness patch-pi: mid-output-fallback v1]";
 export const PI_ADAPTER = path.join("node_modules", "@earendil-works", "pi-ai", "dist", "api", "anthropic-messages.js");
 
 // Anthropic's protocol for a mid-output fallback (a `fallback` content block after output began): the
@@ -20,17 +23,28 @@ export const PI_ADAPTER = path.join("node_modules", "@earendil-works", "pi-ai", 
 // text is continuation context; thinking, redacted thinking and tool calls before the final fallback
 // block must be omitted when the turn is echoed back. Top-level usage covers only the attempt that
 // produced the message; `usage.iterations` (typed by @anthropic-ai/sdk 0.129.0, which Pi pins) lists
-// each attempt, the declined one as a `message` entry billed at its own model's rates.
+// each attempt: every `message` entry before the final `fallback_message` entry is a declined attempt,
+// billed at its own model's rates (pre-output fallbacks included: that model ran too).
+//
+// What v2 adds to the message, none of it ever sent back to a provider (Pi's conversion reads only
+// `content`; the app's toLlmMessages strips `lhSeams` as well):
+//   message.lhSeams            content indexes where each mid-output hop's output begins
+//   message.usage.lhFallback   { served?: model that answered, declined: [{ model, input, output, cacheRead,
+//                              cacheWrite, cacheWrite1h }] } once a server-side fallback is known
 // The pinned texts are compared with LF line endings (as published), even if this script was checked
 // out with CRLF.
 const lf = text => text.replace(/\r\n/g, "\n");
-export const REPLACEMENTS = [
+const normalize = list => list.map(r => ({ ...r, original: lf(r.original), patched: lf(r.patched) }));
+
+/** The shipped v1 edits, kept only to upgrade an installed v1 copy: reversed (patched -> original) in
+ *  reverse order, then v2 applies to the pristine text. Never edit these strings. */
+const V1_REPLACEMENTS = normalize([
 	{
 		name: "helpers",
 		original: `import { splitErrorToolResultImages, transformMessages } from "./transform-messages.js";
 `,
 		patched: `import { splitErrorToolResultImages, transformMessages } from "./transform-messages.js";
-// ${MARKER} Applied by LearnHarness scripts/patch-pi.mjs:
+// ${MARKER_V1} Applied by LearnHarness scripts/patch-pi.mjs:
 // continue a mid-output server-side model fallback instead of throwing.
 /** Keep the declined partial's text blocks, drop the rest, and re-point open blocks to the kept ones. */
 function lhDropDeclinedNonText(output, openBlocks) {
@@ -147,7 +161,161 @@ function lhDeclinedAttemptCost(model, iterations, declinedModels) {
                     if (isOpenRouterModel(model) && event.usage) {
 `,
 	},
-].map(r => ({ ...r, original: lf(r.original), patched: lf(r.patched) }));
+]);
+
+export const REPLACEMENTS = normalize([
+	{
+		name: "helpers",
+		original: `import { splitErrorToolResultImages, transformMessages } from "./transform-messages.js";
+`,
+		patched: `import { splitErrorToolResultImages, transformMessages } from "./transform-messages.js";
+// ${MARKER} Applied by LearnHarness scripts/patch-pi.mjs:
+// continue a mid-output server-side model fallback instead of throwing, and record every attempt.
+/** Keep the declined partial's text blocks, drop the rest, and re-point open blocks to the kept ones. */
+function lhDropDeclinedNonText(output, openBlocks) {
+    const kept = [];
+    const moved = new Map();
+    for (const [index, block] of output.content.entries()) {
+        if (block.type !== "text")
+            continue;
+        moved.set(index, kept.length);
+        kept.push(block);
+    }
+    output.content.splice(0, output.content.length, ...kept);
+    for (const [anthropicIndex, open] of [...openBlocks]) {
+        const contentIndex = moved.get(open.contentIndex);
+        if (contentIndex === undefined)
+            openBlocks.delete(anthropicIndex);
+        else
+            openBlocks.set(anthropicIndex, { ...open, contentIndex });
+    }
+}
+/** The cost model for \`responseModel\`, looked up like the message_start path does. */
+function lhUsageModelFor(model, responseModel) {
+    const fallbackCost = responseModel === model.id
+        ? undefined
+        : model.compat?.allowedFallbackModels?.find((fallback) => fallback.provider === model.provider && fallback.model === responseModel)?.cost;
+    return fallbackCost ? { ...model, id: responseModel, cost: fallbackCost } : model;
+}
+/** The declined attempts in \`usage.iterations\`: every \`message\` entry before the final
+ *  \`fallback_message\` entry. Its model is the entry's, else the matching fallback block's \`from\`
+ *  (in order), else the requested model. */
+function lhDeclinedAttempts(model, iterations, fallbackFrom) {
+    const served = iterations.findLastIndex((entry) => entry?.type === "fallback_message");
+    const attempts = [];
+    for (const [index, entry] of iterations.entries()) {
+        if (index >= served || entry?.type !== "message")
+            continue;
+        attempts.push({
+            model: typeof entry.model === "string" ? entry.model : fallbackFrom[attempts.length] ?? model.id,
+            input: entry.input_tokens || 0,
+            output: entry.output_tokens || 0,
+            cacheRead: entry.cache_read_input_tokens || 0,
+            cacheWrite: entry.cache_creation_input_tokens || 0,
+            cacheWrite1h: entry.cache_creation?.ephemeral_1h_input_tokens || 0,
+        });
+    }
+    return attempts;
+}
+/** What the declined attempts cost, each at its own model's rates. */
+function lhDeclinedCost(model, attempts) {
+    const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    for (const attempt of attempts) {
+        const usage = {
+            input: attempt.input,
+            output: attempt.output,
+            cacheRead: attempt.cacheRead,
+            cacheWrite: attempt.cacheWrite,
+            cacheWrite1h: attempt.cacheWrite1h,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        };
+        const cost = calculateCost(lhUsageModelFor(model, attempt.model), usage);
+        total.input += cost.input;
+        total.output += cost.output;
+        total.cacheRead += cost.cacheRead;
+        total.cacheWrite += cost.cacheWrite;
+        total.total += cost.total;
+    }
+    return total;
+}
+`,
+	},
+	{
+		name: "stream state",
+		original: `            let usageModel = model;
+            let inputTransformations;
+`,
+		patched: `            let usageModel = model;
+            // [learnharness patch-pi] Whether a fallback happened after output began (every later hop is
+            // then mid-output too), the models that declined (from each fallback block, in order), and
+            // what the declined attempts cost.
+            let lhMidOutputFallback = false;
+            const lhFallbackFrom = [];
+            let lhDeclinedTotal;
+            let inputTransformations;
+`,
+	},
+	{
+		name: "fallback block",
+		original: `                    if (event.content_block.type === "fallback") {
+                        if (output.content.length > 0) {
+                            throw new Error("Anthropic performed an unsupported mid-output model fallback");
+                        }
+                        continue;
+                    }
+`,
+		patched: `                    if (event.content_block.type === "fallback") {
+                        // [learnharness patch-pi] The fallback model answers from here on; a mid-output
+                        // fallback keeps the declined text and notes where the new output begins.
+                        const declinedModel = event.content_block.from?.model;
+                        lhFallbackFrom.push(typeof declinedModel === "string" ? declinedModel : undefined);
+                        const responseModel = event.content_block.to?.model;
+                        if (typeof responseModel === "string") {
+                            if (responseModel !== model.id)
+                                output.responseModel = responseModel;
+                            usageModel = lhUsageModelFor(model, responseModel);
+                        }
+                        if (output.content.length > 0 || lhMidOutputFallback) {
+                            lhMidOutputFallback = true;
+                            lhDropDeclinedNonText(output, openBlocks);
+                            const seams = output.lhSeams ?? [];
+                            if (seams[seams.length - 1] !== output.content.length)
+                                output.lhSeams = [...seams, output.content.length];
+                        }
+                        continue;
+                    }
+`,
+	},
+	{
+		name: "declined attempt cost",
+		original: `                    calculateCost(usageModel, output.usage);
+                    if (isOpenRouterModel(model) && event.usage) {
+`,
+		patched: `                    calculateCost(usageModel, output.usage);
+                    // [learnharness patch-pi] Record the attempts that declined (billed separately) and add
+                    // them to the cost. Only once this delta reports the served attempt's input: until then
+                    // usage.input is message_start's, which may count the declined attempt, and adding it
+                    // would bill it twice.
+                    if (lhFallbackFrom.length > 0 && event.usage?.input_tokens != null && Array.isArray(event.usage.iterations)) {
+                        const attempts = lhDeclinedAttempts(model, event.usage.iterations, lhFallbackFrom);
+                        lhDeclinedTotal = attempts.length > 0 ? lhDeclinedCost(model, attempts) : undefined;
+                        output.usage.lhFallback = { ...(output.responseModel !== undefined ? { served: output.responseModel } : {}), declined: attempts };
+                    }
+                    else if (output.responseModel !== undefined && output.usage.lhFallback === undefined) {
+                        output.usage.lhFallback = { served: output.responseModel, declined: [] };
+                    }
+                    if (lhDeclinedTotal) {
+                        output.usage.cost.input += lhDeclinedTotal.input;
+                        output.usage.cost.output += lhDeclinedTotal.output;
+                        output.usage.cost.cacheRead += lhDeclinedTotal.cacheRead;
+                        output.usage.cost.cacheWrite += lhDeclinedTotal.cacheWrite;
+                        output.usage.cost.total += lhDeclinedTotal.total;
+                    }
+                    if (isOpenRouterModel(model) && event.usage) {
+`,
+	},
+]);
 
 const REVIEW = "review the Pi upgrade: check whether Pi now handles mid-output model fallbacks itself, then update or remove scripts/patch-pi.mjs";
 
@@ -157,18 +325,44 @@ function count(text, part) {
 	return n;
 }
 
+/** Undo the pinned v1 edits; throws when the file is not exactly a v1 patch's output. */
+function revertV1(source) {
+	const off = V1_REPLACEMENTS.filter(r => count(source, r.patched) !== 1).map(r => r.name);
+	if (off.length) throw new Error(`marked as patched, but these edits differ: ${off.join(", ")}`);
+	let text = source;
+	for (const r of [...V1_REPLACEMENTS].reverse()) text = text.replace(r.patched, () => r.original);
+	return text;
+}
+
 /** Patch one adapter source. Returns the new text, or `undefined` when it is already patched; throws
- *  when the text is neither the pinned original nor this patch's output. */
+ *  when the text is neither the pinned original, a v1 patch's output, nor this patch's output. */
 export function patchPiSource(source) {
 	if (source.includes(MARKER)) {
 		const off = REPLACEMENTS.filter(r => count(source, r.patched) !== 1).map(r => r.name);
 		if (off.length) throw new Error(`marked as patched, but these edits differ: ${off.join(", ")}`);
 		return undefined;
 	}
+	if (source.includes(MARKER_V1)) source = revertV1(source);
 	const off = REPLACEMENTS.filter(r => count(source, r.original) !== 1).map(r => r.name);
 	if (off.length) throw new Error(`the pinned source text was not found for: ${off.join(", ")}`);
 	let text = source;
 	for (const r of REPLACEMENTS) text = text.replace(r.original, () => r.patched);
+	return text;
+}
+
+/** The pristine (unpatched) text of a file this script produced; `undefined` unless every v2 edit is there. */
+export function unpatchPiSource(source) {
+	if (!source.includes(MARKER)) return undefined;
+	if (REPLACEMENTS.some(r => count(source, r.patched) !== 1)) return undefined;
+	let text = source;
+	for (const r of [...REPLACEMENTS].reverse()) text = text.replace(r.patched, () => r.original);
+	return text;
+}
+
+/** Test helper: the text an installed v1 patch produced from a pristine file. */
+export function patchPiSourceV1(pristine) {
+	let text = pristine;
+	for (const r of V1_REPLACEMENTS) text = text.replace(r.original, () => r.patched);
 	return text;
 }
 

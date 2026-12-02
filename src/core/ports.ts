@@ -14,6 +14,7 @@ import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
 	ChatRecord,
+	ChatTitleSource,
 	ImageSnapshot,
 	MemorySnapshot,
 	ChatSettings,
@@ -56,7 +57,8 @@ export interface PluginTaskRecordStore {
 export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session and
-	 *  "intake" a memory intake session (absent = teach, the default). */
+	 *  "intake" a memory intake session (absent = teach, the default). The
+	 *  record is born with titleSource "prompt". */
 	createChat(title: string, kind?: "practice" | "intake"): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
@@ -84,8 +86,20 @@ export interface ChatStore {
 	saveMemorySnapshot(id: string, snapshot: MemorySnapshot): void;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
-	 * stays put, so sidebar order never churns on a rename. */
+	 * stays put, so sidebar order never churns on a rename. A rename that
+	 * changes the title stamps titleSource "user"; one that leaves it as it
+	 * is (the rename box submitted unchanged) is not a rename by hand. */
 	renameChat(id: string, title: string): ChatRecord;
+	/** Write a model-generated title, but only if the record still has the
+	 *  title and titleSource the generation started from (one synchronous
+	 *  compare-and-set: a rename during the run wins). Stamps titleSource
+	 *  "generated", leaves updatedAt alone, and announces chats-changed and
+	 *  chat-title-changed. "superseded" and "gone" write and announce nothing. */
+	setGeneratedTitle(
+		id: string,
+		title: string,
+		expected: { title: string; titleSource: ChatTitleSource | undefined },
+	): { status: "written"; record: ChatRecord } | { status: "gone" } | { status: "superseded" };
 	/** Delete the session record entirely (session-deletion wave 6, owner
 	 *  2026-09-22). False when the id is unknown. The graph-ledger purge and
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +

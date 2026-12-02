@@ -1,7 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
-import { callUsage } from "./extraction.ts";
+import { callUsageSteps } from "../../core/fallback-usage.ts";
 import { commitMemoryOps, memoryReadTool, type MemoryWriteContext } from "../tools/memory.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { toToolResult } from "../tool-execute.ts";
@@ -218,7 +218,7 @@ export function createMemoryWorker(deps: MemoryWorkerDeps): MemoryWorker {
 				abortSignal: signal,
 				maxTurns: WORKER_MAX_TURNS,
 				chatId,
-				onUsage: (usage) => steps.push(callUsage(usage)),
+				onUsage: (usage) => steps.push(...callUsageSteps(usage, `${engine.model.provider}:${engine.model.id}`)),
 				shouldStop: (_message, toolResults) => clean && toolResults.some((result) => result.toolName === SUBMIT_TOOL),
 			});
 		} finally {

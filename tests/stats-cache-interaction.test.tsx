@@ -119,3 +119,33 @@ test("console-style cache rows: Write amort., Expired rewrites (0 shown) and Kee
 		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
 	}
 });
+
+test("a title call is listed in the Turns with its kind label; keep-warm pings stay out", async () => {
+	const originalFetch = globalThis.fetch;
+	const catalog: ModelCatalogResponse = { models: [], providers: [], defaults: null,
+		slots: { strong: null, cheap: null, vision: null }, rolePins: {} as ModelCatalogResponse["rolePins"] };
+	globalThis.fetch = async (input) => {
+		if (input === "/api/models") return Response.json(catalog);
+		if (input === "/api/settings") return Response.json({ settings: { models: {} } });
+		if (input === "/api/chats/fixture") return Response.json({ settings: {} });
+		throw new Error(`unexpected fixture request ${String(input)}`);
+	};
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	const entry = (id: string, kind?: string): TurnUsage => ({
+		id, ...(kind ? { kind } : {}), messageId: `m-${id}`, at: "2026-12-02T00:00:00Z", model: "anthropic:claude-fable-5-2",
+		steps: [{ inputTokens: 2, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: 0 }],
+	});
+	const turns = [entry("t1"), entry("title1", "title"), entry("ping1", "keep-warm")];
+	const pricing: SessionPricing = { cost: 0.3, unpriced: 0, turnCosts: { t1: 0.1, title1: 0.1, ping1: 0.1 } };
+	try {
+		await act(async () => root.render(<InteractionLayersProvider><StatsBar chatId="fixture" turns={turns} pricing={pricing} /></InteractionLayersProvider>));
+		await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="stats-summary"]')!.click());
+		const listed = [...host.querySelectorAll('[data-testid="stats-detail"] li')].map((li) => li.textContent ?? "");
+		assert.equal(listed.length, 2, "the ping is not a listed turn");
+		assert.match(listed[1]!, /^#2 · title · /);
+		assert.doesNotMatch(listed[0]!, /title|keep-warm/);
+	} finally {
+		await act(async () => root.unmount()); host.remove(); globalThis.fetch = originalFetch;
+	}
+});

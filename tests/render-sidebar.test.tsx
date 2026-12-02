@@ -177,3 +177,13 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 		assert.match(html, /Problem waiting ·/);
 	});
 });
+
+describe("SessionRow while its title is being regenerated", () => {
+	it("pulses the title only while pending", () => {
+		const chat = item({ title: "Naming me" });
+		const idle = renderToStaticMarkup(<SessionRow chat={chat} active={false} onOpen={() => {}} />);
+		const pending = renderToStaticMarkup(<SessionRow chat={chat} active={false} titlePending onOpen={() => {}} />);
+		assert.doesNotMatch(idle, /animate-pulse/);
+		assert.match(pending, /animate-pulse[^>]*>Naming me/);
+	});
+});

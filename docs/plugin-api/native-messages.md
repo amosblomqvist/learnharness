@@ -101,6 +101,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     cliContextWindow?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
+    lhSeams?: number[];
 };
 ```
 
@@ -112,6 +113,7 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
+- [lhSeams](#lhmessage-lhseams)
 
 ### LhMessage id
 
@@ -142,4 +144,14 @@ Exact binding for genuine plugin-question results (details stays public envelope
 
 ```ts
 lhQuestionOccurrence?: PluginQuestionOccurrence;
+```
+
+### LhMessage lhSeams
+
+Content indexes where a mid-output server-side model fallback hop's output begins, recorded by
+the patched Pi adapter (scripts/patch-pi.mjs). Display only: the transcript joins the prose
+across each seam; never sent to a provider.
+
+```ts
+lhSeams?: number[];
 ```

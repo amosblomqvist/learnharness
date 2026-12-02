@@ -60,7 +60,9 @@ export type ModelRole =
 	// Personal memory: the one-instruction manager (foreground, strong slot)
 	// and the after-session maintenance worker (background, cheap slot).
 	| "memoryManager"
-	| "memoryWorker";
+	| "memoryWorker"
+	// The one-shot that names a session (cheap slot, lowest thinking level).
+	| "sessionTitle";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction

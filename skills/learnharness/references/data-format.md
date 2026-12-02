@@ -35,6 +35,7 @@ Each `chats/*.json` file is an object with:
 | Field | Meaning |
 | --- | --- |
 | `id`, `title` | Stable session identity and user-visible name |
+| `titleSource` | Who set `title`: `prompt` (the learner's first message), `generated` (the title model) or `user` (renamed by hand). Absent on older sessions, which are never titled automatically |
 | `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
 | `kind` | `teach`, `practice` or `intake`; absent means `teach`. An intake session is the memory interview, not a lesson |
 | `memorySnapshot` | Optional `{at, text}`: the learner-memory index a teaching or practice session started with. Fixed for the session's life |

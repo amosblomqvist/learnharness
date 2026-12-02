@@ -75,3 +75,63 @@ describe("chat store events (S6: the silence law)", () => {
 		chatStore.deleteChat(chat.id);
 	});
 });
+
+describe("title provenance (titleSource)", () => {
+	const titleEvents = () => {
+		const seen: unknown[] = [];
+		let changes = 0;
+		const off = subscribe((e) => {
+			if (e.type === "chat-title-changed") seen.push({ chatId: e.chatId, title: e.title });
+			if (e.type === "chats-changed") changes++;
+		});
+		return { seen, changes: () => changes, off };
+	};
+
+	it("createChat stamps prompt; a rename that changes the title stamps user and announces once", () => {
+		const chat = chatStore.createChat("First message");
+		assert.equal(chat.titleSource, "prompt");
+		assert.equal(chatStore.getChat(chat.id)!.titleSource, "prompt");
+		let announces = 0;
+		const off = subscribe((e) => { if (e.type === "chats-changed") announces++; });
+		const renamed = chatStore.renameChat(chat.id, "Mine");
+		off();
+		assert.equal(renamed.titleSource, "user");
+		assert.equal(announces, 1, "still exactly one chats-changed");
+		chatStore.deleteChat(chat.id);
+	});
+
+	it("submitting the rename box unchanged is not a rename", () => {
+		const chat = chatStore.createChat("First message");
+		chatStore.renameChat(chat.id, "  First message ");
+		assert.equal(chatStore.getChat(chat.id)!.titleSource, "prompt", "same title keeps the provenance");
+		chatStore.deleteChat(chat.id);
+	});
+
+	it("setGeneratedTitle writes, stamps generated, keeps updatedAt and announces both events", () => {
+		const chat = chatStore.createChat("First message");
+		const ev = titleEvents();
+		const result = chatStore.setGeneratedTitle(chat.id, "Bayes basics", { title: "First message", titleSource: "prompt" });
+		ev.off();
+		assert.equal(result.status, "written");
+		const record = chatStore.getChat(chat.id)!;
+		assert.equal(record.title, "Bayes basics");
+		assert.equal(record.titleSource, "generated");
+		assert.equal(record.updatedAt, chat.updatedAt, "not conversation activity");
+		assert.equal(ev.changes(), 1);
+		assert.deepEqual(ev.seen, [{ chatId: chat.id, title: "Bayes basics" }]);
+		chatStore.deleteChat(chat.id);
+	});
+
+	it("a failed guard or a missing chat writes and announces nothing", () => {
+		const chat = chatStore.createChat("First message");
+		chatStore.renameChat(chat.id, "Mine");
+		const ev = titleEvents();
+		assert.deepEqual(chatStore.setGeneratedTitle(chat.id, "Generated", { title: "First message", titleSource: "prompt" }), { status: "superseded" });
+		assert.deepEqual(chatStore.setGeneratedTitle("chat_never_existed", "x", { title: "a", titleSource: "prompt" }), { status: "gone" });
+		ev.off();
+		assert.equal(chatStore.getChat(chat.id)!.title, "Mine");
+		assert.equal(ev.changes(), 0);
+		assert.equal(ev.seen.length, 0);
+		chatStore.deleteChat(chat.id);
+	});
+});

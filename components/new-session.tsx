@@ -28,7 +28,8 @@ export type DraftPick = { id: string; name: string; statement: string };
  * The sessionless draft view at /chat/new (owner, 2026-09-13): "+ New
  * session" opens THIS, never a created record — a session comes to exist
  * only when the learner sends the first message, and that message becomes
- * the session's title (the exact create-then-redirect contract the home
+ * the session's interim title, which a model-written one replaces after the
+ * first turn (the exact create-then-redirect contract the home
  * composer established). Visually identical to a fresh chat: same header
  * (title + probe chip), the same empty state, the same composer blob +
  * stats dock. The draft's model control binds the strong slot (the

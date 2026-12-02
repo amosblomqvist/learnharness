@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, MemorySnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
+import type { ChatRecord, ChatSettings, ChatSummary, ChatTitleSource, ExtractionRunUsage, ImageSnapshot, MemorySnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
@@ -27,7 +27,8 @@ function chatFile(id: string): string {
 
 /** THE SILENCE LAW (push S6, 2026-10-02): chats-changed announces ONLY
  *  list-SHAPE mutations — createChat, renameChat, deleteChat (below,
- *  each emits post-write). The content writers (saveMessages,
+ *  each emits post-write; setGeneratedTitle is a list-shape write too and
+ *  also emits chat-title-changed). The content writers (saveMessages,
  *  appendTurnUsage, appendExtractionUsage, saveSettings, saveTree) are
  *  DELIBERATELY SILENT: saveMessages fires per turn-persist and would
  *  spam the bus, and every list-visible change it causes (title, order,
@@ -39,6 +40,7 @@ function createChat(title: string, kind?: "practice" | "intake"): ChatRecord {
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
 		title: title.trim() || "Untitled session",
+		titleSource: "prompt",
 		createdAt: now,
 		updatedAt: now,
 		messages: [],
@@ -206,10 +208,35 @@ function saveMemorySnapshot(id: string, snapshot: MemorySnapshot): void {
 function renameChat(id: string, title: string): ChatRecord {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.title = title.trim() || "Untitled session";
+	const next = title.trim() || "Untitled session";
+	// Only a real change is a rename by hand: opening the rename box and
+	// submitting it untouched must not turn off the automatic title.
+	if (next !== record.title) {
+		record.title = next;
+		record.titleSource = "user";
+	}
 	writeChat(record);
 	emit("chats-changed", {});
 	return record;
+}
+
+/** The title model's write: one synchronous compare-and-set against what the
+ * run started from, so a rename (or a second writer) during the model call
+ * wins. Not conversation activity: updatedAt stays put. */
+function setGeneratedTitle(
+	id: string,
+	title: string,
+	expected: { title: string; titleSource: ChatTitleSource | undefined },
+): { status: "written"; record: ChatRecord } | { status: "gone" } | { status: "superseded" } {
+	const record = getChat(id);
+	if (!record) return { status: "gone" };
+	if (record.title !== expected.title || record.titleSource !== expected.titleSource) return { status: "superseded" };
+	record.title = title;
+	record.titleSource = "generated";
+	writeChat(record);
+	emit("chats-changed", {});
+	emit("chat-title-changed", { chatId: id, title });
+	return { status: "written", record };
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -262,6 +289,7 @@ export const chatStore: ChatStore = {
 	saveSettings,
 	saveMemorySnapshot,
 	renameChat,
+	setGeneratedTitle,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,

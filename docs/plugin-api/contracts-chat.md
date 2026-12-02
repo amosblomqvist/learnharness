@@ -10,6 +10,7 @@
 - [ChatRecord](#chatrecord)
 - [ChatSettings](#chatsettings) — supporting declaration
 - [ChatSummary](#chatsummary) — supporting declaration
+- [ChatTitleSource](#chattitlesource) — supporting declaration
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
@@ -35,6 +36,8 @@ export interface CallUsage {
     cacheWriteTokens: number | undefined;
     cacheWrite1hTokens?: number;
     reasoningTokens: number | undefined;
+    model?: string;
+    fallbackDeclined?: true;
 }
 ```
 
@@ -46,6 +49,8 @@ export interface CallUsage {
 - [cacheWriteTokens](#callusage-cachewritetokens)
 - [cacheWrite1hTokens](#callusage-cachewrite1htokens)
 - [reasoningTokens](#callusage-reasoningtokens)
+- [model](#callusage-model)
+- [fallbackDeclined](#callusage-fallbackdeclined)
 
 ### CallUsage inputTokens
 
@@ -92,6 +97,26 @@ The reasoning portion of the output tokens.
 
 ```ts
 reasoningTokens: number | undefined;
+```
+
+### CallUsage model
+
+The model that served this call, provider-qualified like `TurnUsage.model`. Set only when it
+differs from the turn's model (the provider's server-side fallback answered instead); the
+call is priced with it. Absent means the turn's model.
+
+```ts
+model?: string;
+```
+
+### CallUsage fallbackDeclined
+
+Marks an extra step that records an attempt the provider ran on a model that then declined
+(a server-side fallback cut it off) and billed anyway. Its `model` is the declined model. The
+served call is a separate step; both count toward cost and cache ratios.
+
+```ts
+fallbackDeclined?: true;
 ```
 
 ## ChatKind
@@ -157,6 +182,7 @@ Usage, images, plan state and side conversations are session-owned records.
 export interface ChatRecord {
     id: string;
     title: string;
+    titleSource?: ChatTitleSource;
     createdAt: string;
     updatedAt: string;
     messages: LhMessage[];
@@ -172,12 +198,13 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#chatrecord-id)
 - [title](#chatrecord-title)
+- [titleSource](#chatrecord-titlesource)
 - [createdAt](#chatrecord-createdat)
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
@@ -201,6 +228,14 @@ id: string;
 
 ```ts
 title: string;
+```
+
+### ChatRecord titleSource
+
+Who set `title`; see `ChatTitleSource`. Absent on older records.
+
+```ts
+titleSource?: ChatTitleSource;
 ```
 
 ### ChatRecord createdAt
@@ -472,6 +507,23 @@ Saved per-session model/thinking choices included in the list payload.
 
 ```ts
 settings?: ChatSettings;
+```
+
+## ChatTitleSource
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Where a session's title came from.
+- `"prompt"`: the learner's first message, set at creation. The title model
+ may still replace it.
+- `"generated"`: written by the title model (after the first turn, or by
+ Regenerate title). Never replaced automatically again.
+- `"user"`: renamed by hand. Never replaced automatically.
+A record without the field predates it: it is never titled automatically,
+and Regenerate title still works on it.
+
+```ts
+export type ChatTitleSource = "prompt" | "generated" | "user";
 ```
 
 ## ExtractionRunUsage
@@ -1023,11 +1075,14 @@ What produced a `TurnUsage` entry other than a conversation turn.
  one-token output cap so the provider's cached prompt does not expire.
  `messageId` is the assistant message that request produced, and the
  steps hold the ping's single call.
+- `"title"`: one session-title model call (the automatic title after the
+ first turn, or Regenerate title). `messageId` is the last transcript
+ message the title model was shown.
 
 Open-ended: later versions add values. Read an entry with an unrecognized
 kind as a non-conversation call: its cost still counts toward the session,
 but it is not one of the session's turns.
 
 ```ts
-export type TurnUsageKind = "keep-warm" | (string & {});
+export type TurnUsageKind = "keep-warm" | "title" | (string & {});
 ```

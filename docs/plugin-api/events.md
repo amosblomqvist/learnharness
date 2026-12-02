@@ -31,7 +31,8 @@ Supporting declaration used by a public type. This is not an additional runtime 
 
 Live app notifications for turn, job, record and availability changes.
 Consumers fetch authoritative state after a notification and refetch on
-reconnect; notifications are not a durable replay log. The plugin-message
+reconnect (chat-title-changed also carries the new title); notifications
+are not a durable replay log. The plugin-message
 channel additionally carries plugin-scoped JSON data, with the same
 live-only delivery limitation.
 
@@ -50,6 +51,10 @@ export interface ServerEvents {
     };
     "activity-changed": Record<string, never>;
     "chats-changed": Record<string, never>;
+    "chat-title-changed": {
+        chatId: string;
+        title: string;
+    };
     "sources-changed": Record<string, never>;
     "subscriptions-changed": Record<string, never>;
     "record-changed": {
@@ -82,6 +87,9 @@ export interface ServerEvents {
 - ["jobs-changed".chatId](#serverevents-jobs-changedchatid)
 - ["activity-changed"](#serverevents-activity-changed)
 - ["chats-changed"](#serverevents-chats-changed)
+- ["chat-title-changed"](#serverevents-chat-title-changed)
+- ["chat-title-changed".chatId](#serverevents-chat-title-changedchatid)
+- ["chat-title-changed".title](#serverevents-chat-title-changedtitle)
 - ["sources-changed"](#serverevents-sources-changed)
 - ["subscriptions-changed"](#serverevents-subscriptions-changed)
 - ["record-changed"](#serverevents-record-changed)
@@ -163,6 +171,31 @@ The session list changed (create, delete, title).
 
 ```ts
 "chats-changed": Record<string, never>;
+```
+
+### ServerEvents "chat-title-changed"
+
+The title model replaced a session's title. Unlike the other
+notifications this one carries the new title, so open views patch it in
+place without a fetch. A rename by hand does not use it.
+
+```ts
+"chat-title-changed": {
+    chatId: string;
+    title: string;
+};
+```
+
+### ServerEvents "chat-title-changed".chatId
+
+```ts
+chatId: string;
+```
+
+### ServerEvents "chat-title-changed".title
+
+```ts
+title: string;
 ```
 
 ### ServerEvents "sources-changed"

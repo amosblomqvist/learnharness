@@ -348,6 +348,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 	memoryManager: "strong", // the learner's own instruction: judgment over cost
 	memoryWorker: "cheap", // runs after every few thousand tokens of session
+	sessionTitle: "cheap", // one short call per session: no per-role override, no settings UI
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login

@@ -330,6 +330,27 @@ describe("the compaction service", () => {
 		assert.deepEqual(events, ["true", "record", "false"]);
 	});
 
+	it("a summary call that fell back records the declined attempt and the served model as steps", async () => {
+		const chatId = overThresholdChat("compact: fallback usage");
+		const base = depsOf(chatId, 40_000);
+		const deps: CompactionDeps = {
+			...base,
+			summarize: async (prompt, engine) => {
+				const result = await base.summarize!(prompt, engine);
+				const usage = { ...result.usage, lhFallback: { served: "claude-opus-5", declined: [{ model: "claude-fable-5-2", input: 7, output: 3, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }] } };
+				return { ...result, usage } as typeof result;
+			},
+		};
+		await ensureCompacted(deps, chatId);
+		const marker = activeCompactionOf(chatStore.getChat(chatId)!.messages)!;
+		const turn = chatStore.getChat(chatId)!.turns!.find((t) => t.messageId === marker.id)!;
+		assert.equal(turn.steps.length, 2);
+		assert.equal(turn.steps[0]!.fallbackDeclined, true);
+		assert.equal(turn.steps[0]!.model, "faux:claude-fable-5-2");
+		assert.equal(turn.steps[1]!.model, "faux:claude-opus-5");
+		assert.equal(turn.steps[1]!.fallbackDeclined, undefined);
+	});
+
 	it("under-threshold record → a no-op (no marker, no summary call)", async () => {
 		const chatId = overThresholdChat("compact: under");
 		const before = summarizeCalls;

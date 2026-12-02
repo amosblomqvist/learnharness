@@ -1,11 +1,12 @@
+import type { Usage } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../models.ts";
+import { jobUsageSteps } from "../../core/fallback-usage.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import {
 	accumulateJobUsage,
 	buildSubagentSteer,
 	isSubagentFailure,
 	isWebSourceUrl,
-	piUsageToStep,
 	isBuiltinJobKind,
 	type DemoResult,
 	type DemoToolInput,
@@ -118,6 +119,9 @@ interface LoopContext {
 	chatId?: string;
 	/** Fold one model call's usage into the job record (progress write). */
 	onUsage: (step: UsageStepLike) => void;
+	/** The same fold for a Pi call's usage: a server-side fallback folds as its declined attempt(s)
+	 * plus the served call, each on its own model (core/fallback-usage.ts). */
+	onModelUsage: (usage: Usage) => void;
 }
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
@@ -146,14 +150,16 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		// signal rides into every model call of the loop.
 		const controller = new AbortController();
 		registerJobAbort(jobId, controller);
+		const onUsage = (step: UsageStepLike) => {
+			const next = accumulateJobUsage(usageTotals.get(jobId), model, step);
+			usageTotals.set(jobId, next);
+			jobStore.updateJob(jobId, { usage: next }); // merge patch — status untouched
+		};
 		return {
 			abortSignal: controller.signal,
 			chatId,
-			onUsage: (step) => {
-				const next = accumulateJobUsage(usageTotals.get(jobId), model, step);
-				usageTotals.set(jobId, next);
-				jobStore.updateJob(jobId, { usage: next }); // merge patch — status untouched
-			},
+			onUsage,
+			onModelUsage: (usage) => { for (const step of jobUsageSteps(usage, model)) onUsage(step); },
 		};
 	}
 
@@ -382,7 +388,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				chatId: loop.chatId,
 				// Money channel: each agent step is one model call — fold its
 				// usage into the record as it completes (progress write).
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+				onUsage: (usage) => loop.onModelUsage(usage),
 					onToolStart: (toolName, args) => {
 					const input = args as { query?: string; url?: string } | undefined;
 					if (typeof input?.url === "string" && (toolName === "web_fetch" || toolName === "web_fetch_pdf")) {
@@ -431,7 +437,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					engine: model,
 					abortSignal: loop.abortSignal,
 					chatId: loop.chatId,
-					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					onUsage: (usage) => loop.onModelUsage(usage),
 					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 				},
 			);
@@ -486,7 +492,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 						engine: model,
 						abortSignal: loop.abortSignal,
 						chatId: loop.chatId,
-						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+						onUsage: (usage) => loop.onModelUsage(usage),
 						onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 					},
 				);
@@ -532,7 +538,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				engine: model,
 				abortSignal: loop.abortSignal,
 				chatId: loop.chatId,
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+				onUsage: (usage) => loop.onModelUsage(usage),
 				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 			},
 			);

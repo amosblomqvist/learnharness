@@ -50,6 +50,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
+import { isUntouchedRename } from "@/components/regenerate-title";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
@@ -387,12 +388,16 @@ export function Chat({
 	const [renaming, setRenaming] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
 	const titleInputRef = useRef<HTMLInputElement | null>(null);
+	// The title the editor opened with. A generated title can land while it is
+	// open; submitting the untouched draft must not put the old title back (and
+	// mark it renamed by hand).
+	const titleOpenedWith = useRef(title);
 
 	const commitRename = useCallback(
 		async (next: string) => {
 			setRenaming(false);
 			const t = next.trim();
-			if (t === "" || t === titleText) return; // empty commit = discard
+			if (isUntouchedRename(t, titleOpenedWith.current, titleText)) return; // empty or untouched commit = discard
 			try {
 				const res = await fetch(`/api/chats/${chatId}`, {
 					method: "PUT",
@@ -428,6 +433,7 @@ export function Chat({
 	useEffect(() => {
 		const onRename = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+			titleOpenedWith.current = titleText;
 			setTitleDraft(titleText);
 			setRenaming(true);
 		};
@@ -1716,6 +1722,7 @@ export function Chat({
 <button
 							type="button"
 														onClick={() => {
+								titleOpenedWith.current = titleText;
 								setTitleDraft(titleText);
 								setRenaming(true);
 							}}

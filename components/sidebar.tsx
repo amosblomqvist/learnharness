@@ -23,6 +23,7 @@ import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW,
 import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
+import { isUntouchedRename, regenerateTitle } from "@/components/regenerate-title";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
@@ -311,9 +312,12 @@ export function SessionRow({
 	onContextMenu,
 	depth = 0,
 	compact = false,
+	titlePending = false,
 }: {
 	chat: ChatListItem;
 	compact?: boolean;
+	/** Regenerate title is running for this session: the title pulses. */
+	titlePending?: boolean;
 	active: boolean;
 	onOpen: () => void;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
@@ -341,7 +345,7 @@ export function SessionRow({
 		>
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
-				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
+				<span className={cn("block truncate", sidebarNameFont(compact), titlePending && "animate-pulse")}>{chat.title}</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
@@ -363,6 +367,9 @@ export function SessionRow({
  *  The row retains the list's density mid-edit. */
 export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void; depth?: number; compact?: boolean }) {
 	const [draft, setDraft] = useState(chat.title);
+	// The title the editor opened with: submitting it untouched changes
+	// nothing, even if a generated title has replaced the row's title since.
+	const openedTitle = useRef(chat.title);
 	const interactions = useOptionalInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	useEffect(() => {
@@ -391,7 +398,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 					value={draft}
 					spellCheck={false}
 					onChange={(e) => setDraft(e.target.value)}
-					onBlur={() => onCommit(draft)}
+					onBlur={() => (isUntouchedRename(draft, openedTitle.current) ? onCancel() : onCommit(draft))}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") e.currentTarget.blur();
 						if (e.key === "Escape") {
@@ -597,6 +604,9 @@ function SessionsSidebar() {
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
+	// Regenerate title: sessions being named (their rows pulse) and the last failure.
+	const [regeneratingIds, setRegeneratingIds] = useState<ReadonlySet<string>>(new Set());
+	const [titleFailure, setTitleFailure] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
 
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
@@ -643,6 +653,17 @@ function SessionsSidebar() {
 		} catch (err) {
 			console.error("rename failed:", err); // keep the old title
 		}
+	}, []);
+
+	// Regenerate title (the context menu): the title model names the session
+	// again; success patches every view through lh:chat-renamed (inside
+	// regenerateTitle), failure shows the server's message in the error bar.
+	const regenerateSessionTitle = useCallback(async (id: string) => {
+		setTitleFailure(null);
+		setRegeneratingIds((prev) => new Set(prev).add(id));
+		const result = await regenerateTitle(id);
+		setRegeneratingIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
+		if (!result.ok) setTitleFailure(result.error);
 	}, []);
 
 	// Delete success: patch the list instantly (the poll is the backstop),
@@ -775,6 +796,7 @@ function SessionsSidebar() {
 							compact={compactSessionList}
 							active={pathname === `/chat/${c.id}`}
 							kbdSelected={kbdId === c.id}
+							titlePending={regeneratingIds.has(c.id)}
 							onOpen={() => {
 								setKbdIndex(null);
 								router.push(`/chat/${c.id}`);
@@ -1006,6 +1028,13 @@ function SessionsSidebar() {
 					</div>
 				)}
 
+				{titleFailure && (
+					<div role="alert" data-testid="sidebar-title-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
+						<span className="min-w-0 flex-1">{titleFailure}</span>
+						<button type="button" onClick={() => setTitleFailure(null)} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+					</div>
+				)}
+
 				{/* The bar overlays the rows (owner polish round): rules and
 				    highlights run to the edge; it shows while scrolling/hovering. */}
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
@@ -1059,8 +1088,8 @@ function SessionsSidebar() {
 				</div>
 
 				{/* The context menu (wave 6 + the extraction-UX redesign): the
-				    coverage block above, then exactly two management actions
-				    (owner ruling — no more). MenuShell owns placement/focus/arrow
+				    coverage block above, then the management actions (Rename and
+				    Regenerate title, Export, Delete). MenuShell owns placement/focus/arrow
 				    cycling; the dismissal effect above owns the contract. */}
 				{ctxChatId !== null && (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
@@ -1085,6 +1114,18 @@ function SessionsSidebar() {
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
 							Rename
+						</button>
+						<button
+							type="button"
+							data-testid="ctx-regenerate-title"
+							onClick={() => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void regenerateSessionTitle(chatId);
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							Regenerate title
 						</button>
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin

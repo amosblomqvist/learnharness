@@ -20,12 +20,24 @@ import type { EmissionStats } from "./graph.ts";
  * Reading an absent kind does not require a record migration. */
 export type ChatKind = "teach" | "practice" | "intake";
 
+/** Where a session's title came from.
+ * - `"prompt"`: the learner's first message, set at creation. The title model
+ *   may still replace it.
+ * - `"generated"`: written by the title model (after the first turn, or by
+ *   Regenerate title). Never replaced automatically again.
+ * - `"user"`: renamed by hand. Never replaced automatically.
+ * A record without the field predates it: it is never titled automatically,
+ * and Regenerate title still works on it. */
+export type ChatTitleSource = "prompt" | "generated" | "user";
+
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
  * Usage, images, plan state and side conversations are session-owned records. */
 export interface ChatRecord {
 	id: string;
 	title: string;
+	/** Who set `title`; see `ChatTitleSource`. Absent on older records. */
+	titleSource?: ChatTitleSource;
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];
@@ -195,6 +207,14 @@ export interface CallUsage {
 	cacheWrite1hTokens?: number;
 	/** The reasoning portion of the output tokens. */
 	reasoningTokens: number | undefined;
+	/** The model that served this call, provider-qualified like `TurnUsage.model`. Set only when it
+	 * differs from the turn's model (the provider's server-side fallback answered instead); the
+	 * call is priced with it. Absent means the turn's model. */
+	model?: string;
+	/** Marks an extra step that records an attempt the provider ran on a model that then declined
+	 * (a server-side fallback cut it off) and billed anyway. Its `model` is the declined model. The
+	 * served call is a separate step; both count toward cost and cache ratios. */
+	fallbackDeclined?: true;
 }
 
 /** What produced a `TurnUsage` entry other than a conversation turn.
@@ -203,11 +223,14 @@ export interface CallUsage {
  *   one-token output cap so the provider's cached prompt does not expire.
  *   `messageId` is the assistant message that request produced, and the
  *   steps hold the ping's single call.
+ * - `"title"`: one session-title model call (the automatic title after the
+ *   first turn, or Regenerate title). `messageId` is the last transcript
+ *   message the title model was shown.
  *
  * Open-ended: later versions add values. Read an entry with an unrecognized
  * kind as a non-conversation call: its cost still counts toward the session,
  * but it is not one of the session's turns. */
-export type TurnUsageKind = "keep-warm" | (string & {});
+export type TurnUsageKind = "keep-warm" | "title" | (string & {});
 
 /** Usage for one native conversation-handler invocation, including user and
  * wake turns. A tool-using turn may span several separately billed model calls.

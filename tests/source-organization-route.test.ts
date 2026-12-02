@@ -69,6 +69,7 @@ it("session rename uses its existing title without activity churn; existing root
 	const chat = stores.chatStore.createChat("Original session");
 	const response = await change({ action: "rename-source", id: chat.id, name: "Edited session" }); assert.equal(response.status, 200);
 	assert.equal(stores.chatStore.getChat(chat.id)?.title, "Edited session");
+	assert.equal(stores.chatStore.getChat(chat.id)?.titleSource, "user", "a rename from the source directory is a rename by hand");
 	assert.equal(stores.chatStore.getChat(chat.id)?.updatedAt, chat.updatedAt);
 	const id = sourceId("Root/empty.md");
 	sourceDirectory.registerImport("Root/empty.md");

@@ -25,6 +25,7 @@ import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai"
 import type { ChatRecord, SideChatAnchor, SideChatMessage, SideChatThread } from "./contracts/chat.ts";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import type { LhViewMessage, LhViewPart } from "./view.ts";
+import { continuesText, seamsOf } from "./view.ts";
 import {
 	activeProblemOf,
 	failedOutputCallIds,
@@ -326,15 +327,19 @@ export function anchorPointsAtProse(messages: readonly LhMessage[], anchor: Side
 	return Number(suffix) < textPartCount(assistant, failedOutputCallIds(messages));
 }
 
-/** How many `-t<n>` text parts projectView mints for this message: every
- *  text block (empty ones too), plus delivered send_to_user prose — the
- *  exact numbering rule of view.ts, so anchors agree with the rendering. */
+/** How many `-t<n>` text parts projectView mints for this message: one per run of
+ *  joined text blocks (empty ones too; the same `continuesText` rule as view.ts), plus
+ *  delivered send_to_user prose, so anchors agree with the rendering. */
 function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>): number {
 	const failedGeneration = assistant.stopReason === "error" || assistant.stopReason === "aborted";
+	const seams = seamsOf(assistant as LhMessage);
 	let n = 0;
-	for (const block of assistant.content) {
-		if (block.type === "text") n++;
-		else if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) {
+	let lastText = -1;
+	for (const [index, block] of assistant.content.entries()) {
+		if (block.type === "text") {
+			if (lastText < 0 || !continuesText(assistant.content, seams, lastText, index)) n++;
+			lastText = index;
+		} else if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) {
 			if (failedGeneration || failedOutputs.has(block.id)) continue;
 			if (sendToUserText(block) !== undefined) n++;
 		}

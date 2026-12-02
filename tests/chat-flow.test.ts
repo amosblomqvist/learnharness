@@ -1742,3 +1742,17 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 		assert.equal(quizPart?.output?.kind, "quiz", "the quiz card got ITS answer (the pre-fix bug: it landed on the ask card)");
 	});
 });
+
+describe("setGeneratedTitle and the list view", () => {
+	it("does not bump updatedAt, and list summaries do not carry the record-only fields", () => {
+		const chat = chatStore.createChat("first message");
+		createdChats.push(chat.id);
+		const before = chatStore.getChat(chat.id)!.updatedAt;
+		const written = chatStore.setGeneratedTitle(chat.id, "A model title", { title: "first message", titleSource: "prompt" });
+		assert.equal(written.status, "written");
+		assert.equal(chatStore.getChat(chat.id)!.updatedAt, before);
+		const summary = chatStore.listChats().find((c) => c.id === chat.id)!;
+		assert.equal(summary.title, "A model title");
+		assert.equal("messages" in summary, false);
+	});
+});

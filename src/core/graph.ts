@@ -559,8 +559,10 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// BIRTH-SESSION CLUSTERS (wave 7, owner-locked 2026-09-23): embeddings
 	// are dead — a cluster is the SESSION THAT CREATED ITS PROPOSITIONS,
 	// derived on read from provenance (core/session-clusters.ts). The label
-	// is the session's NAME (chat title / file path): no LLM naming pass, no
-	// persisted partition to invalidate. MIN_CLUSTER_SIZE stays the hull
+	// is the session's NAME (chat title / file path), which is a model-written
+	// title once the session has had its first turn (the title model names
+	// the session, not the cluster): no cluster-naming pass, no persisted
+	// partition to invalidate. MIN_CLUSTER_SIZE stays the hull
 	// presentation rule (a region needs >= 3 propositions for a hull). A
 	// birth session whose record is gone (deleted chat) keeps its members
 	// but renders unlabeled — honest, never guessed.

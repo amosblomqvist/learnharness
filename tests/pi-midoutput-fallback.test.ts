@@ -16,7 +16,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type Context } from "@earendil-works/pi-ai";
 import { piEngineForSpec } from "../src/agent/models.ts";
-import { MARKER, PI_ADAPTER, REPLACEMENTS, patchPiSource } from "../scripts/patch-pi.mjs";
+import { callUsageSteps } from "../src/core/fallback-usage.ts";
+import { projectView } from "../src/core/view.ts";
+import { callCost } from "../src/server/pricing.ts";
+import { MARKER, MARKER_V1, PI_ADAPTER, patchPiSource, patchPiSourceV1, unpatchPiSource } from "../scripts/patch-pi.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SCRIPT = path.join(ROOT, "scripts", "patch-pi.mjs");
@@ -101,7 +104,7 @@ const end = (usage: Record<string, unknown> = { ...SERVED, iterations: ITERATION
 
 interface Run { message: AssistantMessage; events: AssistantMessageEvent[]; body: Record<string, unknown> }
 
-async function run(events: SseEvent[], using: Engine = engine): Promise<Run> {
+async function run(events: SseEvent[], using: Engine = engine, history: Context["messages"] = [{ role: "user", content: "这连线题看不懂啊", timestamp: 1 }]): Promise<Run> {
 	const bodies: Record<string, unknown>[] = [];
 	const fakeFetch: typeof fetch = async (input, init) => {
 		const request = new Request(input, init);
@@ -118,7 +121,7 @@ async function run(events: SseEvent[], using: Engine = engine): Promise<Run> {
 	try {
 		const context = normalizeContext({
 			systemPrompt: "You teach.",
-			messages: [{ role: "user", content: "这连线题看不懂啊", timestamp: 1 }],
+			messages: history,
 		} as Context);
 		const stream = using.streamFn(using.model, context as never, { apiKey: "fixture-not-a-key", fetch: fakeFetch } as never);
 		const seen: AssistantMessageEvent[] = [];
@@ -174,6 +177,13 @@ function assertServedTokens(message: AssistantMessage) {
 	assert.equal(message.usage.cacheWrite1h, SERVED.cache_creation!.ephemeral_1h_input_tokens);
 }
 
+const declinedAttempt = (model: string, usage: AttemptUsage) => ({
+	model, input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens,
+	cacheWrite: usage.cache_creation_input_tokens, cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+});
+const fallbackOf = (message: AssistantMessage) => (message.usage as { lhFallback?: unknown }).lhFallback;
+const seamsOf = (message: AssistantMessage) => (message as { lhSeams?: number[] }).lhSeams;
+
 function assertNoError(result: Run) {
 	assert.equal(result.message.errorMessage, undefined);
 	assert.equal(result.message.stopReason, "stop");
@@ -216,6 +226,10 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		// Tokens stay the served attempt's; the declined attempt is added to the cost at Fable's rates.
 		assertServedTokens(result.message);
 		assertCost(result.message, sum(priced(opusRates!, SERVED), priced(fableRates, DECLINED)));
+		// The declined attempt and the served model are exposed for the app's own accounting; the seam
+		// is where the fallback model's output begins (its thinking is the first block after it).
+		assert.deepEqual(fallbackOf(result.message), { served: OPUS, declined: [declinedAttempt(FABLE, DECLINED)] });
+		assert.deepEqual(seamsOf(result.message), [0]);
 		// Streaming bookkeeping: blocks after the boundary index into the pruned content.
 		const afterBoundary = result.events.filter((event) => event.type === "thinking_start" || event.type === "text_start").slice(1);
 		assert.deepEqual(afterBoundary.map((event) => [event.type, "contentIndex" in event ? event.contentIndex : -1]), [["thinking_start", 0], ["text_start", 1]]);
@@ -240,6 +254,7 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		assert.equal(result.message.responseModel, OPUS);
 		assertServedTokens(result.message);
 		assertCost(result.message, priced(opusRates!, SERVED));
+		assert.deepEqual(fallbackOf(result.message), { served: OPUS, declined: [] });
 	});
 
 	it("a message_delta without input_tokens (a proxy) never bills the declined attempt twice", async () => {
@@ -256,6 +271,7 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		assert.equal(result.message.usage.input, DECLINED.input_tokens);
 		assert.equal(result.message.usage.output, SERVED.output_tokens);
 		assertCost(result.message, priced(opusRates!, { ...DECLINED, output_tokens: SERVED.output_tokens }));
+		assert.deepEqual(fallbackOf(result.message), { served: OPUS, declined: [] });
 	});
 
 	it("text (Fable) → fallback → text (Opus): keeps both text blocks in order", async () => {
@@ -273,6 +289,11 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		]);
 		assert.equal(result.message.responseModel, OPUS);
 		assertCost(result.message, sum(priced(opusRates!, SERVED), priced(fableRates, DECLINED)));
+		// The seam sits between the two texts: the fallback's output begins at content index 1, and the
+		// streaming partials carry it from the moment the fallback block arrived.
+		assert.deepEqual(seamsOf(result.message), [1]);
+		const secondStart = result.events.find((event) => event.type === "text_start" && event.contentIndex === 1);
+		assert.deepEqual(secondStart && "partial" in secondStart ? seamsOf(secondStart.partial) : undefined, [1]);
 	});
 
 	it("drops the declined redacted thinking and tool call, so the declined model's tool never runs", async () => {
@@ -288,6 +309,7 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		assert.deepEqual(result.message.content, [{ type: "text", text: "Opus answer." }]);
 		assert.equal(result.message.responseModel, OPUS);
 		assertCost(result.message, sum(priced(opusRates!, SERVED), priced(fableRates, DECLINED)));
+		assert.deepEqual(seamsOf(result.message), [0]);
 	});
 
 	it("keeps open-block bookkeeping consistent: a kept block still open at the boundary is re-pointed, a dropped one is forgotten", async () => {
@@ -354,9 +376,99 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		assert.equal(result.message.responseModel, OPUS);
 		assertServedTokens(result.message);
 		assertCost(result.message, sum(priced(opus5Rates, SERVED), priced(fable5.model.cost, DECLINED), priced(opus48Rates, declinedOpus48)));
+		assert.deepEqual(fallbackOf(result.message), { served: OPUS, declined: [declinedAttempt(FABLE_5, DECLINED), declinedAttempt(OPUS_4_8, declinedOpus48)] });
+		assert.deepEqual(seamsOf(result.message), [0]);
 	});
 
-	it("a pre-output fallback behaves as before: answered as Opus, priced at Opus rates only", async () => {
+	it("a chain that kept text across both hops records one seam per hop and prices every attempt at its own rates", async () => {
+		const fable5 = piEngineForSpec({ provider: "anthropic", id: FABLE_5, thinkingLevel: "high" });
+		const opus48Rates = fallbackRates(fable5, OPUS_4_8)!;
+		const opus5Rates = fallbackRates(fable5, OPUS)!;
+		const declinedOpus48: AttemptUsage = { input_tokens: 1100, output_tokens: 40, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0, cache_creation: null };
+		const result = await run([
+			messageStart(FABLE_5),
+			...text(0, "One "),
+			...fallback(1, FABLE_5, OPUS_4_8),
+			...text(2, "two "),
+			...fallback(3, OPUS_4_8, OPUS),
+			...text(4, "three."),
+			...end({ ...SERVED, iterations: [declinedEntry(FABLE_5, DECLINED), declinedEntry(OPUS_4_8, declinedOpus48), servedEntry(OPUS)] }),
+		], fable5);
+		assertNoError(result);
+		assert.deepEqual(result.message.content.map((block) => block.type === "text" ? block.text : block.type), ["One ", "two ", "three."]);
+		assert.deepEqual(seamsOf(result.message), [1, 2]);
+		assertCost(result.message, sum(priced(opus5Rates, SERVED), priced(fable5.model.cost, DECLINED), priced(opus48Rates, declinedOpus48)));
+	});
+
+	it("resolves a declined attempt's model: the entry's, else the fallback block's from, else the requested model", async () => {
+		const fable5 = piEngineForSpec({ provider: "anthropic", id: FABLE_5, thinkingLevel: "high" });
+		const opus48Rates = fallbackRates(fable5, OPUS_4_8)!;
+		const opus5Rates = fallbackRates(fable5, OPUS)!;
+		const declinedOpus48: AttemptUsage = { input_tokens: 1100, output_tokens: 0, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0, cache_creation: null };
+		const nullModel = (entry: Record<string, unknown>) => ({ ...entry, model: null });
+		const result = await run([
+			messageStart(OPUS, SERVED),
+			...fallback(0, FABLE_5, OPUS_4_8),
+			...fallback(1, OPUS_4_8, OPUS),
+			...text(2, "Opus answer."),
+			...end({ ...SERVED, iterations: [nullModel(declinedEntry(FABLE_5, DECLINED)), nullModel(declinedEntry(OPUS_4_8, declinedOpus48)), servedEntry(OPUS)] }),
+		], fable5);
+		assertNoError(result);
+		assert.deepEqual((fallbackOf(result.message) as { declined: Array<{ model: string }> }).declined.map((attempt) => attempt.model), [FABLE_5, OPUS_4_8]);
+		assertCost(result.message, sum(priced(opus5Rates, SERVED), priced(fable5.model.cost, DECLINED), priced(opus48Rates, declinedOpus48)));
+		// No usable from-model either: the requested model's attempt.
+		const bare = await run([
+			messageStart(OPUS, SERVED),
+			{ type: "content_block_start", index: 0, content_block: { type: "fallback", from: null, to: { model: OPUS } } },
+			stop(0),
+			...text(1, "Opus answer."),
+			...end({ ...SERVED, iterations: [nullModel(declinedEntry(FABLE, DECLINED)), servedEntry(OPUS)] }),
+		]);
+		assertNoError(bare);
+		assert.deepEqual((fallbackOf(bare.message) as { declined: Array<{ model: string }> }).declined.map((attempt) => attempt.model), [FABLE]);
+	});
+
+	it("iterations without a final fallback_message entry record no declined attempt; non-message entries are skipped", async () => {
+		const noFinal = await run([
+			messageStart(FABLE),
+			...text(0, "Before. "),
+			...fallback(1),
+			...text(2, "After."),
+			...end({ ...SERVED, iterations: [declinedEntry(FABLE, DECLINED)] }),
+		]);
+		assertNoError(noFinal);
+		assert.equal((fallbackOf(noFinal.message) as { declined?: unknown[] } | undefined)?.declined?.length ?? 0, 0);
+		const compaction = { type: "compaction", input_tokens: 5, output_tokens: 5 };
+		const mixed = await run([
+			messageStart(FABLE),
+			...text(0, "Before. "),
+			...fallback(1),
+			...text(2, "After."),
+			...end({ ...SERVED, iterations: [compaction, declinedEntry(FABLE, DECLINED), servedEntry(OPUS)] }),
+		]);
+		assertNoError(mixed);
+		assert.deepEqual((fallbackOf(mixed.message) as { declined: Array<{ model: string }> }).declined.map((attempt) => attempt.model), [FABLE]);
+	});
+
+	it("a chain whose middle hop thought: the dropped thinking shifts content indexes, the earlier seam stays, the view joins every text", async () => {
+		const fable5 = piEngineForSpec({ provider: "anthropic", id: FABLE_5, thinkingLevel: "high" });
+		const result = await run([
+			messageStart(FABLE_5),
+			...text(0, "One "),
+			...fallback(1, FABLE_5, OPUS_4_8),
+			...thinking(2, "middle hop reasoning", "sig-mid"),
+			...text(3, "two "),
+			...fallback(4, OPUS_4_8, OPUS),
+			...text(5, "three."),
+			...end({ ...SERVED, iterations: [declinedEntry(FABLE_5, DECLINED), declinedEntry(OPUS_4_8, DECLINED), servedEntry(OPUS)] }),
+		], fable5);
+		assertNoError(result);
+		const view = projectView([{ id: "m1", ...result.message } as never]);
+		const joined = view[0]!.parts.filter((part) => part.type === "text").map((part) => part.text);
+		assert.deepEqual(joined, ["One two three."]);
+	});
+
+	it("a pre-output fallback: answered as Opus, and the declined attempt (which ran and is billed) is recorded and priced at Fable rates", async () => {
 		const result = await run([
 			messageStart(OPUS, SERVED),
 			...fallback(0),
@@ -367,14 +479,48 @@ describe("Pi Anthropic adapter: mid-output model fallback (patched)", () => {
 		assert.deepEqual(result.message.content, [{ type: "text", text: "Opus answer." }]);
 		assert.equal(result.message.responseModel, OPUS);
 		assertServedTokens(result.message);
-		assertCost(result.message, priced(opusRates!, SERVED));
+		const declined = { ...DECLINED, output_tokens: 0 };
+		assertCost(result.message, sum(priced(opusRates!, SERVED), priced(fableRates, declined)));
+		assert.deepEqual(fallbackOf(result.message), { served: OPUS, declined: [declinedAttempt(FABLE, declined)] });
+		assert.equal(seamsOf(result.message), undefined, "nothing was shown before the fallback, so no seam");
+	});
+
+	it("the app's saved steps from the adapter's message add up to the cost the adapter reports", async () => {
+		const result = await run([messageStart(FABLE), ...text(0, "The two resistors are in "), ...fallback(1), ...text(2, "series."), ...end()]);
+		const steps = callUsageSteps(result.message.usage, `anthropic:${FABLE}`);
+		assert.deepEqual(steps.map((step) => [step.model, step.fallbackDeclined === true]), [[`anthropic:${FABLE}`, true], [`anthropic:${OPUS}`, false]]);
+		const total = steps.reduce((sum, step) => sum + callCost(step, `anthropic:${FABLE}`)!, 0);
+		assert.ok(Math.abs(total - result.message.usage.cost.total) < 1e-12, `${total} != ${result.message.usage.cost.total}`);
+	});
+
+	it("an ordinary turn carries neither a seam nor a fallback record", async () => {
+		const result = await run([messageStart(FABLE, SERVED), ...text(0, "Fable answer."), ...end({ ...SERVED, iterations: [{ type: "message", ...SERVED }] })]);
+		assertNoError(result);
+		assert.equal(result.message.responseModel, undefined);
+		assert.equal(fallbackOf(result.message), undefined);
+		assert.equal(seamsOf(result.message), undefined);
+		assertCost(result.message, priced(fableRates, SERVED));
+	});
+
+	it("never sends the seam or fallback record back: Pi's conversion reads only the content blocks", async () => {
+		const first = await run([messageStart(FABLE), ...text(0, "The two resistors are in "), ...fallback(1), ...text(2, "series."), ...end()]);
+		assert.deepEqual(seamsOf(first.message), [1]);
+		const second = await run([messageStart(FABLE, SERVED), ...text(0, "Yes."), ...end({ ...SERVED, iterations: [{ type: "message", ...SERVED }] })], engine, [
+			{ role: "user", content: "q", timestamp: 1 },
+			first.message,
+			{ role: "user", content: "and then?", timestamp: 3 },
+		]);
+		assertNoError(second);
+		const echoed = (second.body.messages as Array<{ role: string; content: unknown }>).find((message) => message.role === "assistant");
+		assert.deepEqual(echoed?.content, [{ type: "text", text: "The two resistors are in " }, { type: "text", text: "series." }]);
+		assert.ok(!JSON.stringify(second.body).includes("lhSeams") && !JSON.stringify(second.body).includes("lhFallback"));
 	});
 });
 
 describe("scripts/patch-pi.mjs", () => {
 	const installed = readFileSync(INSTALLED, "utf8");
-	let original = installed;
-	for (const replacement of [...REPLACEMENTS].reverse()) original = original.replace(replacement.patched, () => replacement.original);
+	const original = unpatchPiSource(installed)!;
+	const v1 = patchPiSourceV1(original);
 
 	function withDir(check: (dir: string) => void) {
 		const dir = mkdtempSync(path.join(tmpdir(), "lh-patch-pi-"));
@@ -399,7 +545,7 @@ describe("scripts/patch-pi.mjs", () => {
 	});
 
 	it("patches Pi 1.7.0's source into exactly the installed file, then recognises it as patched", () => {
-		assert.ok(!original.includes(MARKER));
+		assert.ok(original && !original.includes(MARKER) && !original.includes(MARKER_V1));
 		assert.ok(original.includes(`throw new Error("Anthropic performed an unsupported mid-output model fallback");`));
 		withCopy(original, (file) => {
 			const first = cli(file);
@@ -410,6 +556,33 @@ describe("scripts/patch-pi.mjs", () => {
 			assert.equal(second.status, 0, second.stderr);
 			assert.match(second.stdout, /: already patched \(/);
 			assert.equal(readFileSync(file, "utf8"), installed);
+		});
+	});
+
+	it("upgrades an installed v1 copy in place to exactly the v2 file, and is idempotent afterwards", () => {
+		assert.ok(v1.includes(MARKER_V1) && !v1.includes(MARKER));
+		assert.notEqual(v1, installed);
+		withCopy(v1, (file) => {
+			const first = cli(file);
+			assert.equal(first.status, 0, first.stderr);
+			assert.match(first.stdout, /: patched \(/);
+			assert.equal(readFileSync(file, "utf8"), installed);
+			assert.ok(!readFileSync(file, "utf8").includes(MARKER_V1));
+			const second = cli(file);
+			assert.equal(second.status, 0, second.stderr);
+			assert.match(second.stdout, /: already patched \(/);
+			assert.equal(readFileSync(file, "utf8"), installed);
+		});
+	});
+
+	it("refuses a v1 copy whose edits were changed, and leaves it alone", () => {
+		const drifted = v1.replace("lhDeclinedModels.add(declinedModel);", "lhDeclinedModels.add(String(declinedModel));");
+		assert.notEqual(drifted, v1);
+		withCopy(drifted, (file) => {
+			const result = cli(file);
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /marked as patched, but these edits differ: fallback block; review the Pi upgrade/);
+			assert.equal(readFileSync(file, "utf8"), drifted);
 		});
 	});
 
@@ -442,7 +615,7 @@ describe("scripts/patch-pi.mjs", () => {
 	});
 
 	it("refuses a marked file whose edits differ, and a missing file", () => {
-		const drifted = installed.replace("lhDeclinedModels.add(declinedModel);", "lhDeclinedModels.add(String(declinedModel));");
+		const drifted = installed.replace("lhFallbackFrom.push(typeof declinedModel", "lhFallbackFrom.push(typeof String(declinedModel)");
 		assert.notEqual(drifted, installed);
 		withCopy(drifted, (file) => {
 			const result = cli(file);

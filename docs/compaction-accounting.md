@@ -61,6 +61,15 @@ The server uses Pi AI's catalog and public `calculateCost`; the browser receives
 
 Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpriced turns remain unpriced, not free. Summarizer and keep-warm spending count under the same rules but do not populate the conversation meter.
 
+### Server-side model fallbacks
+
+Anthropic can answer a request on a fallback model of its own (Claude Fable 5.2 hands a refused turn to Opus 5), including after output began. It bills both attempts: the one that declined at that model's rates, and the one that answered at the fallback's. The patched Pi adapter ([`scripts/patch-pi.mjs`](../scripts/patch-pi.mjs)) exposes the served model and every declined attempt (each `message` entry of `usage.iterations` before the final `fallback_message` entry, pre-output fallbacks included) on the call's usage. Every place that saves a call goes through [`callUsageSteps`](../src/core/fallback-usage.ts) (`jobUsageSteps` for jobs), which records:
+
+- the served call as a normal step, with `model` set only when it differs from the turn's model;
+- one extra step per declined attempt, marked `fallbackDeclined`, with its own `model` and token counts.
+
+Pricing prices each step with `step.model ?? turn.model`, so the turn's cost equals the sum Anthropic bills. The cache ratios above count declined steps too, as the console does. Keep-warm never arms after a fallback answered, so pings do not record fallback steps. Records saved before this change hold the served call only, priced at the turn's model.
+
 Saved input counts are Pi-normalized **fresh input**, disjoint from cache buckets; do not subtract cached reads again. Old records missing a cache-write retention split, or tier-priced multi-call jobs missing per-call detail, stay unpriced where that detail could change the result. They are not reconstructed from aggregates. Flat-rate historical jobs can remain priceable with sufficient counts.
 
 ## Compaction and maintainer references

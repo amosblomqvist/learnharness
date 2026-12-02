@@ -92,6 +92,10 @@ export interface UsageStepLike {
 	inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number; cacheWrite1hTokens?: number } | undefined;
 	outputTokens?: number | undefined;
 	outputTokenDetails?: { reasoningTokens?: number } | undefined;
+	/** The model that served this call when it is not the job's (CallUsage.model). */
+	model?: string;
+	/** An attempt a server-side fallback declined; billed on `model` (CallUsage.fallbackDeclined). */
+	fallbackDeclined?: true;
 }
 
 /** pi-ai's Usage shape (input/output/cacheRead/cacheWrite/reasoning?) →
@@ -131,6 +135,8 @@ export function accumulateJobUsage(
 		cacheWriteTokens: step.inputTokenDetails?.cacheWriteTokens,
 		cacheWrite1hTokens: step.inputTokenDetails?.cacheWrite1hTokens,
 		reasoningTokens: step.outputTokenDetails?.reasoningTokens,
+		...(step.model !== undefined ? { model: step.model } : {}),
+		...(step.fallbackDeclined ? { fallbackDeclined: true as const } : {}),
 	};
 	return {
 		model,

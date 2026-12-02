@@ -1,7 +1,8 @@
 /**
  * Live app notifications for turn, job, record and availability changes.
  * Consumers fetch authoritative state after a notification and refetch on
- * reconnect; notifications are not a durable replay log. The plugin-message
+ * reconnect (chat-title-changed also carries the new title); notifications
+ * are not a durable replay log. The plugin-message
  * channel additionally carries plugin-scoped JSON data, with the same
  * live-only delivery limitation.
  */
@@ -21,6 +22,10 @@ export interface ServerEvents {
 	"activity-changed": Record<string, never>;
 	/** The session list changed (create, delete, title). */
 	"chats-changed": Record<string, never>;
+	/** The title model replaced a session's title. Unlike the other
+	 *  notifications this one carries the new title, so open views patch it in
+	 *  place without a fetch. A rename by hand does not use it. */
+	"chat-title-changed": { chatId: string; title: string };
 	/** Source inventory, display names, or organizational folders changed. */
 	"sources-changed": Record<string, never>;
 	/** Web subscription state changed. No account or credential data on the bus. */
@@ -55,6 +60,7 @@ export const SERVER_EVENT_TYPES = [
 	"jobs-changed",
 	"activity-changed",
 	"chats-changed",
+	"chat-title-changed",
 	"sources-changed",
 	"subscriptions-changed",
 	"record-changed",

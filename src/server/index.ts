@@ -51,6 +51,7 @@ export * from "./dismissal-park.ts";
 export * from "./compaction.ts";
 // Personal memory: the Settings view, the learner's edits and the manager.
 export * from "./memory.ts";
+export { triggerSessionTitle, regenerateSessionTitle } from "./session-title.ts";
 export { sideChats, createSideChatService, type SideChatService, type SideChatDeps, type SideStreamEvent } from "./side-chat.ts";
 export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from "./pi/ui-stream.ts";
 export * from "./observability.ts";

@@ -105,6 +105,23 @@ function textPart(text: string): LhViewPart {
 	return { type: "text", text, state: "done" };
 }
 
+/** May the text block at `next` continue the text block at `prior` as ONE Markdown document? Display
+ *  only: the stored blocks (and what is echoed to the provider) stay separate. Adjacent text blocks
+ *  join: one reply split across blocks (a citation-bearing reply, a fallback model's continuation)
+ *  is one piece of prose, and a cut inside a code fence or a $$ block must not break the rest.
+ *  Across a mid-output model fallback the continuing model may think first, so text blocks separated
+ *  only by thinking blocks join when a recorded seam lies between them (the thinking shows above). */
+export function continuesText(content: AssistantMessage["content"], seams: readonly number[], prior: number, next: number): boolean {
+	for (let i = prior + 1; i < next; i++) if (content[i]!.type !== "thinking") return false;
+	return next === prior + 1 || seams.some((seam) => seam > prior && seam <= next);
+}
+
+/** The recorded fallback seams of a message; a malformed stored value reads as none. */
+export function seamsOf(m: LhMessage): readonly number[] {
+	const raw: unknown = m.lhSeams;
+	return Array.isArray(raw) ? raw.filter((n): n is number => typeof n === "number") : [];
+}
+
 /** The result a tool part should show, from a native toolResult. */
 function applyResult(part: LhViewPart, result: ToolResultMessage): void {
 	if (part.pluginQuestion) {
@@ -236,6 +253,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const reasoning: LhViewPart[] = [];
 			let textN = 0;
 			let reasoningN = 0;
+			// The last text part a text BLOCK made, for joining a continuation into it.
+			let lastText: { part: LhViewPart; contentIndex: number } | undefined;
+			const seams = seamsOf(m);
 			// LIVE IS POSITIVE EVIDENCE (owner, 2026-10-05): a call renders
 			// live ONLY when its own message is streaming THIS turn — session
 			// busyness alone can never resurrect a settled call (the practice
@@ -245,7 +265,14 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
 			for (const [contentIndex, block] of assistant.content.entries()) {
 				if (block.type === "text") {
-					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
+					if (lastText && continuesText(assistant.content, seams, lastText.contentIndex, contentIndex)) {
+						lastText.part.text += block.text;
+						lastText.contentIndex = contentIndex;
+						continue;
+					}
+					const part: LhViewPart = { type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" };
+					rest.push(part);
+					lastText = { part, contentIndex };
 				} else if (block.type === "thinking") {
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {

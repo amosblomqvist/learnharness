@@ -12,7 +12,7 @@
 import type { PiEngine } from "../agent/models.ts";
 import { piEngineForSpec } from "../agent/models.ts";
 import { runMemoryManager } from "../agent/memory-manager.ts";
-import { callUsage } from "../agent/subagents/extraction.ts";
+import { callUsageSteps } from "../core/fallback-usage.ts";
 import { isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import type { CallUsage } from "../core/contracts/chat.ts";
 import {
@@ -144,7 +144,7 @@ export function createMemoryManagerService(deps: MemoryManagerDeps): MemoryManag
 						engine,
 						memory: { memoryStore: deps.memoryStore, limits: deps.limits },
 						signal,
-						onUsage: (usage) => steps.push(callUsage(usage)),
+						onUsage: (usage) => steps.push(...callUsageSteps(usage, `${engine.model.provider}:${engine.model.id}`)),
 					});
 					return Response.json(result);
 				} catch (err) {

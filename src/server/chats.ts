@@ -1,4 +1,5 @@
 import { abortMemoryUpdate } from "../agent/subagents/memory-worker.ts";
+import { abortSessionTitle } from "../agent/subagents/session-title.ts";
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
@@ -180,6 +181,7 @@ function finishChatRecordDeletion(chatId: string): number {
 		clearTurnFailure(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
 		abortMemoryUpdate(chatId); // nor has a memory update: spend stops, its later batches never run
+		abortSessionTitle(chatId); // nor a title call: it writes nothing
 	}
 	return jobsRemoved;
 }

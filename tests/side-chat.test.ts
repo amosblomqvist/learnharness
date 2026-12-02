@@ -268,12 +268,21 @@ describe("side lesson document", () => {
 		const msg = assistant([text(""), text("Second part."), call("s1", "send_to_user", { message: "Delivered prose." })]);
 		const messages = [msg, result("s1", "send_to_user", null)];
 		const at = (n: number) => ({ messageId: msg.id, partId: `${msg.id}-t${n}`, blockIndex: 0, blockText: "x" });
-		assert.equal(anchorPointsAtProse(messages, at(0)), true, "empty text blocks still count (view.ts numbering)");
-		assert.equal(anchorPointsAtProse(messages, at(2)), true, "delivered send_to_user prose is a text part");
-		assert.equal(anchorPointsAtProse(messages, at(3)), false);
+		assert.equal(anchorPointsAtProse(messages, at(0)), true, "adjacent text blocks (an empty one too) are one part (view.ts numbering)");
+		assert.equal(anchorPointsAtProse(messages, at(1)), true, "delivered send_to_user prose is a text part");
+		assert.equal(anchorPointsAtProse(messages, at(2)), false);
 		assert.equal(anchorPointsAtProse(messages, { ...at(0), messageId: "msg_nope", partId: "msg_nope-t0" }), false);
 		const streaming = assistant([text("live")], "pending");
 		assert.equal(anchorPointsAtProse([streaming], { messageId: streaming.id, partId: `${streaming.id}-t0`, blockIndex: 0, blockText: "x" }), false);
+	});
+
+	it("counts joined adjacent text blocks as one part, as projectView does", () => {
+		const msg = assistant([text("One "), text("two."), call("s1", "send_to_user", { message: "Aside." })]);
+		const messages = [msg, result("s1", "send_to_user", null)];
+		const at = (n: number) => ({ messageId: msg.id, partId: `${msg.id}-t${n}`, blockIndex: 0, blockText: "x" });
+		assert.equal(anchorPointsAtProse(messages, at(0)), true);
+		assert.equal(anchorPointsAtProse(messages, at(1)), true, "the send_to_user prose is the second part");
+		assert.equal(anchorPointsAtProse(messages, at(2)), false, "the two text blocks are one part");
 	});
 
 	it("puts the lesson + passage in the first turn and replays answers with notes", () => {
