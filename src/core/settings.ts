@@ -35,7 +35,7 @@ import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
+import { BUILTIN_DICTATION_ENGINE, isDictationEngine, isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
@@ -346,6 +346,18 @@ export interface GeneralSettings {
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	language?: DictationLanguage;
+	/** "deepgram" (built-in, the default when absent) or a plugin engine as
+	 *  `plugin:<pluginId>/<engineId>`. */
+	engine?: string;
+}
+
+/** Sanitize a stored dictation section field by field: an invalid field drops
+ *  alone instead of discarding the whole section. */
+export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
+	const out: DictationSettings = {};
+	if (isDictationLanguage(raw.language)) out.language = raw.language;
+	if (isDictationEngine(raw.engine)) out.engine = raw.engine;
+	return out;
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -587,7 +599,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
-	dictation: { language: "en" },
+	dictation: { language: "en", engine: BUILTIN_DICTATION_ENGINE },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -936,9 +948,8 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
-		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
-			isDictationLanguage((raw as Record<string, unknown>).language)
-			? { language: (raw as DictationSettings).language }
+		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw)
+			? sanitizeDictationSettings(raw as Record<string, unknown>)
 			: {};
 	}
 	if (r.claudeCode !== undefined) {

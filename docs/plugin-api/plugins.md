@@ -13,6 +13,9 @@
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
 - [PluginCodeBlockRenderer](#plugincodeblockrenderer)
+- [PluginDictationEngine](#plugindictationengine)
+- [PluginDictationRun](#plugindictationrun)
+- [PluginDictationSession](#plugindictationsession)
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
@@ -652,6 +655,148 @@ mount(container: HTMLElement, block: PluginCodeBlockProps): void | PluginCleanup
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
+## PluginDictationEngine
+
+Public SDK type, exported as `PluginDictationEngine`. Import with `import type`; the SDK has no runtime exports.
+
+A speech-to-text engine selectable in Settings → Providers → Dictation.
+
+```ts
+export interface PluginDictationEngine {
+    id: string;
+    label: string;
+    start(session: PluginDictationSession): PluginDictationRun | Promise<PluginDictationRun>;
+}
+```
+
+**Related types:** [PluginDictationRun](plugins.md#plugindictationrun), [PluginDictationSession](plugins.md#plugindictationsession).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#plugindictationengine-id)
+- [label](#plugindictationengine-label)
+- [start](#plugindictationengine-start)
+
+### PluginDictationEngine id
+
+Route-safe id, unique within this plugin.
+
+```ts
+id: string;
+```
+
+### PluginDictationEngine label
+
+Engine name shown in the Engine picker.
+
+```ts
+label: string;
+```
+
+### PluginDictationEngine start
+
+Called once per recording, after the microphone is live.
+
+```ts
+start(session: PluginDictationSession): PluginDictationRun | Promise<PluginDictationRun>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `session` | `PluginDictationSession` |
+
+**Returns:** `PluginDictationRun \| Promise<PluginDictationRun>`.
+
+## PluginDictationRun
+
+Public SDK type, exported as `PluginDictationRun`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginDictationRun {
+    push(frame: Int16Array): void;
+    finish(): Promise<string>;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [push](#plugindictationrun-push)
+- [finish](#plugindictationrun-finish)
+
+### PluginDictationRun push
+
+One captured frame (about 128 ms). Frames captured before `start`
+resolves are queued by the host and delivered in order.
+
+```ts
+push(frame: Int16Array): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `frame` | `Int16Array` |
+
+**Returns:** `void`.
+
+### PluginDictationRun finish
+
+The learner stopped recording: no more frames follow. Resolve the final
+text ("" when nothing was heard). A rejection's message is shown on the
+dictation button and no text is inserted.
+
+```ts
+finish(): Promise<string>;
+```
+
+**Returns:** `Promise<string>`.
+
+## PluginDictationSession
+
+Public SDK type, exported as `PluginDictationSession`. Import with `import type`; the SDK has no runtime exports.
+
+One dictation recording handed to a plugin engine. The host owns the
+microphone, meter, shortcuts, Esc and where the final text lands.
+
+```ts
+export interface PluginDictationSession {
+    readonly language: string;
+    readonly sampleRate: 16000;
+    readonly signal: AbortSignal;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [language](#plugindictationsession-language)
+- [sampleRate](#plugindictationsession-samplerate)
+- [signal](#plugindictationsession-signal)
+
+### PluginDictationSession language
+
+The app's dictation language code (e.g. "en", "en-US", "vi"); "multi"
+means detect automatically. Map it to your service's format.
+
+```ts
+readonly language: string;
+```
+
+### PluginDictationSession sampleRate
+
+Frames are 16-bit little-endian mono PCM at this rate.
+
+```ts
+readonly sampleRate: 16000;
+```
+
+### PluginDictationSession signal
+
+Aborted on Esc, navigation, teardown or plugin disable: stop work and
+discard the speech. A result after abort is ignored.
+
+```ts
+readonly signal: AbortSignal;
+```
+
 ## PluginFrontendContext
 
 Public SDK type, exported as `PluginFrontendContext`. Import with `import type`; the SDK has no runtime exports.
@@ -678,6 +823,7 @@ export interface PluginFrontendContext {
     registerToolRenderer(renderer: PluginToolRenderer): () => void;
     registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
     registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
+    registerDictationEngine(engine: PluginDictationEngine): () => void;
     call<T = unknown>(operation: string, input?: unknown): Promise<T>;
     readonly documents: {
         toMarkdown(file: File, options?: {
@@ -701,7 +847,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginDictationEngine](plugins.md#plugindictationengine), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -720,6 +866,7 @@ export interface PluginFrontendContext {
 - [registerToolRenderer](#pluginfrontendcontext-registertoolrenderer)
 - [registerQuestionRenderer](#pluginfrontendcontext-registerquestionrenderer)
 - [registerProblemRenderer](#pluginfrontendcontext-registerproblemrenderer)
+- [registerDictationEngine](#pluginfrontendcontext-registerdictationengine)
 - [call](#pluginfrontendcontext-call)
 - [documents](#pluginfrontendcontext-documents)
 - [documents.toMarkdown](#pluginfrontendcontext-documentstomarkdown)
@@ -954,6 +1101,21 @@ registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
 | Parameter | Type |
 | --- | --- |
 | `renderer` | `PluginProblemRenderer` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerDictationEngine
+
+Register a dictation engine the learner can select in Settings. Invalid or
+duplicate ids throw. Returns unregister; a recording in progress is aborted.
+
+```ts
+registerDictationEngine(engine: PluginDictationEngine): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `engine` | `PluginDictationEngine` |
 
 **Returns:** `() => void`.
 

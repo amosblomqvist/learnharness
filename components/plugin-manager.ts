@@ -2,9 +2,10 @@ import type {
 	PluginAction, PluginCleanup, PluginFrontendContext, PluginFrontendModule, PluginInfo,
 	PluginNotification, PluginView, ServerEvent, PluginCodeBlockRenderer, PluginToolRenderer,
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut,
+	PluginDictationEngine,
 } from "@/src/core";
 
-import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
+import { preparePluginShortcut, copyPluginSubmissionTarget, preparePluginSubmissionInterceptor, DICTATION_ENGINE_ID_PATTERN, pluginDictationEngineKey, type PluginSubmissionInterceptor, type PluginSubmissionTarget } from "../src/core/index.ts";
 import { orderSubmissionInterceptors, type SubmissionInterceptorRegistration } from "./plugin-submission-runner.ts";
 
 export type PluginMount = (container: HTMLElement, signal: AbortSignal) => ReturnType<PluginView["mount"]>;
@@ -16,6 +17,18 @@ export type CodeBlockRegistration = PluginRendererRegistration<PluginCodeBlockRe
 export type ToolRendererRegistration = PluginRendererRegistration<PluginToolRenderer>;
 export type QuestionRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginQuestionRenderer>;
 export type ProblemRendererRegistration = PluginRendererRegistration<import("@/src/core").PluginProblemRenderer>;
+/** A registered plugin dictation engine. `signal` aborts on unregister or
+ *  plugin deactivation, which also aborts a recording in progress. */
+export interface DictationEngineRegistration {
+	/** The saved selection value: plugin:<pluginId>/<engineId>. */
+	readonly key: string;
+	readonly pluginId: string;
+	readonly pluginName: string;
+	readonly engine: PluginDictationEngine;
+	readonly signal: AbortSignal;
+	isCurrent(): boolean;
+	report(error: unknown): void;
+}
 export interface FrontendPlugin {
 	info: PluginInfo;
 	phase: "disabled" | "loading" | "active" | "error";
@@ -34,6 +47,7 @@ export interface PluginSnapshot {
 	readonly toolRenderers: readonly ToolRendererRegistration[];
 	readonly questionRenderers?: readonly QuestionRendererRegistration[];
 	readonly problemRenderers?: readonly ProblemRendererRegistration[];
+	readonly dictationEngines?: readonly DictationEngineRegistration[];
 	directory: string;
 	conflicts: readonly { id: string; error: string }[];
 	loading: boolean;
@@ -59,6 +73,7 @@ interface Lifecycle {
 	questionRenderers: Map<string, QuestionRendererRegistration>;
 	problemRenderers: Map<string, ProblemRendererRegistration>;
 	submissionInterceptors: Map<string, SubmissionInterceptorRegistration>;
+	dictationEngines: Map<string, DictationEngineRegistration & { abort(): void }>;
 	settings?: PluginSettingsRegistration;
 	notifications: Set<(event: PluginNotification) => void>;
 	events: Set<(event: ServerEvent) => void>;
@@ -145,6 +160,7 @@ export class PluginFrontendManager {
 			toolRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.toolRenderers.values()])),
 			questionRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.questionRenderers.values()])),
 			problemRenderers: Object.freeze([...this.lives.values()].flatMap(life => [...life.problemRenderers.values()])),
+			dictationEngines: Object.freeze([...this.lives.values()].flatMap(life => [...life.dictationEngines.values()])),
 			plugins: this.infos.map(info => {
 			const life = this.lives.get(info.id);
 			return {
@@ -203,6 +219,8 @@ export class PluginFrontendManager {
 		life.controller.abort();
 		life.views.clear(); life.actions.clear(); life.placements.clear(); life.actionBusy.clear(); life.settings = undefined;
 		life.codeBlocks.clear(); life.toolRenderers.clear(); life.questionRenderers.clear(); life.problemRenderers.clear(); life.submissionInterceptors.clear();
+		for (const registration of life.dictationEngines.values()) registration.abort();
+		life.dictationEngines.clear();
 		life.notifications.clear(); life.events.clear(); life.resyncs.clear();
 		const cleanups = [...life.cleanups].reverse();
 		life.cleanups.clear();
@@ -252,7 +270,7 @@ export class PluginFrontendManager {
 			const life: Lifecycle = {
 				id: info.id, revision: info.revision, controller: new AbortController(), cleanups: new Set(),
 				activation: Promise.resolve(), tasks: new Set(),
-				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(),
+				views: new Map(), actions: new Map(), shortcuts: new Map(), placements: new Map(), actionBusy: new Set(), codeBlocks: new Map(), toolRenderers: new Map(), questionRenderers: new Map(), problemRenderers: new Map(), submissionInterceptors: new Map(), dictationEngines: new Map(),
 				notifications: new Set(), events: new Set(), resyncs: new Set(), phase: "loading",
 			};
 			this.cleanupErrors.delete(info.id);
@@ -429,6 +447,28 @@ export class PluginFrontendManager {
 				const registration = Object.freeze({ pluginId: life.id, renderer: owned });
 				life.problemRenderers.set(owned.id, registration); this.publish();
 				return () => { if (life.problemRenderers.get(owned.id) === registration) { life.problemRenderers.delete(owned.id); this.publish(); } };
+			},
+			registerDictationEngine: (engine: PluginDictationEngine) => {
+				if (!this.current(life)) return () => {};
+				if (!engine || typeof engine.id !== "string" || !DICTATION_ENGINE_ID_PATTERN.test(engine.id)) throw new Error("Invalid dictation engine id");
+				if (typeof engine.label !== "string" || !engine.label.trim() || engine.label.length > 80) throw new Error("Dictation engine label must be 1-80 characters");
+				if (typeof engine.start !== "function") throw new Error("Dictation engine start must be a function");
+				if (life.dictationEngines.has(engine.id)) throw new Error(`Duplicate dictation engine: ${engine.id}`);
+				const controller = new AbortController();
+				const abort = () => controller.abort();
+				life.controller.signal.addEventListener("abort", abort, { once: true });
+				const owned: PluginDictationEngine = Object.freeze({ id: engine.id, label: engine.label.trim(), start: engine.start.bind(engine) });
+				const registration = Object.freeze({
+					key: pluginDictationEngineKey(life.id, owned.id), pluginId: life.id, pluginName: manifest.name, engine: owned, signal: controller.signal, abort,
+					isCurrent: () => this.current(life) && life.dictationEngines.get(owned.id) === registration,
+					report: (error: unknown) => this.report(life, error),
+				});
+				life.dictationEngines.set(owned.id, registration); this.publish();
+				return () => {
+					if (life.dictationEngines.get(owned.id) !== registration) return;
+					life.dictationEngines.delete(owned.id); controller.abort();
+					life.controller.signal.removeEventListener("abort", abort); this.publish();
+				};
 			},
 			registerSettings,
 			call: async <T>(operation: string, input?: unknown) => {
