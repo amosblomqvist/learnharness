@@ -442,7 +442,8 @@ body {
  * and keeps inline spans cleanly ordered inside bidirectional sentences. */
 .katex,
 .katex-display,
-[data-streamdown="inline-code"] {
+[data-streamdown="inline-code"],
+.lh-ltr-run {
 	direction: ltr;
 	unicode-bidi: isolate;
 }

@@ -13,7 +13,7 @@ import { AnsweredCard } from "../components/answered-card.tsx";
 import { PathInput } from "../components/path-input.tsx";
 import { FilePathChip } from "../components/file-path-chip.tsx";
 import { LatexGlyph } from "../components/latex-glyph.tsx";
-import { detectTextDirection, type QuestionAnswerData } from "../src/core/index.ts";
+import { detectDominantDirection, detectTextDirection, type QuestionAnswerData } from "../src/core/index.ts";
 
 const dom = (html: string) => parseHTML(`<html><body>${html}</body></html>`).document;
 const renderMd = (text: string) =>
@@ -50,7 +50,7 @@ test("Persian prose with inline and display math isolates KaTeX as LTR while kee
 	const paragraphs = [...doc.querySelectorAll("p")];
 	assert.ok(paragraphs.length >= 2);
 	for (const p of paragraphs) {
-		assert.equal(p.getAttribute("dir"), "auto");
+		assert.equal(p.getAttribute("dir"), "rtl");
 	}
 
 	const katexNodes = [...doc.querySelectorAll(".katex")];
@@ -98,7 +98,7 @@ test("RTL lists, blockquotes, callouts, and tables resolve container dir=rtl eve
 	assert.equal(ul.getAttribute("dir"), "rtl");
 	const items = [...doc.querySelectorAll("li")];
 	assert.equal(items.length, 2);
-	for (const li of items) assert.equal(li.getAttribute("dir"), "auto");
+	for (const li of items) assert.equal(li.getAttribute("dir"), "rtl");
 
 	const inlineCode = doc.querySelector('[data-streamdown="inline-code"]');
 	assert.ok(inlineCode);
@@ -117,9 +117,9 @@ test("RTL lists, blockquotes, callouts, and tables resolve container dir=rtl eve
 	const table = doc.querySelector('table[data-streamdown="table"]');
 	assert.ok(table);
 	assert.equal(table.getAttribute("dir"), "rtl");
-	for (const cell of doc.querySelectorAll("th, td")) {
-		assert.equal(cell.getAttribute("dir"), "auto");
-	}
+	for (const cell of doc.querySelectorAll("th")) assert.equal(cell.getAttribute("dir"), "rtl");
+	// Cells holding only math or digits carry no strong character.
+	for (const cell of doc.querySelectorAll("td")) assert.equal(cell.getAttribute("dir"), "auto");
 });
 
 test("English lists, blockquotes, and tables stay default LTR", () => {
@@ -146,15 +146,15 @@ test("English lists, blockquotes, and tables stay default LTR", () => {
 
 test("ReasoningContent, ToolContentResponse, QuestionPreview, and LatexGlyph isolate math as LTR", () => {
 	const reasoningDoc = dom(renderToStaticMarkup(
-		<Reasoning defaultOpen>
+		<Reasoning open>
 			<ReasoningContent>{"بررسی معادله $a + b = c$ در این مرحله"}</ReasoningContent>
 		</Reasoning>,
 	));
-	assert.equal(reasoningDoc.querySelector("p")?.getAttribute("dir"), "auto");
+	assert.equal(reasoningDoc.querySelector("p")?.getAttribute("dir"), "rtl");
 	assert.equal(reasoningDoc.querySelector(".katex")?.getAttribute("dir"), "ltr");
 
 	const toolDoc = renderTool("حاصل $\\frac{1}{2} + \\frac{1}{3}$ چیست؟");
-	assert.equal(toolDoc.querySelector("p")?.getAttribute("dir"), "auto");
+	assert.equal(toolDoc.querySelector("p")?.getAttribute("dir"), "rtl");
 	assert.equal(toolDoc.querySelector(".katex")?.getAttribute("dir"), "ltr");
 
 	const previewDoc = dom(renderToStaticMarkup(
@@ -224,9 +224,68 @@ test("QuestionDock, AnsweredCard, PathInput, and FilePathChip emit expected bidi
 
 test("globals.css enforces LTR bidi isolation for KaTeX/code and logical list/table spacing", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
-	assert.match(css, /\.katex,\s*\.katex-display,\s*\[data-streamdown="inline-code"\]\s*\{[^}]*direction:\s*ltr;[^}]*unicode-bidi:\s*isolate;/s);
+	assert.match(css, /\.katex,\s*\.katex-display,\s*\[data-streamdown="inline-code"\],\s*\.lh-ltr-run\s*\{[^}]*direction:\s*ltr;[^}]*unicode-bidi:\s*isolate;/s);
 	assert.match(css, /padding-inline-start:\s*1\.5rem;/);
 	assert.match(css, /border-inline-start:\s*1px solid var\(--border\);/);
 	assert.match(css, /\[data-streamdown="table"\][^{]*\{[^}]*text-align:\s*start;/s);
 	assert.match(css, /\[dir="rtl"\]\[data-testid="md-callout"\]\s*\{[^}]*margin-left:\s*auto;/s);
+});
+
+test("detectDominantDirection follows the majority of words, not the first strong character", () => {
+	assert.equal(detectDominantDirection("Chunking. دو دلیل: متن بلند شکسته می‌شود"), "rtl");
+	assert.equal(detectTextDirection("Chunking. دو دلیل: متن بلند شکسته می‌شود"), "ltr");
+	assert.equal(detectDominantDirection("سلام, this is mostly English words"), "ltr");
+	assert.equal(detectDominantDirection("[!IMPORTANT]\nاین نکته مهم است"), "rtl");
+	assert.equal(detectDominantDirection("سلام hello"), "rtl"); // tie → first strong
+	assert.equal(detectDominantDirection("123 + 456"), null);
+});
+
+test("a Persian paragraph that opens with an English label is RTL and isolates its Latin terms", () => {
+	const md = [
+		"**1. Chunking.** دو دلیل: متن بلند به قطعه‌های کوچک‌تر شکسته می‌شود و متن embedding شده باید در prompt بازیابی‌شده جا شود.",
+		"",
+		"**2. Embedding model.** مدلی است که با (cosine similarity) و «MacBook» کار می‌کند.",
+		"",
+		"This English sentence mentions the Persian word سلام once.",
+		"",
+		"سلام, this paragraph is written almost entirely in English words instead.",
+	].join("\n");
+	const doc = renderMd(md);
+	const [first, second, english, mostlyEnglish] = [...doc.querySelectorAll("p")];
+	const runs = (el: Element | undefined) =>
+		[...(el?.querySelectorAll(".lh-ltr-run") ?? [])].map((run) => {
+			assert.equal(run.getAttribute("dir"), "ltr");
+			return run.textContent;
+		});
+
+	assert.equal(first?.getAttribute("dir"), "rtl");
+	assert.deepEqual(runs(first), ["Chunking", "embedding", "prompt"]);
+	assert.equal(first?.querySelector("strong .lh-ltr-run")?.textContent, "Chunking");
+
+	assert.equal(second?.getAttribute("dir"), "rtl");
+	assert.deepEqual(runs(second), ["Embedding model", "cosine similarity", "MacBook"]);
+
+	// An English paragraph quoting one Persian word keeps the browser's own LTR resolution.
+	assert.equal(english?.getAttribute("dir"), "auto");
+	assert.deepEqual(runs(english), []);
+
+	// Dominantly Latin text that merely opens with a Persian word is forced LTR.
+	assert.equal(mostlyEnglish?.getAttribute("dir"), "ltr");
+	assert.deepEqual(runs(mostlyEnglish), []);
+});
+
+test("Latin runs are isolated in RTL list items and table cells but never inside code or math", () => {
+	const md = [
+		"- مدل `embedding_model` برای vector index استفاده می‌شود",
+		"",
+		"| مفهوم | ابزار |",
+		"| --- | --- |",
+		"| جستجو | ابزار برای جستجو با cosine similarity |",
+	].join("\n");
+	const doc = renderMd(md);
+	assert.equal(doc.querySelector("li")?.getAttribute("dir"), "rtl");
+	assert.equal(doc.querySelector("li .lh-ltr-run")?.textContent, "vector index");
+	assert.equal(doc.querySelectorAll('li [data-streamdown="inline-code"] .lh-ltr-run').length, 0);
+	assert.equal(doc.querySelectorAll("td")[1]?.getAttribute("dir"), "rtl");
+	assert.equal(doc.querySelectorAll("td")[1]?.querySelector(".lh-ltr-run")?.textContent, "cosine similarity");
 });

@@ -1,8 +1,7 @@
 /**
- * Bidirectional text direction detection (UAX #9 first-strong heuristic).
- * Pure, browser-safe, zero dependencies — used by the markdown rehype layer
- * so wrapper blocks (lists, blockquotes, tables) resolve RTL even when their
- * children carry their own `dir="auto"` attributes.
+ * Bidirectional text direction detection. Pure, browser-safe, zero
+ * dependencies — used by the markdown rehype layer so every rendered block
+ * gets an explicit direction instead of the browser's first-strong guess.
  */
 
 export type TextDirection = "rtl" | "ltr";
@@ -30,4 +29,23 @@ export function detectTextDirection(text: string): TextDirection | null {
 		if (LTR_STRONG_RE.test(ch)) return "ltr";
 	}
 	return null;
+}
+
+/** The DOMINANT direction of `text`: the direction of the majority of its
+ *  words, each word voting by its first strong character. A Persian
+ *  paragraph that opens with an English label ("**1. Chunking.** …") is
+ *  RTL, which the first-strong rule alone gets wrong. Ties fall back to
+ *  first-strong; `null` when no word carries a strong character. */
+export function detectDominantDirection(text: string): TextDirection | null {
+	const cleaned = text.replace(LEADING_ALERT_MARKER_RE, "");
+	let rtl = 0;
+	let ltr = 0;
+	for (const word of cleaned.split(/\s+/)) {
+		const direction = detectTextDirection(word);
+		if (direction === "rtl") rtl++;
+		else if (direction === "ltr") ltr++;
+	}
+	if (rtl === 0 && ltr === 0) return null;
+	if (rtl === ltr) return detectTextDirection(cleaned);
+	return rtl > ltr ? "rtl" : "ltr";
 }
