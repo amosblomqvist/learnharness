@@ -1,5 +1,5 @@
 export const TEX_ERROR_BYTES = 2048;
-export const CHINESE_TEXT_ERROR = "Chinese characters are not supported inside diagrams — keep labels in ASCII/LaTeX and put Chinese text outside the block.";
+export const CJK_TEXT_ERROR = "Chinese, Japanese and Korean characters are not supported inside diagrams — keep labels in ASCII/LaTeX and put that text outside the block.";
 
 /** Diagnostics cross the worker boundary as bounded plain text, never markup or
  * a full TeX transcript. The host already renders errors beside the raw block. */
@@ -38,10 +38,10 @@ export function texErrorMessage(error: unknown, source: string): string {
   const seen = logText(excerpt, shortened).replace(/\s+/g, " ");
   const agrees = originalLine && seen.trim() && originalLine.replace(/\s+/g, " ").includes(seen);
   const context = agrees ? ` Line ${lineNumber}: ${originalLine.slice(0, 400)}` : "";
-  // The bundled engine has no CJK fonts, so inputenc rejects Chinese text.
+  // The bundled engine has no CJK fonts, so inputenc rejects CJK text.
   // Say so plainly instead of quoting the byte-level package error.
   const unicode = /^Package inputenc Error: Unicode character .*\(U\+([0-9A-F]{4,6})\)/.exec(details[0]!);
-  if (unicode && isChineseText(Number.parseInt(unicode[1]!, 16))) return boundTexError(CHINESE_TEXT_ERROR + context);
+  if (unicode && isCjkText(Number.parseInt(unicode[1]!, 16))) return boundTexError(CJK_TEXT_ERROR + context);
   return boundTexError(`TeX compilation failed: ${details.join(" ")}${context}`);
 }
 
@@ -55,13 +55,27 @@ function logText(excerpt: string, shortened: boolean): string {
   return shortened ? text.replace(/^\uFFFD+/, "") : text;
 }
 
-/** Han ideographs, radicals and strokes (also enclosed), plus the punctuation,
- * full-width forms and bopomofo that come with Chinese text. Kana and Hangul,
- * half-width ones included, are not Chinese text. */
-function isChineseText(code: number): boolean {
-  return (code >= 0x2e80 && code <= 0x2fdf) || (code >= 0x3000 && code <= 0x303f) || (code >= 0x3100 && code <= 0x312f)
-    || (code >= 0x31a0 && code <= 0x31ef) || (code >= 0x3220 && code <= 0x3247) || (code >= 0x3280 && code <= 0x32b0)
-    || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff)
-    || (code >= 0xfe10 && code <= 0xfe1f) || (code >= 0xfe30 && code <= 0xfe4f) || (code >= 0xff00 && code <= 0xff64)
-    || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x20000 && code <= 0x323af);
+/** Han ideographs, radicals and strokes (also enclosed), with the punctuation,
+ * full-width forms and bopomofo that come with Chinese text; Japanese kana and
+ * Korean Hangul, including their half-width forms and circled, parenthesized
+ * or squared ones; and the CJK compatibility squares (units such as ㎡,
+ * squared katakana words, era names and telegraph symbols). */
+function isCjkText(code: number): boolean {
+  return (code >= 0x1100 && code <= 0x11ff) || (code >= 0x2e80 && code <= 0x2fdf)
+    // CJK punctuation, hiragana, katakana, bopomofo, Hangul compatibility jamo.
+    || (code >= 0x3000 && code <= 0x318f)
+    // Bopomofo extension, strokes, katakana phonetic extensions.
+    || (code >= 0x31a0 && code <= 0x31ff)
+    // Parenthesized Hangul; parenthesized ideographs; circled Hangul; circled
+    // ideographs; circled katakana, the Reiwa era square and CJK compatibility.
+    || (code >= 0x3200 && code <= 0x321e) || (code >= 0x3220 && code <= 0x3247) || (code >= 0x3260 && code <= 0x327f)
+    || (code >= 0x3280 && code <= 0x32b0) || (code >= 0x32c0 && code <= 0x33ff)
+    || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x4e00 && code <= 0x9fff)
+    // Hangul jamo extension A; Hangul syllables and jamo extension B.
+    || (code >= 0xa960 && code <= 0xa97f) || (code >= 0xac00 && code <= 0xd7ff) || (code >= 0xf900 && code <= 0xfaff)
+    || (code >= 0xfe10 && code <= 0xfe1f) || (code >= 0xfe30 && code <= 0xfe4f)
+    // Full-width forms, half-width CJK punctuation, katakana and Hangul.
+    || (code >= 0xff00 && code <= 0xffdc) || (code >= 0xffe0 && code <= 0xffe6)
+    // Historic and small kana; squared kana; supplementary ideographs.
+    || (code >= 0x1aff0 && code <= 0x1b16f) || (code >= 0x1f200 && code <= 0x1f202) || (code >= 0x20000 && code <= 0x323af);
 }

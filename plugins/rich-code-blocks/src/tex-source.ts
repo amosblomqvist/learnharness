@@ -1,10 +1,14 @@
-/** circuitikz 1.0 sets every amplifier's +/- symbols in
- * \fontsize{10}{12}\selectfont\boldmath, which needs 5 pt bold math fonts
- * (cmmib5, cmbsy5) the engine does not ship. These are all seven tripoles the
- * bundled pgfcirc.defines.tex gives that font (its `amplifiers/symbol font`
- * list); `plain amp` has no font key. */
-const AMPLIFIER_FONTS = ["op amp", "fd op amp", "en amp", "gm amp", "inst amp", "fd inst amp", "inst amp ra"]
-  .map(tripole => `tripoles/${tripole}/font=\\normalsize`).join(",");
+/** circuitikz 1.0 sets symbols of some components in bold math, which at
+ * these sizes needs 5 pt bold math fonts (cmmib5, cmbsy5) the engine does not
+ * ship. These are all the font keys the bundled pgfcirc.defines.tex gives a
+ * bold math default: the seven amplifier tripoles (its `amplifiers/symbol
+ * font` list, \fontsize{10}{12}\selectfont\boldmath; `plain amp` has no font
+ * key) and the electrolytic capacitor's + (\fontsize{6}{7}\selectfont
+ * \boldmath), whose regular 7 pt mark stays close to the bold 6 pt one. */
+const CIRCUITIKZ_FONTS = [
+  ...["op amp", "fd op amp", "en amp", "gm amp", "inst amp", "fd inst amp", "inst amp ra"].map(tripole => `tripoles/${tripole}/font=\\normalsize`),
+  "bipoles/ecapacitor/font=\\scriptsize",
+].join(",");
 
 /** Compilation-only compatibility for the engine's fixed standalone format.
  * Keep line breaks intact so TeX's input line numbers still identify the saved
@@ -13,7 +17,7 @@ export function prepareTexSource(source: string): string {
   const removals: { start: number; end: number }[] = [];
   let depth = 0, brackets = 0;
   let documentStart: number | undefined;
-  let circuitikz = false;
+  let circuitikzEnd: number | undefined;
   for (let i = 0; i < source.length;) {
     const char = source[i];
     if (char === "%") { i = commentEnd(source, i); continue; }
@@ -50,7 +54,12 @@ export function prepareTexSource(source: string): string {
       const options = source[at] === "[" ? group(source, at, "[", "]") : undefined;
       if (options) at = whitespace(source, options.end);
       const argument = group(source, at, "{", "}");
-      if (argument?.value.split(",").some(entry => entry.trim() === "circuitikz")) circuitikz = true;
+      if (circuitikzEnd === undefined && argument?.value.split(",").some(entry => entry.trim() === "circuitikz")) {
+        // LaTeX reads an optional release date after the package list as part
+        // of this declaration, so the fonts go after that date.
+        const releaseAt = whitespace(source, argument.end);
+        circuitikzEnd = (source[releaseAt] === "[" ? group(source, releaseAt, "[", "]")?.end : undefined) ?? argument.end;
+      }
       continue;
     }
     if (name !== "documentclass" && name !== "documentstyle") continue;
@@ -72,19 +81,20 @@ export function prepareTexSource(source: string): string {
     removals.push({ start, end }); i = end;
   }
   // Work backwards: original offsets remain valid. No change to the caller's
-  // source, cache key, transcript, or raw-source fallback.
+  // source, cache key, transcript, or raw-source fallback. No edit adds a
+  // newline, so diagnostics see no line drift. Blanking keeps lengths, and at
+  // a shared offset the later insertion lands first in the text.
+  const edits = removals.map(({ start, end }) => ({ start, end, text: source.slice(start, end).replace(/[^\r\n]/g, " ") }));
+  // Load AFTER authored package declarations, so e.g. amsmath[fleqn] or
+  // mathtools keeps its options. Requiring an already loaded package with no
+  // options is harmless.
+  if (documentStart !== undefined) edits.push({ start: documentStart, end: documentStart, text: "\\usepackage{amsmath}" });
+  // Right after the declaration that loads circuitikz, so fonts the author
+  // sets later in the preamble still win, and diagrams whose preamble later
+  // stops the scan (\def, \let...) are covered too.
+  if (circuitikzEnd !== undefined) edits.push({ start: circuitikzEnd, end: circuitikzEnd, text: `\\ctikzset{${CIRCUITIKZ_FONTS}}` });
   let prepared = source;
-  if (documentStart !== undefined) {
-    // Load AFTER authored package declarations, so e.g. amsmath[fleqn] or
-    // mathtools keeps its options. Requiring an already loaded package with no
-    // options is harmless. No extra newline means no diagnostic line drift.
-    // A circuitikz diagram also gets amplifier symbols in a shipped font.
-    const fonts = circuitikz ? `\\ctikzset{${AMPLIFIER_FONTS}}` : "";
-    prepared = prepared.slice(0, documentStart) + "\\usepackage{amsmath}" + fonts + prepared.slice(documentStart);
-  }
-  for (const { start, end } of removals.reverse()) {
-    prepared = prepared.slice(0, start) + source.slice(start, end).replace(/[^\r\n]/g, " ") + prepared.slice(end);
-  }
+  for (const { start, end, text } of edits.sort((a, b) => b.start - a.start)) prepared = prepared.slice(0, start) + text + prepared.slice(end);
   return prepared;
 }
 
