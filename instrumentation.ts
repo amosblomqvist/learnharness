@@ -4,6 +4,8 @@ export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
+		const { initializeStartupExtraction } = await import("./src/server/startup-extraction.ts");
+		initializeStartupExtraction();
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
