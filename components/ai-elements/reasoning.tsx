@@ -49,6 +49,10 @@ export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOp
   isStreaming?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Starts collapsed and keeps its own state, outside the Agent thinking
+   *  setting and its toggle-all shortcut: a folded recap of prose the
+   *  learner already has (owner, 2026-12-02). A click still opens it. */
+  startCollapsed?: boolean;
 };
 
 const AUTO_CLOSE_DELAY = 1000;
@@ -59,6 +63,7 @@ export const Reasoning = memo(
     isStreaming = false,
     open,
     onOpenChange,
+    startCollapsed = false,
     children,
     ...props
   }: ReasoningProps) => {
@@ -66,7 +71,10 @@ export const Reasoning = memo(
     // and never auto-opens on streaming (owner, streaming round
     // 2026-10-01): an auto-open effect re-fought a manual collapse, so
     // the block "wasn't collapsible until it finished".
-    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
+    const [kindRowOpen, setKindRowOpen] = useDisclosure("agentThinking");
+    const [loneOpen, setLoneOpen] = useState(false);
+    const ownOpen = startCollapsed ? loneOpen : kindRowOpen;
+    const setOwnOpen = startCollapsed ? setLoneOpen : setKindRowOpen;
     const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(

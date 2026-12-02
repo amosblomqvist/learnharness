@@ -65,6 +65,10 @@ export interface LhViewPart extends Record<string, unknown> {
 	/** Native result retained for public plugin renderers and readable fallbacks. */
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 	data?: unknown;
+	/** A reasoning part folded from ordinary text after a delivered
+	 *  send_to_user (recapTextBlocks): its row always starts collapsed,
+	 *  whatever the Agent thinking setting says (owner, 2026-12-02). */
+	recap?: boolean;
 }
 
 /** A view message: user (bubble) or assistant (one continuous run). */
@@ -269,7 +273,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const recapIndexes = recap.get(m.id);
 			for (const [contentIndex, block] of assistant.content.entries()) {
 				if (block.type === "text" && recapIndexes?.has(contentIndex)) {
-					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.text, state: "done" });
+					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.text, state: "done", recap: true });
 					continue;
 				}
 				if (block.type === "text") {
