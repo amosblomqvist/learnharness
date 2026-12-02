@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { concludeInputObject, problemInputObject } from "../src/agent/tools/practice.ts";
 import { healEncodedArguments } from "../src/core/argument-heal.ts";
+import { practiceProblemForCall, type LhMessage } from "../src/core/native-messages.ts";
 import { validateToolArguments } from "@earendil-works/pi-ai";
 
 /** The incident's exact mode spelling: the string  "recall"  INCLUDING
@@ -110,5 +111,28 @@ describe("healEncodedArguments — the sibling encodings", () => {
 		const arr = [1, 2];
 		assert.equal(healEncodedArguments(arr, problemInputObject), arr);
 		assert.equal(healEncodedArguments("mode", problemInputObject), "mode");
+	});
+});
+
+describe("practiceProblemForCall — the display-heal mirror on the walker", () => {
+	it("heals the pose statement on read (the record keeps RAW arguments)", () => {
+		const messages = [{
+			id: "m1",
+			role: "assistant",
+			content: [{
+				type: "toolCall",
+				id: "call_p",
+				name: "problem",
+				arguments: { mode: "recall", statement: "证明\r:每个收敛序列有界\r", target: "seq" },
+			}],
+		}] as never as LhMessage[];
+		const problem = practiceProblemForCall(messages, {
+			messageId: "m1",
+			contentIndex: 0,
+			toolCallId: "call_p",
+			toolName: "problem",
+		});
+		assert.ok(problem, "the pose must be found");
+		assert.equal((problem!.input as { statement: string }).statement, "证明:每个收敛序列有界");
 	});
 });
