@@ -354,6 +354,36 @@ C \arrow[r,"k"'] & D
   assert.equal(await page.$eval('#free-body-genuine-error', node => node.querySelector('script')), null);
   assert.equal(await page.evaluate(() => window.pwned), undefined);
   assert.ok((await render('after-genuine-error', 'tikz', freeBody + '\n% fresh worker')).svg);
+  // circuitikz amplifiers default to 5 pt bold math fonts the engine lacks;
+  // the compilation copy sets every amplifier tripole's symbols in \normalsize.
+  const amplifierSource = String.raw`\usepackage[american]{circuitikz}
+\begin{document}
+\begin{circuitikz}
+` + ['op amp', 'fd op amp', 'en amp', 'gm amp', 'inst amp', 'fd inst amp', 'inst amp ra'].map((name, index) => String.raw`\draw (${index * 3},0) node[${name}] (A${index}) {};`).join('\n') + String.raw`
+\draw (A0.-) to[R, l=$R$] ++(-2,0) node[left] {$u_{in}$};
+\node at (0,-1.6) {Ideal integrator};
+\end{circuitikz}
+\end{document}`;
+  const amplifiers = await render('circuitikz-amplifiers', 'tikz', amplifierSource);
+  assert.ok(amplifiers.svg && amplifiers.paths > 0 && amplifiers.width > 0, JSON.stringify(amplifiers));
+  assert.match(amplifiers.text, /integrator/);
+  // A font the bundle lacks fails at once with TeX's own error, not at the deadline.
+  const missingFont = await render('missing-font', 'tikz', String.raw`\begin{document}\begin{tikzpicture}\node {\fontsize{10}{12}\selectfont\boldmath $x$};\end{tikzpicture}\end{document}`);
+  assert.match(missingFont.error, /TeX compilation failed: Font .*cmmib5 at 5\.0pt not loadable: Metric \(TFM\) file not found/);
+  assert.ok(missingFont.ms < 5000, `A missing font fails fast (${Math.round(missingFont.ms)} ms), not at the 10 second deadline.`);
+  // The engine has no CJK fonts: say so plainly, with the saved source line.
+  const chineseSource = String.raw`\usepackage{circuitikz}
+\begin{document}
+\begin{circuitikz}
+\draw (0,0) node[op amp] (A) {};
+\node at (0,-1.6) {理想积分电路（$R_f$ 与 $C$ 并联）};
+\end{circuitikz}
+\end{document}`;
+  const chinese = await render('chinese-label', 'tikz', chineseSource);
+  assert.equal(chinese.error, 'Chinese characters are not supported inside diagrams — keep labels in ASCII/LaTeX and put Chinese text outside the block. Line 5: \\node at (0,-1.6) {理想积分电路（$R_f$ 与 $C$ 并联）};');
+  assert.equal(chinese.source, chineseSource, 'The readable raw source stays unchanged.');
+  assert.ok(chinese.ms < 5000, `Chinese text fails fast (${Math.round(chinese.ms)} ms).`);
+  const fontProofs = { amplifiers, missingFont, chinese };
   await page.screenshot({ path: path.join(evidence, 'tikz-healing-and-diagnostics.png'), fullPage: true });
   const dirty = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" onload="window.pwned=1"><script>window.pwned=2</script><style>@import url(https://example.invalid/a.css);</style><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">bad</div></foreignObject><image href="https://example.invalid/x.png"/><a href="javascript:alert(1)"><text>link</text></a><animate attributeName="x"/><defs><path id="shape" d="M0 0L10 10"/></defs><use xlink:href="#shape"/><use href="https://example.invalid/a.svg#x"/><path d="M0 0L2 2" onclick="window.pwned=3" style="fill:url(https://example.invalid/f);stroke:red;filter:url(https://example.invalid/filter)"/><text font-family="cmr10" style="font-size:12px;position:fixed">safe &lt;script&gt;</text></svg>`;
   const sanitized = await page.evaluate(dirty => {
@@ -409,7 +439,7 @@ C \arrow[r,"k"'] & D
   assert.equal(await page.evaluate(() => host.mounts.size), 0);
   assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
   assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')), `Unexpected network: ${network.filter(url => !url.startsWith(base + '/'))}`);
-  const report = { timings, authoringProof, healingProof, diagnostic, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
+  const report = { timings, authoringProof, healingProof, diagnostic, fontProofs, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
   fs.writeFileSync(path.join(evidence, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ evidence, timings: Object.fromEntries(Object.entries(timings).map(([name,result])=>[name,Math.round(result.ms)])), cachedMs: Math.round(cached.ms), timeoutMs: Math.round(timeout.ms), heartbeatTicks: ticks, recoveredMs: Math.round(recovered.ms), bundledFontRequests: fontProof.requests.length, requests: requests.length, pageErrors: errors.length }, null, 2));
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

@@ -178,6 +178,8 @@ Place the diagram environment directly inside `document`, without an outer
 `\[...\]`, `$$...$$`, or `equation` wrapper. TikZ node labels can use `$...$`;
 `tikzcd` cells already use math mode. The bundled PGFPlots version is **1.16**:
 use `\pgfplotsset{compat=1.16}`, not `compat=1.18` or a newer version.
+The engine has no CJK fonts: labels inside a diagram use ASCII text and LaTeX math
+only, and Chinese captions or explanations go in the prose outside the block.
 These requirements are also included in the prober/teacher/practice system
 instructions when technical diagrams are enabled. Upstream also includes supporting
 math/array/3D/chemfig packages, but those are not additional advertised families.
@@ -194,6 +196,12 @@ authored packages preserves explicit package options. Class/style options are
 not applied; they do not select an alternative document class. Comments, grouped
 commands and document content are not stripped. Token-changing TeX primitives
 are not expanded or guessed at. Other packages/libraries still need declarations.
+When the literal preamble loads `circuitikz`, the copy also sets the symbol font
+of every amplifier (`op amp`, `fd op amp`, `en amp`, `gm amp`, `inst amp`,
+`fd inst amp`, `inst amp ra`) to `\normalsize` on that same line: circuitikz
+1.0's default `\fontsize{10}{12}\selectfont\boldmath` needs 5 pt bold math fonts
+the engine does not ship. This replaces an amplifier font set in the preamble;
+options given inside the diagram still apply.
 
 The original code block, saved chat history and model instructions are unchanged.
 There is no model repair request or retry loop. Genuine compilation failures show
@@ -201,6 +209,11 @@ a bounded plain-text TeX diagnostic and, when available, the corresponding origi
 source line beside the host's readable-source fallback. Full TeX transcripts and
 source dumps are not written to persistent logs. Diagnostic messages are limited
 to **2 KiB UTF-8**; normal Worker deadlines and output checks still apply.
+Chinese text in a diagram (ideographs, CJK punctuation or full-width forms) reports
+"Chinese characters are not supported inside diagrams — keep labels in ASCII/LaTeX
+and put Chinese text outside the block." with its source line, instead of the
+package's byte-level `inputenc` error. A font the bundle lacks stops TeX at once
+with its own "not loadable" error rather than running into the Worker deadline.
 
 ## Lifetimes, limits and safety
 

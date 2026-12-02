@@ -223,6 +223,10 @@ export interface SessionState {
 	/** Completed conversation usage; null after compaction or before first usage. */
 	contextTokens: number | null;
 	status: SessionStatus;
+	/** The native assistant message this view's live consume is streaming right
+	 *  now (between its message_start and message_end; a reattach replay sets
+	 *  it the same way), else null. Markdown treats only its text as unfinished. */
+	streamingMessageId: string | null;
 	/** Local submission with optional grading/processing, awaiting its POST response. */
 	evaluating: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
@@ -387,6 +391,7 @@ export class SessionModel {
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
 			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
 			status: this.statusValue,
+			streamingMessageId: live ? this.streamingMessageId : null,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
 			pluginQuestionAvailability: this.pluginQuestionAvailability,
@@ -860,6 +865,7 @@ export class SessionModel {
 			this.mutate(() => {
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
+				this.streamingMessageId = null; // the consume is over: its partial is no longer streaming
 			});
 			this.setError(!allowRecovery && err instanceof StreamReadError ? STREAM_DROPPED : (err as Error).message);
 			this.setStatus("error");
@@ -902,6 +908,7 @@ export class SessionModel {
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
 		this.releaseImagePost(this.imagePostOwner);
 		this.consumeAbort?.abort();
+		this.streamingMessageId = null; // an earlier consume's partial is not this turn's
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;

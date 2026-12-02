@@ -873,6 +873,58 @@ describe("truncated stream recovery", () => {
 		assert.equal(m.getState().error, null);
 		assert.equal(m.getState().messages.at(-1)!.parts.at(-1)!.text, "complete");
 	});
+
+	it("the recovery replay owns the streaming slot: the partial keeps it while the record refetches, then one replayed message holds it", async () => {
+		let streams = 0;
+		const record = Promise.withResolvers<Response>();
+		let push: (e: unknown) => void = () => {};
+		const enc = new TextEncoder();
+		const replay = new ReadableStream<Uint8Array>({ start(controller) { push = (e) => controller.enqueue(enc.encode(sse(e))); } });
+		const m = model({ fetch: async (url) => {
+			if (String(url) === "/api/chats/chat_x") return record.promise;
+			if (String(url).endsWith("/stream")) return ++streams === 1 ? truncated() : new Response(replay, { status: 200 });
+			throw new Error(`unexpected fetch: ${String(url)}`);
+		} });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		const attached = m.resumeStream(false);
+		await settle();
+		const dropped = m.getState().nativeMessages.at(-1)!.id;
+		assert.equal(m.getState().status, "submitted", "recovering: the record refetch is in flight");
+		assert.equal(m.getState().streamingMessageId, dropped, "the partial being recovered is still unfinished");
+		record.resolve(Response.json({ messages: [] }));
+		await settle();
+		push({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{circ" }] } });
+		await settle();
+		const assistants = m.getState().nativeMessages.filter((message) => message.role === "assistant");
+		assert.equal(assistants.length, 1, "the replay replaces the dropped partial, never doubles it");
+		assert.equal(m.getState().streamingMessageId, assistants[0]!.id);
+		push({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{circuitikz}" }], stopReason: "stop" } });
+		push("[DONE]");
+		await attached;
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().streamingMessageId, null);
+	});
+
+	it("a consume that dies mid-message releases its slot, so the next send does not revive it", async () => {
+		const post = Promise.withResolvers<Response>();
+		const m = model({ fetch: async (url) => {
+			if (String(url) === "/api/chats/chat_x") return Response.json({ messages: [] });
+			if (String(url).endsWith("/stream")) return truncated();
+			if (String(url) === "/api/chat") return post.promise;
+			throw new Error(`unexpected fetch: ${String(url)}`);
+		} });
+		await m.resumeStream(false);
+		assert.equal(m.getState().status, "error");
+		assert.equal(m.getState().streamingMessageId, null);
+		assert.equal(m.getState().nativeMessages.at(-1)!.role, "assistant", "the dropped partial stays visible");
+		const sent = m.send({ type: "text", text: "again" });
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(m.getState().status, "submitted");
+		assert.equal(m.getState().streamingMessageId, null, "the dead partial is finished, even while the next POST waits");
+		m.stop();
+		post.resolve(Response.json({ ok: true }));
+		await sent;
+	});
 });
 
 describe("automatic continuation after recovery failure", () => {
@@ -1391,6 +1443,68 @@ describe("resumeStream (the reattach path)", () => {
 			.getState()
 			.messages.flatMap((msg) => msg.parts.filter((p) => p.type === "text").map((p) => (p as { text?: string }).text));
 		assert.deepEqual(texts, ["part one"], "the replayed turn appears exactly ONCE — no doubles");
+	});
+
+	it("streamingMessageId names only the message between its start and end, on a reattach replay too", async () => {
+		// Markdown treats exactly this message's trailing open fence as unfinished.
+		let push: (e: unknown) => void = () => {};
+		const enc = new TextEncoder();
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				push = (e) => controller.enqueue(enc.encode(sse(e)));
+			},
+		});
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/chats/chat_x/stream") return new Response(body, { status: 200 });
+			if (url === "/api/chats/chat_x") return Response.json({ messages: [assistantMsg("saved-1", "one"), assistantMsg("saved-2", "two")] });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model({ initialMessages: [assistantMsg("settled", "```tikz\n\\begin{")] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		assert.equal(m.getState().streamingMessageId, null, "nothing streams at rest, not even a settled half fence");
+		const attached = m.resumeStream(false);
+		await settle();
+		assert.equal(m.getState().streamingMessageId, null, "attached, no message started yet");
+		push({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{" }] } });
+		await settle();
+		const first = m.getState().nativeMessages.at(-1)!.id;
+		assert.equal(m.getState().streamingMessageId, first);
+		// One view group holds both messages; each text part still names its own source.
+		assert.deepEqual(m.getState().messages.at(-1)!.parts.filter((p) => p.type === "text").map((p) => p.id), ["settled-t0", `${first}-t0`]);
+		push(partial([{ type: "text", text: "```tikz\n\\usepackage{circuitikz}" }]));
+		await settle();
+		assert.equal(m.getState().streamingMessageId, first, "updates keep the same slot");
+		push({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{circuitikz}" }], stopReason: "toolUse" } });
+		await settle();
+		assert.equal(m.getState().streamingMessageId, null, "an ended message is complete, even with an open fence");
+		push({ type: "message_start", message: { role: "assistant", content: [] } });
+		await settle();
+		const second = m.getState().nativeMessages.at(-1)!.id;
+		assert.notEqual(second, first);
+		assert.equal(m.getState().streamingMessageId, second);
+		push({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "two" }], stopReason: "stop" } });
+		push("[DONE]");
+		await attached;
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().streamingMessageId, null);
+	});
+
+	it("a detached view streams nothing, even mid-message", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/chats/chat_x/stream") return new Response(new ReadableStream<Uint8Array>({
+				start(controller) { controller.enqueue(new TextEncoder().encode(sse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "```tikz" }] } }))); },
+			}), { status: 200 });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model();
+		void m.resumeStream(false);
+		await new Promise((r) => setTimeout(r, 10));
+		assert.notEqual(m.getState().streamingMessageId, null);
+		m.stop();
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().streamingMessageId, null);
 	});
 
 	it("turn-settled fires the settle hook and ends cleanly", async () => {

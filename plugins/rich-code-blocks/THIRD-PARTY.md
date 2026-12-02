@@ -66,6 +66,10 @@ around the first TeX error from the in-memory `input.log` before upstream cleanu
 would discard it. It replaces the generic inaccessible `showConsole` instruction;
 console logging remains disabled. The Worker formats a plain-text diagnostic capped
 at 2 KiB, with original-source line context, rather than exposing the full log.
+A further asserted-source adaptation of the engine's file layer reports a font
+metric missing from the bundled set as "not found", so TeX stops with its own
+error at once. Upstream throws inside the engine's file-open callback instead,
+which left the compilation pending until the Worker deadline.
 These adaptations modify only the built Worker, not installed dependency files.
 Browser-produced
 SMILES/ABC SVG is serialized with XMLSerializer to retain its SVG namespace.
