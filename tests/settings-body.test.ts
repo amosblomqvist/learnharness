@@ -80,7 +80,7 @@ describe("parseAgentSettingsBody", () => {
 		// cross-validation — the parser only sees shapes.
 	});
 
-	it("search: recognizes Exa, Firecrawl, and Ollama and rejects unknown engines", () => {
+	it("search: recognizes Exa, Firecrawl, Ollama, and Linkup and rejects unknown engines", () => {
 		const ok = parseAgentSettingsBody({ search: { engine: "tavily" } });
 		assert.ok(ok.ok);
 		assert.deepEqual(ok.settings.search, { engine: "tavily" });
@@ -93,6 +93,9 @@ describe("parseAgentSettingsBody", () => {
 		const ollama = parseAgentSettingsBody({ search: { engine: "ollama" } });
 		assert.ok(ollama.ok);
 		assert.deepEqual(ollama.settings.search, { engine: "ollama" });
+		const linkup = parseAgentSettingsBody({ search: { engine: "linkup" } });
+		assert.ok(linkup.ok);
+		assert.deepEqual(linkup.settings.search, { engine: "linkup" });
 		assert.equal(parseAgentSettingsBody({ search: { engine: "deepseek" } }).ok, false);
 		assert.equal(parseAgentSettingsBody({ search: { engine: "chatgpt" } }).ok, false);
 		const clear = parseAgentSettingsBody({ search: {} });

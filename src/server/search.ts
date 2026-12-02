@@ -9,7 +9,7 @@
  *    store or env — env wins, keyed via server/keys.ts keyValue).
  *  - Setting a key is ALL the user does — auto-detection: explicit
  *    agent.search.engine pins the preference (when several keys are
- *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama);
+ *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama → Linkup);
  *    without a pin, the first keyed engine wins.
  *  - An explicit choice does NOT silently fall back to another engine:
  *    engine pinned but its key missing = honestly unavailable (reason
@@ -211,6 +211,43 @@ export function ollamaProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 	};
 }
 
+/** Linkup: POST https://api.linkup.so/v1/search with Bearer auth.
+ *  `fast` is the documented one-shot depth for agent-written queries;
+ *  `maxTokensPerSnippet` asks for query-relevant excerpts that fit the
+ *  500-character snippet bound instead of each page's opening text.
+ *  Wire shape checked against docs.linkup.so and live calls, 2026-12-02:
+ *  response {results: [{type, name, url, content, …}]}, maxResults 1–20. */
+export function linkupProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
+	return {
+		id: "linkup",
+		async search(query: string, count: number): Promise<SearchHit[]> {
+			const resp = await fetchFn("https://api.linkup.so/v1/search", {
+				method: "POST",
+				headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+				body: JSON.stringify({
+					q: query,
+					depth: "fast",
+					outputType: "searchResults",
+					maxResults: Math.min(20, Math.max(1, Math.floor(count))),
+					maxTokensPerSnippet: 128,
+				}),
+				signal: AbortSignal.timeout(30_000),
+			});
+			if (!resp.ok) throw new Error(`Linkup search API ${resp.status}`);
+			const data = await searchJson(resp, "Linkup");
+			if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
+				throw new Error("Linkup search API returned an invalid response");
+			}
+			return (data as { results: unknown[] }).results.flatMap((result): SearchHit[] => {
+				if (!result || typeof result !== "object") return [];
+				const row = result as { type?: unknown; name?: unknown; url?: unknown; content?: unknown };
+				if (row.type !== undefined && row.type !== "text") return [];
+				return searchHit(row.name, row.url, row.content);
+			});
+		},
+	};
+}
+
 /** Match Exa's bounded result contract for the other new adapters. */
 function searchHit(title: unknown, url: unknown, snippet: unknown): SearchHit[] {
 	if (typeof url !== "string" || !url.trim()) return [];
@@ -270,7 +307,7 @@ export function resolveSearchEngineFor(
 	return {
 		available: false,
 		engine: null,
-		reason: "no search engine configured — set a Tavily, Brave, Exa, Firecrawl, or Ollama search API key",
+		reason: "no search engine configured — set a Tavily, Brave, Exa, Firecrawl, Ollama, or Linkup search API key",
 		key: null,
 	};
 }
@@ -308,6 +345,8 @@ export function searchProvider(): SearchProvider | null {
 			return firecrawlProvider(resolved.key);
 		case "ollama":
 			return ollamaProvider(resolved.key);
+		case "linkup":
+			return linkupProvider(resolved.key);
 		default:
 			return null;
 	}
