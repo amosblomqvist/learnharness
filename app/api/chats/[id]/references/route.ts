@@ -1,5 +1,5 @@
-import { getChat, parseReferencesBody, stores } from "@/src/server";
-import { isChatArchived } from "@/src/core";
+import { assertNotRestoring, getChat, parseReferencesBody, stores } from "@/src/server";
+import { isChatArchived, tryEnterAdmittedWrite } from "@/src/core";
 
 /**
  * The session reference shelf (issue #63): PUT replace-whole, the
@@ -16,14 +16,20 @@ import { isChatArchived } from "@/src/core";
  * semantics a model change has, not a race.
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
-	const { id } = await params;
-	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
-	if (isChatArchived(stores.chatOrganizationStore.read(), id)) return Response.json({ error: "Archived conversations are read-only" }, { status: 400 });
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
+		const { id } = await params;
+		if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
+		if (isChatArchived(stores.chatOrganizationStore.read(), id)) return Response.json({ error: "Archived conversations are read-only" }, { status: 400 });
 
-	const body = await req.json().catch(() => null);
-	const parsed = parseReferencesBody(body);
-	if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+		const body = await req.json().catch(() => null);
+		const parsed = parseReferencesBody(body);
+		if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
 
-	stores.chatStore.saveReferences(id, parsed.references);
-	return Response.json({ references: parsed.references });
+		stores.chatStore.saveReferences(id, parsed.references);
+		return Response.json({ references: parsed.references });
+	} finally {
+		release();
+	}
 }

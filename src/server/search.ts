@@ -26,6 +26,10 @@ import { effectiveSettings } from "./stores.ts";
 /** The wire-callable shape the adapters close over (tests inject a stub). */
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
+function searchSignal(signal?: AbortSignal): AbortSignal {
+	return AbortSignal.any([AbortSignal.timeout(30_000), ...(signal ? [signal] : [])]);
+}
+
 /** Tavily: POST https://api.tavily.com/search — Bearer auth in the
  *  Authorization header (the current documented scheme; the legacy
  *  api_key-in-body form is retired), query + max_results (0–20) in the
@@ -35,7 +39,7 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "tavily",
-		async search(query: string, count: number): Promise<SearchHit[]> {
+		async search(query: string, count: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]> {
 			const resp = await fetchFn("https://api.tavily.com/search", {
 				method: "POST",
 				headers: {
@@ -43,7 +47,7 @@ export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 					authorization: `Bearer ${apiKey}`,
 				},
 				body: JSON.stringify({ query, max_results: Math.min(count, 20) }),
-				signal: AbortSignal.timeout(30_000),
+				signal: searchSignal(options?.signal),
 			});
 			if (!resp.ok) {
 				const body = await resp.text();
@@ -79,7 +83,7 @@ export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 export function braveProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "brave",
-		async search(query: string, count: number): Promise<SearchHit[]> {
+		async search(query: string, count: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]> {
 			const url = new URL("https://api.search.brave.com/res/v1/web/search");
 			url.searchParams.set("q", query);
 			url.searchParams.set("count", String(Math.min(count, 20)));
@@ -88,7 +92,7 @@ export function braveProvider(apiKey: string, fetchFn: FetchLike = fetch): Searc
 					accept: "application/json",
 					"x-subscription-token": apiKey,
 				},
-				signal: AbortSignal.timeout(30_000),
+				signal: searchSignal(options?.signal),
 			});
 			if (!resp.ok) {
 				const body = await resp.text();
@@ -123,12 +127,12 @@ async function searchJson(response: Response, label: string): Promise<unknown> {
 export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "exa",
-		async search(query: string, count: number): Promise<SearchHit[]> {
+		async search(query: string, count: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]> {
 			const resp = await fetchFn("https://api.exa.ai/search", {
 				method: "POST",
 				headers: { "content-type": "application/json", "x-api-key": apiKey },
 				body: JSON.stringify({ query, type: "auto", numResults: Math.min(100, Math.max(1, Math.floor(count))), contents: { highlights: true } }),
-				signal: AbortSignal.timeout(30_000),
+				signal: searchSignal(options?.signal),
 			});
 			if (!resp.ok) throw new Error(`Exa search API ${resp.status}`);
 			const data = await searchJson(resp, "Exa");
@@ -157,7 +161,7 @@ export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchP
 export function firecrawlProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "firecrawl",
-		async search(query: string, count: number): Promise<SearchHit[]> {
+		async search(query: string, count: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]> {
 			const resp = await fetchFn("https://api.firecrawl.dev/v2/search", {
 				method: "POST",
 				headers: {
@@ -165,7 +169,7 @@ export function firecrawlProvider(apiKey: string, fetchFn: FetchLike = fetch): S
 					authorization: `Bearer ${apiKey}`,
 				},
 				body: JSON.stringify({ query, limit: Math.min(100, Math.max(1, Math.floor(count))) }),
-				signal: AbortSignal.timeout(30_000),
+				signal: searchSignal(options?.signal),
 			});
 			if (!resp.ok) throw new Error(`Firecrawl search API ${resp.status}`);
 			const data = await searchJson(resp, "Firecrawl");
@@ -190,12 +194,12 @@ export function firecrawlProvider(apiKey: string, fetchFn: FetchLike = fetch): S
 export function ollamaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "ollama",
-		async search(query: string, count: number): Promise<SearchHit[]> {
+		async search(query: string, count: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]> {
 			const resp = await fetchFn("https://ollama.com/api/web_search", {
 				method: "POST",
 				headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
 				body: JSON.stringify({ query, max_results: Math.min(10, Math.max(1, Math.floor(count))) }),
-				signal: AbortSignal.timeout(30_000),
+				signal: searchSignal(options?.signal),
 			});
 			if (!resp.ok) throw new Error(`Ollama search API ${resp.status}`);
 			const data = await searchJson(resp, "Ollama");

@@ -21,15 +21,31 @@ import type {
 	BackgroundModelRole,
 	CompactionSettings,
 	CustomModelOverride,
+	DisclosureKind,
 	GeneralSettings,
 	DictationSettings,
 	GraphSettings,
 	ModelsSettings,
+	PluginSourceRepo,
+	PluginSourcesSettings,
 	StudyTimeSettings,
+	SyncSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, EXTRACTION_CHUNK_TOKENS_FLOOR, MODEL_SLOTS } from "../core/settings.ts";
+import {
+	BACKGROUND_MODEL_ROLES,
+	CACHE_RETENTIONS,
+	COMPACTION_THRESHOLD_FLOOR,
+	CUSTOM_MODEL_PIN_FLOOR,
+	DISCLOSURE_KINDS,
+	EXTRACTION_CHUNK_TOKENS_FLOOR,
+	MAX_PLUGIN_SOURCES,
+	MODEL_SLOTS,
+	normalizeAndValidatePluginSourceUrl,
+	normalizePluginSourceId,
+} from "../core/settings.ts";
+export { normalizeAndValidatePluginSourceUrl };
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
@@ -84,7 +100,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** general: { autoUpdate?: boolean; studyHub?: boolean; notes?: boolean } */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -94,6 +110,18 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.studyHub !== undefined) {
+		if (typeof raw.studyHub !== "boolean") {
+			return { ok: false, error: "studyHub must be a boolean" };
+		}
+		settings.studyHub = raw.studyHub;
+	}
+	if (raw.notes !== undefined) {
+		if (typeof raw.notes !== "boolean") {
+			return { ok: false, error: "notes must be a boolean" };
+		}
+		settings.notes = raw.notes;
 	}
 	return { ok: true, settings };
 }
@@ -240,7 +268,8 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 }
 
 /** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, mdRendering? } —
+ *  proseFontSize?, codeLigatures?, sessionNameSerif?, mdRendering?,
+ *  expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
 	const raw = asRecord(body);
@@ -324,6 +353,19 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			rendering.italicColor = parsed.color ?? null;
 		}
 		if (Object.keys(rendering).length) settings.mdRendering = rendering;
+	}
+	if (raw.expandByDefault !== undefined) {
+		const stored = asRecord(raw.expandByDefault);
+		if (!stored) return { ok: false, error: "expandByDefault must be an object" };
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const [kind, open] of Object.entries(stored)) {
+			if (!(DISCLOSURE_KINDS as readonly string[]).includes(kind)) {
+				return { ok: false, error: `unknown expandByDefault kind "${kind}" (supported: ${DISCLOSURE_KINDS.join(", ")})` };
+			}
+			if (typeof open !== "boolean") return { ok: false, error: `expandByDefault.${kind} must be a boolean` };
+			expandByDefault[kind as DisclosureKind] = open;
+		}
+		settings.expandByDefault = expandByDefault;
 	}
 	return { ok: true, settings };
 }
@@ -481,13 +523,22 @@ export function parseStudyTimeSettingsBody(body: unknown): SettingsBodyResult<St
 	return { ok: true, settings };
 }
 
-/** dictation: { language?: one of Nova-3's supported language codes } */
+/** dictation: { language?: one of Nova-3's supported language codes; provider?: "deepgram" | "codex" | "antigravity" } */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.language === undefined) return { ok: true, settings: {} };
-	if (!isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
-	return { ok: true, settings: { language: raw.language } };
+	const settings: DictationSettings = {};
+	if (raw.language !== undefined) {
+		if (!isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
+		settings.language = raw.language;
+	}
+	if (raw.provider !== undefined) {
+		if (raw.provider !== "deepgram" && raw.provider !== "codex" && raw.provider !== "antigravity") {
+			return { ok: false, error: 'provider must be "deepgram", "codex", or "antigravity"' };
+		}
+		settings.provider = raw.provider;
+	}
+	return { ok: true, settings };
 }
 
 /** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
@@ -529,6 +580,75 @@ export function parseCustomModelOverridesBody(
 	return { ok: true, settings: out };
 }
 
+/** sync: { enabled?: boolean; provider?: "google-drive"; autoSync?: boolean } */
+export function parseSyncSettingsBody(body: unknown): SettingsBodyResult<SyncSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: SyncSettings = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.provider !== undefined) {
+		if (raw.provider !== "google-drive") return { ok: false, error: 'provider must be "google-drive"' };
+		settings.provider = raw.provider;
+	}
+	if (raw.autoSync !== undefined) {
+		if (typeof raw.autoSync !== "boolean") return { ok: false, error: "autoSync must be a boolean" };
+		settings.autoSync = raw.autoSync;
+	}
+	return { ok: true, settings };
+}
+
+export function parsePluginSourcesSettingsBody(body: unknown): SettingsBodyResult<PluginSourcesSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.repositories === undefined) return { ok: true, settings: {} };
+	if (!Array.isArray(raw.repositories)) {
+		return { ok: false, error: "repositories must be an array" };
+	}
+	if (raw.repositories.length > MAX_PLUGIN_SOURCES) {
+		return { ok: false, error: `repositories must have at most ${MAX_PLUGIN_SOURCES} entries` };
+	}
+	const seenUrls = new Set<string>();
+	const repositories: PluginSourceRepo[] = [];
+	for (let i = 0; i < raw.repositories.length; i++) {
+		const entry = asRecord(raw.repositories[i]);
+		if (!entry) return { ok: false, error: `repositories[${i}] must be an object` };
+		if (typeof entry.url !== "string") {
+			return { ok: false, error: `repositories[${i}].url must be a string` };
+		}
+		const validated = normalizeAndValidatePluginSourceUrl(entry.url);
+		if (!validated.ok) {
+			return { ok: false, error: `repositories[${i}].url: ${validated.error}` };
+		}
+		if (seenUrls.has(validated.url)) {
+			return { ok: false, error: `duplicate repository url: ${validated.url}` };
+		}
+		seenUrls.add(validated.url);
+		if (entry.label !== undefined && typeof entry.label !== "string") {
+			return { ok: false, error: `repositories[${i}].label must be a string` };
+		}
+		if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") {
+			return { ok: false, error: `repositories[${i}].enabled must be a boolean` };
+		}
+		if (entry.id !== undefined && typeof entry.id !== "string") {
+			return { ok: false, error: `repositories[${i}].id must be a string` };
+		}
+		const id = normalizePluginSourceId(typeof entry.id === "string" ? entry.id : undefined, validated.url);
+		const repo: PluginSourceRepo = {
+			id,
+			url: validated.url,
+			enabled: typeof entry.enabled === "boolean" ? entry.enabled : true,
+		};
+		if (typeof entry.label === "string" && entry.label.trim()) {
+			repo.label = entry.label.trim();
+		}
+		repositories.push(repo);
+	}
+	return { ok: true, settings: { repositories } };
+}
+
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
 export const SETTINGS_SECTIONS = {
@@ -542,6 +662,8 @@ export const SETTINGS_SECTIONS = {
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
 	studyTime: parseStudyTimeSettingsBody,
+	sync: parseSyncSettingsBody,
+	pluginSources: parsePluginSourcesSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

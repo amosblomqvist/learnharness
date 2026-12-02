@@ -23,9 +23,16 @@ import type {
 	SessionFindings,
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
-import type { GraphStore } from "../../core/ports.ts";
+import type {
+	GraphStore,
+	ChatOrganizationStore,
+	SourceOrganizationStore,
+	SettingsStore,
+} from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
+import { hasActiveTopicAssigns, isRestoreBlocked, registerActiveWorkProbe } from "../../core/restore-gate.ts";
+import { resolveSettings } from "../../core/settings-resolution.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
@@ -608,7 +615,6 @@ function runAuditor(
 		onStep,
 		neverSubmitted: "the auditor never submitted a review",
 		extraTools: tools,
-		maxTurns: 16,
 		prepareArguments: healStringifiedArrays,
 	});
 }
@@ -695,6 +701,12 @@ export function extractionStatuses(): RunningExtraction[] {
 	return [...runs().running.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
 
+export function hasActiveExtractions(): boolean {
+	const r = runs();
+	return r.inFlight.size > 0 || r.running.size > 0 || hasActiveTopicAssigns();
+}
+registerActiveWorkProbe("extraction", hasActiveExtractions);
+
 /** True cancellation of the in-flight run for a chat (the dock's abort
  *  button): the pending model call receives the signal — the provider
  *  cancels the request, spend stops — and the run ends like a failure:
@@ -743,6 +755,9 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  callers wire the live effective settings (extraction-UX redesign,
 	 *  2026-09-24). */
 	getChunkTokens?: () => number;
+	chatOrganizationStore?: ChatOrganizationStore;
+	sourceOrganizationStore?: SourceOrganizationStore;
+	settingsStore?: SettingsStore;
 }
 
 export interface NotesImportInput {
@@ -1096,6 +1111,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	}
 
 	async function runExtraction(chatId: string): Promise<EmissionStats> {
+		if (isRestoreBlocked()) return { nodes: 0, chains: 0 };
 		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
 		inFlight.add(chatId);
 		const t0 = performance.now();
@@ -1219,9 +1235,28 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const engine = stageEngine("extractor", deps.extractor);
 				if (engine) {
 					const allNodes = deps.graphStore.readNodes();
-					void runTopicAssign(allNodes, { topicStore: deps.topicOrganizationStore, engine })
+					const topicStore = deps.topicOrganizationStore;
+					const prevRunAt = topicStore.read().lastAutoRunAt;
+					const topicSettings = deps.settingsStore
+						? resolveSettings(deps.settingsStore.readSettings()).graph.topics
+						: undefined;
+					void runTopicAssign(allNodes, {
+						topicStore,
+						engine,
+						chatStore: deps.chatStore,
+						chatOrganizationStore: deps.chatOrganizationStore,
+						sourceOrganizationStore: deps.sourceOrganizationStore,
+						graphStore: deps.graphStore,
+						topicSettings,
+						mode: "delta",
+					})
 						.then((count) => {
-							if (count !== null) {
+							if (isRestoreBlocked()) return;
+							if (count !== null && topicStore.read().lastAutoRunAt !== prevRunAt) {
+								settleGraphLayout(deps.graphStore, {
+									topicStore,
+									resetAnchors: false,
+								});
 								emit("topics-changed", {});
 								emit("sources-changed", {});
 							}
@@ -1414,9 +1449,28 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				const engine = stageEngine("extractor", deps.extractor);
 				if (engine) {
 					const allNodes = deps.graphStore.readNodes();
-					void runTopicAssign(allNodes, { topicStore: deps.topicOrganizationStore, engine })
+					const topicStore = deps.topicOrganizationStore;
+					const prevRunAt = topicStore.read().lastAutoRunAt;
+					const topicSettings = deps.settingsStore
+						? resolveSettings(deps.settingsStore.readSettings()).graph.topics
+						: undefined;
+					void runTopicAssign(allNodes, {
+						topicStore,
+						engine,
+						chatStore: deps.chatStore,
+						chatOrganizationStore: deps.chatOrganizationStore,
+						sourceOrganizationStore: deps.sourceOrganizationStore,
+						graphStore: deps.graphStore,
+						topicSettings,
+						mode: "delta",
+					})
 						.then((count) => {
-							if (count !== null) {
+							if (isRestoreBlocked()) return;
+							if (count !== null && topicStore.read().lastAutoRunAt !== prevRunAt) {
+								settleGraphLayout(deps.graphStore, {
+									topicStore,
+									resetAnchors: false,
+								});
 								emit("topics-changed", {});
 								emit("sources-changed", {});
 							}
@@ -1438,6 +1492,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	/** Every explicit import processes the whole file. Identity, source digest,
 	 * auditor and usage history remain source-scoped; this is not exactly-once. */
 	async function importNotes(input: NotesImportInput): Promise<EmissionStats> {
+		if (isRestoreBlocked()) throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, "Restore in progress");
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");

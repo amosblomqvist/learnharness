@@ -2,7 +2,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { z } from "zod";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { validatePluginSchema } from "../core/plugin-validation.ts";
 import { createPluginQuestionParameters, preparePluginQuestionType } from "../core/plugin-questions.ts";
@@ -10,11 +12,15 @@ import type { PluginQuestionVariant } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
 import { preparePluginProblemType, createPluginProblemParameters, type NativePluginProblemDefinition } from "../core/plugin-problems.ts";
 import type { NativePluginProblemContribution } from "../agent/plugin-problem-tools.ts";
-import type { PluginAgentKind, PluginBackendContext, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginToolContext, PluginTools } from "../core/plugins.ts";
+import type { PluginAgentKind, PluginBackendContext, PluginBackendDocumentService, PluginBackendModule, PluginCleanup, PluginFrontendContext, PluginInfo, PluginInference, PluginInstructions, PluginLearningData, PluginManifest, PluginNotification, PluginSubagentService, PluginToolContext, PluginTools, PluginWebService } from "../core/plugins.ts";
 import type { PluginAgentService } from "../core/plugin-agents.ts";
 import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
+import { PLUGIN_MODE_ID_PATTERN, preparePluginMode } from "../core/plugin-modes.ts";
+import type { PluginModeMetadata, PluginWorkspaceCreateContext } from "../core/plugins.ts";
+import { parseWorkspaceId, parseWorkspaceTitle, resolveWorkspaceAvailability, type WorkspaceAvailability, type WorkspaceDeletionJournalEntry, type WorkspaceId, type WorkspaceReconciliation, type WorkspaceRecord } from "../core/workspaces.ts";
+import type { PluginWorkspaceStateStore } from "../core/ports.ts";
 
 /** Expected host/transport failure. Exceptions thrown by plugin handlers stay ordinary 500 errors. */
 export class PluginHostError extends Error {
@@ -42,6 +48,9 @@ export interface PluginHostDependencies {
 	createServices(info: { manifest: PluginManifest; directory: string; dataDirectory: string; signal: AbortSignal; cleanup: (fn: PluginCleanup) => void }): {
 		learning: PluginLearningData; inference: PluginInference; agents: PluginAgentService; workers: PluginWorkerService;
 		createBackgroundTool: PluginBackendContext["createBackgroundTool"];
+		web?: PluginWebService;
+		subagents?: PluginSubagentService;
+		documents?: PluginBackendDocumentService;
 	};
 	/** One process-wide pure converter; no backend services are needed for uploads. */
 	convertDocument?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
@@ -50,6 +59,22 @@ export interface PluginHostDependencies {
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
 	/** Startup installation/recovery failures, including failures before a package directory exists. */
 	installationErrors?: Record<string, string>;
+	workspaces?: {
+		create(input: { pluginId: string; modeId: string; title: string }): WorkspaceRecord;
+		read(id: WorkspaceId): WorkspaceRecord | null;
+		rename(id: WorkspaceId, title: string): WorkspaceRecord;
+		delete(id: WorkspaceId): void;
+		inspect?(): WorkspaceReconciliation;
+		recoverOrphan?(id: WorkspaceId): void;
+		removeMissingReference?(id: WorkspaceId): void;
+		readDeletionJournal?(): WorkspaceDeletionJournalEntry[];
+		recordPendingDeletion?(entry: WorkspaceDeletionJournalEntry): void;
+		clearPendingDeletion?(id: WorkspaceId): void;
+	};
+	workspaceStateStore?: PluginWorkspaceStateStore;
+	onWorkspaceDeleted?: (id: WorkspaceId) => void;
+	onWorkspaceChanged?: () => void;
+	onApproveCommunityPlugin?: (id: string, revision: string) => void | Promise<void>;
 }
 interface Instructions { agents: Set<PluginAgentKind>; text: string }
 interface Tools { agents: Set<PluginAgentKind>; create: PluginTools["create"] }
@@ -78,6 +103,8 @@ interface Activation {
 	tools: Set<Tools>;
 	questions: Map<string, QuestionDefinition>;
 	problems: Map<string, NativePluginProblemDefinition>;
+	modes: Map<string, { metadata: PluginModeMetadata; initializeWorkspace: (context: PluginWorkspaceCreateContext) => void | Promise<void> }>;
+	dataDirectory: string;
 	ready: boolean;
 }
 interface Package {
@@ -176,11 +203,103 @@ const mimeTypes: Record<string, string> = {
 	".woff": "font/woff", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
 };
 
+const TrustedPluginsSchema = z.object({
+	version: z.literal(1),
+	approved: z.record(z.string(), z.object({
+		revision: z.string().min(1),
+		approvedAt: z.string(),
+	})),
+});
+
+interface LhPluginBackendGlobal {
+	__lhLoadedPluginBackends?: Map<string, string>;
+}
+
+function loadedPluginBackends(): Map<string, string> {
+	const g = globalThis as typeof globalThis & LhPluginBackendGlobal;
+	return (g.__lhLoadedPluginBackends ??= new Map<string, string>());
+}
+
+export function trustedPluginsPathFor(pluginDirectory: string): string {
+	return path.resolve(/* turbopackIgnore: true */ pluginDirectory, "..", "sync", "trusted-plugins.json");
+}
+
+export function readTrustedCommunityRevisions(trustFile: string): Record<string, string> {
+	try {
+		const stat = fs.lstatSync(/* turbopackIgnore: true */ trustFile);
+		if (stat.isSymbolicLink() || !stat.isFile()) return {};
+		const raw = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ trustFile, "utf8"));
+		const parsed = TrustedPluginsSchema.safeParse(raw);
+		if (!parsed.success) return {};
+		const out: Record<string, string> = Object.create(null);
+		for (const [id, entry] of Object.entries(parsed.data.approved)) {
+			out[id] = entry.revision;
+		}
+		return out;
+	} catch {
+		return {};
+	}
+}
+
+export function recordTrustedCommunityPlugin(trustFile: string, id: string, revision: string): void {
+	const syncDir = path.dirname(trustFile);
+	try {
+		const dirStat = fs.lstatSync(/* turbopackIgnore: true */ syncDir);
+		if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+			throw new PluginHostError(500, "Unsafe sync trust directory");
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (error instanceof PluginHostError) throw error;
+			throw new PluginHostError(500, "Unsafe sync trust directory");
+		}
+	}
+	let data: z.infer<typeof TrustedPluginsSchema> = { version: 1, approved: {} };
+	let fileExists = false;
+	try {
+		const stat = fs.lstatSync(/* turbopackIgnore: true */ trustFile);
+		if (stat.isSymbolicLink() || !stat.isFile()) {
+			throw new PluginHostError(500, "Unsafe trusted-plugins.json");
+		}
+		fileExists = true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			if (error instanceof PluginHostError) throw error;
+			throw new PluginHostError(500, "Unsafe trusted-plugins.json");
+		}
+	}
+	if (fileExists) {
+		try {
+			const parsed = TrustedPluginsSchema.safeParse(JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ trustFile, "utf8")));
+			if (!parsed.success) throw new PluginHostError(500, "Corrupt trusted-plugins.json");
+			data = parsed.data;
+		} catch (error) {
+			if (error instanceof PluginHostError) throw error;
+			throw new PluginHostError(500, "Corrupt trusted-plugins.json");
+		}
+	}
+	data.approved[id] = { revision, approvedAt: new Date().toISOString() };
+	fs.mkdirSync(syncDir, { recursive: true });
+	writeFileAtomicSync(trustFile, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+export function computeCommunityPluginRevision(rootDirectory: string, id: string, appVersion: string): string {
+	return snapshot(rootDirectory, id, appVersion, "community").info.revision;
+}
+
 /** Injectable, trusted-local-code host. Importing this module does no IO. */
 export function createPluginHost(deps: PluginHostDependencies) {
 	// Installed packages/state are runtime inputs, not build-time dependencies.
 	const directory = path.resolve(/* turbopackIgnore: true */ deps.directory);
 	const stateFile = path.resolve(/* turbopackIgnore: true */ directory, "..", "plugins-state.json");
+	const trustFile = trustedPluginsPathFor(directory);
+	const approveCommunityPlugin = async (id: string, revision: string): Promise<void> => {
+		if (deps.onApproveCommunityPlugin) {
+			await deps.onApproveCommunityPlugin(id, revision);
+			return;
+		}
+		recordTrustedCommunityPlugin(trustFile, id, revision);
+	};
 	const core = deps.core ? { ...deps.core, ids: Object.freeze([...deps.core.ids]) } : undefined;
 	const coreIds = new Set(core?.ids ?? []);
 	if (core && (coreIds.size !== core.ids.length || core.ids.some(id => typeof id !== "string" || !PLUGIN_ID_PATTERN.test(id)))) throw new Error("Invalid core plugin catalog");
@@ -216,6 +335,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		activation.tools.clear();
 		activation.questions.clear();
 		activation.problems.clear();
+		activation.modes.clear();
 		activation.controller.abort();
 		const failures: string[] = [];
 		for (const cleanup of activation.cleanups.splice(0).reverse()) {
@@ -229,8 +349,32 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			pkg.info.status = "error";
 			return;
 		}
+		if (pkg.info.origin === "community") {
+			const trusted = readTrustedCommunityRevisions(trustFile);
+			if (!pkg.info.revision || trusted[pkg.info.id] !== pkg.info.revision) {
+				pkg.info.status = "error";
+				pkg.info.error = "Community plugin approval required: re-enable this plugin in Settings → Community plugins to trust and activate it.";
+				return;
+			}
+		}
+		if (pkg.info.manifest.backend) {
+			try {
+				const entry = regularFile(pkg.directory, pkg.info.manifest.backend);
+				const loadedRevision = loadedPluginBackends().get(`${pkg.info.id}:${entry}`);
+				if (loadedRevision !== undefined && loadedRevision !== pkg.info.revision) {
+					pkg.restart = "Restart required: plugin backend code changed since it was loaded";
+					pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
+					pkg.info.status = "error";
+					return;
+				}
+			} catch (e) {
+				pkg.info.status = "error";
+				pkg.info.error = errorText(e);
+				return;
+			}
+		}
 		const manifest = pkg.info.manifest;
-		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false };
+		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), modes: new Map(), dataDirectory: "", ready: false };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
 		const cleanup = (fn: PluginCleanup) => {
@@ -241,12 +385,70 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		try {
 			if (manifest.backend) {
 				pluginRoot(pkg.rootDirectory);
-				const dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
+				activation.dataDirectory = safePluginDataDirectory(directory, manifest.id, coreData, true)!;
+				const dataDirectory = activation.dataDirectory;
 				const services = deps.createServices({ manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup });
 				cleanup(() => services.agents.dispose());
 				cleanup(() => services.workers.dispose());
+				const defaultWebService: PluginWebService = {
+					status: () => ({ available: false, engine: null, reason: "Web service is unavailable" }),
+					async search() { throw new Error("Web search service is unavailable"); },
+					async fetch() { throw new Error("Web fetch service is unavailable"); },
+				};
+				const defaultSubagentService: PluginSubagentService = {
+					async readPdf() { throw new Error("Subagent PDF service is unavailable"); },
+					async research() { throw new Error("Subagent research service is unavailable"); },
+				};
+				const defaultDocumentService: PluginBackendDocumentService = {
+					async extractPdfText() { throw new Error("Document extraction service is unavailable"); },
+				};
+				const webSource = services.web ?? defaultWebService;
+				const subagentsSource = services.subagents ?? defaultSubagentService;
+				const documentsSource = services.documents ?? defaultDocumentService;
+				const combineSignal = (caller?: AbortSignal) =>
+					caller ? AbortSignal.any([activation.controller.signal, caller]) : activation.controller.signal;
+				const web: PluginWebService = {
+					status() { requireLive(); return webSource.status(); },
+					async search(query, count, options) {
+						requireLive();
+						const signal = combineSignal(options?.signal);
+						signal.throwIfAborted();
+						return webSource.search(query, count, { ...options, signal });
+					},
+					async fetch(url, options) {
+						requireLive();
+						const signal = combineSignal(options?.signal);
+						signal.throwIfAborted();
+						return webSource.fetch(url, { ...options, signal });
+					},
+				};
+				const subagents: PluginSubagentService = {
+					async readPdf(input) {
+						requireLive();
+						const signal = combineSignal(input?.signal);
+						signal.throwIfAborted();
+						return subagentsSource.readPdf({ ...input, signal });
+					},
+					async research(input) {
+						requireLive();
+						const signal = combineSignal(input?.signal);
+						signal.throwIfAborted();
+						return subagentsSource.research({ ...input, signal });
+					},
+				};
+				const documents: PluginBackendDocumentService = {
+					async extractPdfText(filePath, options) {
+						requireLive();
+						const signal = combineSignal(options?.signal);
+						signal.throwIfAborted();
+						return documentsSource.extractPdfText(filePath, { ...options, signal });
+					},
+				};
 				const ctx: PluginBackendContext = {
 					manifest, directory: pkg.directory, dataDirectory, signal: activation.controller.signal, cleanup, ...services,
+					web,
+					subagents,
+					documents,
 					createBackgroundTool(context, definition) { requireLive(); return services.createBackgroundTool(context, definition); },
 					registerInstructions(contribution: PluginInstructions) {
 						requireLive();
@@ -294,6 +496,18 @@ export function createPluginHost(deps: PluginHostDependencies) {
 							if (activation.ready && live(pkg, activation)) change();
 						};
 					},
+					registerMode(definition) {
+						requireLive();
+						const registered = preparePluginMode(definition, manifest.id);
+						if (activation.modes.has(registered.metadata.id)) throw new Error(`Duplicate plugin mode: ${registered.metadata.id}`);
+						activation.modes.set(registered.metadata.id, registered);
+						if (activation.ready) change();
+						return () => {
+							if (activation.modes.get(registered.metadata.id) !== registered) return;
+							activation.modes.delete(registered.metadata.id);
+							if (activation.ready && live(pkg, activation)) change();
+						};
+					},
 					handle(name, handler) {
 						requireLive();
 						if (!operationId.test(name) || typeof handler !== "function") throw new Error("Invalid plugin operation id or handler");
@@ -331,6 +545,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 					const loader = nativeRequire(sidecar) as { load(filename: string): PluginBackendModule };
 					pkg.backend = loader.load(entry);
 					if (!pkg.backend || typeof pkg.backend.activate !== "function") throw new Error("Plugin backend must export activate(context)");
+					loadedPluginBackends().set(`${manifest.id}:${entry}`, pkg.info.revision);
 				}
 				const returned = await pkg.backend.activate(ctx);
 				if (returned !== undefined) cleanup(returned);
@@ -338,8 +553,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (!live(pkg, activation)) { await deactivate(pkg); pkg.info.status = "disabled"; return; }
 			activation.ready = true;
 			pkg.info.status = "active";
-			delete pkg.contributionWarning;
-			delete pkg.info.error;
+			if (pkg.contributionWarning) pkg.info.error = pkg.contributionWarning;
+			else delete pkg.info.error;
 		} catch (e) {
 			const failures = await deactivate(pkg);
 			pkg.info.status = "error";
@@ -347,7 +562,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 	}
 
-	async function discover(state: State): Promise<void> {
+	async function discover(state: State, approvedRevisions?: Record<string, string>): Promise<void> {
 		const installationErrors = deps.installationErrors ?? {};
 		const failed = (id: string) => Object.hasOwn(installationErrors, id);
 		const communityIds = fs.readdirSync(/* turbopackIgnore: true */ directory).filter(id => {
@@ -361,17 +576,18 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
 			let candidate: Package;
 			try {
-				if (failed(id)) throw new Error(`Plugin startup failed: ${installationErrors[id]}`);
 				if (origin === "core") pluginRoot(core!.directory);
 				candidate = snapshot(root, id, deps.appVersion, origin);
+				if (failed(id)) candidate.contributionWarning = installationErrors[id];
 			} catch (e) {
-				candidate = { rootDirectory: root, directory: origin === "core" ? root : path.join(/* turbopackIgnore: true */ root, "dist"), files: new Map(), info: { id, origin, enabled: false, status: "error", error: errorText(e), revision: "" }, blocked: true };
+				const errorMsg = failed(id) ? `Plugin startup failed: ${installationErrors[id]}` : errorText(e);
+				candidate = { rootDirectory: root, directory: origin === "core" ? root : path.join(/* turbopackIgnore: true */ root, "dist"), files: new Map(), info: { id, origin, enabled: false, status: "error", error: errorMsg, revision: "" }, blocked: true };
 			}
 			const current = packages.get(id);
 			// An unbuilt/invalid package has never admitted executable code. Its
 			// first valid build is ordinary discovery, not a code reload.
 			if (current && !(current.blocked && !current.info.manifest)) {
-				if (failed(id)) {
+				if (failed(id) && candidate.blocked) {
 					await deactivate(current); current.blocked = true; current.info.status = "error";
 					current.info.error = candidate.info.error;
 				} else if (candidate.info.revision !== current.info.revision || candidate.info.error !== undefined) {
@@ -382,13 +598,118 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			}
 			candidate.info.enabled = state.enabled[id] === true;
 			packages.set(id, candidate);
-			if (candidate.info.enabled && !candidate.blocked) await activate(candidate);
+			if (approvedRevisions && Object.hasOwn(approvedRevisions, id) && candidate.info.revision !== approvedRevisions[id]) {
+				candidate.blocked = true;
+				candidate.info.status = "error";
+				candidate.info.error = "Community plugin package changed during approval; re-enable to trust the current version.";
+			} else if (candidate.info.enabled && !candidate.blocked) {
+				await activate(candidate);
+			}
 		}
 		for (const [id, pkg] of packages) if (!ids.has(id)) {
 			pkg.restart = "Restart required: plugin package removed";
 			pkg.info.error = [pkg.restart, pkg.contributionWarning].filter(Boolean).join("; ");
 		}
 	}
+	const inMemoryJournal = new Map<WorkspaceId, WorkspaceDeletionJournalEntry>();
+
+	function getJournalEntries(): WorkspaceDeletionJournalEntry[] {
+		if (deps.workspaces?.readDeletionJournal) {
+			try {
+				return deps.workspaces.readDeletionJournal();
+			} catch {
+				return [...inMemoryJournal.values()];
+			}
+		}
+		return [...inMemoryJournal.values()];
+	}
+
+	function recordJournal(entry: WorkspaceDeletionJournalEntry): void {
+		inMemoryJournal.set(entry.workspaceId, entry);
+		if (deps.workspaces?.recordPendingDeletion) {
+			try {
+				deps.workspaces.recordPendingDeletion(entry);
+			} catch (error) {
+				console.warn(`[plugin-host] failed to persist deletion journal for ${entry.workspaceId}: ${errorText(error)}`);
+			}
+		}
+	}
+
+	function clearJournal(id: WorkspaceId): void {
+		inMemoryJournal.delete(id);
+		if (deps.workspaces?.clearPendingDeletion) {
+			try {
+				deps.workspaces.clearPendingDeletion(id);
+			} catch (error) {
+				console.warn(`[plugin-host] failed to clear deletion journal for ${id}: ${errorText(error)}`);
+			}
+		}
+	}
+
+	async function deleteWorkspaceInternal(id: WorkspaceId, existingEntry?: WorkspaceDeletionJournalEntry): Promise<void> {
+		const pendingEntry = existingEntry ?? getJournalEntries().find((e) => e.workspaceId === id);
+		const workspace = deps.workspaces?.read(id);
+
+		if (!workspace && !pendingEntry) {
+			// Workspace record not found and no deletion was in progress.
+			// Clean up any dangling placement in directory.
+			if (deps.onWorkspaceDeleted) {
+				try { deps.onWorkspaceDeleted(id); } catch { /* ignore */ }
+			}
+			throw new PluginHostError(404, "Workspace not found");
+		}
+
+		const pluginId = workspace ? workspace.pluginId : pendingEntry!.pluginId;
+		let stage: "started" | "state-deleted" | "metadata-deleted" = pendingEntry ? pendingEntry.stage : "started";
+
+		if (!pendingEntry) {
+			recordJournal({ workspaceId: id, pluginId, stage: "started", startedAt: new Date().toISOString() });
+		}
+
+		let stateRemoved = stage === "state-deleted" || stage === "metadata-deleted";
+		if (!stateRemoved) {
+			const dataDirectory = safePluginDataDirectory(directory, pluginId, coreData, false);
+			if (deps.workspaceStateStore && dataDirectory) {
+				try {
+					deps.workspaceStateStore.remove(dataDirectory, id);
+					stateRemoved = true;
+					stage = "state-deleted";
+					recordJournal({ workspaceId: id, pluginId, stage: "state-deleted", startedAt: pendingEntry?.startedAt || new Date().toISOString() });
+				} catch (error) {
+					throw new PluginHostError(500, `Failed to delete plugin workspace state: ${errorText(error)} (workspace metadata remains intact)`);
+				}
+			} else {
+				stateRemoved = true;
+				stage = "state-deleted";
+				recordJournal({ workspaceId: id, pluginId, stage: "state-deleted", startedAt: pendingEntry?.startedAt || new Date().toISOString() });
+			}
+		}
+
+		let metadataRemoved = stage === "metadata-deleted";
+		if (!metadataRemoved) {
+			try {
+				deps.workspaces!.delete(id);
+				metadataRemoved = true;
+				stage = "metadata-deleted";
+				recordJournal({ workspaceId: id, pluginId, stage: "metadata-deleted", startedAt: pendingEntry?.startedAt || new Date().toISOString() });
+				deps.onWorkspaceChanged?.();
+			} catch (error) {
+				const stateNote = stateRemoved ? " (plugin state was already deleted; metadata remains)" : "";
+				throw new PluginHostError(500, `Failed to delete workspace metadata: ${errorText(error)}${stateNote}`);
+			}
+		}
+
+		if (deps.onWorkspaceDeleted) {
+			try {
+				deps.onWorkspaceDeleted(id);
+			} catch (error) {
+				throw new PluginHostError(500, `Failed to remove workspace placement from directory: ${errorText(error)} (workspace metadata and state were deleted)`);
+			}
+		}
+
+		clearJournal(id);
+	}
+
 	async function initializeInternal(): Promise<void> {
 		assertOpen();
 		if (initialized) return;
@@ -396,6 +717,16 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		fs.mkdirSync(directory, { recursive: true });
 		if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw new Error("Unsafe plugins directory");
 		await discover(state);
+		if (deps.workspaces) {
+			const pendingJournal = getJournalEntries();
+			for (const entry of pendingJournal) {
+				try {
+					await deleteWorkspaceInternal(entry.workspaceId, entry);
+				} catch (error) {
+					console.warn(`[plugin-host] failed to resume interrupted deletion for workspace ${entry.workspaceId}: ${errorText(error)}`);
+				}
+			}
+		}
 		initialized = true; change();
 	}
 
@@ -543,6 +874,168 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			assertOpen();
 			return [...packages.values()].map(({ info }) => ({ ...info, ...(info.manifest ? { manifest: { ...info.manifest } } : {}) })).sort((a, b) => a.id.localeCompare(b.id));
 		},
+		modes(): PluginModeMetadata[] {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			return [...packages.values()].flatMap(pkg => {
+				const activation = pkg.activation;
+				if (!pkg.info.enabled || pkg.restart || !activation?.ready || !live(pkg, activation)) return [];
+				return [...activation.modes.values()].map(mode => ({ ...mode.metadata }));
+			}).sort((a, b) => a.name.localeCompare(b.name) || a.pluginId.localeCompare(b.pluginId) || a.id.localeCompare(b.id));
+		},
+		workspaceAvailability(workspace: WorkspaceRecord) {
+			const snapshots = [...packages.values()].map(candidate => ({
+				id: candidate.info.id,
+				enabled: candidate.info.enabled && !!candidate.activation?.ready && !candidate.restart,
+				modeIds: candidate.activation?.ready ? [...candidate.activation.modes.keys()] : [],
+			}));
+			return resolveWorkspaceAvailability(workspace, snapshots);
+		},
+		async createWorkspace(input: { pluginId: string; modeId: string; title?: string }): Promise<WorkspaceRecord> {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace creation is unavailable");
+			if (!input || typeof input !== "object" || typeof input.pluginId !== "string" || !PLUGIN_ID_PATTERN.test(input.pluginId)
+				|| typeof input.modeId !== "string" || !PLUGIN_MODE_ID_PATTERN.test(input.modeId)) throw new PluginHostError(400, "Invalid workspace mode identity");
+			const pkg = packages.get(input.pluginId), activation = pkg?.activation;
+			if (!pkg || !pkg.info.enabled || pkg.restart || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
+			const mode = activation.modes.get(input.modeId);
+			if (!mode) throw new PluginHostError(404, "Mode is not registered or available");
+			let title: string;
+			try { title = parseWorkspaceTitle(input.title ?? mode.metadata.name); } catch (error) { throw new PluginHostError(400, error instanceof Error ? error.message : "Invalid workspace title"); }
+			const workspace = deps.workspaces.create({ pluginId: pkg.info.id, modeId: mode.metadata.id, title });
+			try {
+				const signal = activation.controller.signal;
+				signal.throwIfAborted();
+				await mode.initializeWorkspace(Object.freeze({
+					workspace: Object.freeze({ ...workspace }), signal,
+					storage: deps.workspaceStateStore?.open(activation.dataDirectory, workspace.id) ?? (() => { throw new PluginHostError(503, "Plugin workspace state storage is unavailable"); })(),
+				}));
+				if (!live(pkg, activation) || activation.modes.get(input.modeId) !== mode) throw new PluginHostError(409, "Mode became unavailable during workspace creation");
+				deps.onWorkspaceChanged?.();
+				return workspace;
+			} catch (error) {
+				const rollbackErrors: string[] = [];
+				let recordDeleted = false;
+				try { deps.workspaceStateStore?.remove(activation.dataDirectory, workspace.id); }
+				catch (rollbackError) { rollbackErrors.push(`state namespace rollback failed: ${errorText(rollbackError)}`); }
+				if (!rollbackErrors.length) {
+					try {
+						deps.workspaces.delete(workspace.id);
+						recordDeleted = true;
+					}
+					catch (rollbackError) { rollbackErrors.push(`host record rollback failed: ${errorText(rollbackError)}`); }
+				}
+				if (!recordDeleted) {
+					try { deps.onWorkspaceChanged?.(); } catch { /* ignore */ }
+				}
+				throw new PluginHostError(500, `Workspace initialization failed (${workspace.id}): ${errorText(error)}${rollbackErrors.length ? `; rollback diagnostics: ${rollbackErrors.join("; ")}${rollbackErrors.some(item => item.startsWith("state namespace")) ? "; host record rollback was skipped to preserve the workspace identity" : ""}; workspace remains identifiable for recovery` : "; workspace record and plugin state namespace were rolled back"}`);
+			}
+		},
+		workspaceState(idValue: string, key: string, operation: "get" | "set" | "delete", value?: unknown): { found: boolean; value?: unknown } {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
+			let id: WorkspaceId;
+			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
+			if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(key)) throw new PluginHostError(400, "Invalid workspace state key");
+			const workspace = deps.workspaces.read(id);
+			if (!workspace) throw new PluginHostError(404, "Workspace not found");
+			const pkg = packages.get(workspace.pluginId), activation = pkg?.activation;
+			if (!pkg || !pkg.info.enabled || pkg.restart || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Workspace plugin is disabled or unavailable");
+			if (!activation.modes.has(workspace.modeId)) throw new PluginHostError(409, "Workspace mode is unavailable");
+			const storage = deps.workspaceStateStore?.open(activation.dataDirectory, id);
+			if (!storage) throw new PluginHostError(503, "Plugin workspace state storage is unavailable");
+			if (operation === "get") { const stored = storage.get(key); return stored === undefined ? { found: false } : { found: true, value: stored }; }
+			if (operation === "set") { storage.set(key, value); return { found: true }; }
+			storage.delete(key); return { found: false };
+		},
+		getWorkspace(idValue: string): { workspace: WorkspaceRecord; availability: WorkspaceAvailability } {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
+			let id: WorkspaceId;
+			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
+			const workspace = deps.workspaces.read(id);
+			if (!workspace) throw new PluginHostError(404, "Workspace not found");
+			const availability = this.workspaceAvailability(workspace);
+			return { workspace, availability };
+		},
+		renameWorkspace(idValue: string, title: string): WorkspaceRecord {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace metadata is unavailable");
+			let id: WorkspaceId;
+			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
+			if (!deps.workspaces.read(id)) throw new PluginHostError(404, "Workspace not found");
+			try {
+				const workspace = deps.workspaces.rename(id, parseWorkspaceTitle(title));
+				deps.onWorkspaceChanged?.();
+				return workspace;
+			}
+			catch (error) { if (error instanceof PluginHostError) throw error; throw new PluginHostError(400, error instanceof Error ? error.message : "Invalid workspace title"); }
+		},
+		async deleteWorkspace(idValue: string): Promise<void> {
+			assertOpen();
+			if (!initialized) throw new PluginHostError(503, "Plugin host is not initialized");
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
+			let id: WorkspaceId;
+			try { id = parseWorkspaceId(idValue); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
+			await deleteWorkspaceInternal(id);
+		},
+		inspectWorkspaces(): WorkspaceReconciliation & { interruptedDeletions: WorkspaceDeletionJournalEntry[] } {
+			assertOpen();
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
+			const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
+			const journal = getJournalEntries();
+			return {
+				...reconciliation,
+				interruptedDeletions: journal,
+			};
+		},
+		async recoverWorkspace(input: { id: string; action: "recover-orphan" | "remove-missing-reference" | "resume-deletion" }): Promise<{ ok: boolean; message: string; reconciliation: WorkspaceReconciliation }> {
+			assertOpen();
+			if (!deps.workspaces) throw new PluginHostError(503, "Workspace storage is unavailable");
+			let id: WorkspaceId;
+			try { id = parseWorkspaceId(input.id); } catch { throw new PluginHostError(400, "Invalid workspace ID"); }
+
+			switch (input.action) {
+				case "recover-orphan": {
+					if (!deps.workspaces.recoverOrphan) throw new PluginHostError(501, "Orphan recovery is not supported");
+					try {
+						deps.workspaces.recoverOrphan(id);
+						deps.onWorkspaceChanged?.();
+						const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
+						return { ok: true, message: `Orphan workspace ${id} successfully recovered`, reconciliation };
+					} catch (error) {
+						throw new PluginHostError(400, error instanceof Error ? error.message : "Failed to recover orphan workspace");
+					}
+				}
+				case "remove-missing-reference": {
+					if (!deps.workspaces.removeMissingReference) throw new PluginHostError(501, "Missing reference removal is not supported");
+					try {
+						deps.workspaces.removeMissingReference(id);
+						if (deps.onWorkspaceDeleted) {
+							try { deps.onWorkspaceDeleted(id); } catch { /* ignore */ }
+						}
+						deps.onWorkspaceChanged?.();
+						const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
+						return { ok: true, message: `Missing reference for workspace ${id} successfully removed`, reconciliation };
+					} catch (error) {
+						throw new PluginHostError(400, error instanceof Error ? error.message : "Failed to remove missing reference");
+					}
+				}
+				case "resume-deletion": {
+					await deleteWorkspaceInternal(id);
+					const reconciliation = deps.workspaces.inspect ? deps.workspaces.inspect() : { orphanIds: [], missingIds: [], invalidOrphanIds: [], invalidRecordIds: [], unreadableRecordIds: [] };
+					return { ok: true, message: `Interrupted deletion for workspace ${id} successfully completed`, reconciliation };
+				}
+				default: {
+					const action = typeof input === "object" && input !== null && "action" in input ? String((input as { action: unknown }).action) : String(input);
+					throw new PluginHostError(400, `Unknown recovery action: ${action}`);
+				}
+			}
+		},
 		setEnabled(id: string, enabled: boolean): Promise<void> {
 			// Let a cooperative in-flight activation finish so queued teardown cannot deadlock.
 			if (!enabled) {
@@ -553,24 +1046,50 @@ export function createPluginHost(deps: PluginHostDependencies) {
 				assertOpen(); await initializeInternal();
 				if (!PLUGIN_ID_PATTERN.test(id) || typeof enabled !== "boolean") throw new PluginHostError(400, "Invalid plugin enable request");
 				const pkg = get(id);
-				const state = readState(stateFile); // Recheck before overwriting externally changed state.
-				state.enabled[id] = enabled; writeState(stateFile, state);
-				if (enabled && pkg.activation?.ready) return;
-				pkg.info.enabled = enabled;
-				if (!enabled) {
+				if (enabled) {
+					let approvedRevisions: Record<string, string> | undefined;
+					if (pkg.info.origin === "community") {
+						let candidate: Package | undefined;
+						try {
+							candidate = (pkg.blocked && !pkg.info.manifest)
+								? snapshot(pkg.rootDirectory, id, deps.appVersion, "community")
+								: pkg;
+						} catch {
+							candidate = undefined;
+						}
+						if (candidate && !candidate.blocked && !candidate.restart && candidate.info.revision.length > 0) {
+							await approveCommunityPlugin(id, candidate.info.revision);
+							approvedRevisions = { [id]: candidate.info.revision };
+						}
+					}
+					const state = readState(stateFile); // Recheck before overwriting externally changed state.
+					state.enabled[id] = true; writeState(stateFile, state);
+					if (pkg.activation?.ready) return;
+					pkg.info.enabled = true;
+					// Discover edits BEFORE first native evaluation or reactivation.
+					await discover(state, approvedRevisions);
+					const current = get(id);
+					if (current === pkg) await activate(current);
+				} else {
+					const state = readState(stateFile); // Recheck before overwriting externally changed state.
+					state.enabled[id] = false; writeState(stateFile, state);
+					pkg.info.enabled = false;
 					delete pkg.contributionWarning;
 					const failures = await deactivate(pkg);
 					pkg.info.status = failures.length || pkg.blocked ? "error" : "disabled";
-					pkg.info.error = failures.length ? `Cleanup: ${failures.join("; ")}` : pkg.restart ?? (pkg.blocked ? pkg.info.error : undefined);
-				} else {
-					// Discover edits BEFORE first native evaluation or reactivation.
-					await discover(state);
-					await activate(pkg);
+					pkg.info.error = failures.length ? `Cleanup: ${failures.join("; ")}` : (pkg.restart || (pkg.blocked ? pkg.info.error : undefined));
 				}
 				change();
+				deps.onWorkspaceChanged?.();
 			});
 		},
-		refresh: () => enqueue(async () => { assertOpen(); await initializeInternal(); await discover(readState(stateFile)); change(); }),
+		refresh: () => enqueue(async () => {
+			assertOpen();
+			await initializeInternal();
+			await discover(readState(stateFile));
+			change();
+			deps.onWorkspaceChanged?.();
+		}),
 		async call(id: string, operation: string, input?: unknown): Promise<unknown> {
 			assertOpen();
 			const pkg = get(id), activation = pkg.activation;
@@ -604,7 +1123,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			if (!pkg.info.enabled || pkg.info.status !== "active" || !manifest || pkg.blocked) throw new PluginHostError(409, "Plugin assets are disabled or unavailable");
 			if (!segments.length || !segments.every(safeSegment)) throw new PluginHostError(400, "Invalid plugin asset path");
 			const file = segments.join("/");
-			if (!(segments.length === 1 && (file === manifest.main || file === manifest.styles)) && !(segments.length > 1 && segments[0] === "assets")) throw new PluginHostError(404, "Plugin asset is not allowlisted");
+			if (!(segments.length === 1 && (file === manifest.main || file === manifest.styles || (manifest.image && file === manifest.image))) && !(segments.length > 1 && segments[0] === "assets")) throw new PluginHostError(404, "Plugin asset is not allowlisted");
 			if (segments.some(s => s === "data") || file === manifest.backend) throw new PluginHostError(404, "Private plugin file");
 			try {
 				if (pkg.info.origin === "core") pluginRoot(core!.directory);
@@ -613,6 +1132,33 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const bytes = pkg.files.get(file);
 			if (!bytes) throw new PluginHostError(404, "Unknown plugin asset");
 			return { bytes: Uint8Array.from(bytes), contentType: mimeTypes[path.extname(file).toLowerCase()] ?? "application/octet-stream" };
+		},
+		readme(id: string): string | null {
+			assertOpen();
+			const pkg = packages.get(id);
+			if (!pkg) throw new PluginHostError(404, "Plugin not found");
+			const candidates = [
+				pkg.info.manifest?.readme ? path.join(/* turbopackIgnore: true */ pkg.rootDirectory, pkg.info.manifest.readme) : null,
+				path.join(/* turbopackIgnore: true */ pkg.rootDirectory, "README.md"),
+				path.join(/* turbopackIgnore: true */ pkg.directory, "README.md"),
+				path.join(/* turbopackIgnore: true */ pkg.rootDirectory, "readme.md"),
+				path.join(/* turbopackIgnore: true */ pkg.directory, "readme.md"),
+			].filter(Boolean) as string[];
+
+			for (const file of candidates) {
+				try {
+					if (fs.existsSync(/* turbopackIgnore: true */ file) && fs.statSync(/* turbopackIgnore: true */ file).isFile()) {
+						return fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
+					}
+				} catch {}
+			}
+			return null;
+		},
+		hasRestartRequired(): boolean {
+			for (const pkg of packages.values()) {
+				if (pkg.restart) return true;
+			}
+			return false;
 		},
 		dispose(): Promise<void> {
 			if (disposing) return disposing;

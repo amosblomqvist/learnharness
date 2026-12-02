@@ -3,13 +3,15 @@
  *
  * Part of the domain-split contracts (src/core/contracts/): each domain file
  * is owned outright by its stream — cross-domain schema changes go through
- * master. Pure types + protocol docs + tiny pure helpers. See docs/archive/vision.md.
+ * master. Pure types + protocol docs + tiny pure helpers.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+
+import type { VisualArtifact } from "./visual-explanation.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -29,6 +31,8 @@ export interface ChatRecord {
 	messages: LhMessage[];
 	/** Session-local processed pictures; artifact records carry references only. */
 	imageSnapshots?: Record<string, ImageSnapshot>;
+	/** Visual explanation artifacts produced by the teaching agent (Phase 6). */
+	visualArtifacts?: Record<string, VisualArtifact>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
 	/** Learner-authored Markdown notes, kept outside model history. */
@@ -375,6 +379,7 @@ export interface ShowImageDetails {
  * artifact (iframe / svg) when output-available.
  */
 export interface ArtifactPartProps {
+	chatId?: string;
 	part: {
 		type: string;
 		state: string;

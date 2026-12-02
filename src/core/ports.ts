@@ -31,6 +31,7 @@ import type {
 	SideChatThread,
 	TurnUsage,
 	NotesSource,
+	VisualArtifact,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
@@ -70,6 +71,10 @@ export interface ChatStore {
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
 	/** Persist the session plan tree (plan tools call this in execute). */
 	saveTree(id: string, tree: PlanTree): void;
+	/** Persist or update a visual explanation artifact on the session. */
+	saveVisualArtifact(id: string, artifact: VisualArtifact): void;
+	/** Retrieve a visual explanation artifact by id from the session. */
+	getVisualArtifact(id: string, artifactId: string): VisualArtifact | null;
 	/** Append one usage entry to the record's turn log (the money channel,
 	 * 2026-09): idempotent per turn id — each request carries its own, so
 	 * a turn persisted twice appends once while continuation turns (which
@@ -178,6 +183,28 @@ export interface ChatOrganizationStore {
 	write(state: import("./chat-organization.ts").ChatOrganization): void;
 }
 
+/** host-owned workspace metadata, separate from chat transcripts and plugin state. */
+export interface WorkspaceStore {
+	list(): import("./workspaces.ts").WorkspaceDirectory;
+	read(id: import("./workspaces.ts").WorkspaceId): import("./workspaces.ts").WorkspaceRecord | null;
+	create(record: import("./workspaces.ts").WorkspaceRecord): void;
+	update(record: import("./workspaces.ts").WorkspaceRecord): void;
+	delete(id: import("./workspaces.ts").WorkspaceId): void;
+	inspect(): import("./workspaces.ts").WorkspaceReconciliation;
+	recoverOrphan(id: import("./workspaces.ts").WorkspaceId): void;
+	removeMissingReference(id: import("./workspaces.ts").WorkspaceId): void;
+	readDeletionJournal?(): import("./workspaces.ts").WorkspaceDeletionJournalEntry[];
+	recordPendingDeletion?(entry: import("./workspaces.ts").WorkspaceDeletionJournalEntry): void;
+	clearPendingDeletion?(id: import("./workspaces.ts").WorkspaceId): void;
+}
+
+/** Plugin-owned JSON state scoped to one host workspace and plugin data root. */
+export interface PluginWorkspaceState { get<T = unknown>(key: string): T | undefined; set(key: string, value: unknown): void; delete(key: string): void }
+export interface PluginWorkspaceStateStore {
+	open(pluginDataDirectory: string, workspaceId: import("./workspaces.ts").WorkspaceId): PluginWorkspaceState;
+	remove(pluginDataDirectory: string, workspaceId: import("./workspaces.ts").WorkspaceId): void;
+}
+
 /** Semantic topic groupings (topics.json): LLM-assigned, user-correctable.
  *  Presentation metadata separate from graph ledgers — same pattern as
  *  source-organization.ts. */
@@ -220,6 +247,8 @@ export interface JobStore {
 	updateJob(id: string, patch: JobPatch): JobRecord | null;
 	/** All jobs for a chat, newest activity first. */
 	listJobs(chatId: string): JobRecord[];
+	/** All jobs across every chat, newest activity first. */
+	listAllJobs?(): JobRecord[];
 	/** The job fulfilling a given tool part, if any (spawn-hook dedup). */
 	findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | null;
 	/** Delete every job record for a chat — running or finished (session-

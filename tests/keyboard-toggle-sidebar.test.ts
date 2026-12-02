@@ -24,6 +24,7 @@ describe("kbdEventForAction — the one spelling for action events", () => {
 	it("dispatch and listen names are the helper's output", () => {
 		assert.equal(kbdEventForAction("toggle-sidebar"), "lh:kbd-toggle-sidebar");
 		assert.equal(kbdEventForAction("sessions-search"), "lh:kbd-sessions-search");
+		assert.equal(kbdEventForAction("toggle-study-hub"), "lh:kbd-toggle-study-hub");
 	});
 
 	it("the dispatcher imports the same helper (no second spelling exists)", () => {
@@ -38,6 +39,18 @@ describe("the ⌘B chain — keypress → binding → action → event", () => {
 		assert.equal(kbdEventForAction("toggle-user-thinking"), "lh:kbd-toggle-user-thinking");
 	});
 
+	it("toggle-why and toggle-agent-thinking ship unbound", () => {
+		assert.equal(actionForBinding("mod+y"), undefined);
+		assert.equal(bindingForAction("toggle-why"), "");
+		assert.equal(kbdEventForAction("toggle-why"), "lh:kbd-toggle-why");
+		assert.equal(bindingForAction("toggle-agent-thinking"), "");
+		assert.equal(kbdEventForAction("toggle-agent-thinking"), "lh:kbd-toggle-agent-thinking");
+		assert.equal(actionForBinding(""), undefined, "an empty binding never matches an event");
+		const labels = Object.fromEntries(KEYBOARD_ACTIONS.map((a) => [a.id, [a.label, a.scope]]));
+		assert.deepEqual(labels["toggle-why"], ["Toggle all Why", "chat"]);
+		assert.deepEqual(labels["toggle-agent-thinking"], ["Toggle all agent thinking", "chat"]);
+	});
+
 	it("mod+b is the toggle-sidebar action", () => {
 		assert.equal(actionForBinding("mod+b"), "toggle-sidebar");
 		assert.equal(bindingForAction("toggle-sidebar"), "mod+b");
@@ -48,6 +61,13 @@ describe("the ⌘B chain — keypress → binding → action → event", () => {
 		const action = actionForBinding("mod+b");
 		assert.equal(action, "toggle-sidebar");
 		assert.equal(kbdEventForAction(action), "lh:kbd-toggle-sidebar");
+	});
+
+	it("mod+shift+h is the toggle-study-hub action", () => {
+		assert.equal(actionForBinding("mod+shift+h"), "toggle-study-hub");
+		assert.equal(bindingForAction("toggle-study-hub"), "mod+shift+h");
+		assert.equal(formatBinding("mod+shift+h"), IS_MAC ? "⌘⇧H" : "Ctrl+Shift+H");
+		assert.equal(kbdEventForAction("toggle-study-hub"), "lh:kbd-toggle-study-hub");
 	});
 });
 

@@ -126,3 +126,15 @@ test("framework IPC alone cannot request subscription credentials or retain a us
 	await assert.rejects(subscriptionRequest("snapshot"), /desktop app/); assert.equal(sends, previous); assert.deepEqual(nativeSubscriptionModels(), []);
 	process.env.LH_DESKTOP_SERVER = "1";
 });
+test("a model discovered only by the desktop process still dispatches through the server's native provider", async () => {
+	const base = piModels().getModels("google-antigravity")[0]!;
+	const dynamic = { ...base, id: "dynamic-account-model", name: "dynamic-account-model" };
+	const full = snapshot();
+	revision++;
+	emit({ channel: "lh:subscriptions", op: "changed", snapshot: { ...full, statuses: full.statuses.map((s) => ({ ...s, revision })), models: { ...full.models, "google-antigravity": [...full.models["google-antigravity"]!, dynamic] } } });
+	assert(piModels().getProvider("google-antigravity")!.getModels().every((m) => m.id !== dynamic.id), "fixture must model a server provider that never discovered the id");
+	const engine = piEngineForSpec({ provider: "google-antigravity-subscription", id: dynamic.id }, false);
+	let dispatched = 0;
+	const result = await engine.streamFn(engine.model, context, { fetch: async () => { dispatched++; throw new Error("fixture stop"); } }).result();
+	assert.equal(dispatched, 1, String(result.errorMessage));
+});

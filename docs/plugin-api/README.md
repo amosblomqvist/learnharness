@@ -15,6 +15,11 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [PluginBackendModule](plugins.md#pluginbackendmodule)
 - [PluginFrontendContext](plugins.md#pluginfrontendcontext)
 - [PluginBackendContext](plugins.md#pluginbackendcontext)
+- [PluginModeDefinition](plugins.md#pluginmodedefinition)
+- [PluginModeMetadata](plugins.md#pluginmodemetadata)
+- [PluginWorkspaceCreateContext](plugins.md#pluginworkspacecreatecontext)
+- [PluginWorkspaceRendererContext](plugins.md#pluginworkspacerenderercontext)
+- [PluginModeRenderer](plugins.md#pluginmoderenderer)
 - [PluginUi](plugin-ui.md#pluginui)
 - [PluginLearningData](plugins.md#pluginlearningdata)
 - [PluginInference](plugins.md#plugininference)
@@ -28,6 +33,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-jobs](contracts-jobs.md)
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
+- [contracts-visual-explanation](contracts-visual-explanation.md)
 - [events](events.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
@@ -42,8 +48,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [plugin-workers](plugin-workers.md)
 - [plugins](plugins.md)
 - [question-core](question-core.md)
+- [search](search.md)
 - [settings](settings.md)
 - [view](view.md)
+- [workspaces](workspaces.md)
 
 ## Public types
 
@@ -57,8 +65,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [GraphSnapshot](contracts-graph.md#graphsnapshot) | `contracts-graph` |
 | [JsonValue](plugin-questions.md#jsonvalue) | `plugin-questions` |
 | [ModelCatalogResponse](contracts-models.md#modelcatalogresponse) | `contracts-models` |
+| [ModelSlotName](settings.md#modelslotname) | `settings` |
 | [NativePluginProblemDefinition](plugin-problems.md#nativepluginproblemdefinition) | `plugin-problems` |
 | [NotesSource](contracts-graph.md#notessource) | `contracts-graph` |
+| [PdfResult](contracts-jobs.md#pdfresult) | `contracts-jobs` |
 | [PluginAction](plugins.md#pluginaction) | `plugins` |
 | [PluginActionContext](plugins.md#pluginactioncontext) | `plugins` |
 | [PluginActionPlacement](plugins.md#pluginactionplacement) | `plugins` |
@@ -71,6 +81,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginAgentSnapshot](plugin-agents.md#pluginagentsnapshot) | `plugin-agents` |
 | [PluginAgentTool](plugin-agents.md#pluginagenttool) | `plugin-agents` |
 | [PluginBackendContext](plugins.md#pluginbackendcontext) | `plugins` |
+| [PluginBackendDocumentService](plugins.md#pluginbackenddocumentservice) | `plugins` |
 | [PluginBackendModule](plugins.md#pluginbackendmodule) | `plugins` |
 | [PluginBackgroundMeta](plugin-workers.md#pluginbackgroundmeta) | `plugin-workers` |
 | [PluginBackgroundPresentation](plugin-workers.md#pluginbackgroundpresentation) | `plugin-workers` |
@@ -103,9 +114,12 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops) | `plugin-ui` |
 | [PluginMenuItem](plugin-ui.md#pluginmenuitem) | `plugin-ui` |
 | [PluginMenuProps](plugin-ui.md#pluginmenuprops) | `plugin-ui` |
+| [PluginModeDefinition](plugins.md#pluginmodedefinition) | `plugins` |
 | [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops) | `plugin-ui` |
 | [PluginModelSpec](plugin-agents.md#pluginmodelspec) | `plugin-agents` |
 | [PluginModelValue](plugin-ui.md#pluginmodelvalue) | `plugin-ui` |
+| [PluginModeMetadata](plugins.md#pluginmodemetadata) | `plugins` |
+| [PluginModeRenderer](plugins.md#pluginmoderenderer) | `plugins` |
 | [PluginNativeQuestionViewDraft](plugin-view-context.md#pluginnativequestionviewdraft) | `plugin-view-context` |
 | [PluginNotification](plugins.md#pluginnotification) | `plugins` |
 | [PluginPageActionContext](plugins.md#pluginpageactioncontext) | `plugins` |
@@ -152,6 +166,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema) | `plugin-ui` |
 | [PluginShortcutViewScope](plugin-shortcuts.md#pluginshortcutviewscope) | `plugin-shortcuts` |
 | [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops) | `plugin-ui` |
+| [PluginSubagentService](plugins.md#pluginsubagentservice) | `plugins` |
 | [PluginSubmission](plugin-submissions.md#pluginsubmission) | `plugin-submissions` |
 | [PluginSubmissionChannel](plugin-submissions.md#pluginsubmissionchannel) | `plugin-submissions` |
 | [PluginSubmissionContent](plugin-submissions.md#pluginsubmissioncontent) | `plugin-submissions` |
@@ -180,6 +195,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginUiCallback](plugin-ui.md#pluginuicallback) | `plugin-ui` |
 | [PluginUiContent](plugin-ui.md#pluginuicontent) | `plugin-ui` |
 | [PluginView](plugins.md#pluginview) | `plugins` |
+| [PluginWebService](plugins.md#pluginwebservice) | `plugins` |
 | [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle) | `plugin-ui` |
 | [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions) | `plugin-ui` |
 | [PluginWorkerContext](plugin-workers.md#pluginworkercontext) | `plugin-workers` |
@@ -187,7 +203,12 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops) | `plugin-ui` |
 | [PluginWorkerService](plugin-workers.md#pluginworkerservice) | `plugin-workers` |
 | [PluginWorkerStartOptions](plugin-workers.md#pluginworkerstartoptions) | `plugin-workers` |
+| [PluginWorkspaceCreateContext](plugins.md#pluginworkspacecreatecontext) | `plugins` |
+| [PluginWorkspaceRendererContext](plugins.md#pluginworkspacerenderercontext) | `plugins` |
 | [Position](contracts-graph.md#position) | `contracts-graph` |
+| [ResearchResult](contracts-jobs.md#researchresult) | `contracts-jobs` |
+| [SearchHit](search.md#searchhit) | `search` |
+| [SearchStatus](search.md#searchstatus) | `search` |
 | [SessionCheckpoint](contracts-graph.md#sessioncheckpoint) | `contracts-graph` |
 
 ## Supporting declarations
@@ -220,6 +241,13 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [VisualArtifact](contracts-visual-explanation.md#visualartifact) — `contracts-visual-explanation`
+- [VisualArtifactAccessibility](contracts-visual-explanation.md#visualartifactaccessibility) — `contracts-visual-explanation`
+- [VisualButtonAction](contracts-visual-explanation.md#visualbuttonaction) — `contracts-visual-explanation`
+- [VisualButtonControl](contracts-visual-explanation.md#visualbuttoncontrol) — `contracts-visual-explanation`
+- [VisualControlDescriptor](contracts-visual-explanation.md#visualcontroldescriptor) — `contracts-visual-explanation`
+- [VisualPresentation](contracts-visual-explanation.md#visualpresentation) — `contracts-visual-explanation`
+- [VisualRenderer](contracts-visual-explanation.md#visualrenderer) — `contracts-visual-explanation`
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
@@ -246,16 +274,20 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [QuizOption](question-core.md#quizoption) — `question-core`
 - [QuizQuestionType](question-core.md#quizquestiontype) — `question-core`
 - [SelectMode](question-core.md#selectmode) — `question-core`
+- [SEARCH_ENGINES](search.md#search_engines) — `search`
+- [SearchEngineId](search.md#searchengineid) — `search`
 - [BACKGROUND_MODEL_ROLES](settings.md#background_model_roles) — `settings`
 - [BackgroundModelRole](settings.md#backgroundmodelrole) — `settings`
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
-- [ModelSlotName](settings.md#modelslotname) — `settings`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
+- [WorkspaceId](workspaces.md#workspaceid) — `workspaces`
+- [workspaceIdBrand](workspaces.md#workspaceidbrand) — `workspaces`
+- [WorkspaceRecord](workspaces.md#workspacerecord) — `workspaces`
 
 ## External types
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **59 supporting declarations**, **907 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **153 public types**, **70 supporting declarations**, **993 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

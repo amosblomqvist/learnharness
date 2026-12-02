@@ -42,6 +42,12 @@ export interface ServerEvents {
 	"side-chats-changed": { chatId: string };
 	/** Plugin availability/lifecycle changed; refetch installed packages. */
 	"plugins-changed": Record<string, never>;
+	/** Host workspaces changed (create, rename, delete, recover). */
+	"workspaces-changed": Record<string, never>;
+	/** Cloud sync status, auth, or conflicts changed. */
+	"sync-changed": Record<string, never>;
+	/** User settings changed (e.g. after sync restore or settings update). */
+	"settings-changed": Record<string, never>;
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
 }
@@ -59,11 +65,15 @@ export const SERVER_EVENT_TYPES = [
 	"chats-changed",
 	"chat-organization-changed",
 	"sources-changed",
+	"topics-changed",
 	"subscriptions-changed",
 	"record-changed",
 	"compaction-changed",
 	"side-chats-changed",
 	"plugins-changed",
+	"workspaces-changed",
+	"sync-changed",
+	"settings-changed",
 	"plugin-message",
 ] as const satisfies readonly ServerEventType[];
 

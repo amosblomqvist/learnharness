@@ -51,12 +51,16 @@ function truncate(text: string): string {
 	return `${text.slice(0, MAX_CONTENT_CHARS)}\n\n[Truncated at ${MAX_CONTENT_CHARS} characters]`;
 }
 
+function fetchSignal(signal?: AbortSignal): AbortSignal {
+	return AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), ...(signal ? [signal] : [])]);
+}
+
 /** Jina Reader fallback for JS-rendered pages (no deps — plain fetch). */
-async function fetchViaJina(url: string): Promise<string | null> {
+async function fetchViaJina(url: string, signal?: AbortSignal): Promise<string | null> {
 	try {
 		const res = await fetch(`https://r.jina.ai/${url}`, {
 			headers: { Accept: "text/markdown", "X-No-Cache": "true" },
-			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+			signal: fetchSignal(signal),
 		});
 		if (!res.ok) return null;
 		const content = await res.text();
@@ -66,7 +70,8 @@ async function fetchViaJina(url: string): Promise<string | null> {
 		const markdown = content.slice(start + marker.length).trim();
 		if (markdown.length < MIN_USEFUL_CONTENT || markdown.startsWith("Loading...")) return null;
 		return markdown;
-	} catch {
+	} catch (err) {
+		if (signal?.aborted) throw err;
 		return null;
 	}
 }
@@ -80,14 +85,17 @@ function htmlToMarkdown(html: string): { title: string; content: string } | null
 	return { title: article.title ?? "", content: markdown };
 }
 
-async function fetchAndExtract(url: string): Promise<string> {
+export async function fetchAndExtract(
+	url: string,
+	options?: { signal?: AbortSignal; rejectPdf?: boolean },
+): Promise<string> {
 	const resp = await safeFetch(url, {
 		headers: {
 			"User-Agent": USER_AGENT,
 			Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 			"Accept-Language": "en-US,en;q=0.9",
 		},
-		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+		signal: fetchSignal(options?.signal),
 	});
 	if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
 
@@ -98,6 +106,9 @@ async function fetchAndExtract(url: string): Promise<string> {
 
 	const contentType = resp.headers.get("content-type") ?? "";
 	if (contentType.includes("application/pdf")) {
+		if (options?.rejectPdf) {
+			throw new Error("URL points to a PDF document; download it and use a PDF tool instead.");
+		}
 		// Pointer, not dead-end (researcher PDF wave, 2026-10-07): the
 		// researcher's web_fetch_pdf tool downloads + triages PDFs.
 		return `web_fetch: this URL is a PDF document — call web_fetch_pdf on it to download and read it.`;
@@ -117,8 +128,9 @@ async function fetchAndExtract(url: string): Promise<string> {
 		return header + truncate(extracted.content);
 	}
 	// Readability failed — likely JS-rendered. Try Jina Reader.
-	const jina = await fetchViaJina(url);
+	const jina = await fetchViaJina(url, options?.signal);
 	if (jina) return truncate(jina);
+	options?.signal?.throwIfAborted();
 	throw new Error("Could not extract readable content (the page may be JavaScript-rendered)");
 }
 

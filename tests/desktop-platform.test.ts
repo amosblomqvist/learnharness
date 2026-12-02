@@ -23,7 +23,7 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		once() {}
 	}
 	const electron = {
-		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
+		app: { setName() {}, setAppLogsPath() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
 		BrowserWindow: FakeWindow,
 		nativeTheme: { shouldUseDarkColors: true, themeSource: "system", on() {} },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
@@ -54,7 +54,7 @@ describe("desktop development startup", () => {
 		}
 		const electron = {
 			app: {
-				setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {},
+				setName() {}, setAppLogsPath() {}, getPath: () => "/fixture/LearnHarness", setPath() {},
 				requestSingleInstanceLock: () => false, quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {},
 			},
 			BrowserWindow: FakeWindow,
@@ -111,7 +111,7 @@ describe("desktop appearance boot and IPC", () => {
 		const context = {
 			require: (id: string) => {
 				if (id === "electron") return {
-					app: { setName() {}, getPath: () => "/fixture/shell", setPath() {}, requestSingleInstanceLock: () => false,
+					app: { setName() {}, setAppLogsPath() {}, getPath: () => "/fixture/shell", setPath() {}, requestSingleInstanceLock: () => false,
 						quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {} },
 					BrowserWindow: FakeWindow, nativeTheme,
 					Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
@@ -223,7 +223,20 @@ describe("desktop window chrome", () => {
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);
 		assert.deepEqual(sent, [["lh:appearance", appearance]]);
-		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), ["cancel", "consent", "disconnect", "login", "onChange", "open", "removeAccount", "respond", "retry", "select", "status", "switchAccount"]);
+		assert.deepEqual(Object.keys(bridge.subscriptions as object).sort(), [
+			"cancel",
+			"consent",
+			"disconnect",
+			"login",
+			"onChange",
+			"open",
+			"removeAccount",
+			"respond",
+			"retry",
+			"select",
+			"status",
+			"switchAccount",
+		]);
 	});
 });
 
@@ -289,7 +302,7 @@ describe("desktop packaging policy", () => {
 		assert.equal(pkg.author.name, "Amos Blomqvist");
 		assert.equal(pkg.author.email, "255718537+amosblomqvist@users.noreply.github.com");
 		assert.equal(pkg.homepage, "https://github.com/MrJoelao/learnharness");
-		assert.equal(pkg.desktopName, "learnharness.desktop");
+		assert.equal(pkg.desktopName, "learnharness-forked.desktop");
 	});
 });
 

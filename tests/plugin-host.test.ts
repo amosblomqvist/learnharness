@@ -12,6 +12,9 @@ import type { PluginWorkerService } from "../src/core/plugin-workers.ts";
 import type { ServerEvent } from "../src/core/events.ts";
 import { createPluginWorkerService } from "../src/agent/plugin-workers.ts";
 import { createPluginTaskRecordStore } from "../src/store/plugin-task-records.ts";
+import { createWorkspaceStore } from "../src/store/workspaces.ts";
+import { createWorkspaceService } from "../src/server/workspaces.ts";
+import { createPluginWorkspaceStateStore } from "../src/store/plugin-workspace-state.ts";
 
 function fixture(t: TestContext) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-host-"));
@@ -21,9 +24,10 @@ function fixture(t: TestContext) {
 	const listeners = new Set<(event: ServerEvent) => void>();
 	const history: string[] = [];
 	const notifications: unknown[] = [];
+	const workspaces = createWorkspaceService({ store: createWorkspaceStore(path.join(root, "workspaces")) });
 	let servicesCreated = 0;
 	const deps: PluginHostDependencies = {
-		directory, appVersion: "0.3.7",
+		directory, appVersion: "0.3.7", workspaces, workspaceStateStore: createPluginWorkspaceStateStore(),
 		createServices() {
 			servicesCreated++;
 			return { learning: { directory: root, history } as unknown as PluginLearningData, inference: {} as PluginInference,
@@ -42,7 +46,7 @@ function fixture(t: TestContext) {
 		fs.writeFileSync(path.join(dir, "backend.cjs"), backend);
 		return dir;
 	}
-	return { root, directory, host, deps, plugin, history, notifications, listeners, servicesCreated: () => servicesCreated };
+	return { root, directory, host, deps, workspaces, plugin, history, notifications, listeners, servicesCreated: () => servicesCreated };
 }
 const status = (expected: number) => (e: unknown) => isPluginHostError(e) && e.status === expected;
 
@@ -73,6 +77,283 @@ test("factory has no IO; disabled discovery never evaluates backend; broken pack
 	await f.host.setEnabled("example", true);
 	assert.match(f.host.list().find(p => p.id === "example")!.error!, /evaluated disabled code/);
 	assert.equal(f.history.at(-1), "agents");
+});
+
+test("backend modes are validated, projected only while active, and initialize independent workspace state", async t => {
+	const f = fixture(t);
+	f.plugin("modes", {}, `exports.activate = ctx => {
+	  ctx.registerMode({ id: "memory-lab", name: "Memory Lab", description: "Practice recall", category: "Practice", tags: ["memory"], initializeWorkspace: ({ workspace, storage }) => storage.set("seed", { id: workspace.id }) });
+	  ctx.registerMode({ id: "tree-lab", name: "Tree Lab", description: "Explore trees", category: "Visual", initializeWorkspace() {} });
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("modes", true);
+	assert.deepEqual(f.host.modes().map(mode => mode.id), ["memory-lab", "tree-lab"]);
+	const first = await f.host.createWorkspace({ pluginId: "modes", modeId: "memory-lab" });
+	const second = await f.host.createWorkspace({ pluginId: "modes", modeId: "memory-lab" });
+	assert.notEqual(first.id, second.id);
+	assert.equal(f.host.workspaceAvailability(first), "available");
+	assert.deepEqual(f.host.workspaceState(first.id, "seed", "get"), { found: true, value: { id: first.id } });
+	assert.deepEqual(f.host.workspaceState(second.id, "seed", "get"), { found: true, value: { id: second.id } });
+	await f.host.setEnabled("modes", false);
+	assert.equal(f.host.workspaceAvailability(first), "plugin-disabled");
+	assert.deepEqual(f.host.modes(), []);
+	await assert.rejects(f.host.createWorkspace({ pluginId: "modes", modeId: "memory-lab" }), status(409));
+});
+
+test("failed mode initialization rolls back persisted state and host record", async t => {
+	const f = fixture(t);
+	f.plugin("rollback", {}, `exports.activate = ctx => ctx.registerMode({ id: "broken", name: "Broken", description: "Test", category: "Test", initializeWorkspace: ({ storage }) => { storage.set("partial", true); throw new Error("init exploded"); } });`);
+	await f.host.initialize(); await f.host.setEnabled("rollback", true);
+	await assert.rejects(f.host.createWorkspace({ pluginId: "rollback", modeId: "broken" }), /init exploded.*rolled back/);
+	assert.deepEqual(f.workspaces.list().workspaces, []);
+});
+
+test("rollback failures are reported and leave a workspace record for recovery", async t => {
+	const f = fixture(t);
+	const original = f.deps.workspaceStateStore!;
+	f.deps.workspaceStateStore = { ...original, remove() { throw new Error("namespace locked"); } };
+	f.plugin("rollback", {}, `exports.activate = ctx => ctx.registerMode({ id: "broken", name: "Broken", description: "Test", category: "Test", initializeWorkspace() { throw new Error("init exploded"); } });`);
+	await f.host.initialize(); await f.host.setEnabled("rollback", true);
+	let failure: unknown;
+	try { await f.host.createWorkspace({ pluginId: "rollback", modeId: "broken" }); } catch (error) { failure = error; }
+	assert.match((failure as Error).message, /init exploded.*namespace locked.*remains identifiable/);
+	assert.equal(f.workspaces.list().workspaces.length, 1);
+});
+
+test("runtime availability distinguishes a removed mode and a missing plugin", async t => {
+	const f = fixture(t);
+	f.plugin("availability", {}, `let off; exports.activate = ctx => { off = ctx.registerMode({ id: "one", name: "One", description: "Test", category: "Test", initializeWorkspace() {} }); ctx.handle('remove-mode', () => off()); };`);
+	await f.host.initialize(); await f.host.setEnabled("availability", true);
+	const workspace = await f.host.createWorkspace({ pluginId: "availability", modeId: "one" });
+	await f.host.call("availability", "remove-mode", null);
+	assert.equal(f.host.workspaceAvailability(workspace), "mode-missing");
+	assert.equal(f.host.workspaceAvailability({ ...workspace, pluginId: "gone" }), "plugin-missing");
+});
+
+test("P2.1: registration of a valid mode succeeds and is exposed", async t => {
+	const f = fixture(t);
+	f.plugin("valid-mode", {}, `exports.activate = ctx => {
+		ctx.registerMode({ id: "my-mode", name: "My Mode", description: "Valid mode", category: "Test", initializeWorkspace() {} });
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("valid-mode", true);
+	assert.equal(f.host.list().find(p => p.id === "valid-mode")!.status, "active");
+	assert.deepEqual(f.host.modes().map(m => m.id), ["my-mode"]);
+});
+
+test("P2.2: duplicate registration of the same mode is rejected and propagates to caller", async t => {
+	const f = fixture(t);
+	f.plugin("dup-mode", {}, `exports.activate = ctx => {
+		const def = { id: "same", name: "Same", description: "Desc", category: "Test", initializeWorkspace() {} };
+		ctx.registerMode(def);
+		ctx.registerMode(def);
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("dup-mode", true);
+	const plugin = f.host.list().find(p => p.id === "dup-mode")!;
+	assert.equal(plugin.status, "error");
+	assert.match(plugin.error!, /Duplicate plugin mode: same/);
+	assert.deepEqual(f.host.modes(), []);
+});
+
+test("P2.3: mode registration with invalid ID is rejected and propagates to caller", async t => {
+	const f = fixture(t);
+	f.plugin("bad-id-mode", {}, `exports.activate = ctx => {
+		ctx.registerMode({ id: "../escape", name: "Bad ID", description: "Desc", category: "Test", initializeWorkspace() {} });
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("bad-id-mode", true);
+	const plugin = f.host.list().find(p => p.id === "bad-id-mode")!;
+	assert.equal(plugin.status, "error");
+	assert.match(plugin.error!, /Mode id/);
+	assert.deepEqual(f.host.modes(), []);
+});
+
+test("P2.4: mode registration with invalid metadata is rejected and propagates to caller", async t => {
+	const f = fixture(t);
+	f.plugin("bad-meta-mode", {}, `exports.activate = ctx => {
+		ctx.registerMode({ id: "bad-meta", name: "", description: "Desc", category: "Test", initializeWorkspace() {} });
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("bad-meta-mode", true);
+	const plugin = f.host.list().find(p => p.id === "bad-meta-mode")!;
+	assert.equal(plugin.status, "error");
+	assert.match(plugin.error!, /Mode name/i);
+	assert.deepEqual(f.host.modes(), []);
+});
+
+test("P2.5: plugin registering multiple valid modes exposes all of them", async t => {
+	const f = fixture(t);
+	f.plugin("multi-mode", {}, `exports.activate = ctx => {
+		ctx.registerMode({ id: "mode-1", name: "Mode 1", description: "Desc 1", category: "A", initializeWorkspace() {} });
+		ctx.registerMode({ id: "mode-2", name: "Mode 2", description: "Desc 2", category: "B", initializeWorkspace() {} });
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("multi-mode", true);
+	assert.equal(f.host.list().find(p => p.id === "multi-mode")!.status, "active");
+	assert.deepEqual(f.host.modes().map(m => m.id), ["mode-1", "mode-2"]);
+});
+
+test("P2.6: failing mode registration isolates failure without breaking other healthy plugins", async t => {
+	const f = fixture(t);
+	f.plugin("failing-mode", {}, `exports.activate = ctx => {
+		ctx.registerMode({ id: "../invalid", name: "Invalid", description: "Desc", category: "Test", initializeWorkspace() {} });
+	};`);
+	f.plugin("healthy-plugin", {}, `exports.activate = ctx => {
+		ctx.registerMode({ id: "good-mode", name: "Good Mode", description: "Desc", category: "Test", initializeWorkspace() {} });
+		ctx.handle("ping", () => "pong");
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("failing-mode", true);
+	await f.host.setEnabled("healthy-plugin", true);
+	assert.equal(f.host.list().find(p => p.id === "failing-mode")!.status, "error");
+	assert.equal(f.host.list().find(p => p.id === "healthy-plugin")!.status, "active");
+	assert.deepEqual(f.host.modes().map(m => m.id), ["good-mode"]);
+	assert.equal(await f.host.call("healthy-plugin", "ping", null), "pong");
+});
+
+test("P2.7: legacy v1 plugin that does not call registerMode activates normally", async t => {
+	const f = fixture(t);
+	f.plugin("legacy-v1", {}, `exports.activate = ctx => {
+		ctx.handle("hello", () => "world");
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("legacy-v1", true);
+	assert.equal(f.host.list().find(p => p.id === "legacy-v1")!.status, "active");
+	assert.equal(await f.host.call("legacy-v1", "hello", null), "world");
+	assert.deepEqual(f.host.modes(), []);
+});
+
+test("workspace deletion coordinates plugin state, metadata, and deletion callback", async t => {
+	const f = fixture(t);
+	let deletedPlacementId: string | undefined;
+	f.deps.onWorkspaceDeleted = id => { deletedPlacementId = id; };
+	f.plugin("del-plugin", {}, `exports.activate = ctx => {
+		ctx.registerMode({
+			id: "del-mode",
+			name: "Delete Mode",
+			description: "Mode for delete test",
+			category: "Test",
+			initializeWorkspace: ({ storage }) => {
+				storage.set("workspace-key", { ready: true });
+			},
+		});
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("del-plugin", true);
+
+	const ws = await f.host.createWorkspace({ pluginId: "del-plugin", modeId: "del-mode" });
+	assert.deepEqual(f.host.workspaceState(ws.id, "workspace-key", "get"), { found: true, value: { ready: true } });
+	assert.ok(f.workspaces.read(ws.id));
+
+	// Successful deletion
+	await f.host.deleteWorkspace(ws.id);
+	assert.equal(f.workspaces.read(ws.id), null);
+	assert.throws(() => f.host.workspaceState(ws.id, "workspace-key", "get"), status(404));
+	assert.equal(deletedPlacementId, ws.id);
+
+	// Deleting a non-existent workspace throws 404
+	await assert.rejects(f.host.deleteWorkspace(ws.id), status(404));
+
+	// Deleting with an invalid ID throws 400
+	await assert.rejects(f.host.deleteWorkspace("invalid-id"), status(400));
+});
+
+test("deletion phase 1 failure: state removal error leaves workspace metadata and placement intact", async t => {
+	const f = fixture(t);
+	let placementDeleted = false;
+	f.deps.onWorkspaceDeleted = () => { placementDeleted = true; };
+	f.plugin("del-phase1", {}, `exports.activate = ctx => {
+		ctx.registerMode({
+			id: "p1-mode", name: "P1 Mode", description: "Test", category: "Test",
+			initializeWorkspace: ({ storage }) => { storage.set("key", "val"); },
+		});
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("del-phase1", true);
+
+	const ws = await f.host.createWorkspace({ pluginId: "del-phase1", modeId: "p1-mode" });
+	const originalRemove = f.deps.workspaceStateStore!.remove;
+	f.deps.workspaceStateStore!.remove = () => { throw new Error("State storage EPERM"); };
+
+	let err: unknown;
+	try {
+		await f.host.deleteWorkspace(ws.id);
+	} catch (e) {
+		err = e;
+	}
+	assert.ok(isPluginHostError(err) && err.status === 500);
+	assert.match(err.message, /Failed to delete plugin workspace state.*workspace metadata remains intact/i);
+
+	// Verification of actual state: workspace metadata record is still present and indexed
+	assert.ok(f.workspaces.read(ws.id), "Workspace record must still exist");
+	assert.equal(placementDeleted, false, "Placement callback must not have run");
+
+	f.deps.workspaceStateStore!.remove = originalRemove;
+});
+
+test("deletion phase 2 failure: metadata deletion error informs caller that plugin state was deleted", async t => {
+	const f = fixture(t);
+	let placementDeleted = false;
+	f.deps.onWorkspaceDeleted = () => { placementDeleted = true; };
+	f.plugin("del-phase2", {}, `exports.activate = ctx => {
+		ctx.registerMode({
+			id: "p2-mode", name: "P2 Mode", description: "Test", category: "Test",
+			initializeWorkspace: ({ storage }) => { storage.set("key", "val"); },
+		});
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("del-phase2", true);
+
+	const ws = await f.host.createWorkspace({ pluginId: "del-phase2", modeId: "p2-mode" });
+	const originalDelete = f.workspaces.delete;
+	f.workspaces.delete = () => { throw new Error("Disk locked metadata failure"); };
+
+	let err: unknown;
+	try {
+		await f.host.deleteWorkspace(ws.id);
+	} catch (e) {
+		err = e;
+	}
+	assert.ok(isPluginHostError(err) && err.status === 500);
+	assert.match(err.message, /Failed to delete workspace metadata.*plugin state was already deleted; metadata remains/i);
+
+	// Workspace metadata is still present
+	assert.ok(f.workspaces.read(ws.id));
+	// But plugin state was deleted
+	assert.deepEqual(f.host.workspaceState(ws.id, "key", "get"), { found: false });
+	assert.equal(placementDeleted, false, "Placement callback must not have run");
+
+	f.workspaces.delete = originalDelete;
+});
+
+test("deletion phase 3 failure: placement removal error propagates without hiding failure", async t => {
+	const f = fixture(t);
+	f.deps.onWorkspaceDeleted = () => { throw new Error("Directory organization ENOSPC"); };
+	f.plugin("del-phase3", {}, `exports.activate = ctx => {
+		ctx.registerMode({
+			id: "p3-mode", name: "P3 Mode", description: "Test", category: "Test",
+			initializeWorkspace: ({ storage }) => { storage.set("key", "val"); },
+		});
+	};`);
+	await f.host.initialize();
+	await f.host.setEnabled("del-phase3", true);
+
+	const ws = await f.host.createWorkspace({ pluginId: "del-phase3", modeId: "p3-mode" });
+
+	let err: unknown;
+	try {
+		await f.host.deleteWorkspace(ws.id);
+	} catch (e) {
+		err = e;
+	}
+	assert.ok(isPluginHostError(err) && err.status === 500);
+	assert.match(err.message, /Failed to remove workspace placement from directory.*workspace metadata and state were deleted/i);
+
+	// Both metadata and state are gone
+	assert.equal(f.workspaces.read(ws.id), null, "Workspace metadata was deleted");
+	assert.deepEqual(f.workspaces.list().workspaces, []);
+	assert.throws(() => f.host.workspaceState(ws.id, "key", "get"), status(404));
 });
 
 test("native backend path/require, fresh activations, reverse cleanup, stale callbacks and unregister guards", async t => {
@@ -289,14 +570,15 @@ test("fixed dist loads only built code and keeps data and source outside the pac
 	await f.host.initialize(); await f.host.setEnabled("example", true);
 	const ctx = await f.host.call("example", "context") as PluginBackendContext;
 	assert.equal(ctx.directory, code);
-	assert.equal(ctx.dataDirectory, path.join(root, "data"));
+	assert.equal(ctx.dataDirectory, path.join(path.dirname(f.directory), "plugin-data", "example"));
+	assert.equal(fs.existsSync(path.join(root, "data")), false, "legacy writable data is moved out of the removable package directory");
 	assert.equal(servicePaths?.directory, code);
 	assert.equal(servicePaths?.dataDirectory, ctx.dataDirectory);
 	assert.equal(fs.readFileSync(path.join(ctx.dataDirectory, "records.json"), "utf8"), '{"progress":42}');
 	const revision = f.host.list()[0]!.revision;
 	fs.writeFileSync(path.join(root, "src", "private.js"), "edited source");
 	fs.writeFileSync(path.join(root, "package.json"), '{"scripts":{"build":"changed"}}');
-	fs.writeFileSync(path.join(root, "data", "records.json"), '{"progress":43}');
+	fs.writeFileSync(path.join(ctx.dataDirectory, "records.json"), '{"progress":43}');
 	await f.host.refresh();
 	assert.equal(f.host.list()[0]!.revision, revision, "only dist contributes to the code revision");
 	assert.equal(f.host.list()[0]!.error, undefined);
@@ -334,7 +616,7 @@ test("an unbuilt project is discovered on its first build without a restart or r
 	assert.equal(f.host.list()[0]!.error, undefined);
 	await f.host.setEnabled("example", true);
 	assert.ok(await f.host.call("example", "context"));
-	assert.equal(fs.existsSync(path.join(root, "data")), true);
+	assert.equal(fs.existsSync(path.join(path.dirname(f.directory), "plugin-data", "example")), true);
 	assert.equal(fs.existsSync(path.join(root, "dist", "data")), false);
 });
 
@@ -463,4 +745,27 @@ test("document conversion preserves ordinary conversion errors and host disposal
 	const rejected = assert.rejects(f.host.convertDocument("example", documentRequest()), status(503));
 	await f.host.dispose(); assert.equal(captured.aborted, true);
 	pending.resolve(documentResult); await rejected;
+});
+
+test("readme reads markdown file from plugin root or dist", async t => {
+	const f = fixture(t);
+	const dir = f.plugin("readme-test");
+	fs.writeFileSync(path.join(dir, "README.md"), "# Hello from Plugin");
+	await f.host.initialize();
+	assert.equal(f.host.readme("readme-test"), "# Hello from Plugin");
+	assert.throws(() => f.host.readme("non-existent"), status(404));
+});
+
+test("omitted web, subagents, and documents services default to safe unavailable stubs", async t => {
+	const f = fixture(t);
+	f.plugin();
+	await f.host.initialize();
+	await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	assert.deepEqual(ctx.web.status(), { available: false, engine: null, reason: "Web service is unavailable" });
+	await assert.rejects(ctx.web.search("query"), /unavailable/);
+	await assert.rejects(ctx.web.fetch("https://example.com"), /unavailable/);
+	await assert.rejects(ctx.subagents.readPdf({ path: "notes.pdf", question: "summary" }), /unavailable/);
+	await assert.rejects(ctx.subagents.research({ question: "topic" }), /unavailable/);
+	await assert.rejects(ctx.documents.extractPdfText("notes.pdf"), /unavailable/);
 });

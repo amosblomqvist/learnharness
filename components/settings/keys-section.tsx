@@ -31,6 +31,7 @@ import {
 	CUSTOM_PROVIDER,
 	normalizeBaseUrl,
 	type AuthKeyStatus,
+	type AuthProviderInfo,
 	type CustomModel,
 	type CustomModelOverride,
 } from "@/src/core";
@@ -42,15 +43,11 @@ import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
-import { DictationLanguageSetting } from "@/components/dictation-language";
+import { DictationLanguageSetting, DictationProviderSetting } from "@/components/dictation-language";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
-export interface ProviderKeyInfo {
-	id: string;
-	envVar: string;
-	label: string;
-}
+export type ProviderKeyInfo = AuthProviderInfo;
 
 interface KeysResponse {
 	keys: AuthKeyStatus[];
@@ -110,7 +107,8 @@ export function classifyKeys(
 } {
 	const byId = new Map(statuses.map((s) => [s.id, s]));
 	const isTool = (id: string) => (TOOL_IDS as readonly string[]).includes(id);
-	const providerEnv = new Set((providers ?? []).map((p) => p.envVar));
+	const providerEnv = new Set((providers ?? []).flatMap(({ envVar, legacyEnvVar }) =>
+		legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
 	const synth = (id: string): AuthKeyStatus => ({
 		id,
 		info: null,
@@ -146,6 +144,10 @@ export function classifyKeys(
 export function providerKeyLabel(id: string, providers: readonly ProviderKeyInfo[] | undefined): string | undefined {
 	const matches = providers?.filter((p) => p.envVar === id);
 	if (matches?.some((p) => p.id === "opencode") && matches.some((p) => p.id === "opencode-go")) return "OpenCode (Zen / Go)";
+	if (providers?.some((p) => p.legacyEnvVar === id)) {
+		if (id === "QWEN_TOKEN_PLAN_API_KEY") return "Qwen Token Plan";
+		if (id === "QWEN_TOKEN_PLAN_CN_API_KEY") return "Qwen Token Plan CN";
+	}
 	return matches?.[0]?.label;
 }
 
@@ -281,7 +283,7 @@ function KeyTableRow({
 							target="_blank"
 							rel="noreferrer"
 							onClick={(e) => e.stopPropagation()}
-							className="text-[10px] text-muted-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
+							className="text-xs text-muted-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
 						>
 							key ↗
 						</a>
@@ -600,9 +602,10 @@ export function KeysSection({
 					/>
 				))}
 				{label === "Dictation" && <>
+					<DictationProviderSetting />
 					<DictationLanguageSetting />
 					<p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
-						Create a <a
+						Codex sends audio to OpenAI using the account signed into Codex CLI. Install the CLI and run codex login. For Deepgram, create a <a
 							href="https://console.deepgram.com/"
 							target="_blank"
 							rel="noreferrer"
@@ -982,7 +985,7 @@ function CustomEndpointEditor({
 								<div key={m.id} className="flex items-center gap-2" data-testid={pinTestid("custom-pin-row", m.id)}>
 									<span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground" title={m.id}>
 										{m.id}
-										<span className="block text-[10px] text-muted-foreground">Context: {d.context.trim() ? "user pin" : m.context ? `reported ${m.context}` : `fallback ${CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW}`} · Output: {d.maxTokens.trim() ? "user pin" : m.maxTokens ? `reported ${m.maxTokens}` : `fallback ${CUSTOM_MODEL_DEFAULT_MAX_TOKENS}`}</span>
+										<span className="block text-xs text-muted-foreground">Context: {d.context.trim() ? "user pin" : m.context ? `reported ${m.context}` : `fallback ${CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW}`} · Output: {d.maxTokens.trim() ? "user pin" : m.maxTokens ? `reported ${m.maxTokens}` : `fallback ${CUSTOM_MODEL_DEFAULT_MAX_TOKENS}`}</span>
 									</span>
 									<input
 										type="text"

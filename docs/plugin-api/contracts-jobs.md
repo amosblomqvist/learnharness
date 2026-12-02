@@ -5,6 +5,8 @@
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
 - [JobUsage](#jobusage) — supporting declaration
+- [PdfResult](#pdfresult)
+- [ResearchResult](#researchresult)
 
 ## JobUsage
 
@@ -115,4 +117,104 @@ unreported provider fields remain undefined.
 
 ```ts
 lastStep?: CallUsage;
+```
+
+## PdfResult
+
+Public SDK type, exported as `PdfResult`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PdfResult {
+    path: string;
+    question: string;
+    brief: string;
+    pagesRead: number[];
+    pagesConsulted: number[];
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [path](#pdfresult-path)
+- [question](#pdfresult-question)
+- [brief](#pdfresult-brief)
+- [pagesRead](#pdfresult-pagesread)
+- [pagesConsulted](#pdfresult-pagesconsulted)
+
+### PdfResult path
+
+```ts
+path: string;
+```
+
+### PdfResult question
+
+```ts
+question: string;
+```
+
+### PdfResult brief
+
+The distilled brief. Page citations inside the text point at
+pagesConsulted. Failure shape: /^PDF failed:/i (mirrors research).
+
+```ts
+brief: string;
+```
+
+### PdfResult pagesRead
+
+Pages the reader actually READ — extract or render output entered the
+loop (the honest count for the UI badge; search-hit snippets don't
+count — after the "78 pages consulted"
+overstatement on a long-book search-first read).
+
+```ts
+pagesRead: number[];
+```
+
+### PdfResult pagesConsulted
+
+Every page whose content entered the loop, search-hit context lines
+included — the full audit set (the brief's citations may point here).
+
+```ts
+pagesConsulted: number[];
+```
+
+## ResearchResult
+
+Public SDK type, exported as `ResearchResult`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface ResearchResult {
+    brief: string;
+    sources: {
+        title: string;
+        url: string;
+    }[];
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [brief](#researchresult-brief)
+- [sources](#researchresult-sources)
+
+### ResearchResult brief
+
+```ts
+brief: string;
+```
+
+### ResearchResult sources
+
+Rendered as links, so only http(s) URLs belong here (isWebSourceUrl).
+Records saved before that rule may still hold other schemes.
+
+```ts
+sources: {
+    title: string;
+    url: string;
+}[];
 ```

@@ -2,8 +2,22 @@
  * must not prevent access to existing learning data or teaching/practice. */
 export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
+		const { recoverPendingSyncRestore, getSyncEngine } = await import("./src/server/sync/engine.ts");
+		const { setRestoreBlocked, setRestoreSwapping } = await import("./src/core/restore-gate.ts");
+		try {
+			await recoverPendingSyncRestore();
+		} catch (error) {
+			setRestoreBlocked(true);
+			setRestoreSwapping(true);
+			console.error("[sync] Pending restore recovery failed; keeping restore gates closed and skipping plugin/sync startup:", error);
+			throw error;
+		}
+		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
+		initializeModelCatalog();
 		const { initializePlugins } = await import("./src/server/plugins.ts");
 		try { await initializePlugins(); }
 		catch (error) { console.error("[plugins] Initialization failed; plugin management will report the error:", error); }
+		try { void getSyncEngine().start(); }
+		catch (error) { console.error("[sync] SyncEngine startup failed:", error); }
 	}
 }

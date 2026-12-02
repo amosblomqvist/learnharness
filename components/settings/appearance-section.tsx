@@ -33,10 +33,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+	DISCLOSURE_KINDS,
+	DISCLOSURES,
 	EXTRACTION_CHUNK_TOKENS_FLOOR,
 	resolveSettings,
 	THEME_COLOR_KEYS,
 	type AppearanceSettings,
+	type DisclosureKind,
 	type GraphSettings,
 	type ThemeColorKey,
 	type TopicGranularity,
@@ -302,7 +305,7 @@ export function AppearanceSection({
 			/>
 			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
 				<div className="flex items-end justify-between gap-4">
-					<p className="text-xs uppercase tracking-widest text-muted-foreground">
+					<p className="text-xs text-muted-foreground">
 						Colors{" "}
 						<span className="normal-case tracking-normal text-muted-foreground/70">
 							· overrides on top of the theme, kept when you switch
@@ -330,7 +333,7 @@ export function AppearanceSection({
 					))}
 				</div>
 			</div>
-			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
+			<p className="mt-5 mb-2 text-xs text-muted-foreground">Typography</p>
 			<SettingsRow
 				label="Reading font"
 				hint={`Empty = ${DEFAULT_READING_FONT}`}
@@ -448,6 +451,24 @@ export function AppearanceSection({
 	);
 }
 
+export function StartExpandedSwitches({ onToggle }: { onToggle: (kind: DisclosureKind) => void }) {
+	const { appearance } = useAppearance();
+	return (
+		<>
+			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Start expanded</p>
+			{DISCLOSURE_KINDS.map((kind) => (
+				<SettingsRow key={kind} label={DISCLOSURES[kind].label} testid={`row-expand-${kind}`}>
+					<Toggle
+						checked={appearance.expandByDefault[kind]}
+						label={DISCLOSURES[kind].label}
+						onChange={() => onToggle(kind)}
+					/>
+				</SettingsRow>
+			))}
+		</>
+	);
+}
+
 export function GraphSection({
 	graph,
 	onSectionChange,
@@ -528,22 +549,6 @@ export function GraphSection({
 				/>
 			</SettingsRow>
 			<SettingsGroup label="Topic Organization" testid="group-topics">
-				<SettingsRow
-					label="Review topic changes"
-					hint="Show proposed topic moves before applying them"
-					testid="graph-row-topic-review"
-				>
-					<Toggle
-						label="Review topic changes before applying"
-						checked={graph?.topics?.reviewBeforeApply ?? resolved.topics.reviewBeforeApply}
-						onChange={(value) => {
-							void onSectionChange({
-								...graph,
-								topics: { ...graph?.topics, reviewBeforeApply: value },
-							});
-						}}
-					/>
-				</SettingsRow>
 				<SettingsRow
 					label="Topic granularity"
 					hint="Cluster size from fine-grained subtopics to broad exam areas"

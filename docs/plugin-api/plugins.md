@@ -9,6 +9,7 @@
 - [PluginActionPlacement](#pluginactionplacement)
 - [PluginAgentKind](#pluginagentkind)
 - [PluginBackendContext](#pluginbackendcontext)
+- [PluginBackendDocumentService](#pluginbackenddocumentservice)
 - [PluginBackendModule](#pluginbackendmodule)
 - [PluginCleanup](#plugincleanup)
 - [PluginCodeBlockProps](#plugincodeblockprops)
@@ -23,14 +24,21 @@
 - [PluginInstructions](#plugininstructions)
 - [PluginLearningData](#pluginlearningdata)
 - [PluginManifest](#pluginmanifest)
+- [PluginModeDefinition](#pluginmodedefinition)
+- [PluginModeMetadata](#pluginmodemetadata)
+- [PluginModeRenderer](#pluginmoderenderer)
 - [PluginNotification](#pluginnotification)
 - [PluginPageActionContext](#pluginpageactioncontext)
 - [PluginSettingsRegistration](#pluginsettingsregistration)
+- [PluginSubagentService](#pluginsubagentservice)
 - [PluginToolContext](#plugintoolcontext)
 - [PluginToolRenderer](#plugintoolrenderer)
 - [PluginToolRenderProps](#plugintoolrenderprops)
 - [PluginTools](#plugintools)
 - [PluginView](#pluginview)
+- [PluginWebService](#pluginwebservice)
+- [PluginWorkspaceCreateContext](#pluginworkspacecreatecontext)
+- [PluginWorkspaceRendererContext](#pluginworkspacerenderercontext)
 
 ## PluginAction
 
@@ -259,11 +267,15 @@ export interface PluginBackendContext {
     inference: PluginInference;
     agents: PluginAgentService;
     workers: PluginWorkerService;
+    web: PluginWebService;
+    subagents: PluginSubagentService;
+    documents: PluginBackendDocumentService;
     createBackgroundTool<T extends TSchema>(context: PluginToolContext, definition: PluginBackgroundTool<T>): AgentTool<T>;
     registerInstructions(contribution: PluginInstructions): () => void;
     registerTools(contribution: PluginTools): () => void;
     registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): () => void;
     registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
+    registerMode(definition: PluginModeDefinition): () => void;
     handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
     events: {
         on(listener: (event: ServerEvent) => void): () => void;
@@ -272,7 +284,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackendDocumentService](plugins.md#pluginbackenddocumentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginModeDefinition](plugins.md#pluginmodedefinition), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginSubagentService](plugins.md#pluginsubagentservice), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWebService](plugins.md#pluginwebservice), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -285,11 +297,15 @@ export interface PluginBackendContext {
 - [inference](#pluginbackendcontext-inference)
 - [agents](#pluginbackendcontext-agents)
 - [workers](#pluginbackendcontext-workers)
+- [web](#pluginbackendcontext-web)
+- [subagents](#pluginbackendcontext-subagents)
+- [documents](#pluginbackendcontext-documents)
 - [createBackgroundTool](#pluginbackendcontext-createbackgroundtool)
 - [registerInstructions](#pluginbackendcontext-registerinstructions)
 - [registerTools](#pluginbackendcontext-registertools)
 - [registerQuestionType](#pluginbackendcontext-registerquestiontype)
 - [registerProblemType](#pluginbackendcontext-registerproblemtype)
+- [registerMode](#pluginbackendcontext-registermode)
 - [handle](#pluginbackendcontext-handle)
 - [events](#pluginbackendcontext-events)
 - [events.on](#pluginbackendcontext-eventson)
@@ -373,6 +389,30 @@ Durable bounded tasks, independent of frontend views; can incur model cost.
 workers: PluginWorkerService;
 ```
 
+### PluginBackendContext web
+
+Host-owned web search and URL fetching, scoped to activation.
+
+```ts
+web: PluginWebService;
+```
+
+### PluginBackendContext subagents
+
+Host-owned research and PDF-reading subagents, scoped to activation.
+
+```ts
+subagents: PluginSubagentService;
+```
+
+### PluginBackendContext documents
+
+Host-owned backend document utilities, scoped to activation.
+
+```ts
+documents: PluginBackendDocumentService;
+```
+
 ### PluginBackendContext createBackgroundTool
 
 Return a native Pi tool bound to this conversation turn. It acknowledges
@@ -454,6 +494,23 @@ registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProb
 
 **Returns:** `() => void`.
 
+### PluginBackendContext registerMode
+
+Register an optional Study Hub mode. Metadata and initialization run only
+on the server; the matching browser renderer registers separately. Duplicate
+IDs within a plugin throw. Unregistering makes new launches unavailable but
+leaves existing workspace records and plugin state intact.
+
+```ts
+registerMode(definition: PluginModeDefinition): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `definition` | `PluginModeDefinition` |
+
+**Returns:** `() => void`.
+
 ### PluginBackendContext handle
 
 Register a named operation for this plugin's frontend call bridge. Inputs and
@@ -514,6 +571,39 @@ emit(topic: string, data?: unknown): void;
 | `data?` | `unknown` |
 
 **Returns:** `void`.
+
+## PluginBackendDocumentService
+
+Public SDK type, exported as `PluginBackendDocumentService`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginBackendDocumentService {
+    extractPdfText(path: string, options?: {
+        pages?: string;
+        signal?: AbortSignal;
+    }): Promise<string>;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [extractPdfText](#pluginbackenddocumentservice-extractpdftext)
+
+### PluginBackendDocumentService extractPdfText
+
+```ts
+extractPdfText(path: string, options?: {
+    pages?: string;
+    signal?: AbortSignal;
+}): Promise<string>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `path` | `string` |
+| `options?` | `{         pages?: string;         signal?: AbortSignal;     }` |
+
+**Returns:** `Promise<string>`.
 
 ## PluginBackendModule
 
@@ -665,6 +755,7 @@ export interface PluginFrontendContext {
     readonly signal: AbortSignal;
     cleanup(dispose: PluginCleanup): void;
     registerView(view: PluginView): () => void;
+    registerModeRenderer(pluginId: string, modeId: string, renderer: PluginModeRenderer): () => void;
     registerAction(action: PluginAction): () => void;
     placeAction(placement: PluginActionPlacement): () => void;
     refreshActions(): void;
@@ -701,7 +792,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginModeRenderer](plugins.md#pluginmoderenderer), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -709,6 +800,7 @@ export interface PluginFrontendContext {
 - [signal](#pluginfrontendcontext-signal)
 - [cleanup](#pluginfrontendcontext-cleanup)
 - [registerView](#pluginfrontendcontext-registerview)
+- [registerModeRenderer](#pluginfrontendcontext-registermoderenderer)
 - [registerAction](#pluginfrontendcontext-registeraction)
 - [placeAction](#pluginfrontendcontext-placeaction)
 - [refreshActions](#pluginfrontendcontext-refreshactions)
@@ -775,6 +867,23 @@ registerView(view: PluginView): () => void;
 | Parameter | Type |
 | --- | --- |
 | `view` | `PluginView` |
+
+**Returns:** `() => void`.
+
+### PluginFrontendContext registerModeRenderer
+
+Register the explicit browser renderer corresponding to a backend-declared
+mode. This cannot create catalog entries or authorize workspace creation.
+
+```ts
+registerModeRenderer(pluginId: string, modeId: string, renderer: PluginModeRenderer): () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `pluginId` | `string` |
+| `modeId` | `string` |
+| `renderer` | `PluginModeRenderer` |
 
 **Returns:** `() => void`.
 
@@ -1261,16 +1370,18 @@ export interface PluginInference {
     catalog(): Promise<ModelCatalogResponse>;
     stream(request: PluginInferenceRequest): AsyncIterable<AssistantMessageEvent>;
     complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
+    slots(): Promise<Record<ModelSlotName, PluginModelSpec | null>>;
 }
 ```
 
-**Related types:** [ModelCatalogResponse](contracts-models.md#modelcatalogresponse), [PluginInferenceRequest](plugins.md#plugininferencerequest).
+**Related types:** [ModelCatalogResponse](contracts-models.md#modelcatalogresponse), [ModelSlotName](settings.md#modelslotname), [PluginInferenceRequest](plugins.md#plugininferencerequest), [PluginModelSpec](plugin-agents.md#pluginmodelspec).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [catalog](#plugininference-catalog)
 - [stream](#plugininference-stream)
 - [complete](#plugininference-complete)
+- [slots](#plugininference-slots)
 
 ### PluginInference catalog
 
@@ -1315,6 +1426,17 @@ complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
 | `request` | `PluginInferenceRequest` |
 
 **Returns:** `Promise<AssistantMessage>`.
+
+### PluginInference slots
+
+Return the configured model slot assignments ("strong", "cheap", "vision"),
+or null for any unconfigured slot.
+
+```ts
+slots(): Promise<Record<ModelSlotName, PluginModelSpec | null>>;
+```
+
+**Returns:** `Promise<Record<ModelSlotName, PluginModelSpec \| null>>`.
 
 ## PluginInferenceOptions
 
@@ -1590,6 +1712,8 @@ export interface PluginManifest {
     main?: string;
     backend?: string;
     styles?: string;
+    image?: string;
+    readme?: string;
 }
 ```
 
@@ -1605,6 +1729,8 @@ export interface PluginManifest {
 - [main](#pluginmanifest-main)
 - [backend](#pluginmanifest-backend)
 - [styles](#pluginmanifest-styles)
+- [image](#pluginmanifest-image)
+- [readme](#pluginmanifest-readme)
 
 ### PluginManifest apiVersion
 
@@ -1669,6 +1795,206 @@ backend?: string;
 ```ts
 styles?: string;
 ```
+
+### PluginManifest image
+
+Optional preview image or banner for Study Hub catalog cards.
+
+```ts
+image?: string;
+```
+
+### PluginManifest readme
+
+Optional readme file path, defaults to README.md.
+
+```ts
+readme?: string;
+```
+
+## PluginModeDefinition
+
+Public SDK type, exported as `PluginModeDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+Backend-owned mode definition. It is data plus a server initialization hook;
+it never contains or imports a browser renderer.
+
+```ts
+export interface PluginModeDefinition {
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    icon?: string;
+    tags?: string[];
+    difficulty?: "beginner" | "intermediate" | "advanced";
+    activityType?: string;
+    capabilities?: string[];
+    image?: string;
+    readme?: string;
+    showWorkspaceHeader?: boolean;
+    initializeWorkspace(context: PluginWorkspaceCreateContext): void | Promise<void>;
+}
+```
+
+**Related types:** [PluginWorkspaceCreateContext](plugins.md#pluginworkspacecreatecontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginmodedefinition-id)
+- [name](#pluginmodedefinition-name)
+- [description](#pluginmodedefinition-description)
+- [category](#pluginmodedefinition-category)
+- [icon](#pluginmodedefinition-icon)
+- [tags](#pluginmodedefinition-tags)
+- [difficulty](#pluginmodedefinition-difficulty)
+- [activityType](#pluginmodedefinition-activitytype)
+- [capabilities](#pluginmodedefinition-capabilities)
+- [image](#pluginmodedefinition-image)
+- [readme](#pluginmodedefinition-readme)
+- [showWorkspaceHeader](#pluginmodedefinition-showworkspaceheader)
+- [initializeWorkspace](#pluginmodedefinition-initializeworkspace)
+
+### PluginModeDefinition id
+
+```ts
+id: string;
+```
+
+### PluginModeDefinition name
+
+```ts
+name: string;
+```
+
+### PluginModeDefinition description
+
+```ts
+description: string;
+```
+
+### PluginModeDefinition category
+
+```ts
+category: string;
+```
+
+### PluginModeDefinition icon
+
+```ts
+icon?: string;
+```
+
+### PluginModeDefinition tags
+
+```ts
+tags?: string[];
+```
+
+### PluginModeDefinition difficulty
+
+```ts
+difficulty?: "beginner" | "intermediate" | "advanced";
+```
+
+### PluginModeDefinition activityType
+
+```ts
+activityType?: string;
+```
+
+### PluginModeDefinition capabilities
+
+```ts
+capabilities?: string[];
+```
+
+### PluginModeDefinition image
+
+Optional image or banner relative path or URL for the Study Hub card.
+
+```ts
+image?: string;
+```
+
+### PluginModeDefinition readme
+
+Optional custom readme or extended markdown documentation for this mode.
+
+```ts
+readme?: string;
+```
+
+### PluginModeDefinition showWorkspaceHeader
+
+Whether the host displays the workspace header. Defaults to true.
+
+```ts
+showWorkspaceHeader?: boolean;
+```
+
+### PluginModeDefinition initializeWorkspace
+
+```ts
+initializeWorkspace(context: PluginWorkspaceCreateContext): void | Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginWorkspaceCreateContext` |
+
+**Returns:** `void \| Promise<void>`.
+
+## PluginModeMetadata
+
+Public SDK type, exported as `PluginModeMetadata`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginModeMetadata extends Omit<PluginModeDefinition, "initializeWorkspace"> {
+    pluginId: string;
+}
+```
+
+**Related types:** [PluginModeDefinition](plugins.md#pluginmodedefinition).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [pluginId](#pluginmodemetadata-pluginid)
+
+### PluginModeMetadata pluginId
+
+```ts
+pluginId: string;
+```
+
+## PluginModeRenderer
+
+Public SDK type, exported as `PluginModeRenderer`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginModeRenderer {
+    mount(container: HTMLElement, context: PluginWorkspaceRendererContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginCleanup](plugins.md#plugincleanup), [PluginWorkspaceRendererContext](plugins.md#pluginworkspacerenderercontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [mount](#pluginmoderenderer-mount)
+
+### PluginModeRenderer mount
+
+```ts
+mount(container: HTMLElement, context: PluginWorkspaceRendererContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginWorkspaceRendererContext` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
 ## PluginNotification
 
@@ -1807,6 +2133,62 @@ export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-
 ```
 
 **Related types:** [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginView](plugins.md#pluginview).
+
+## PluginSubagentService
+
+Public SDK type, exported as `PluginSubagentService`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSubagentService {
+    readPdf(input: {
+        path: string;
+        question: string;
+        signal?: AbortSignal;
+    }): Promise<PdfResult>;
+    research(input: {
+        question: string;
+        signal?: AbortSignal;
+    }): Promise<ResearchResult>;
+}
+```
+
+**Related types:** [PdfResult](contracts-jobs.md#pdfresult), [ResearchResult](contracts-jobs.md#researchresult).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [readPdf](#pluginsubagentservice-readpdf)
+- [research](#pluginsubagentservice-research)
+
+### PluginSubagentService readPdf
+
+```ts
+readPdf(input: {
+    path: string;
+    question: string;
+    signal?: AbortSignal;
+}): Promise<PdfResult>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `input` | `{         path: string;         question: string;         signal?: AbortSignal;     }` |
+
+**Returns:** `Promise<PdfResult>`.
+
+### PluginSubagentService research
+
+```ts
+research(input: {
+    question: string;
+    signal?: AbortSignal;
+}): Promise<ResearchResult>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `input` | `{         question: string;         signal?: AbortSignal;     }` |
+
+**Returns:** `Promise<ResearchResult>`.
 
 ## PluginToolContext
 
@@ -2069,3 +2451,252 @@ mount(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promi
 | `signal` | `AbortSignal` |
 
 **Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginWebService
+
+Public SDK type, exported as `PluginWebService`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginWebService {
+    status(): SearchStatus;
+    search(query: string, count?: number, options?: {
+        signal?: AbortSignal;
+    }): Promise<SearchHit[]>;
+    fetch(url: string, options?: {
+        signal?: AbortSignal;
+    }): Promise<string>;
+}
+```
+
+**Related types:** [SearchHit](search.md#searchhit), [SearchStatus](search.md#searchstatus).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [status](#pluginwebservice-status)
+- [search](#pluginwebservice-search)
+- [fetch](#pluginwebservice-fetch)
+
+### PluginWebService status
+
+```ts
+status(): SearchStatus;
+```
+
+**Returns:** `SearchStatus`.
+
+### PluginWebService search
+
+```ts
+search(query: string, count?: number, options?: {
+    signal?: AbortSignal;
+}): Promise<SearchHit[]>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `query` | `string` |
+| `count?` | `number` |
+| `options?` | `{         signal?: AbortSignal;     }` |
+
+**Returns:** `Promise<SearchHit[]>`.
+
+### PluginWebService fetch
+
+```ts
+fetch(url: string, options?: {
+    signal?: AbortSignal;
+}): Promise<string>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `url` | `string` |
+| `options?` | `{         signal?: AbortSignal;     }` |
+
+**Returns:** `Promise<string>`.
+
+## PluginWorkspaceCreateContext
+
+Public SDK type, exported as `PluginWorkspaceCreateContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginWorkspaceCreateContext {
+    readonly workspace: import("./workspaces.ts").WorkspaceRecord;
+    readonly signal: AbortSignal;
+    readonly storage: {
+        get<T = unknown>(key: string): T | undefined;
+        set(key: string, value: unknown): void;
+        delete(key: string): void;
+    };
+}
+```
+
+**Related types:** [WorkspaceRecord](workspaces.md#workspacerecord).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [workspace](#pluginworkspacecreatecontext-workspace)
+- [signal](#pluginworkspacecreatecontext-signal)
+- [storage](#pluginworkspacecreatecontext-storage)
+- [storage.get](#pluginworkspacecreatecontext-storageget)
+- [storage.set](#pluginworkspacecreatecontext-storageset)
+- [storage.delete](#pluginworkspacecreatecontext-storagedelete)
+
+### PluginWorkspaceCreateContext workspace
+
+```ts
+readonly workspace: import("./workspaces.ts").WorkspaceRecord;
+```
+
+### PluginWorkspaceCreateContext signal
+
+```ts
+readonly signal: AbortSignal;
+```
+
+### PluginWorkspaceCreateContext storage
+
+```ts
+readonly storage: {
+    get<T = unknown>(key: string): T | undefined;
+    set(key: string, value: unknown): void;
+    delete(key: string): void;
+};
+```
+
+### PluginWorkspaceCreateContext storage.get
+
+```ts
+get<T = unknown>(key: string): T | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+
+**Returns:** `T \| undefined`.
+
+### PluginWorkspaceCreateContext storage.set
+
+```ts
+set(key: string, value: unknown): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+| `value` | `unknown` |
+
+**Returns:** `void`.
+
+### PluginWorkspaceCreateContext storage.delete
+
+```ts
+delete(key: string): void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+
+**Returns:** `void`.
+
+## PluginWorkspaceRendererContext
+
+Public SDK type, exported as `PluginWorkspaceRendererContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginWorkspaceRendererContext {
+    readonly workspace: import("./workspaces.ts").WorkspaceRecord;
+    readonly signal: AbortSignal;
+    readonly storage: {
+        get<T = unknown>(key: string): Promise<T | undefined>;
+        set(key: string, value: unknown): Promise<void>;
+        delete(key: string): Promise<void>;
+    };
+    setTitle(title: string): Promise<void>;
+}
+```
+
+**Related types:** [WorkspaceRecord](workspaces.md#workspacerecord).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [workspace](#pluginworkspacerenderercontext-workspace)
+- [signal](#pluginworkspacerenderercontext-signal)
+- [storage](#pluginworkspacerenderercontext-storage)
+- [storage.get](#pluginworkspacerenderercontext-storageget)
+- [storage.set](#pluginworkspacerenderercontext-storageset)
+- [storage.delete](#pluginworkspacerenderercontext-storagedelete)
+- [setTitle](#pluginworkspacerenderercontext-settitle)
+
+### PluginWorkspaceRendererContext workspace
+
+```ts
+readonly workspace: import("./workspaces.ts").WorkspaceRecord;
+```
+
+### PluginWorkspaceRendererContext signal
+
+```ts
+readonly signal: AbortSignal;
+```
+
+### PluginWorkspaceRendererContext storage
+
+```ts
+readonly storage: {
+    get<T = unknown>(key: string): Promise<T | undefined>;
+    set(key: string, value: unknown): Promise<void>;
+    delete(key: string): Promise<void>;
+};
+```
+
+### PluginWorkspaceRendererContext storage.get
+
+```ts
+get<T = unknown>(key: string): Promise<T | undefined>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+
+**Returns:** `Promise<T \| undefined>`.
+
+### PluginWorkspaceRendererContext storage.set
+
+```ts
+set(key: string, value: unknown): Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+| `value` | `unknown` |
+
+**Returns:** `Promise<void>`.
+
+### PluginWorkspaceRendererContext storage.delete
+
+```ts
+delete(key: string): Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+
+**Returns:** `Promise<void>`.
+
+### PluginWorkspaceRendererContext setTitle
+
+```ts
+setTitle(title: string): Promise<void>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `title` | `string` |
+
+**Returns:** `Promise<void>`.

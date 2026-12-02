@@ -5,7 +5,6 @@ import test from "node:test";
 import { Chat } from "../components/chat.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
-import { studyTracker } from "../components/study-tracker.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
@@ -43,29 +42,20 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
       strictMode: true, pathname: "/chat/one", prepareDom(dom) {
         const prototype = dom.window.HTMLElement.prototype;
         const saved = [
-          [dom.window, "location"], [dom.window, "localStorage"], [dom.window, "requestAnimationFrame"], [dom.window, "cancelAnimationFrame"],
-          [dom.window, "getSelection"], [dom.document, "getSelection"], [dom.document, "hasFocus"],
-          [globalThis, "requestAnimationFrame"], [globalThis, "cancelAnimationFrame"], [prototype, "getAnimations"], [prototype, "offsetWidth"],
+          [dom.window, "location"], [dom.window, "localStorage"], [prototype, "getAnimations"], [prototype, "offsetWidth"],
         ].map(([object, key]) => ({ object: object as object, key: key as string, descriptor: Object.getOwnPropertyDescriptor(object, key as string) }));
         const values = new Map<string, string>();
-        const noSelection = () => ({ rangeCount: 0, anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0, addRange() {}, removeAllRanges() {}, collapse() {}, extend() {}, getRangeAt: () => null });
         Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
         Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
-        Object.defineProperty(dom.window, "getSelection", { configurable: true, value: noSelection });
-        Object.defineProperty(dom.document, "getSelection", { configurable: true, value: noSelection });
-        Object.defineProperty(dom.document, "hasFocus", { configurable: true, value: () => false });
-        Object.defineProperty(dom.window, "requestAnimationFrame", { configurable: true, value: () => 0 });
-        Object.defineProperty(dom.window, "cancelAnimationFrame", { configurable: true, value: () => {} });
-        Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => 0 });
-        Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
         Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
         Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
         return () => { for (const { object, key, descriptor } of saved) { if (descriptor) Object.defineProperty(object, key, descriptor); else Reflect.deleteProperty(object, key); } };
       }, fetch: async input => {
         const url = String(input);
         if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
-        if (url === "/api/settings") return Response.json({});
+        if (url === "/api/settings") return Response.json({ settings: { general: { notes: false } } });
         if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+        if (url === "/api/chats/one/notes") return Response.json({ text: "" });
         if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
         if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
         assert.fail(`Unexpected fixture request: ${url}`);
@@ -101,7 +91,6 @@ for (const thinking of [false, true]) for (const overflow of [false, true]) test
     assert.equal(context?.surface, "session");
     if (context?.surface === "session") { assert.equal(context.view.input.type, "answer"); if (context.view.input.type === "answer") assert.equal(thinking ? context.view.input.draft.thinking : context.view.input.draft.text, ""); }
   } finally {
-    if (thinking && overflow) studyTracker().dispose();
     await fixture?.close();
     if (savedObserver) Object.defineProperty(globalThis, "ResizeObserver", savedObserver); else Reflect.deleteProperty(globalThis, "ResizeObserver");
   }

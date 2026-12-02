@@ -13,6 +13,8 @@ export * from "./references.ts";
 export { stageSessionDocuments, startDocumentExtraction, type StagedDocument } from "./session-documents.ts";
 export { readBoundedFormData as readBoundedForm, FormBodyLimitError } from "../../lib/bounded-form-data.ts";
 export * from "./chat-organization.ts";
+export * from "./directory.ts";
+export * from "./workspaces.ts";
 export * from "./source-deletion.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
@@ -59,9 +61,22 @@ export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from ".
 export * from "./observability.ts";
 export { abortPluginWorkerActivity } from "./plugin-worker-activity.ts";
 export * from "./model-catalog.ts";
-export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web-subscription-http.ts";
+export { refreshModelCatalog } from "./remote-model-catalog.ts";
+export { subscriptionControlsResponse, subscriptionBrowserResponse, subscriptionRequestOrigin } from "./web-subscription-http.ts";
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
+export {
+	PluginStoreError,
+	isPluginStoreError,
+	getStoreCatalog,
+	getStorePluginReadme,
+	installStorePlugin,
+	pluginStoreErrorStatus,
+	type StoreCatalogPlugin,
+	type StoreCatalogRepository,
+	type StoreCatalogResult,
+	type StoreInstallResult,
+} from "./plugin-store.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
@@ -70,10 +85,21 @@ export { claudeCodeInstallationResponse } from "./claude-code.ts";
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
-export { getGraph } from "../core/graph.ts";
-export { settleGraphLayout } from "../core/layout-settle.ts";
-export { resolveRoleSpec, resolveSettings } from "../core/settings-resolution.ts";
-export { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
-export { piEngineForSpec } from "../agent/models.ts";
-export { previewTopicAssign } from "../agent/subagents/topic-assign.ts";
-export { abortTopicOrganization, registerTopicOrganizationAbort, unregisterTopicOrganizationAbort } from "../agent/subagents/topic-organization-aborts.ts";
+export { codexBinary } from "./codex-binary.ts";
+export { codexDictationAuth, transcribeCodexDictation, MAX_DICTATION_BYTES } from "./codex-dictation.ts";
+export {
+	antigravityDictationAuth,
+	checkAntigravityAvailable,
+	checkCodexAvailable,
+	pcmToWav,
+	transcribeAntigravityDictation,
+} from "./antigravity-dictation.ts";
+export * from "./topics.ts";
+export { assertNotRestoring, hasActiveWork } from "./sync/active-work.ts";
+export { getSyncEngine, recoverPendingSyncRestore, SyncEngine } from "./sync/engine.ts";
+export {
+	deleteSyncCredentials,
+	getSyncCredentialMetadata,
+	getSyncProvider,
+	listSyncProviderDescriptors,
+} from "./sync/provider.ts";

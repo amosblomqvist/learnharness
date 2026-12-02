@@ -30,10 +30,11 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings } from "@/src/core";
+import { isBuiltinThemeId, tryEnterAdmittedWrite, type AgentSettings, type AppearanceSettings, type ChatSettings, type ModelsSettings, type PluginSourcesSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
+	assertNotRestoring,
 	clampChatLevel,
 	clampModelsLevels,
 	effectiveSettings,
@@ -54,7 +55,10 @@ export const dynamic = "force-dynamic";
 type AnySectionParser = (body: unknown) => SettingsBodyResult<unknown>;
 
 export async function PUT(request: Request, ctx: { params: Promise<{ section: string }> }) {
-	const { section } = await ctx.params;
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
+		const { section } = await ctx.params;
 	const parser = (SETTINGS_SECTIONS as Record<string, AnySectionParser>)[section];
 	if (!parser) {
 		return Response.json(
@@ -144,10 +148,16 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// Read-modify-write ONE section of the record; everything else rides
 	// along untouched (other sections, unknown keys — sanitize preserves).
 	const next = { ...record, [section]: sectionOut };
+	if (section === "pluginSources" && (sectionOut as PluginSourcesSettings).repositories === undefined) {
+		delete (next as Record<string, unknown>).pluginSources;
+	}
 	const stored = writeSettingsRecord(next);
 	// Only a successful durable write changes admission. Increasing the
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();
 	const fileAccessError = fileAccessConfigurationError();
 	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
+	} finally {
+		release();
+	}
 }

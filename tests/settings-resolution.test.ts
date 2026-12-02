@@ -38,7 +38,7 @@ describe("resolveSettings", () => {
 
 	it("null record (first boot): non-model knobs land on factory defaults; every model view is EMPTY", () => {
 		const eff = resolveSettings(null);
-		assert.deepEqual(eff.general, { autoUpdate: true });
+		assert.deepEqual(eff.general, { autoUpdate: true, studyHub: true, notes: true });
 		assert.deepEqual(eff.agent.tools, {});
 		assert.deepEqual(eff.agent.prompts, {});
 		assert.deepEqual(eff.agent.search, {});
@@ -68,7 +68,6 @@ describe("resolveSettings", () => {
 				granularity: "broad",
 				unification: "folder",
 				customPrompt: "",
-				reviewBeforeApply: true,
 			},
 		});
 	});
@@ -112,7 +111,6 @@ describe("resolveSettings", () => {
 				granularity: "broad",
 				unification: "folder",
 				customPrompt: "",
-				reviewBeforeApply: true,
 			},
 		});
 		// The DISPLAY split (owner, 2026-10-06): extraction off leaves the
@@ -128,7 +126,6 @@ describe("resolveSettings", () => {
 				granularity: "broad",
 				unification: "folder",
 				customPrompt: "",
-				reviewBeforeApply: true,
 			},
 		});
 	});

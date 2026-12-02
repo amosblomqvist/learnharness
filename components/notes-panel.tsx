@@ -13,9 +13,11 @@ import {
 	NOTES_MIN_WIDTH,
 } from "@/components/notes-layout";
 import { useNotesController, useNotesSnapshot } from "@/components/notes-state";
+import { useGeneralSettings } from "@/components/settings/general-settings";
 
 /** Always mounted so the editor (and its undo history) survives folding. */
 export function NotesPanel() {
+	const { notes: notesEnabled } = useGeneralSettings();
 	const controller = useNotesController();
 	const { visible, width: savedWidth, saveError } = useNotesSnapshot();
 	const [mounted, setMounted] = useState(false);
@@ -23,7 +25,7 @@ export function NotesPanel() {
 	const drag = useRef<{ x: number; width: number } | null>(null);
 	// transitions gated on mount: no slide-in flash on page load
 	useEffect(() => setMounted(true), []);
-	if (!controller) return null;
+	if (!notesEnabled || !controller) return null;
 	const width = dragWidth ?? savedWidth;
 	const step = (delta: number) => controller.setWidth(width + delta);
 	return (
@@ -86,12 +88,14 @@ export function NotesPanel() {
 import { Hint } from "@/components/ui/hint";
 
 export function NotesChip() {
+	const { notes: notesEnabled } = useGeneralSettings();
 	const controller = useNotesController();
 	const { visible } = useNotesSnapshot();
+	if (!notesEnabled) return null;
 	return (
 		<div
 			className={cn(
-				"flex items-center shrink-0 overflow-hidden transition-all duration-200 ease-in-out",
+				"flex items-center shrink-0 overflow-hidden transition-[max-width,opacity,margin] duration-200 ease-in-out",
 				visible ? "max-w-0 opacity-0 pointer-events-none -mr-1" : "max-w-36 opacity-100 mr-0",
 			)}
 		>
@@ -106,7 +110,7 @@ export function NotesChip() {
 						controller?.setOpen(!visible);
 					}}
 					className={
-						"lh-no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " +
+						"lh-no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " +
 						(visible
 							? "border-border/90 bg-accent text-foreground shadow-xs font-medium"
 							: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")

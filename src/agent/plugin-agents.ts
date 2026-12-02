@@ -8,6 +8,22 @@ import type {
 } from "../core/plugin-agents.ts";
 import type { PiEngine } from "./models.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
+import { isRestoreSwapping, registerActiveWorkProbe } from "../core/restore-gate.ts";
+
+interface LhPluginAgentGlobal {
+	__lhPluginAgentActiveRuns?: number;
+}
+
+function adjustActivePluginAgentRuns(delta: number): void {
+	const g = globalThis as typeof globalThis & LhPluginAgentGlobal;
+	g.__lhPluginAgentActiveRuns = Math.max(0, (g.__lhPluginAgentActiveRuns ?? 0) + delta);
+}
+
+export function hasActivePluginAgents(): boolean {
+	const g = globalThis as typeof globalThis & LhPluginAgentGlobal;
+	return (g.__lhPluginAgentActiveRuns ?? 0) > 0;
+}
+registerActiveWorkProbe("plugin-agents", hasActivePluginAgents);
 
 import type { PluginAgentRecordStore } from "../core/ports.ts";
 export type { PluginAgentRecordStore } from "../core/ports.ts";
@@ -94,6 +110,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	};
 	const commit = (s: Session, next: PluginAgentRecord) => {
 		if (disposed) throw new Error("Plugin agent service disposed");
+		if (isRestoreSwapping()) throw new Error("Restore swap in progress");
 		if (s.poisoned) throw s.poisoned;
 		const record = clone({ ...next, updatedAt: new Date().toISOString() });
 		try { deps.store.save(record); }
@@ -140,6 +157,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const launch = (s: Session, d: PluginAgentDefinition, purpose: PluginCallPurpose) => {
 		const run: Run = { controller: new AbortController(), cancelled: false };
 		s.run = run; // Reserve the writer before engine resolution or any other await.
+		adjustActivePluginAgentRuns(1);
 		const active = () => {
 			if (disposed || run.cancelled || run.controller.signal.aborted || s.poisoned || definitions.get(d.id) !== d) {
 				throw new Error("Plugin agent run cancelled or unavailable");
@@ -253,6 +271,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					try { commit(s, { ...s.record, status: "error", error: errorText(error) }); } catch { /* commit already failed closed */ }
 				}
 			} finally {
+				adjustActivePluginAgentRuns(-1);
 				if (s.run === run) s.run = undefined;
 				if (!disposed) { s.partial = undefined; notify(s); }
 			}
@@ -299,7 +318,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			};
 		},
 		create(definitionId) {
-			open(); identifier(definitionId, "definition id");
+			open(); if (isRestoreSwapping()) throw new Error("Restore swap in progress"); identifier(definitionId, "definition id");
 			if (!definitions.has(definitionId)) throw new Error(`Plugin agent definition unavailable: ${definitionId}`);
 			const now = new Date().toISOString();
 			const s: Session = { listeners: new Set(), record: { version: 1, id: randomUUID(), definitionId,
@@ -311,6 +330,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 		list() { open(); return [...sessions.values()].map(snapshot); },
 		get(id) { open(); return snapshot(session(id)); },
 		async send(id, text, options) {
+			if (isRestoreSwapping()) throw new Error("Restore swap in progress");
 			const s = session(id);
 			if (!accept(s, options)) return snapshot(s);
 			if (typeof text !== "string" || !text.trim()) throw new Error("Explicit nonempty prompt required");
@@ -320,6 +340,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			return snapshot(s);
 		},
 		async answer(id, toolCallId, value, options) {
+			if (isRestoreSwapping()) throw new Error("Restore swap in progress");
 			const s = session(id); callIdentifier(toolCallId);
 			if (!accept(s, options)) return snapshot(s);
 			const pending = s.record.pending.find((p) => p.toolCallId === toolCallId);
@@ -348,6 +369,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			return snapshot(s);
 		},
 		async run(id, options) {
+			if (isRestoreSwapping()) throw new Error("Restore swap in progress");
 			const s = session(id);
 			if (!accept(s, options)) return snapshot(s);
 			if (s.record.pending.length) throw new Error("External inputs are pending; answer all pending calls before resuming");

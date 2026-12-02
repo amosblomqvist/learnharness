@@ -23,6 +23,8 @@ these are separate numbers, not interchangeable compatibility guarantees.
 | Submission interception, images and surfaces | [Session extensions](plugin-session-extension-contract.md) |
 | Current session snapshots and drafts | [View context](plugin-view-context.md) |
 | Controlled trees | [Tree contract](plugin-tree-contract.md) |
+| Backend-owned learning modes and workspaces | [Mode/workspace contract](plugin-mode-contract.md) |
+| UI/UX design and anti-slop guidelines | [UI/UX design guide](plugin-ui-ux-guide.md) |
 | Modal, menu, focus and Escape rules | [Interaction contract](dialog-overlay-contract.md) |
 | Host ownership and implementation boundaries | [Architecture](plugin-architecture.md) |
 
@@ -92,7 +94,7 @@ a plugin.
 | Display a controlled hierarchy | `ctx.ui.mountTree`; [tree contract](plugin-tree-contract.md) |
 | Convert an uploaded PDF/text file | Frontend `ctx.documents.toMarkdown` below |
 | Read saved learning records | Backend `ctx.learning` below |
-| Call models, run conversations or bounded tasks | Backend `ctx.inference`, `ctx.agents`, `ctx.workers` below |
+| Call models, run conversations or result tasks | Backend `ctx.inference`, `ctx.agents`, `ctx.workers` below |
 
 Feature contracts define lifecycle and acceptance rules; this guide is the entry point.
 Browse the [complete API reference](plugin-api/README.md) for exact signatures and
@@ -527,6 +529,38 @@ Read transcripts for learner answers/thinking/mistakes: the graph is extracted f
 teacher prose, not a complete learner-response record. Cross-file reads are not
 transactional. Write derived feature data to plugin state, never core learning files.
 
+### Optional workspace modes
+
+Modes extend Plugin API v1 additively. A backend declares each mode with
+`ctx.registerMode({ id, name, description, category, initializeWorkspace, ... })`.
+IDs are stable and scoped to the owning plugin. Optional fields include `icon`, `image`,
+`readme`, `tags`, `difficulty`, `activityType`, and `capabilities`. Metadata is validated and detached
+at registration; unknown properties, duplicate IDs, invalid lengths/tags and missing
+initializers fail that plugin's activation visibly. An optional `image` (e.g. `"assets/preview.svg"`)
+displays a 16:9 banner preview on the mode's Study Hub card. The mode card also supports opening
+a README documentation modal: specify `readme` as a relative path to Markdown, or place a standard
+`README.md` in the plugin root. No mode configuration object is
+accepted in this API version.
+
+The backend registration is authoritative for the catalog and every launch. The host
+rejects launches for disabled, removed, failed or unregistered modes. Initialization
+receives the new immutable workspace record, an activation-scoped abort signal and
+`storage.get/set/delete`; values are JSON and bounded to 1 MiB per key. Storage is
+namespaced by plugin and workspace ID under the plugin's writable data directory.
+The host owns workspace identity/title/timestamps; the plugin owns stored values and
+their schema. If initialization fails, the host removes the new metadata record and
+reports the failure. Existing workspaces/data remain when a mode is unregistered or
+its plugin is disabled/uninstalled.
+
+The frontend separately calls `ctx.registerModeRenderer(pluginId, modeId, { mount })`. It can
+only bind to a mode declared by that same plugin's active backend, and it cannot
+create catalog entries or workspaces. Mount receives the workspace record, an
+abort signal, plugin-owned storage methods and `setTitle`. Renderer lookup uses the
+explicit `(pluginId, modeId)` pair. Missing/disabled renderers leave the saved
+workspace recoverable. The host owns route, title shell and unavailable state; the
+plugin owns the body and interaction model. See the separate
+[mode/workspace contract](plugin-mode-contract.md) and the [multi-mode example](plugin-examples.md#multi-mode-example).
+
 ## Existing agents and content renderers
 
 `registerInstructions({agents, text})` and `registerTools({agents, create(context)})`
@@ -625,14 +659,16 @@ exactly-once promise for external tool effects. See `examples/plugins/managed-ag
 
 ### Result-oriented workers and background tools
 
-`ctx.workers` runs bounded tasks with one validated result, not human-input conversations.
+`ctx.workers` runs tasks with one validated result, not human-input conversations.
 Register instructions, `resultSchema`, optional side-effect-free `validateResult` and
-native tools. `start(workerId, {requestId,input,prompt,model,purpose,maxTurns,...})`
+native tools. `start(workerId, {requestId,input,prompt,model,purpose,...})`
 persists acceptance synchronously and returns a snapshot, **not completion**.
 `options` use the inference allowlist; `timeoutMs` is wall-clock lifetime including
-admission waits, distinct from per-request `options.timeoutMs`. Model/purpose and
-`maxTurns` are explicit; an identical request ID/request returns the original task,
-while conflicting reuse errors. Retry with a new ID for a new attempt.
+admission waits, distinct from per-request `options.timeoutMs`. Model/purpose are
+explicit. Optional `maxTurns` limits assistant turns, including correction turns;
+omitting it means no turn-count limit. An explicit limit must be a positive safe
+integer and remains enforced. An identical request ID/request returns the original
+task, while conflicting reuse errors. Retry with a new ID for a new attempt.
 
 The host's `submit_result({result})` validates schema/refinements and supplies correction
 feedback in the same native context. First durably accepted valid JSON wins, including

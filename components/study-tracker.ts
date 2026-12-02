@@ -1,5 +1,5 @@
 /**
- * THE STUDY TRACKER (design: docs/designs/study-time.md): the React-free
+ * THE STUDY TRACKER: the React-free
  * client half of study time. It tells the server two things — "the learner
  * is active in this chat" and "the learner stopped" — and the server keeps
  * the intervals. Clock, timers, focus and fetch are injected so the logic
@@ -83,6 +83,9 @@ export function createStudyTracker(deps: StudyTrackerDeps) {
 		if (!deps.hasFocus()) return;
 		if (retry || inputSince) sendActive();
 	}, STUDY_PING_MS);
+	if (typeof (timer as { unref?: () => void })?.unref === "function") {
+		(timer as { unref: () => void }).unref();
+	}
 
 	return {
 		windowId,

@@ -392,6 +392,7 @@ export interface PluginDictationHandle extends PluginWidgetHandle<PluginDictatio
     toggle(): void;
     finish(): Promise<void>;
     cancel(): void;
+    getLevel(): number;
 }
 ```
 
@@ -402,6 +403,7 @@ export interface PluginDictationHandle extends PluginWidgetHandle<PluginDictatio
 - [toggle](#plugindictationhandle-toggle)
 - [finish](#plugindictationhandle-finish)
 - [cancel](#plugindictationhandle-cancel)
+- [getLevel](#plugindictationhandle-getlevel)
 
 ### PluginDictationHandle toggle
 
@@ -437,6 +439,16 @@ cancel(): void;
 
 **Returns:** `void`.
 
+### PluginDictationHandle getLevel
+
+Latest observed microphone RMS level in 0..1, or 0 when idle/unmounted.
+
+```ts
+getLevel(): number;
+```
+
+**Returns:** `number`.
+
 ## PluginDictationProps
 
 Public SDK type, exported as `PluginDictationProps`. Import with `import type`; the SDK has no runtime exports.
@@ -445,6 +457,11 @@ Public SDK type, exported as `PluginDictationProps`. Import with `import type`; 
 export interface PluginDictationProps {
     disabled?: boolean;
     onTranscript: PluginUiCallback<string>;
+    onStateChange?: PluginUiCallback<{
+        active: boolean;
+        phase: "idle" | "connecting" | "recording" | "stopping";
+        error: string | null;
+    }>;
 }
 ```
 
@@ -454,6 +471,7 @@ export interface PluginDictationProps {
 
 - [disabled](#plugindictationprops-disabled)
 - [onTranscript](#plugindictationprops-ontranscript)
+- [onStateChange](#plugindictationprops-onstatechange)
 
 ### PluginDictationProps disabled
 
@@ -465,6 +483,16 @@ disabled?: boolean;
 
 ```ts
 onTranscript: PluginUiCallback<string>;
+```
+
+### PluginDictationProps onStateChange
+
+```ts
+onStateChange?: PluginUiCallback<{
+    active: boolean;
+    phase: "idle" | "connecting" | "recording" | "stopping";
+    error: string | null;
+}>;
 ```
 
 ## PluginKnowledgePickerProps

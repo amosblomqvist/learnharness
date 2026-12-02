@@ -34,10 +34,12 @@ import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
+import type { SyncProviderId } from "./contracts/sync.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -340,11 +342,18 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** Study Hub access and navigation (default ON). */
+	studyHub?: boolean;
+	/** Session notes panel in chat (default ON). */
+	notes?: boolean;
 }
+
+export type DictationProvider = "deepgram" | "codex" | "antigravity";
 
 /** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	language?: DictationLanguage;
+	provider?: DictationProvider;
 }
 
 /** Agent settings — everything about the non-conversation machinery. */
@@ -396,6 +405,21 @@ export interface MdRenderingSettings {
 	italicColor?: string | null;
 }
 
+/** The collapsible blocks whose starting state Appearance → Start expanded
+ *  sets (`expandByDefault` is the factory value) and whose chat shortcut
+ *  flips every block of the kind for the page load. The setting only adds
+ *  expansion: off/unset leaves each surface at its own default, and
+ *  `surfaceOpen` marks kinds where some surfaces start open on their own,
+ *  so the first shortcut press collapses rather than expands. */
+export const DISCLOSURES = {
+	userThinking: { expandByDefault: false, surfaceOpen: true, action: "toggle-user-thinking", label: "Your thinking" },
+	why: { expandByDefault: false, surfaceOpen: false, action: "toggle-why", label: "Why explanations" },
+	agentThinking: { expandByDefault: false, surfaceOpen: false, action: "toggle-agent-thinking", label: "Agent thinking" },
+} as const satisfies Record<string, { expandByDefault: boolean; surfaceOpen: boolean; action: KeyAction; label: string }>;
+
+export type DisclosureKind = keyof typeof DISCLOSURES;
+export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
+
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
 export interface AppearanceSettings {
 	/** The active theme id (core/themes.ts presets or a custom file under
@@ -420,6 +444,9 @@ export interface AppearanceSettings {
 	/** Session names in CMU Serif (default true — today's look). */
 	sessionNameSerif?: boolean;
 	mdRendering?: MdRenderingSettings;
+	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
+	 *  factory value. */
+	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
 }
 
 export type TopicGranularity = "fine" | "balanced" | "broad";
@@ -438,8 +465,6 @@ export interface TopicSettings {
 	unification?: TopicUnification;
 	/** Optional custom directives or rules for the AI topic classifier. */
 	customPrompt?: string;
-	/** Show topic proposals before applying; defaults to true. */
-	reviewBeforeApply?: boolean;
 }
 
 /** Knowledge-graph settings — a strict dependency ladder (owner decision
@@ -515,6 +540,158 @@ export interface StudyTimeSettings {
 	weekStart?: "monday" | "sunday";
 }
 
+export interface SyncSettings {
+	enabled?: boolean;
+	provider?: SyncProviderId;
+	autoSync?: boolean;
+}
+
+export interface PluginSourceRepo {
+	id: string;
+	url: string;
+	label?: string;
+	enabled?: boolean;
+}
+
+export interface PluginSourcesSettings {
+	repositories?: PluginSourceRepo[];
+}
+
+export const DEFAULT_PLUGIN_SOURCES: PluginSourceRepo[] = [
+	{
+		id: "default-learnharness-plugins",
+		url: "https://github.com/MrJoelao/learnharness-plugins",
+		label: "LearnHarness Plugins",
+		enabled: true,
+	},
+];
+
+export const MAX_PLUGIN_SOURCES = 20;
+
+const GITHUB_SHORTHAND_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]+$/;
+
+function isPrivateOrReservedIpv4(octets: readonly [number, number, number, number]): boolean {
+	if (octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return true;
+	const [a, b] = octets;
+	if (a === 0 || a === 10 || a === 127) return true;
+	if (a === 169 && b === 254) return true;
+	if (a === 192 && b === 168) return true;
+	if (a === 172 && b >= 16 && b <= 31) return true;
+	return false;
+}
+
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+	if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return null;
+	const parts = host.split(".").map(Number);
+	if (parts.length !== 4 || !parts.every((n) => n >= 0 && n <= 255)) return null;
+	return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
+}
+
+function isBlockedIpv6Host(host: string): boolean {
+	const raw = (host.replace(/^\[|\]$/g, "").split("%")[0] ?? "").toLowerCase();
+	if (!raw.includes(":")) return false;
+	if (raw.startsWith("::ffff:")) return true;
+	const parts = raw.split("::");
+	if (parts.length > 2) return true;
+	const left = parts[0] ? parts[0].split(":").filter(Boolean) : [];
+	const right = parts[1] ? parts[1].split(":").filter(Boolean) : [];
+	const expand = (groups: string[]): number[] | null => {
+		const out: number[] = [];
+		for (const g of groups) {
+			if (g.includes(".")) {
+				const v4 = parseIpv4Octets(g);
+				if (!v4) return null;
+				out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+			} else {
+				const n = Number.parseInt(g, 16);
+				if (!Number.isFinite(n) || n < 0 || n > 0xffff) return null;
+				out.push(n);
+			}
+		}
+		return out;
+	};
+	const leftNums = expand(left);
+	const rightNums = expand(right);
+	if (!leftNums || !rightNums) return true;
+	const missing = 8 - (leftNums.length + rightNums.length);
+	if ((parts.length === 1 && missing !== 0) || (parts.length === 2 && missing < 0)) return true;
+	const hextets = [...leftNums, ...new Array<number>(Math.max(0, missing)).fill(0), ...rightNums];
+	if (hextets.length !== 8) return true;
+	const first = hextets[0]!;
+	const allZero = hextets.every((h) => h === 0);
+	if (allZero) return true; // ::
+	if (hextets.slice(0, 7).every((h) => h === 0) && hextets[7] === 1) return true; // ::1
+	// ::ffff:0:0/96 (IPv4-mapped)
+	if (hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff) return true;
+	// fe80::/10 (link-local)
+	if ((first & 0xffc0) === 0xfe80) return true;
+	// fc00::/7 (unique local)
+	if ((first & 0xfe00) === 0xfc00) return true;
+	return false;
+}
+
+export function isBlockedPluginSourceHost(hostname: string): boolean {
+	const host = hostname.toLowerCase().replace(/\.+$/, "");
+	if (!host) return true;
+	if (host === "localhost" || host.endsWith(".localhost")) return true;
+	const ipv4 = parseIpv4Octets(host);
+	if (ipv4) return isPrivateOrReservedIpv4(ipv4);
+	if (host.startsWith("[") || host.includes(":")) return isBlockedIpv6Host(host);
+	return false;
+}
+
+/**
+ * Normalize and validate a plugin source repository URL.
+ * Accepts `https://...` URLs or GitHub `owner/repo` shorthand (normalized to
+ * `https://github.com/owner/repo`). Rejects non-HTTPS schemes, embedded
+ * credentials, and private/loopback/link-local/unspecified hosts.
+ */
+export function normalizeAndValidatePluginSourceUrl(
+	raw: string,
+): { ok: true; url: string } | { ok: false; error: string } {
+	const trimmed = raw.trim();
+	if (!trimmed) return { ok: false, error: "repository url must not be empty" };
+
+	let candidate = trimmed;
+	if (!trimmed.includes("://") && GITHUB_SHORTHAND_RE.test(trimmed)) {
+		const [owner, repo] = trimmed.split("/");
+		if (owner === "." || owner === ".." || repo === "." || repo === "..") {
+			return { ok: false, error: "invalid GitHub owner/repo shorthand" };
+		}
+		candidate = `https://github.com/${trimmed}`;
+	}
+
+	let parsed: URL;
+	try {
+		parsed = new URL(candidate);
+	} catch {
+		return { ok: false, error: "repository url must be a valid https:// URL or GitHub owner/repo" };
+	}
+
+	if (parsed.protocol !== "https:") {
+		return { ok: false, error: "repository url must use https://" };
+	}
+	if (parsed.username || parsed.password) {
+		return { ok: false, error: "repository url must not include credentials" };
+	}
+	if (isBlockedPluginSourceHost(parsed.hostname)) {
+		return { ok: false, error: "repository url host is not allowed" };
+	}
+
+	return { ok: true, url: parsed.toString().replace(/\/+$/, "") };
+}
+
+export function normalizePluginSourceId(rawId: string | undefined, url: string): string {
+	const candidate = (rawId ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+	if (candidate) return candidate;
+	const fromUrl = url
+		.replace(/^https?:\/\//i, "")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+	return fromUrl || "plugin-source";
+}
+
 /** THE record. Every section optional (delta); unknown top-level keys are
  *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
@@ -532,6 +709,8 @@ export interface UserSettings {
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
 	studyTime?: StudyTimeSettings;
+	sync?: SyncSettings;
+	pluginSources?: PluginSourcesSettings;
 	[key: string]: unknown;
 }
 
@@ -558,17 +737,20 @@ export interface FactorySettings {
 			boldColor: string | null;
 			italicColor: string | null;
 		};
+		expandByDefault: Record<DisclosureKind, boolean>;
 	};
 	graph: Required<Omit<GraphSettings, "topics">> & { topics: Required<TopicSettings> };
 	compaction: Required<CompactionSettings>;
 	studyTime: Required<StudyTimeSettings>;
+	sync: Required<SyncSettings>;
+	pluginSources: { repositories: PluginSourceRepo[] };
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
-	dictation: { language: "en" },
+	general: { autoUpdate: true, studyHub: true, notes: true },
+	dictation: { language: "en", provider: "deepgram" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background
@@ -578,6 +760,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		codeLigatures: false,
 		sessionNameSerif: true,
 		mdRendering: { headingWeight: 900, boldColor: null, italicColor: null },
+		expandByDefault: Object.fromEntries(
+			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
+		) as Record<DisclosureKind, boolean>,
 	},
 	graph: {
 		enabled: true,
@@ -587,11 +772,12 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			granularity: "broad",
 			unification: "folder",
 			customPrompt: "",
-			reviewBeforeApply: true,
 		},
 	},
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 	studyTime: { idleMinutes: 5, weekStart: "monday" },
+	sync: { enabled: false, provider: "google-drive", autoSync: true },
+	pluginSources: { repositories: DEFAULT_PLUGIN_SOURCES },
 };
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
@@ -626,6 +812,10 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const studyHub = boolOrDrop(raw.studyHub);
+	if (studyHub !== undefined) out.studyHub = studyHub;
+	const notes = boolOrDrop(raw.notes);
+	if (notes !== undefined) out.notes = notes;
 	return out;
 }
 
@@ -844,6 +1034,15 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);
 	if (sessionNameSerif !== undefined) out.sessionNameSerif = sessionNameSerif;
 	if (raw.mdRendering !== undefined) out.mdRendering = sanitizeMdRendering(raw.mdRendering);
+	if (raw.expandByDefault !== null && typeof raw.expandByDefault === "object" && !Array.isArray(raw.expandByDefault)) {
+		const stored = raw.expandByDefault as Record<string, unknown>;
+		const expandByDefault: NonNullable<AppearanceSettings["expandByDefault"]> = {};
+		for (const kind of DISCLOSURE_KINDS) {
+			const open = boolOrDrop(stored[kind]);
+			if (open !== undefined) expandByDefault[kind] = open;
+		}
+		out.expandByDefault = expandByDefault;
+	}
 	return out;
 }
 
@@ -882,9 +1081,6 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 		if (typeof t.customPrompt === "string") {
 			topics.customPrompt = t.customPrompt.slice(0, 2000);
 		}
-		if (typeof t.reviewBeforeApply === "boolean") {
-			topics.reviewBeforeApply = t.reviewBeforeApply;
-		}
 		if (Object.keys(topics).length > 0) {
 			out.topics = topics;
 		}
@@ -919,6 +1115,46 @@ function sanitizeStudyTime(raw: Record<string, unknown>): StudyTimeSettings {
 	return out;
 }
 
+function sanitizeSync(raw: Record<string, unknown>): SyncSettings {
+	const out: SyncSettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	if (raw.provider === "google-drive") out.provider = raw.provider;
+	const autoSync = boolOrDrop(raw.autoSync);
+	if (autoSync !== undefined) out.autoSync = autoSync;
+	return out;
+}
+
+function sanitizePluginSources(raw: Record<string, unknown>): PluginSourcesSettings {
+	const out: PluginSourcesSettings = {};
+	if (Array.isArray(raw.repositories)) {
+		const seenUrls = new Set<string>();
+		const repos: PluginSourceRepo[] = [];
+		for (const item of raw.repositories) {
+			if (repos.length >= MAX_PLUGIN_SOURCES) break;
+			if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+			const entry = item as Record<string, unknown>;
+			if (typeof entry.url !== "string") continue;
+			const validated = normalizeAndValidatePluginSourceUrl(entry.url);
+			if (!validated.ok) continue;
+			if (seenUrls.has(validated.url)) continue;
+			seenUrls.add(validated.url);
+			const id = normalizePluginSourceId(typeof entry.id === "string" ? entry.id : undefined, validated.url);
+			const repo: PluginSourceRepo = {
+				id,
+				url: validated.url,
+				enabled: typeof entry.enabled === "boolean" ? entry.enabled : true,
+			};
+			if (typeof entry.label === "string" && entry.label.trim()) {
+				repo.label = entry.label.trim();
+			}
+			repos.push(repo);
+		}
+		out.repositories = repos;
+	}
+	return out;
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -936,10 +1172,15 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.dictation !== undefined) {
 		const raw = r.dictation;
-		out.dictation = raw !== null && typeof raw === "object" && !Array.isArray(raw) &&
-			isDictationLanguage((raw as Record<string, unknown>).language)
-			? { language: (raw as DictationSettings).language }
-			: {};
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const dictRaw = raw as Record<string, unknown>;
+			const dictOut: DictationSettings = {};
+			if (isDictationLanguage(dictRaw.language)) dictOut.language = dictRaw.language;
+			if (dictRaw.provider === "codex" || dictRaw.provider === "deepgram" || dictRaw.provider === "antigravity") dictOut.provider = dictRaw.provider;
+			out.dictation = dictOut;
+		} else {
+			out.dictation = {};
+		}
 	}
 	if (r.claudeCode !== undefined) {
 		const raw = r.claudeCode;
@@ -967,13 +1208,19 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
 	}
 	if (r.studyTime !== undefined && r.studyTime !== null && typeof r.studyTime === "object" && !Array.isArray(r.studyTime)) out.studyTime = sanitizeStudyTime(r.studyTime as Record<string, unknown>);
+	if (r.sync !== undefined && r.sync !== null && typeof r.sync === "object" && !Array.isArray(r.sync)) {
+		out.sync = sanitizeSync(r.sync as Record<string, unknown>);
+	}
+	if (r.pluginSources !== undefined && r.pluginSources !== null && typeof r.pluginSources === "object" && !Array.isArray(r.pluginSources)) {
+		out.pluginSources = sanitizePluginSources(r.pluginSources as Record<string, unknown>);
+	}
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
 	// default-settings section) died with per-session models (owner,
 	// 2026-09-28) — a fossil copy on disk must never resurrect through
 	// reads (and any later write flushes it from the file for good).
 	for (const [key, value] of Object.entries(r)) {
-		if (key === "chat") continue;
+		if (key === "chat" || key === "pluginSources") continue;
 		if (!(key in out)) out[key] = value;
 	}
 	return out;

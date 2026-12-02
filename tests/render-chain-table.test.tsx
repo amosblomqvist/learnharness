@@ -25,6 +25,7 @@ import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
+import { katexMatrixRows } from "./katex-html-fixture.ts";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -330,7 +331,7 @@ describe("ChainTableBody — chain rows (chips + connectors)", () => {
 		assert.equal(row.querySelector("strong")?.textContent, "Statement");
 		assert.equal(row.querySelectorAll(".katex").length, 2);
 		assert.equal(row.querySelectorAll(".katex-display").length, 1);
-		assert.equal(row.querySelectorAll("mtr").length, 2);
+		assert.equal(katexMatrixRows(row), 2);
 		assert.equal(row.querySelectorAll(".katex-error").length, 0);
 		assert.equal(row.querySelector('[data-streamdown="inline-code"]')?.textContent, "literal");
 		assert.ok(row.querySelector('[aria-label="Copy code"]'));
@@ -587,4 +588,40 @@ describe("ChainTableBody — Sources vs Topics view modes", () => {
 		assert.ok(html.includes('data-testid="new-topic-row"'));
 		assert.ok(html.includes('placeholder="Topic name"'));
 	});
+
+	it("filters out dead node IDs and omits empty auto topics in Topics mode", () => {
+		const orgWithDead = {
+			topics: [
+				{
+					id: "t-dead",
+					label: "Dead Topic",
+					members: ["non-existent-1", "non-existent-2"],
+					locked: false,
+					overriddenAt: null,
+					createdAt: "2026-09-20T10:00:00.000Z",
+					updatedAt: "2026-09-20T10:00:00.000Z",
+				},
+				{
+					id: "t-partial",
+					label: "Partial Topic",
+					members: ["c1", "non-existent-3"],
+					locked: false,
+					overriddenAt: null,
+					createdAt: "2026-09-20T10:00:00.000Z",
+					updatedAt: "2026-09-20T10:00:00.000Z",
+				},
+			],
+			unassigned: ["non-existent-4"],
+			lastAutoRunAt: null,
+			version: 1 as const,
+		};
+		const html = render({
+			initialGroupBy: "topics",
+			topicOrg: orgWithDead,
+			expandedClusters: new Set(["topic-t-partial"]),
+		});
+		assert.ok(!html.includes('data-testid="cluster-group-topic-t-dead"'));
+		assert.ok(html.includes('data-testid="cluster-group-topic-t-partial"'));
+	});
 });
+

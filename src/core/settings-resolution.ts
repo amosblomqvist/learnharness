@@ -28,11 +28,14 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
+	DISCLOSURE_KINDS,
 	FACTORY_SETTINGS,
 	MODEL_SLOTS,
 	ROLE_SLOT,
 	type AgentSettings,
+	type AppearanceSettings,
 	type BackgroundModelRole,
+	type DisclosureKind,
 	type FactorySettings,
 	type GeneralSettings,
 	type DictationSettings,
@@ -42,7 +45,9 @@ import {
 	type GraphSettings,
 	type ModelSlot,
 	type ModelSlotName,
+	type PluginSourceRepo,
 	type RoleModelOverride,
+	type SyncSettings,
 	type UserSettings,
 } from "./settings.ts";
 
@@ -69,6 +74,11 @@ export interface EffectiveModelSpec {
 
 /** The concrete appearance view — same shape as the factory's. */
 export type EffectiveAppearance = FactorySettings["appearance"];
+
+export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefault"]): Record<DisclosureKind, boolean> {
+	const factory = FACTORY_SETTINGS.appearance.expandByDefault;
+	return Object.fromEntries(DISCLOSURE_KINDS.map((kind) => [kind, stored?.[kind] ?? factory[kind]])) as Record<DisclosureKind, boolean>;
+}
 
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
@@ -100,9 +110,11 @@ export interface EffectiveSettings {
 	 *  section resolves to the factory 150k. */
 	compaction: Required<CompactionSettings>;
 	studyTime: Required<import("./settings.ts").StudyTimeSettings>;
+	sync: Required<SyncSettings>;
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
+	pluginSources: { repositories: PluginSourceRepo[] };
 }
 
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own
@@ -198,9 +210,12 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			studyHub: record?.general?.studyHub ?? FACTORY_SETTINGS.general.studyHub,
+			notes: record?.general?.notes ?? FACTORY_SETTINGS.general.notes,
 		},
 		dictation: {
 			language: record?.dictation?.language ?? FACTORY_SETTINGS.dictation.language,
+			provider: record?.dictation?.provider ?? FACTORY_SETTINGS.dictation.provider,
 		},
 		agent: {
 			workerRequestConcurrency: agent.workerRequestConcurrency ?? FACTORY_SETTINGS.agent.workerRequestConcurrency,
@@ -228,6 +243,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 				boldColor: md.boldColor ?? factoryMd.boldColor,
 				italicColor: md.italicColor ?? factoryMd.italicColor,
 			},
+			expandByDefault: resolveExpandByDefault(appearance.expandByDefault),
 		},
 		graph: {
 			// Wave 7 collapse (owner ruling 2026-09-23): the master switch ONLY —
@@ -245,7 +261,6 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 				granularity: graph.topics?.granularity ?? FACTORY_SETTINGS.graph.topics.granularity,
 				unification: graph.topics?.unification ?? FACTORY_SETTINGS.graph.topics.unification,
 				customPrompt: graph.topics?.customPrompt ?? FACTORY_SETTINGS.graph.topics.customPrompt,
-				reviewBeforeApply: graph.topics?.reviewBeforeApply ?? FACTORY_SETTINGS.graph.topics.reviewBeforeApply,
 			},
 		},
 		compaction: {
@@ -256,11 +271,19 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			idleMinutes: record?.studyTime?.idleMinutes ?? FACTORY_SETTINGS.studyTime.idleMinutes,
 			weekStart: record?.studyTime?.weekStart ?? FACTORY_SETTINGS.studyTime.weekStart,
 		},
+		sync: {
+			enabled: record?.sync?.enabled ?? FACTORY_SETTINGS.sync.enabled,
+			provider: record?.sync?.provider ?? FACTORY_SETTINGS.sync.provider,
+			autoSync: record?.sync?.autoSync ?? FACTORY_SETTINGS.sync.autoSync,
+		},
 		customProvider: {
 			baseUrl: record?.customProvider?.baseUrl ?? "",
 			models: record?.customProvider?.models ?? [],
 			overrides: record?.customProvider?.overrides ?? {},
 			manualModels: record?.customProvider?.manualModels ?? [],
+		},
+		pluginSources: {
+			repositories: record?.pluginSources?.repositories ?? FACTORY_SETTINGS.pluginSources.repositories,
 		},
 	};
 }

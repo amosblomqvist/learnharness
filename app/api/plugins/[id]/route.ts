@@ -1,7 +1,14 @@
-import { pluginTransport } from "@/src/server";
+import { tryEnterAdmittedWrite } from "@/src/core";
+import { assertNotRestoring, pluginTransport } from "@/src/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
-	return pluginTransport.setEnabled((await context.params).id, request);
+	const release = tryEnterAdmittedWrite();
+	if (!release) return assertNotRestoring() ?? Response.json({ error: "Restore from sync is in progress" }, { status: 409 });
+	try {
+		return await pluginTransport.setEnabled((await context.params).id, request);
+	} finally {
+		release();
+	}
 }

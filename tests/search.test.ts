@@ -366,3 +366,29 @@ it("Firecrawl drops invalid result rows and normalizes only search descriptions"
 		{ title: "https://example.com", url: "https://example.com", snippet: "" },
 	]);
 });
+
+describe("search adapters propagate options.signal", () => {
+	const ADAPTERS = [
+		{ name: "tavily", create: tavilyProvider, body: { results: [] } },
+		{ name: "brave", create: braveProvider, body: { web: { results: [] } } },
+		{ name: "exa", create: exaProvider, body: { results: [] } },
+		{ name: "firecrawl", create: firecrawlProvider, body: { success: true, data: { web: [] } } },
+		{ name: "ollama", create: ollamaProvider, body: { results: [] } },
+	] as const;
+
+	for (const { name, create, body } of ADAPTERS) {
+		it(`${name} combines timeout with caller signal`, async () => {
+			const controller = new AbortController();
+			let seenSignal: AbortSignal | undefined;
+			const provider = create("fake-key", async (_url, init) => {
+				seenSignal = init.signal ?? undefined;
+				assert.equal(seenSignal?.aborted, false);
+				controller.abort();
+				assert.equal(seenSignal?.aborted, true);
+				return new Response(JSON.stringify(body), { status: 200 });
+			});
+			await provider.search("test", 5, { signal: controller.signal });
+			assert.ok(seenSignal?.aborted, `${name} should pass combined AbortSignal to fetch`);
+		});
+	}
+});

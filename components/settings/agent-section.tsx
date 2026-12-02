@@ -58,7 +58,10 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
-import { useModelCatalog } from "@/components/model-catalog";
+import { RefreshCw } from "lucide-react";
+import { refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
+import type { ModelCatalogRefreshOutcome } from "@/src/core";
+import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/ui/hint";
 import type React from "react";
 import {
@@ -93,6 +96,36 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 /** The owner's final toggleable-tool list (confirm with the user before
  *  changing — the Teacher stream settled this 2026-09-19). */
 export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
+
+const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
+	pending: "Refreshing…",
+	updated: "Model catalog updated.",
+	unchanged: "No catalog changes found.",
+	"no-providers": "No configured providers support catalog refresh.",
+	failed: "Could not refresh. Your current catalog is still available.",
+};
+
+function ModelCatalogRefreshRow() {
+	const [state, setState] = useState<keyof typeof CATALOG_REFRESH_MESSAGES>();
+	const pending = state === "pending";
+	async function refresh() {
+		setState("pending");
+		try { setState(await refreshRemoteModelCatalog()); }
+		catch { setState("failed"); }
+	}
+	return <SettingsRow label="Model catalog" testid="model-catalog-refresh-row" hint={
+		<span role="status" className={state === "failed" ? "text-destructive" : undefined}>
+			{state ? CATALOG_REFRESH_MESSAGES[state] : "Check Pi for new models"}
+		</span>
+	}>
+		<Button type="button" variant="outline" size="icon-sm" aria-label="Refresh model catalog" title="Refresh model catalog" aria-busy={pending}
+			disabled={pending} onClick={() => void refresh()}>
+			<RefreshCw aria-hidden="true" className={pending ? "animate-spin" : undefined} />
+		</Button>
+	</SettingsRow>;
+}
+
+const SETTINGS_SAVING_HINT = "Settings is still saving. Try again after the save finishes.";
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -347,6 +380,7 @@ export function AgentSection({
 	graph,
 	compaction,
 	onSectionChange,
+	isSettingsSaving,
 	onModelsChange,
 	onCompactionChange,
 }: {
@@ -363,6 +397,8 @@ export function AgentSection({
 	compaction: CompactionSettings | undefined;
 	/** Writes the composed WHOLE agent section (replace-PUT discipline). */
 	onSectionChange: (next: AgentSettings) => boolean | Promise<boolean>;
+	/** True while any Settings write is in flight; prompt Save/Delete decline then. */
+	isSettingsSaving?: () => boolean;
 	/** Writes the composed models section (slots — replace-PUT discipline). */
 	onModelsChange: (next: ModelsSettings) => void;
 	/** Writes the whole compaction section (replace-PUT discipline). */
@@ -468,6 +504,10 @@ export function AgentSection({
 	}, [openMenu, interactions]);
 
 	async function saveSegment(path: string, text: string) {
+		if (isSettingsSaving?.()) {
+			setSegmentStatus(SETTINGS_SAVING_HINT);
+			return;
+		}
 		setSegmentStatus(null);
 		const res = await fetch(`/api/settings/prompts/${path}`, {
 			method: "PUT",
@@ -493,6 +533,10 @@ export function AgentSection({
 	}
 
 	async function deleteSegment(path: string) {
+		if (isSettingsSaving?.()) {
+			setSegmentStatus(SETTINGS_SAVING_HINT);
+			return;
+		}
 		setSegmentStatus(null);
 		const res = await fetch(`/api/settings/prompts/${path}`, { method: "DELETE" });
 		if (!res.ok) {
@@ -583,7 +627,7 @@ export function AgentSection({
 				{open && (
 					<div className="mt-1 flex flex-col gap-2">
 						<div>
-							<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">Source</p>
+							<p className="mb-1 text-xs text-muted-foreground/70">Source</p>
 							<textarea
 								readOnly
 								value={info.sourceText}
@@ -592,7 +636,7 @@ export function AgentSection({
 							/>
 						</div>
 						<div>
-							<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">Override</p>
+							<p className="mb-1 text-xs text-muted-foreground/70">Override</p>
 							<textarea
 								value={segmentDraft[info.path] ?? info.overrideText ?? ""}
 								onChange={(e) => setSegmentDraft({ ...segmentDraft, [info.path]: e.target.value })}
@@ -791,6 +835,7 @@ export function AgentSection({
 						</SettingsRow>
 					);
 				})}
+				<ModelCatalogRefreshRow />
 				<SettingsRow
 					label="Concurrent worker requests"
 					hint="Maximum simultaneous background-worker model requests. Direct conversations are not limited."
@@ -896,7 +941,7 @@ export function AgentSection({
 				{TOGGLE_TOOLS.map((id) => (
 					<SettingsRow
 						key={id}
-						label={`Tool · ${id}`}
+						label={`Tool: ${id}`}
 						testid={`tool-row-${id}`}
 					>
 						<Toggle
@@ -1048,7 +1093,7 @@ export function AgentSection({
 						    each agent's own section in prompt-assembly order. */}
 						{sectionedSegments(prompts).map((section) => (
 							<div key={section.id} data-testid={`prompt-section-${section.id}`}>
-								<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">
+								<p className="mb-1 text-xs text-muted-foreground/70">
 									{section.label}
 								</p>
 								<div className="flex flex-col gap-2">

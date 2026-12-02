@@ -13,6 +13,7 @@
 
 - [Development](development.md) — setup, configuration, safe local work, debugging, and checks.
 - [Architecture](architecture.md) — runtime flows, storage, and integration boundaries.
+- [Study Hub workspace storage](study-hub-workspaces.md) — Phase 1 host metadata, indexing, and recovery rules.
 - [Prompt composition](../src/agent/prompts/README.md) — source fragments and user overrides.
 - [Tool-content recovery](tool-content-recovery.md) — display-only recovery of model-authored escaping defects.
 - [Desktop builds and releases](desktop-release.md) — packaging, release gates, and updates.
@@ -21,10 +22,6 @@
 
 [The theory of learning and teaching](teaching-methodology.md) is the owner's theory underlying the teaching method. It is not a runtime specification or evidence of measured learning outcomes.
 
-## History
-
-[Archived design documents](archive/README.md) preserve earlier plans and decisions. They are not current specifications or instructions for development.
-
 ## About these docs
 
-These guides follow the repository source. For a particular installed release, use the documentation at its Git tag and its release notes. Archived plans are historical; unmerged proposals are not documented as available features.
+These guides follow the repository source. For a particular installed release, use the documentation at its Git tag and its release notes. Unmerged proposals are not documented as available features.

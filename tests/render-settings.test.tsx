@@ -61,6 +61,7 @@ describe("SettingsDialog (the designed surface, SSR)", () => {
 			["graph", "Graph", "waypoints"],
 			["studyTime", "Study time", "clock-3"],
 			["keyboard", "Keyboard", "keyboard"],
+			["sync", "Sync", "cloud"],
 			["general", "General", "settings"],
 			["core-plugins", "Core plugins", "plug"],
 			["plugins", "Community plugins", "puzzle"],

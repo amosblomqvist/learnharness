@@ -7,9 +7,15 @@ import type { TSchema } from "typebox";
 import type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
 import type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
+import type { PdfResult, ResearchResult } from "./contracts/jobs.ts";
+import type { SearchHit, SearchStatus } from "./search.ts";
+import type { ModelSlotName } from "./settings.ts";
 export type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
+export type { PdfResult, ResearchResult } from "./contracts/jobs.ts";
+export type { SearchHit, SearchStatus } from "./search.ts";
+export type { ModelSlotName } from "./settings.ts";
 import type { ServerEvent } from "./events.ts";
 import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
@@ -38,6 +44,10 @@ export interface PluginManifest {
 	/** Bundled Node CommonJS module. Node builtins are available. */
 	backend?: string;
 	styles?: string;
+	/** Optional preview image or banner for Study Hub catalog cards. */
+	image?: string;
+	/** Optional readme file path, defaults to README.md. */
+	readme?: string;
 }
 export interface PluginInfo {
 	id: string;
@@ -112,6 +122,21 @@ export interface PluginInference {
 	 * error/aborted stopReason. Setup/validation failures can reject; a resolved
 	 * message is not necessarily successful. Caller/activation cancellation applies. */
 	complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
+	/** Return the configured model slot assignments ("strong", "cheap", "vision"),
+	 * or null for any unconfigured slot. */
+	slots(): Promise<Record<ModelSlotName, PluginModelSpec | null>>;
+}
+export interface PluginWebService {
+	status(): SearchStatus;
+	search(query: string, count?: number, options?: { signal?: AbortSignal }): Promise<SearchHit[]>;
+	fetch(url: string, options?: { signal?: AbortSignal }): Promise<string>;
+}
+export interface PluginSubagentService {
+	readPdf(input: { path: string; question: string; signal?: AbortSignal }): Promise<PdfResult>;
+	research(input: { question: string; signal?: AbortSignal }): Promise<ResearchResult>;
+}
+export interface PluginBackendDocumentService {
+	extractPdfText(path: string, options?: { pages?: string; signal?: AbortSignal }): Promise<string>;
 }
 export type PluginAgentKind = "prober" | "teacher" | "practice";
 /** Agent contributions are additive and apply to explicitly selected agent kinds. */
@@ -153,6 +178,12 @@ export interface PluginBackendContext {
 	agents: PluginAgentService;
 	/** Durable bounded tasks, independent of frontend views; can incur model cost. */
 	workers: PluginWorkerService;
+	/** Host-owned web search and URL fetching, scoped to activation. */
+	web: PluginWebService;
+	/** Host-owned research and PDF-reading subagents, scoped to activation. */
+	subagents: PluginSubagentService;
+	/** Host-owned backend document utilities, scoped to activation. */
+	documents: PluginBackendDocumentService;
 	/** Return a native Pi tool bound to this conversation turn. It acknowledges
 	 * worker acceptance immediately and delivers the terminal result later through
 	 * native job/steer handling. Host-derived identity forces background purpose;
@@ -173,6 +204,11 @@ export interface PluginBackendContext {
 	 * lifecycle. Invalid/duplicate definitions throw; returned unregister removes
 	 * availability and aborts this definition's scope, not saved history. */
 	registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
+	/** Register an optional Study Hub mode. Metadata and initialization run only
+	 * on the server; the matching browser renderer registers separately. Duplicate
+	 * IDs within a plugin throw. Unregistering makes new launches unavailable but
+	 * leaves existing workspace records and plugin state intact. */
+	registerMode(definition: PluginModeDefinition): () => void;
 	/** Register a named operation for this plugin's frontend call bridge. Inputs and
 	 * results must be JSON-compatible; validate input in the handler. Invalid or
 	 * duplicate names throw. Returns unregister; this is not an arbitrary HTTP API. */
@@ -187,6 +223,39 @@ export interface PluginBackendContext {
 		 * Invalid topics throw while active; expired activations emit nothing. No
 		 * persistence, replay or acknowledgement of frontend handling is supplied. */
 		emit(topic: string, data?: unknown): void;
+	};
+}
+
+/** Backend-owned mode definition. It is data plus a server initialization hook;
+ * it never contains or imports a browser renderer. */
+export interface PluginModeDefinition {
+	id: string;
+	name: string;
+	description: string;
+	category: string;
+	icon?: string;
+	tags?: string[];
+	difficulty?: "beginner" | "intermediate" | "advanced";
+	activityType?: string;
+	capabilities?: string[];
+	/** Optional image or banner relative path or URL for the Study Hub card. */
+	image?: string;
+	/** Optional custom readme or extended markdown documentation for this mode. */
+	readme?: string;
+	/** Whether the host displays the workspace header. Defaults to true. */
+	showWorkspaceHeader?: boolean;
+	initializeWorkspace(context: PluginWorkspaceCreateContext): void | Promise<void>;
+}
+export interface PluginModeMetadata extends Omit<PluginModeDefinition, "initializeWorkspace"> {
+	pluginId: string;
+}
+export interface PluginWorkspaceCreateContext {
+	readonly workspace: import("./workspaces.ts").WorkspaceRecord;
+	readonly signal: AbortSignal;
+	readonly storage: {
+		get<T = unknown>(key: string): T | undefined;
+		set(key: string, value: unknown): void;
+		delete(key: string): void;
 	};
 }
 export interface PluginBackendModule {
@@ -284,6 +353,9 @@ export interface PluginFrontendContext {
 	/** Register a plugin-owned body view with host chrome. Invalid/duplicate IDs
 	 * throw; returned unregister removes the view without deleting plugin data. */
 	registerView(view: PluginView): () => void;
+	/** Register the explicit browser renderer corresponding to a backend-declared
+	 * mode. This cannot create catalog entries or authorize workspace creation. */
+	registerModeRenderer(pluginId: string, modeId: string, renderer: PluginModeRenderer): () => void;
 	/** Register an invokable action and optional shortcut, but no button placement.
 	 * Invalid/duplicate registrations throw. Returns unregister; shortcut scope and
 	 * default are captured here, not changed by refreshActions. */
@@ -365,6 +437,19 @@ export interface PluginFrontendContext {
 		openSettings(): void;
 	};
 }
+export interface PluginWorkspaceRendererContext {
+	readonly workspace: import("./workspaces.ts").WorkspaceRecord;
+	readonly signal: AbortSignal;
+	readonly storage: {
+		get<T = unknown>(key: string): Promise<T | undefined>;
+		set(key: string, value: unknown): Promise<void>;
+		delete(key: string): Promise<void>;
+	};
+	setTitle(title: string): Promise<void>;
+}
+export interface PluginModeRenderer {
+	mount(container: HTMLElement, context: PluginWorkspaceRendererContext): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
 export interface PluginFrontendModule {
 	/** Initialize window-scoped registrations/resources; optionally return cleanup.
 	 * Thrown/rejected activation tears down this generation and reports an error.
@@ -391,7 +476,7 @@ export function parsePluginManifest(value: unknown, folder: string, appVersion: 
 		if (actual[i]! > required[i]!) break;
 		if (actual[i]! < required[i]!) throw new Error(`Requires LearnHarness ${m.minAppVersion} or newer`);
 	}
-	for (const key of ["description", "author"] as const) {
+	for (const key of ["description", "author", "image", "readme"] as const) {
 		if (m[key] !== undefined && typeof m[key] !== "string") throw new Error(`Manifest ${key} must be a string`);
 	}
 	for (const [key, ext] of [["main", ".js"], ["backend", ".cjs"], ["styles", ".css"]] as const) {
@@ -401,5 +486,6 @@ export function parsePluginManifest(value: unknown, folder: string, appVersion: 
 	if (m.styles && !m.main) throw new Error("styles requires a frontend main entry");
 	return { apiVersion: 1, id: folder, name: m.name as string, version: m.version as string, minAppVersion: m.minAppVersion as string,
 		...(m.description !== undefined ? { description: m.description as string } : {}), ...(m.author !== undefined ? { author: m.author as string } : {}),
+		...(m.image !== undefined ? { image: m.image as string } : {}), ...(m.readme !== undefined ? { readme: m.readme as string } : {}),
 		...(m.main ? { main: m.main as string } : {}), ...(m.backend ? { backend: m.backend as string } : {}), ...(m.styles ? { styles: m.styles as string } : {}) };
 }

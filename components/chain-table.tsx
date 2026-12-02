@@ -70,11 +70,9 @@ import {
 	PlusIcon,
 	SearchIcon,
 	XIcon,
-	ArrowRightIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
-import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
-import type { TopicOrganization, TopicAction } from "@/src/core";
+import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection, TopicOrganization, TopicAction } from "@/src/core";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { cn } from "@/lib/utils";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
@@ -86,25 +84,6 @@ import { DeleteSourceDialog } from "@/components/delete-source-dialog";
 import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeHeader, TreeSelectionSpacer, TreeSeparator, treeBranchLayout, treeColumnLayout, treeRowLayout } from "./tree-presentation";
-import { OrganizationFeedbackToast, type OrganizationFeedback } from "./chat-organization-interactions";
-
-interface TopicPreviewResponse {
-	cancelled?: boolean;
-	base: TopicOrganization;
-	proposed: TopicOrganization;
-	propositions: { id: string; name: string }[];
-	reviewBeforeApply: boolean;
-}
-
-function topicLabelForNode(organization: TopicOrganization, nodeId: string): string {
-	return organization.topics.find((topic) => topic.members.includes(nodeId))?.label ?? "Unassigned";
-}
-
-function changedPropositions(preview: TopicPreviewResponse): TopicPreviewResponse["propositions"] {
-	return preview.propositions.filter((node) =>
-		topicLabelForNode(preview.base, node.id) !== topicLabelForNode(preview.proposed, node.id),
-	);
-}
 
 /** The sortable columns (owner ruling: all three — consistency). */
 export type ChainSortCol = "name" | "props" | "created";
@@ -162,7 +141,6 @@ export function ChainTableBody({
 	topicOrg: propTopicOrg,
 	initialGroupBy,
 	initialCreatingTopic,
-	onTopicOrganizationStart,
 }: {
 	initialCreatingTopic?: boolean;
 	topicOrg?: TopicOrganization | null;
@@ -201,15 +179,11 @@ export function ChainTableBody({
 	 *  selection becomes. */
 	selectMode?: boolean;
 	onSelect?: () => void;
-	onTopicOrganizationStart?: () => { operationId: string; finish: (error?: string) => void };
 }) {
 	const [creatingFolder, setCreatingFolder] = useState(false);
 	const [creatingTopic, setCreatingTopic] = useState(initialCreatingTopic ?? false);
 	const [refreshingTopics, setRefreshingTopics] = useState(false);
 	const [topicStatusMsg, setTopicStatusMsg] = useState<string | null>(null);
-	const [topicPreview, setTopicPreview] = useState<TopicPreviewResponse | null>(null);
-	const [topicPreviewError, setTopicPreviewError] = useState<string | null>(null);
-	const [topicFeedback, setTopicFeedback] = useState<OrganizationFeedback | null>(null);
 	const { open: openSettings } = useSettingsDialog();
 
 	const postTopicAction = async (action: TopicAction) => {
@@ -229,84 +203,26 @@ export function ChainTableBody({
 	};
 
 	const runAutoOrganize = async () => {
-		const activity = onTopicOrganizationStart?.();
 		setRefreshingTopics(true);
-		setTopicPreview(null);
-		setTopicPreviewError(null);
-		setTopicFeedback(null);
 		setTopicStatusMsg(null);
-		let activityError: string | undefined;
 		try {
-			const res = await fetch("/api/graph/topics/refresh", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ action: "preview", operationId: activity?.operationId ?? crypto.randomUUID() }),
-			});
-			const data = await res.json() as TopicPreviewResponse & { error?: string };
-			if (data.cancelled) {
-				setTopicStatusMsg("Topic organization cancelled");
-			} else if (!res.ok || data.error) {
-				activityError = data.error || "Failed to organize topics";
-				if (!activity) setTopicStatusMsg(activityError);
-			} else if (changedPropositions(data).length > 0 && data.reviewBeforeApply) {
-				setTopicPreview(data);
-			} else if (changedPropositions(data).length > 0) {
-				await applyGeneratedPreview(data);
+			const res = await fetch("/api/graph/topics/refresh", { method: "POST" });
+			const data = (await res.json()) as { topics?: number; error?: string; message?: string };
+			if (!res.ok || data.error) {
+				setTopicStatusMsg(data.error || "Failed to organize topics");
 			} else {
-				setTopicStatusMsg("No topic titles changed");
+				setTopicStatusMsg(`Organized into ${data.topics ?? 0} topics`);
+				const tRes = await fetch("/api/graph/topics", { cache: "no-store" });
+				if (tRes.ok) {
+					const next = (await tRes.json()) as TopicOrganization;
+					setFetchedTopicOrg(next);
+				}
 			}
 		} catch (err) {
-			activityError = err instanceof Error ? err.message : "Error connecting to server";
-			if (!activity) setTopicStatusMsg(activityError);
-		} finally {
-			setRefreshingTopics(false);
-			activity?.finish(activityError);
-		}
-	};
-	const undoTopicPreview = async (preview: TopicPreviewResponse) => {
-		try {
-			const res = await fetch("/api/graph/topics/refresh", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action: "undo", expected: preview.proposed, restore: preview.base, propositionIds: preview.propositions.map((node) => node.id) }),
-			});
-			const data = await res.json() as { error?: string };
-			if (!res.ok) throw new Error(data.error || "Could not undo topic organization.");
-			setFetchedTopicOrg(preview.base);
-			setTopicStatusMsg("Previous topic assignments restored");
-		} catch (err) {
-			setTopicFeedback({ type: "error", message: err instanceof Error ? err.message : "Could not undo topic organization." });
-		}
-	};
-	const applyGeneratedPreview = async (preview: TopicPreviewResponse) => {
-		setRefreshingTopics(true);
-		setTopicPreviewError(null);
-		try {
-			const res = await fetch("/api/graph/topics/refresh", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ action: "apply", base: preview.base, proposed: preview.proposed, propositionIds: preview.propositions.map((node) => node.id) }),
-			});
-			const data = await res.json() as { topics?: number; error?: string };
-			if (!res.ok) throw new Error(data.error || "Could not apply topic organization.");
-			setFetchedTopicOrg(preview.proposed);
-			setTopicPreview(null);
-			setTopicStatusMsg(`Organized into ${data.topics ?? 0} topics`);
-			setTopicFeedback({
-				type: "success",
-				message: `Auto-organized into ${data.topics ?? 0} topics`,
-				onUndo: () => { void undoTopicPreview(preview); },
-			});
-		} catch (err) {
-			const message = err instanceof Error ? err.message : "Could not apply topic organization.";
-			if (preview.reviewBeforeApply) setTopicPreviewError(message);
-			else setTopicStatusMsg(message);
+			setTopicStatusMsg(err instanceof Error ? err.message : "Error connecting to server");
 		} finally {
 			setRefreshingTopics(false);
 		}
-	};
-	const applyTopicPreview = () => {
-		if (topicPreview) void applyGeneratedPreview(topicPreview);
 	};
 	const tableRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -446,7 +362,6 @@ export function ChainTableBody({
 	const [groupBy, setGroupBy] = useState<"sources" | "topics">(initialGroupBy ?? "sources");
 	const [fetchedTopicOrg, setFetchedTopicOrg] = useState<TopicOrganization | null>(propTopicOrg ?? null);
 	const topicOrg = fetchedTopicOrg ?? propTopicOrg;
-	const changedTopicPropositions = useMemo(() => topicPreview ? changedPropositions(topicPreview) : [], [topicPreview]);
 
 	useEffect(() => {
 		if (propTopicOrg) setFetchedTopicOrg(propTopicOrg);
@@ -457,12 +372,6 @@ export function ChainTableBody({
 		const timer = setTimeout(() => setTopicStatusMsg(null), 4000);
 		return () => clearTimeout(timer);
 	}, [topicStatusMsg]);
-
-	useEffect(() => {
-		if (!topicFeedback) return;
-		const timer = setTimeout(() => setTopicFeedback(null), 6000);
-		return () => clearTimeout(timer);
-	}, [topicFeedback]);
 
 	useEffect(() => {
 		if (groupBy === "topics" && !topicOrg) {
@@ -480,11 +389,11 @@ export function ChainTableBody({
 		for (const t of topicOrg.topics) {
 			labelById.set(t.id, t.label);
 			for (const m of t.members) {
-				byNode.set(m, t.id);
+				if (byId.has(m)) byNode.set(m, t.id);
 			}
 		}
 		return { topicByNode: byNode, topicLabelById: labelById };
-	}, [topicOrg]);
+	}, [topicOrg, byId]);
 
 	const chainTopicLabel = useCallback((chain: (typeof visibleChains)[number]) => {
 		const tid = topicByNode.get(chain.conclusion);
@@ -509,13 +418,15 @@ export function ChainTableBody({
 		const map = new Map<string, ClusterGroup>();
 
 		for (const topic of topicOrg?.topics ?? []) {
+			const liveMembers = topic.members.filter((m) => byId.has(m));
+			if (liveMembers.length === 0 && !topic.overriddenAt) continue;
 			map.set(topic.id, {
 				key: `topic-${topic.id}`,
 				birth: null,
 				label: topic.label,
 				kind: null,
 				chains: [],
-				nodeIds: [...topic.members],
+				nodeIds: liveMembers,
 				newestCreatedAt: "",
 				rawTopicId: topic.id,
 			});
@@ -546,7 +457,7 @@ export function ChainTableBody({
 			const group = target ?? unassigned;
 			group.chains.push(chain);
 			for (const id of [...chain.premises, chain.conclusion]) {
-				if (!group.nodeIds.includes(id)) group.nodeIds.push(id);
+				if (byId.has(id) && !group.nodeIds.includes(id)) group.nodeIds.push(id);
 				const createdAt = byId.get(id)?.createdAt ?? "";
 				if (createdAt > group.newestCreatedAt) group.newestCreatedAt = createdAt;
 			}
@@ -1135,60 +1046,6 @@ export function ChainTableBody({
 					</div>
 				</div>
 			)}
-			{topicFeedback && (
-				<div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center">
-					<div className="pointer-events-auto w-full max-w-xl">
-						<OrganizationFeedbackToast feedback={topicFeedback} onDismiss={() => setTopicFeedback(null)} />
-					</div>
-				</div>
-			)}
-			{topicPreview && (
-				<div className="absolute inset-0 z-30 flex items-center justify-center bg-background/70 p-3 backdrop-blur-sm sm:p-6">
-					<section role="dialog" aria-modal="true" aria-labelledby="topic-preview-title" data-testid="topic-preview" className="flex h-full max-h-[54rem] w-full max-w-5xl flex-col overflow-hidden rounded-xl border bg-card shadow-2xl">
-						<header className="shrink-0 border-b px-4 py-4 sm:px-6">
-							<div className="flex items-start justify-between gap-4">
-								<div className="min-w-0">
-									<h2 id="topic-preview-title" className="text-base font-semibold">Review topic changes</h2>
-									<p className="mt-1 text-xs text-muted-foreground">
-										{changedTopicPropositions.length} {changedTopicPropositions.length === 1 ? "title changed" : "titles changed"}
-									</p>
-								</div>
-								<button type="button" data-testid="topic-preview-cancel" onClick={() => setTopicPreview(null)} disabled={refreshingTopics} className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50" aria-label="Cancel topic preview">
-									<XIcon className="size-4" />
-								</button>
-							</div>
-							{topicPreviewError && <p role="alert" className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">{topicPreviewError}</p>}
-							<div className="mt-3 hidden grid-cols-[minmax(0,1fr)_minmax(10rem,0.8fr)] gap-3 px-1 text-xs text-muted-foreground sm:grid">
-								<span>Proposition</span><span>Topic</span>
-							</div>
-						</header>
-						<div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6">
-							{[...changedTopicPropositions].sort((a, b) => a.name.localeCompare(b.name)).map((node) => {
-								const currentLabel = topicLabelForNode(topicPreview.base, node.id);
-								const proposedLabel = topicLabelForNode(topicPreview.proposed, node.id);
-								return (
-								<div key={node.id} data-topic-preview-node={node.id} className="grid grid-cols-1 items-center gap-2 border-b border-border/60 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,0.8fr)] sm:gap-3">
-										<div className="truncate text-sm font-medium" title={node.name}>{node.name}</div>
-										<div className="flex min-w-0 items-center gap-2 text-xs">
-											<span className="min-w-0 flex-1 truncate text-muted-foreground" title={currentLabel}>{currentLabel}</span>
-											<ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-											<span className="min-w-0 flex-1 truncate font-medium text-foreground" title={proposedLabel}>{proposedLabel}</span>
-										</div>
-									</div>
-								);
-							})}
-							{changedTopicPropositions.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">No topic titles changed</p>}
-						</div>
-						<footer className="flex shrink-0 items-center justify-between gap-3 border-t px-4 py-3 sm:px-6">
-							<p className="min-w-0 truncate text-xs text-muted-foreground">{changedTopicPropositions.length} {changedTopicPropositions.length === 1 ? "topic move" : "topic moves"}</p>
-							<div className="flex shrink-0 items-center gap-2">
-								<button type="button" onClick={() => setTopicPreview(null)} disabled={refreshingTopics} className="rounded-md px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">Cancel</button>
-								<button type="button" data-testid="topic-preview-apply" onClick={() => applyTopicPreview()} disabled={refreshingTopics || changedTopicPropositions.length === 0} className="rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50">{refreshingTopics ? "Applying…" : "Apply changes"}</button>
-							</div>
-						</footer>
-					</section>
-				</div>
-			)}
 		</div>
 	);
 }
@@ -1246,11 +1103,9 @@ export function ChainTableOverlay({
 	keyboardActive = true,
 	registerInteraction = true,
 	pickerChrome = false,
-	topicOrg,
-	onTopicOrganizationStart,
+	topicOrg: propTopicOrg,
 }: {
 	topicOrg?: TopicOrganization | null;
-	onTopicOrganizationStart?: () => { operationId: string; finish: (error?: string) => void };
 	open: boolean;
 	/** Host knowledge picker has clearance, but no sidebar-reopen action. */
 	pickerChrome?: boolean;
@@ -1315,9 +1170,26 @@ export function ChainTableOverlay({
 			setDirectoryPending(true);
 		};
 	}, [open, readDirectory]);
+	const [overlayTopicOrg, setOverlayTopicOrg] = useState<TopicOrganization | null>(propTopicOrg ?? null);
+	useEffect(() => {
+		if (propTopicOrg) setOverlayTopicOrg(propTopicOrg);
+	}, [propTopicOrg]);
+	const readTopics = useCallback(async () => {
+		try {
+			const response = await fetch("/api/graph/topics", { cache: "no-store" });
+			if (response.ok) {
+				const body = (await response.json()) as TopicOrganization;
+				setOverlayTopicOrg(body);
+			}
+		} catch {}
+	}, []);
+	useEffect(() => {
+		if (open && !propTopicOrg) void readTopics();
+	}, [open, propTopicOrg, readTopics]);
 	useServerEvent("sources-changed", () => { if (open) void readDirectory(); });
 	useServerEvent("chats-changed", () => { if (open) void readDirectory(); });
-	useServerResync(() => { if (open) void readDirectory(); });
+	useServerEvent("topics-changed", () => { if (open) void readTopics(); });
+	useServerResync(() => { if (open) { void readDirectory(); void readTopics(); } });
 	const changeOrganization: OrganizationChange = (action) => {
 		const opening = directoryOpening.current;
 		// Serialize this page's edits, and invalidate older notify-then-fetch reads.
@@ -1389,8 +1261,7 @@ export function ChainTableOverlay({
 			>
 				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
 				<ChainTableBody
-					topicOrg={topicOrg}
-					onTopicOrganizationStart={onTopicOrganizationStart}
+					topicOrg={overlayTopicOrg ?? propTopicOrg}
 					pickerChrome={pickerChrome}
 					keyboardActive={keyboardActive && !deleteOpen}
 					directory={directory}

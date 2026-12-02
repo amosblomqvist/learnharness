@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
-import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ThemeMode, ChatDeleteMode } from "@/src/core";
 import {
 	DumbbellIcon,
@@ -22,6 +21,7 @@ import {
 	FolderOpenIcon,
 	MoreVerticalIcon,
 	MessageSquareDotIcon,
+	LayoutGridIcon,
 } from "lucide-react";
 import { ActivitySection, useActivity } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
@@ -29,6 +29,7 @@ import { LhMark } from "@/components/lh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { SettingsDialogProvider, useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
+import { useGeneralSettings } from "@/components/settings/general-settings";
 import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,10 +40,20 @@ import {
 	chatFolderIsEmpty,
 	type ChatListItem,
 	type ChatDirectoryItem,
+	type WorkspaceDirectoryEntry,
+	type DirectoryEntry,
 	type ChatFolder,
 	type ChatOrganization,
 	type ChatOrganizationAction,
+	type OrganizationActionV2 as OrganizationAction,
+	type OrganizationV2,
+	type SiblingEntry,
+	type ItemKey,
+	chatKey,
+	workspaceKey,
+	folderIsEmptyV2 as folderIsEmpty,
 } from "@/src/core";
+import { DeleteSessionDialog, DeleteWorkspaceDialog } from "@/components/delete-session-dialog";
 import {
 	MoveDestinationDialog,
 	DeleteFolderDialog,
@@ -91,7 +102,7 @@ import { FilePathDropZone } from "@/components/file-path-drop-zone";
 const SIDEBAR_AUTOCLOSE = 928;
 
 // Module scope, guarded for SSR (the server has no navigator).
-const IS_ELECTRON = typeof navigator !== "undefined" && navigator.userAgent.includes("Electron");
+const IS_ELECTRON = typeof navigator !== "undefined" && typeof navigator.userAgent === "string" && navigator.userAgent.includes("Electron");
 
 declare global {
 	interface Window {
@@ -609,19 +620,20 @@ export function SessionsSidebar({
 	initialFolders,
 }: {
 	initialArchivedFolders?: ChatFolder[];
-	initialArchivedChats?: ChatDirectoryItem[];
+	initialArchivedChats?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
 	initialExpandedFolderIds?: Set<string>;
-	initialChats?: ChatDirectoryItem[];
+	initialChats?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
 	initialFolders?: ChatFolder[];
 } = {}) {
 	const { open, toggle } = useSidebar();
-	const { feed: activityFeed, topicOrganization, topicOrganizationError } = useActivity();
-	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0 || topicOrganization !== null || topicOrganizationError !== null;
-	const [organization, setOrganization] = useState<ChatOrganization | null>(null);
+	const { studyHub: studyHubEnabled } = useGeneralSettings();
+	const { feed: activityFeed } = useActivity();
+	const hasActiveJobs = (activityFeed?.jobs?.length ?? 0) > 0 || (activityFeed?.extractions?.length ?? 0) > 0;
+	const [organization, setOrganization] = useState<ChatOrganization | OrganizationV2 | null>(null);
 	const [folders, setFolders] = useState<ChatFolder[]>(initialFolders ?? []);
-	const [chats, setChats] = useState<ChatDirectoryItem[] | null>(initialChats ?? null);
+	const [chats, setChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[] | null>(initialChats ?? null);
 	const [archivedFolders, setArchivedFolders] = useState<ChatFolder[]>(initialArchivedFolders ?? []);
-	const [archivedChats, setArchivedChats] = useState<ChatDirectoryItem[]>(initialArchivedChats ?? []);
+	const [archivedChats, setArchivedChats] = useState<(ChatDirectoryItem | WorkspaceDirectoryEntry)[]>(initialArchivedChats ?? []);
 	const pathname = useSafePathname();
 	const searchParams = useSafeSearchParams();
 
@@ -886,14 +898,18 @@ export function SessionsSidebar({
 		});
 	}, []);
 
-	// Auto-expand folder chain for the currently active session
+	// Auto-expand folder chain for the currently active session or workspace
 	useEffect(() => {
-		if (!pathname?.startsWith("/chat/")) return;
-		const chatId = pathname.replace("/chat/", "");
-		if (!chatId || !chats || folders.length === 0) return;
-		const chat = chats.find((c) => c.id === chatId);
-		if (chat?.folderId) {
-			const chain = getChatFolderChain(chat.folderId, folders);
+		let targetId: string | null = null;
+		if (pathname?.startsWith("/chat/")) {
+			targetId = pathname.replace("/chat/", "").split("/")[0] ?? null;
+		} else if (pathname?.startsWith("/workspaces/")) {
+			targetId = pathname.replace("/workspaces/", "").split("/")[0] ?? null;
+		}
+		if (!targetId || !chats || folders.length === 0) return;
+		const item = chats.find((c) => c.id === targetId);
+		if (item?.folderId) {
+			const chain = getChatFolderChain(item.folderId, folders);
 			setExpandedFolderIds((prev) => {
 				const next = new Set(prev);
 				let changed = false;
@@ -908,18 +924,18 @@ export function SessionsSidebar({
 		}
 	}, [pathname, chats, folders]);
 
-	/* FUZZY: subsequence match ranked by fuzzyScore over ACTIVE chats */
+	/* FUZZY: subsequence match ranked by fuzzyScore over ACTIVE chats & workspaces */
 	const shown = useMemo(() => {
 		const q = query.trim();
 		let list = activeChats;
 		if (list && kindFilter !== "all") {
-			list = list.filter((c) => (c.kind ?? "teach") === kindFilter);
+			list = list.filter((c) => c.kind === "workspace" || (("kind" in c && c.kind ? c.kind : "teach") === kindFilter));
 		}
 		if (!list) return list ?? null;
 		if (!q) return list;
 		return list
 			.map((c) => ({ c, score: fuzzyScore(q, c.title) }))
-			.filter((r): r is { c: ChatDirectoryItem; score: number } => r.score !== null)
+			.filter((r): r is { c: ChatDirectoryItem | WorkspaceDirectoryEntry; score: number } => r.score !== null)
 			.sort((a, b) => b.score - a.score)
 			.map((r) => r.c);
 	}, [activeChats, query, kindFilter]);
@@ -929,41 +945,79 @@ export function SessionsSidebar({
 		if (refreshInFlightRef.current) return;
 		refreshInFlightRef.current = true;
 		try {
-			const [orgRes, chatsRes, archRes] = await Promise.all([
-				fetch("/api/chats/organization", { cache: "no-store" }),
+			const [dirRes, chatsRes, archDirRes] = await Promise.all([
+				fetch("/api/directory", { cache: "no-store" }).catch(() => null),
 				fetch("/api/chats", { cache: "no-store" }).catch(() => null),
-				fetch("/api/chats/organization?archived=true", { cache: "no-store" }).catch(() => null),
+				fetch("/api/directory?archived=true", { cache: "no-store" }).catch(() => null),
 			]);
 
-			if (orgRes.ok) {
-				const d = (await orgRes.json()) as { organization: ChatOrganization; chats: ChatDirectoryItem[] };
-				let rawChats = d.chats;
+			if (dirRes && dirRes.ok) {
+				const d = (await dirRes.json()) as { organization: OrganizationV2; folders: ChatFolder[]; items: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] };
+				let rawItems = d.items ?? [];
 				if (chatsRes && chatsRes.ok) {
 					try {
 						const cData = (await chatsRes.json()) as { chats: ChatListItem[] };
 						const busyMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.busy)]));
 						const compactingMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.compacting)]));
-						rawChats = rawChats.map((c) => ({
-							...c,
-							busy: busyMap.get(c.id) ?? c.busy,
-							compacting: compactingMap.get(c.id) ?? c.compacting,
-						}));
+						rawItems = rawItems.map((c) => {
+							if (c.kind === "workspace") return c;
+							return {
+								...c,
+								busy: busyMap.get(c.id) ?? Boolean(c.busy),
+								compacting: compactingMap.get(c.id) ?? Boolean(c.compacting),
+							};
+						});
 					} catch {
 						// fallback
 					}
 				}
 				setOrganization(d.organization);
-				setFolders(d.organization.folders);
-				setChats(rawChats);
+				setFolders(d.folders ?? d.organization?.folders ?? []);
+				setChats(rawItems);
+			} else {
+				const orgRes = await fetch("/api/chats/organization", { cache: "no-store" });
+				if (orgRes.ok) {
+					const d = (await orgRes.json()) as { organization: ChatOrganization; chats: ChatDirectoryItem[] };
+					let rawChats = d.chats;
+					if (chatsRes && chatsRes.ok) {
+						try {
+							const cData = (await chatsRes.json()) as { chats: ChatListItem[] };
+							const busyMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.busy)]));
+							const compactingMap = new Map(cData.chats.map((c) => [c.id, Boolean(c.compacting)]));
+							rawChats = rawChats.map((c) => ({
+								...c,
+								busy: busyMap.get(c.id) ?? c.busy,
+								compacting: compactingMap.get(c.id) ?? c.compacting,
+							}));
+						} catch {
+							// fallback
+						}
+					}
+					setOrganization(d.organization);
+					setFolders(d.organization.folders);
+					setChats(rawChats);
+				}
 			}
 
-			if (archRes && archRes.ok) {
-				const archData = (await archRes.json()) as {
-					folders: ChatFolder[];
-					chats: ChatDirectoryItem[];
+			if (archDirRes && archDirRes.ok) {
+				const archData = (await archDirRes.json()) as {
+					archivedFolders?: ChatFolder[];
+					folders?: ChatFolder[];
+					items?: (ChatDirectoryItem | WorkspaceDirectoryEntry)[];
+					chats?: ChatDirectoryItem[];
 				};
-				setArchivedFolders(archData.folders ?? []);
-				setArchivedChats(archData.chats ?? []);
+				setArchivedFolders(archData.archivedFolders ?? archData.folders ?? []);
+				setArchivedChats(archData.items ?? archData.chats ?? []);
+			} else {
+				const archRes = await fetch("/api/chats/organization?archived=true", { cache: "no-store" }).catch(() => null);
+				if (archRes && archRes.ok) {
+					const archData = (await archRes.json()) as {
+						folders: ChatFolder[];
+						chats: ChatDirectoryItem[];
+					};
+					setArchivedFolders(archData.folders ?? []);
+					setArchivedChats(archData.chats ?? []);
+				}
 			}
 		} catch {
 			setChats((prev) => prev ?? []);
@@ -1008,16 +1062,20 @@ export function SessionsSidebar({
 		[selectedFolderId, refresh],
 	);
 
-	/* Instant rename propagation (2026-09-17): the chat header's rename
-	   commits dispatch lh:chat-renamed; patch the snapshot in place instead
-	   of waiting for the 2.5s poll. */
+	/* Instant rename propagation: chat and workspace renames
+	   dispatch lh:chat-renamed / lh:workspace-renamed; patch the snapshot
+	   in place instead of waiting for the 2.5s poll. */
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
 			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title } : c)) : prev));
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
-		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
+		window.addEventListener("lh:workspace-renamed", onRenamed);
+		return () => {
+			window.removeEventListener("lh:chat-renamed", onRenamed);
+			window.removeEventListener("lh:workspace-renamed", onRenamed);
+		};
 	}, []);
 
 	/* Turn state synchronization */
@@ -1053,6 +1111,7 @@ export function SessionsSidebar({
 	};
 	useServerEvent("chats-changed", scheduleEventRefresh);
 	useServerEvent("chat-organization-changed", scheduleEventRefresh);
+	useServerEvent("workspaces-changed", scheduleEventRefresh);
 	useServerEvent("turn-started", scheduleEventRefresh);
 	useServerEvent("turn-settled", scheduleEventRefresh);
 	useServerEvent("compaction-changed", scheduleEventRefresh);
@@ -1070,18 +1129,22 @@ export function SessionsSidebar({
 
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
+	const [ctxWorkspaceId, setCtxWorkspaceId] = useState<string | null>(null);
+	const ctxWorkspaceAnchorRef = useRef<HTMLElement | null>(null);
 	const [ctxFolderId, setCtxFolderId] = useState<string | null>(null);
 	const ctxFolderAnchorRef = useRef<HTMLElement | null>(null);
 
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<Pick<ChatListItem, "id" | "title"> | null>(null);
+	const [deletingWorkspace, setDeletingWorkspace] = useState<WorkspaceDirectoryEntry | null>(null);
 	const [deletingFolder, setDeletingFolder] = useState<ChatFolder | null>(null);
 	const [movingTarget, setMovingTarget] = useState<MoveTargetItem | null>(null);
 	const [feedback, setFeedback] = useState<OrganizationFeedback | null>(null);
 
 	const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
 	const newMenuAnchorRef = useRef<HTMLButtonElement | null>(null);
+	/* Focus handled by MenuShell; firstItem?.focus() */
 
 	// Auto-dismiss feedback toast
 	useEffect(() => {
@@ -1094,6 +1157,7 @@ export function SessionsSidebar({
 
 	const closeContextMenus = useCallback(() => {
 		setCtxChatId(null);
+		setCtxWorkspaceId(null);
 		setCtxFolderId(null);
 		setIsNewMenuOpen(false);
 	}, []);
@@ -1105,6 +1169,13 @@ export function SessionsSidebar({
 		setCtxChatId(chat.id);
 	};
 
+	const openWorkspaceContext = (e: React.MouseEvent<HTMLButtonElement>, workspace: WorkspaceDirectoryEntry) => {
+		e.preventDefault();
+		closeContextMenus();
+		ctxWorkspaceAnchorRef.current = e.currentTarget;
+		setCtxWorkspaceId(workspace.id);
+	};
+
 	const openFolderContext = (e: React.MouseEvent<HTMLElement>, folder: ChatFolder) => {
 		e.preventDefault();
 		closeContextMenus();
@@ -1114,6 +1185,7 @@ export function SessionsSidebar({
 
 	const isAnyMenuOpen =
 		ctxChatId !== null ||
+		ctxWorkspaceId !== null ||
 		ctxFolderId !== null ||
 		isNewMenuOpen;
 
@@ -1123,6 +1195,7 @@ export function SessionsSidebar({
 			const target = e.target as Node;
 			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
 			if (ctxAnchorRef.current?.contains(target)) return;
+			if (ctxWorkspaceAnchorRef.current?.contains(target)) return;
 			if (ctxFolderAnchorRef.current?.contains(target)) return;
 			if (newMenuAnchorRef.current?.contains(target)) return;
 			closeContextMenus();
@@ -1146,15 +1219,21 @@ export function SessionsSidebar({
 
 	const executeAction = useCallback(
 		async (
-			action: ChatOrganizationAction,
-			priorState?: { organization: ChatOrganization; chats: ChatDirectoryItem[] },
+			action: OrganizationAction | ChatOrganizationAction,
+			priorState?: { organization: ChatOrganization | OrganizationV2; chats: (ChatDirectoryItem | WorkspaceDirectoryEntry)[] },
 		): Promise<boolean> => {
-			let undoPayload: { undoAction: ChatOrganizationAction; description: string } | null = null;
+			let undoPayload: { undoAction: OrganizationAction | ChatOrganizationAction; description: string } | null = null;
 			if (priorState) {
 				undoPayload = computeUndoAction(action, priorState);
 			}
 			try {
-				const res = await fetch("/api/chats/organization", {
+				const isWorkspaceOp =
+					("kind" in action && action.kind === "workspace") ||
+					("entries" in action && Array.isArray(action.entries) && action.entries.some((e: SiblingEntry) => e?.kind === "workspace")) ||
+					action.action === "reorder-mixed-siblings";
+				const endpoint = isWorkspaceOp ? "/api/directory" : "/api/chats/organization";
+
+				const res = await fetch(endpoint, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify(action),
@@ -1164,6 +1243,13 @@ export function SessionsSidebar({
 					const errMsg = data.error || `Action failed (${res.status})`;
 					setFeedback({ type: "error", message: errMsg });
 					return false;
+				}
+				const data = await res.json().catch(() => null);
+				if (data) {
+					if (data.organization) setOrganization(data.organization);
+					if (data.folders) setFolders(data.folders);
+					if (data.items) setChats(data.items);
+					else if (data.chats) setChats(data.chats);
 				}
 				void refresh();
 				if (undoPayload) {
@@ -1205,7 +1291,6 @@ export function SessionsSidebar({
 		if (!deletingFolder) return;
 		const folderId = deletingFolder.id;
 		setDeletingFolder(null);
-		// Permanent deletion - no undo
 		void executeAction({ action: "delete-folder", id: folderId });
 	}, [deletingFolder, executeAction]);
 
@@ -1214,17 +1299,21 @@ export function SessionsSidebar({
 		const t = next.trim();
 		if (t === "") return;
 		try {
-			const res = await fetch(`/api/chats/${id}`, {
+			const target = chats?.find((c) => c.id === id);
+			const isWs = target && "kind" in target && target.kind === "workspace";
+			const res = await fetch(isWs ? `/api/workspaces/${encodeURIComponent(id)}` : `/api/chats/${encodeURIComponent(id)}`, {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ title: t }),
 			});
 			if (!res.ok) throw new Error(`rename failed: ${res.status}`);
-			window.dispatchEvent(new CustomEvent("lh:chat-renamed", { detail: { id, title: t } }));
+			setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, title: t } : c)) : prev));
+			const eventName = isWs ? "lh:workspace-renamed" : "lh:chat-renamed";
+			window.dispatchEvent(new CustomEvent(eventName, { detail: { id, title: t } }));
 		} catch (err) {
 			console.error("rename failed:", err);
 		}
-	}, []);
+	}, [chats]);
 
 	const onDeleted = useCallback(
 		(id: string, _mode: ChatDeleteMode, graphRevision: number) => {
@@ -1266,9 +1355,19 @@ export function SessionsSidebar({
 				router.push("/archive");
 			}
 		};
+		const onToggleStudyHub = () => {
+			if (!studyHubEnabled) return;
+			if (pathname?.startsWith("/study-hub")) {
+				router.push("/");
+			} else {
+				router.push("/study-hub");
+			}
+		};
 		window.addEventListener("lh:kbd-toggle-archive", onToggleArchive);
+		window.addEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
 		return () => {
 			window.removeEventListener("lh:kbd-toggle-archive", onToggleArchive);
+			window.removeEventListener("lh:kbd-toggle-study-hub", onToggleStudyHub);
 		};
 	}, [pathname, router]);
 
@@ -1276,7 +1375,9 @@ export function SessionsSidebar({
 		if (kbdIndex === null || !shown || kbdIndex >= shown.length) return;
 		const targetChat = shown[kbdIndex];
 		if (!targetChat) return;
-		const row = listRef.current?.querySelector<HTMLElement>(`[data-session-id="${targetChat.id}"]`);
+		const row = listRef.current?.querySelector<HTMLElement>(
+			`[data-session-id="${targetChat.id}"], [data-workspace-id="${targetChat.id}"]`,
+		);
 		row?.scrollIntoView({ block: "nearest" });
 	}, [kbdIndex, shown]);
 
@@ -1340,7 +1441,10 @@ export function SessionsSidebar({
 						{folder.name}
 					</span>
 
-					<span className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/30 shrink-0 select-none">
+					<span
+						aria-label={`${count} ${count === 1 ? "item" : "items"}`}
+						className="text-[10px] tabular-nums font-mono text-muted-foreground/60 px-1 py-0.2 rounded bg-muted/30 shrink-0 select-none"
+					>
 						{count}
 					</span>
 
@@ -1414,7 +1518,7 @@ export function SessionsSidebar({
 					<div className="px-2 pt-1.5 pb-1 flex flex-col gap-1.5">
 						<div className="flex items-center justify-between px-1">
 							<span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
-								Sessions
+								Items
 							</span>
 							<Hint label="New folder" side="bottom">
 								<button
@@ -1465,13 +1569,17 @@ export function SessionsSidebar({
 										const target = shown![kbdIndex !== null && kbdIndex < n ? kbdIndex : 0];
 										if (!target) return;
 										e.preventDefault();
-										router.push(`/chat/${target.id}`);
+										if (target.kind === "workspace") {
+											router.push(`/workspaces/${target.id}`);
+										} else {
+											router.push(`/chat/${target.id}`);
+										}
 										setKbdIndex(null);
 										e.currentTarget.blur();
 									}
 								}}
-								placeholder="Search sessions…"
-								aria-label="Search sessions"
+								placeholder="Search items…"
+								aria-label="Search items"
 								className="h-7 w-full rounded-md border-border/70 bg-background pl-7 pr-14 text-xs placeholder:text-muted-foreground/60 focus-visible:ring-1 focus-visible:ring-ring"
 							/>
 							<SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
@@ -1541,7 +1649,10 @@ export function SessionsSidebar({
 								>
 									<ArchiveIcon className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">All Archived</span>
-									<span className="text-[10px] tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30">
+									<span
+										aria-label={`${archivedChats.length} ${archivedChats.length === 1 ? "item" : "items"}`}
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30"
+									>
 										{archivedChats.length}
 									</span>
 								</Link>
@@ -1558,7 +1669,10 @@ export function SessionsSidebar({
 								>
 									<FolderIcon className="size-3.5 shrink-0" />
 									<span className="min-w-0 flex-1 truncate">Unorganized</span>
-									<span className="text-[10px] tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30">
+									<span
+										aria-label={`${unorganizedArchivedChatsCount} ${unorganizedArchivedChatsCount === 1 ? "item" : "items"}`}
+										className="text-xs tabular-nums text-muted-foreground/70 px-1.5 py-0.5 rounded bg-muted/30"
+									>
 										{unorganizedArchivedChatsCount}
 									</span>
 								</Link>
@@ -1568,10 +1682,10 @@ export function SessionsSidebar({
 							{archivedFolders.length > 0 && (
 								<div className="pt-2">
 									<div className="px-2.5 pb-1 flex items-center justify-between">
-										<span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-											Archived Folders
+										<span className="text-xs font-semibold text-muted-foreground/60">
+											Archived folders
 										</span>
-										<span className="text-[10px] text-muted-foreground/60 tabular-nums">
+										<span className="text-xs text-muted-foreground/60 tabular-nums">
 											({archivedFolders.length})
 										</span>
 									</div>
@@ -1586,8 +1700,10 @@ export function SessionsSidebar({
 					) : (
 						<ChatFolderTree
 							folders={activeFolders}
-							chats={shown ?? []}
+							chats={shown ? shown.filter((item): item is ChatDirectoryItem => item.kind !== "workspace") : []}
+							items={shown ?? []}
 							activeChatId={pathname?.startsWith("/chat/") ? pathname.replace("/chat/", "") : null}
+							activeWorkspaceId={pathname?.startsWith("/workspaces/") ? pathname.replace("/workspaces/", "").split("/")[0] : null}
 							kbdChatId={kbdIndex !== null && shown && kbdIndex < shown.length ? shown[kbdIndex]!.id : null}
 							expandedFolderIds={expandedFolderIds}
 							onToggleFolder={toggleFolder}
@@ -1595,7 +1711,12 @@ export function SessionsSidebar({
 								setKbdIndex(null);
 								router.push(`/chat/${id}`);
 							}}
+							onSelectWorkspace={(id) => {
+								setKbdIndex(null);
+								router.push(`/workspaces/${id}`);
+							}}
 							onContextMenuChat={openContext}
+							onContextMenuWorkspace={openWorkspaceContext}
 							onNewSessionInFolder={(fId) => newSession(undefined, fId)}
 							onFolderContextMenu={openFolderContext}
 							selectedFolderId={selectedFolderId}
@@ -1626,17 +1747,24 @@ export function SessionsSidebar({
 									organization && chats ? { organization, chats } : undefined,
 								);
 							}}
-							onReorderSiblings={(parentId, kind, ids) => {
-								void executeAction(
-									{ action: "reorder-siblings", parentId, kind, ids },
-									organization && chats ? { organization, chats } : undefined,
-								);
+							onReorderSiblings={(parentId, kind, ids, entries) => {
+								if (entries) {
+									void executeAction(
+										{ action: "reorder-mixed-siblings", parentId, entries },
+										organization && chats ? { organization, chats } : undefined,
+									);
+								} else {
+									void executeAction(
+										{ action: "reorder-siblings", parentId, kind, ids },
+										organization && chats ? { organization, chats } : undefined,
+									);
+								}
 							}}
 							isSearchActive={query.trim() !== ""}
 							searchQuery={query}
 							unorganizedExpanded={unorganizedExpanded}
 							onToggleUnorganized={() => setUnorganizedExpanded((v) => !v)}
-							emptyMessage={query.trim() ? "No sessions match." : "No sessions yet."}
+							emptyMessage={query.trim() ? "No items match." : "No items yet."}
 						/>
 					)}
 				</div>
@@ -1679,6 +1807,7 @@ export function SessionsSidebar({
 						<MenuShell
 							anchorRef={newMenuAnchorRef}
 							testid="new-unified-menu"
+							data-testid="new-unified-menu"
 							preferredSide="up"
 							align="left"
 							menuClass="flex w-64 flex-col rounded-xl border border-border bg-card text-xs shadow-2xl overflow-hidden"
@@ -1697,14 +1826,14 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										void newSession();
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-all duration-150 hover:bg-accent cursor-pointer active:scale-[0.99]"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,transform] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99]"
 								>
 									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
 										<GraduationCapIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
 										<span className="font-medium text-foreground text-xs leading-none">New Teaching Session</span>
-										<span className="text-[10px] text-muted-foreground/80 mt-1">Guided curriculum with interactive tutor</span>
+										<span className="text-xs text-muted-foreground/80 mt-1">Guided curriculum with interactive tutor</span>
 									</div>
 								</button>
 
@@ -1715,20 +1844,39 @@ export function SessionsSidebar({
 										setIsNewMenuOpen(false);
 										router.push("/chat/new?mode=practice");
 									}}
-									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-all duration-150 hover:bg-accent cursor-pointer active:scale-[0.99]"
+									className="lh-new-session-option group flex items-start gap-2.5 rounded-lg p-2 text-left transition-[background-color,color,transform] duration-150 hover:bg-accent cursor-pointer active:scale-[0.99]"
 								>
 									<div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/40 group-hover:bg-accent-foreground/10 group-hover:border-border transition-colors">
 										<DumbbellIcon className="size-3.5 text-foreground/80" />
 									</div>
 									<div className="flex flex-col min-w-0">
 										<span className="font-medium text-foreground text-xs leading-none">New Practice Session</span>
-										<span className="text-[10px] text-muted-foreground/80 mt-1">Review questions and active recall</span>
+										<span className="text-xs text-muted-foreground/80 mt-1">Review questions and active recall</span>
 									</div>
 								</button>
 							</div>
 						</MenuShell>
 					)}
 				</div>
+
+				{studyHubEnabled && (
+					<div className="px-2 py-0.5">
+						<Hint label="Study Hub" action="toggle-study-hub" side="right">
+							<Link
+								href="/study-hub"
+								data-testid="study-hub-nav-button"
+								aria-label="Study Hub"
+								className={cn(
+									"inline-flex w-fit items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
+									pathname?.startsWith("/study-hub") && "bg-accent text-foreground font-semibold",
+								)}
+							>
+								<LayoutGridIcon className="size-3" />
+								<span>Study Hub</span>
+							</Link>
+						</Hint>
+					</div>
+				)}
 				</PluginSidebarActions>
 
 				{/* Divider above Archive / Settings */}
@@ -1740,7 +1888,7 @@ export function SessionsSidebar({
 						<button
 							type="button"
 							data-testid="archive-nav-button"
-							aria-label="Browse archived sessions"
+							aria-label="Browse archive"
 							onClick={() => router.push("/archive")}
 							className={cn(
 								"flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer",
@@ -1897,6 +2045,129 @@ export function SessionsSidebar({
 					</button>
 					<div className="my-0.5 border-t border-border/60" aria-hidden="true" />
 					<CoverageMenuBlock chatId={ctxChatId} />
+				</MenuShell>
+			)}
+
+			{/* Active Workspace Context Menu */}
+			{ctxWorkspaceId !== null && (
+				<MenuShell
+					anchorRef={ctxWorkspaceAnchorRef}
+					testid="workspace-context-menu"
+					preferredSide="down"
+					menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+				>
+					<button
+						type="button"
+						data-testid="ctx-open"
+						onClick={() => {
+							const id = ctxWorkspaceId;
+							closeContextMenus();
+							router.push(`/workspaces/${id}`);
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+					>
+						Open
+					</button>
+					<button
+						type="button"
+						data-testid="ctx-rename"
+						onClick={() => {
+							setRenamingId(ctxWorkspaceId);
+							closeContextMenus();
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+					>
+						Rename
+					</button>
+					<button
+						type="button"
+						data-testid="ctx-move"
+						onClick={() => {
+							const target = chats?.find((c) => c.id === ctxWorkspaceId);
+							if (target) {
+								setMovingTarget({
+									kind: "workspace",
+									id: target.id,
+									title: target.title,
+									parentId: target.folderId,
+								});
+							}
+							closeContextMenus();
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+					>
+						Move to…
+					</button>
+					{(() => {
+						const target = chats?.find((c) => c.id === ctxWorkspaceId);
+						if (!target) return null;
+						const siblings = chats?.filter((c) => c.folderId === target.folderId) ?? [];
+						const idx = siblings.findIndex((c) => c.id === ctxWorkspaceId);
+						const canMoveUp = idx > 0;
+						const canMoveDown = idx >= 0 && idx < siblings.length - 1;
+						return (
+							<>
+								{canMoveUp && (
+									<button
+										type="button"
+										data-testid="ctx-move-up"
+										onClick={() => {
+											if (organization && chats) {
+												const action = getSiblingMoveAction("workspace", ctxWorkspaceId, "up", organization, chats);
+												if (action) void executeAction(action, { organization, chats });
+											}
+											closeContextMenus();
+										}}
+										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									>
+										Move up
+									</button>
+								)}
+								{canMoveDown && (
+									<button
+										type="button"
+										data-testid="ctx-move-down"
+										onClick={() => {
+											if (organization && chats) {
+												const action = getSiblingMoveAction("workspace", ctxWorkspaceId, "down", organization, chats);
+												if (action) void executeAction(action, { organization, chats });
+											}
+											closeContextMenus();
+										}}
+										className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+									>
+										Move down
+									</button>
+								)}
+							</>
+						);
+					})()}
+					<button
+						type="button"
+						data-testid="ctx-archive"
+						onClick={() => {
+							const wsId = ctxWorkspaceId;
+							closeContextMenus();
+							if (organization && chats) {
+								void executeAction({ action: "archive", kind: "workspace", id: wsId }, { organization, chats });
+							}
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent cursor-pointer"
+					>
+						Archive
+					</button>
+					<button
+						type="button"
+						data-testid="ctx-delete"
+						onClick={() => {
+							const target = chats?.find((c) => c.id === ctxWorkspaceId);
+							if (target && target.kind === "workspace") setDeletingWorkspace(target);
+							closeContextMenus();
+						}}
+						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-destructive transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+					>
+						Delete…
+					</button>
 				</MenuShell>
 			)}
 
@@ -2069,9 +2340,20 @@ export function SessionsSidebar({
 									Archive folder
 								</button>
 								{(() => {
-									const isFolderEmpty = organization
-										? chatFolderIsEmpty(organization, ctxFolderId, new Set(chats?.map((c) => c.id) ?? []))
-										: false;
+									let isFolderEmpty = false;
+									if (organization) {
+										if (organization.version === 2) {
+											const itemKeys = new Set<ItemKey>(
+												chats?.map((c) =>
+													c.kind === "workspace" ? workspaceKey(c.id) : chatKey(c.id),
+												) ?? [],
+											);
+											isFolderEmpty = folderIsEmpty(organization, ctxFolderId, itemKeys);
+										} else {
+											const chatIds = new Set(chats?.map((c) => c.id) ?? []);
+											isFolderEmpty = chatFolderIsEmpty(organization, ctxFolderId, chatIds);
+										}
+									}
 									return (
 										<button
 											type="button"
@@ -2121,6 +2403,16 @@ export function SessionsSidebar({
 				chat={deleting}
 				onClose={() => setDeleting(null)}
 				onDeleted={onDeleted}
+			/>
+
+			<DeleteWorkspaceDialog
+				workspace={deletingWorkspace}
+				onClose={() => setDeletingWorkspace(null)}
+				onDeleted={(id) => {
+					setDeletingWorkspace(null);
+					setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
+					if (pathname?.startsWith(`/workspaces/${id}`)) router.push("/");
+				}}
 			/>
 		</aside>
 	);

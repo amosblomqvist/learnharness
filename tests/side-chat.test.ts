@@ -154,6 +154,58 @@ describe("side lesson document", () => {
 		assert.doesNotMatch(doc, /correctAnswer|"dq"/);
 	});
 
+	it("pairs a reused call ID's answer with its preceding call, not the last reuse", () => {
+		const id = "call_0";
+		const posed = (when: string) => assistant([call(id, "ask_user_question", {
+			question: `${when} question`, details: `${when} details`,
+			options: [{ label: `${when} one` }, { label: `${when} two` }],
+		})]);
+		const answered = (when: string) => result(id, "ask_user_question", {
+			kind: "ask", questionText: `${when} question`, dontKnow: false, answers: [],
+			options: [{ index: 1, label: `${when} one` }, { index: 2, label: `${when} two` }],
+		});
+		const older = answered("Older");
+		const history = [posed("Older"), older, posed("Later"), answered("Later")];
+		const cut = newCompactionMarker("PRIVATE SUMMARY", { firstKeptMessageId: older.id, tokensBefore: 1, at: "2026-01-01" });
+		for (const record of [history, [...history, cut]]) {
+			const doc = sideChatLessonDocument(record);
+			assert.match(doc, /Older details/);
+			assert.match(doc, /Later details/);
+		}
+	});
+
+	it("does not take details from a call that only appears after the answer", () => {
+		const answer = result("call_0", "ask_user_question", {
+			kind: "ask", questionText: "Q?", dontKnow: false, answers: [], options: [{ index: 1, label: "x" }],
+		});
+		const doc = sideChatLessonDocument([answer, assistant([call("call_0", "ask_user_question", { question: "Q?", details: "LATE-DETAILS", options: [{ label: "x" }] })])]);
+		assert.doesNotMatch(doc, /LATE-DETAILS/);
+	});
+
+	it("pairs a reused problem call ID's result with its preceding call and marks only the latest open", () => {
+		const id = "call_p";
+		const doc = sideChatLessonDocument([
+			assistant([call(id, "problem", { statement: "Older statement." })]),
+			result(id, "problem", null),
+			assistant([call("c1", "conclude", { outcome: "solved", verdict: "Clean." })]),
+			result("c1", "conclude", null),
+			assistant([call(id, "problem", { statement: "Later statement." })]),
+			result(id, "problem", null),
+		]);
+		assert.match(doc, /### Problem\n\nOlder statement\./);
+		assert.match(doc, /### OPEN problem[^\n]*\n\nLater statement\./);
+		assert.equal(doc.match(/### OPEN problem/g)?.length, 1);
+		assert.doesNotMatch(doc, /OPEN problem[^\n]*\n\nOlder/);
+	});
+
+	it("does not take a problem statement from a call that only appears after its result", () => {
+		const doc = sideChatLessonDocument([
+			result("call_p", "problem", null),
+			assistant([call("call_p", "problem", { statement: "LATE-STATEMENT" })]),
+		]);
+		assert.doesNotMatch(doc, /LATE-STATEMENT/);
+	});
+
 	it("hides the ACTIVE problem's solution, reveals concluded ones", () => {
 		const active = sideChatLessonDocument([
 			assistant([text("Try this."), call("p1", "problem", { statement: "Integrate x dx.", modelSolution: "SECRET-SOLUTION x^2/2" })]),
@@ -470,5 +522,25 @@ describe("side chat service", () => {
 		const lines = await readAll(res2);
 		assert.equal(lines.at(-1)!.type, "error");
 		assert.equal(chatStore.getChat(other.chatId), null);
+	});
+});
+
+describe("side chat provider routing", () => {
+	it("carries the chat id as the provider session so OpenCode Go can route the answer", async () => {
+		const faux = createFauxCore({});
+		faux.appendResponses([() => fauxAssistantMessage("Short answer.")]);
+		let seen: string | undefined;
+		const engine: PiEngine = {
+			model: { ...faux.getModel(), provider: "opencode-go", id: "claude-haiku-5-5" },
+			streamFn: (model, context, options) => { seen = options?.sessionId; return faux.streamSimple(model, context, options); },
+		};
+		const service = createSideChatService({ chatStore, engineFor: async () => engine, instructions: () => "SIDE-INSTRUCTIONS" });
+		const chat = chatStore.createChat("side routing");
+		const prose = assistant([text("A paragraph the learner selects."), call("q-routing", "quiz", QUIZ_ARGS)]);
+		chatStore.saveMessages(chat.id, [newUserMessage("teach me"), prose]);
+		const anchor: SideChatAnchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "A paragraph the learner selects." };
+		const lines = await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
+		assert.equal(lines.at(-1)!.type, "done");
+		assert.equal(seen, chat.id);
 	});
 });

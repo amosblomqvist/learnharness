@@ -10,6 +10,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | Start here | Role | What to learn |
 | --- | --- | --- |
 | [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup |
+| [Multi Mode Example](../examples/plugins/multi-mode/README.md) | No-build API v1 example | Two backend-declared modes, explicit frontend renderer pairing and workspace-scoped persistence |
 | [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 15 public UI methods, controlled values, family-local Reset and overlay ownership |
 | [Flashcards](../plugins/flashcards/README.md) | Core source reference | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
 | [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
@@ -42,6 +43,23 @@ do not infer one from the other.
 UI Showcase uses the ordinary Community workflow in its README. Hello and the focused
 recipes contain ready-to-load `dist/` files. Nothing in this reference is installed,
 enabled or run automatically.
+
+## Multi Mode Example
+
+The [multi-mode example](../examples/plugins/multi-mode/README.md) declares two
+catalog definitions from one backend (`recall-lab` and `tree-lab`) and registers an
+interactive renderer for each in the browser. It demonstrates separate metadata/initialization
+and presentation lifecycles, user-driven state mutation with immediate UI updates,
+workspace storage persistence, and strict state isolation across multiple instances of the same mode.
+
+## Visual Explanation Artifact Example
+
+The declarative visual explanation example `examples/visual-explanation/binary-search.json`
+demonstrates the `learnharness.visual.svg.v1` schema. It features step-by-step educational
+visualizations using allowlisted SVG primitives (`rect`, `circle`, `ellipse`, `line`, `polyline`,
+`polygon`, `text`), button-driven step controls (`step-backward`, `step-forward`, `reset`),
+accessible descriptions for screen readers, and `prefers-reduced-motion` compliance without
+arbitrary code execution.
 
 ## Source layout and prerequisites
 

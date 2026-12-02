@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createWebTools } from "../src/agent/tools/web.ts";
+import { createWebTools, fetchAndExtract } from "../src/agent/tools/web.ts";
 import { safeFetchOverride } from "../src/agent/tools/safe-fetch.ts";
 import { jobTools } from "../src/agent/tools/jobs.ts";
 import { runResearcherAgent } from "../src/agent/subagents/researcher.ts";
@@ -36,7 +36,7 @@ describe("web_search on the injected port (web.ts)", () => {
 	});
 
 	it("a live provider returns its hits (count defaults to 5)", async () => {
-		const seen: Array<{ query: string; count: number }> = [];
+		const seen: Array<{ query: string; count: number | undefined }> = [];
 		const provider: SearchProvider = {
 			id: "tavily",
 			async search(query, count) {
@@ -328,5 +328,67 @@ describe("keyless role registries", () => {
 		);
 		assert.equal("research" in tools, false);
 		assert.ok(tools.pdf && tools.demo && tools.visual);
+	});
+});
+
+describe("fetchAndExtract options (signal + rejectPdf)", () => {
+	it("rejectPdf: true throws an Error on application/pdf, while default returns the web_fetch_pdf pointer", async () => {
+		safeFetchOverride.current = (async () =>
+			new Response("%PDF-1.4", { headers: { "content-type": "application/pdf" } })) as typeof fetch;
+		try {
+			await assert.rejects(
+				fetchAndExtract("https://example.com/doc.pdf", { rejectPdf: true }),
+				/PDF document/,
+			);
+			const pointer = await fetchAndExtract("https://example.com/doc.pdf");
+			assert.match(pointer, /web_fetch_pdf/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("propagates caller AbortSignal to safeFetch", async () => {
+		const controller = new AbortController();
+		let seenSignal: AbortSignal | undefined;
+		safeFetchOverride.current = (async (_url, init) => {
+			seenSignal = init?.signal ?? undefined;
+			assert.equal(seenSignal?.aborted, false);
+			controller.abort(new Error("caller cancelled"));
+			assert.equal(seenSignal?.aborted, true);
+			throw seenSignal?.reason;
+		}) as typeof fetch;
+		try {
+			await assert.rejects(
+				fetchAndExtract("https://example.com/page", { signal: controller.signal }),
+				/caller cancelled/,
+			);
+			assert.ok(seenSignal?.aborted);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("does not mask caller abort as unreadable content during Jina fallback", async () => {
+		const controller = new AbortController();
+		const originalFetch = globalThis.fetch;
+		safeFetchOverride.current = (async () =>
+			new Response("<html><body><p>tiny</p></body></html>", {
+				headers: { "content-type": "text/html" },
+			})) as typeof fetch;
+		globalThis.fetch = (async (_input, init) => {
+			assert.equal(init?.signal?.aborted, false);
+			controller.abort(new DOMException("Aborted", "AbortError"));
+			assert.equal(init?.signal?.aborted, true);
+			throw init?.signal?.reason;
+		}) as typeof fetch;
+		try {
+			await assert.rejects(
+				fetchAndExtract("https://example.com/js-page", { signal: controller.signal }),
+				(err: unknown) => err instanceof DOMException && err.name === "AbortError",
+			);
+		} finally {
+			safeFetchOverride.current = undefined;
+			globalThis.fetch = originalFetch;
+		}
 	});
 });

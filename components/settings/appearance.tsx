@@ -30,10 +30,13 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { useOptionalServerEvent } from "@/components/server-events";
 import {
 	BUILTIN_THEMES,
+	DISCLOSURE_KINDS,
 	effectiveColors,
 	FACTORY_SETTINGS,
+	resolveExpandByDefault,
 	resolveTheme,
 	themeVars,
 	type AppearanceSettings,
@@ -41,6 +44,7 @@ import {
 	type Theme,
 	type ThemeColors,
 } from "@/src/core";
+import { applyExpandByDefault } from "@/components/disclosure-store";
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -58,6 +62,7 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 			boldColor: delta?.mdRendering?.boldColor ?? f.mdRendering.boldColor,
 			italicColor: delta?.mdRendering?.italicColor ?? f.mdRendering.italicColor,
 		},
+		expandByDefault: resolveExpandByDefault(delta?.expandByDefault),
 	};
 }
 
@@ -206,6 +211,17 @@ export function AppearanceProvider({
 		}
 	}, [key, vars]);
 
+	// A changed Start expanded switch becomes the state of every block of
+	// its kind, replacing any keyboard toggle of that kind.
+	const expandByDefault = appearance.expandByDefault;
+	const appliedExpandRef = useRef(expandByDefault);
+	useEffect(() => {
+		for (const kind of DISCLOSURE_KINDS) {
+			if (expandByDefault[kind] !== appliedExpandRef.current[kind]) applyExpandByDefault(kind, expandByDefault[kind]);
+		}
+		appliedExpandRef.current = expandByDefault;
+	}, [expandByDefault]);
+
 	// The desktop shell's native chrome (window background, Windows/Linux
 	// control overlay) follows the theme — absent in a browser.
 	const background = colors.background;
@@ -234,6 +250,20 @@ export function AppearanceProvider({
 		// seeds the record synchronously into the provider's initial state.
 		setDelta(next);
 	}, []);
+
+	useOptionalServerEvent("settings-changed", () => {
+		void refreshThemes();
+		void fetch("/api/settings")
+			.then((res) => (res.ok ? res.json() : null))
+			.then((body: { settings?: { appearance?: AppearanceSettings } | null } | null) => {
+				if (body && "settings" in body) {
+					onAppearanceChange(body.settings?.appearance);
+				}
+			})
+			.catch(() => {
+				/* keep current appearance when refetch fails */
+			});
+	});
 
 	const value = useMemo(
 		() => ({ appearance, delta, resolvedMode: mode, activeTheme, colors, themes, refreshThemes, onAppearanceChange }),
