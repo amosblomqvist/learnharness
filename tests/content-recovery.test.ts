@@ -3,6 +3,23 @@ import { test } from "node:test";
 import { repairMathForDisplay, restoreMathEscapes, transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const math = String.raw;
+test("over-escaped dollar delimiters with TeX evidence reopen as inline math", () => {
+	// the weak-model dollar wobble: `$…$` authored as `\$$…\$` is prose to
+	// every span reader; a known command between the pair is the evidence.
+	assert.equal(repairMathForDisplay(math`梯度 \$\nabla L\$ 指向损失上升最快的方向`), math`梯度 $\nabla L$ 指向损失上升最快的方向`);
+	assert.equal(repairMathForDisplay(String.raw`自洽: \$\theta \leftarrow \theta\$ 成立`), String.raw`自洽: $\theta \leftarrow \theta$ 成立`);
+	assert.equal(repairMathForDisplay(String.raw`两个: \$\alpha\$ 与 \$\beta\$`), String.raw`两个: $\alpha$ 与 $\beta$`);
+});
+test("escaped-dollar prose without TeX evidence stays literal", () => {
+	const prices = "会员价 \$5,学生 \$10";
+	assert.equal(repairMathForDisplay(prices), prices);
+	const oneLone = String.raw`仅一个 \$,无配对`;
+	assert.equal(repairMathForDisplay(oneLone), oneLone);
+});
+test("code spans keep over-escaped dollars literal", () => {
+	const source = "写法: `" + String.raw`\$\theta\$` + "` 原样保留";
+	assert.equal(repairMathForDisplay(source), source);
+});
 test("document paragraphs and display framing recover without interpreting n-commands as newlines", () => {
 	const source = math`First.\n\nSecond: $\nabla f\neq0$.\n\n$$\n\frac{1}{2}\n$$`;
 	assert.equal(repairMathForDisplay(source), "First.\n\nSecond: " + math`$\nabla f\neq0$.` + "\n\n$$\n" + math`\frac{1}{2}` + "\n$$");
