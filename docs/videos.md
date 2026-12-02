@@ -41,8 +41,9 @@ question with two options, followed by a 3-second thinking pause before the answ
 words) and each scene brings in at most one new term.
 
 A short teaches **one idea**: the writer first writes the one sentence you should walk away with and keeps only what
-builds it, with at most one new term and one formula. It opens on a hook question, builds in two or three steps, asks
-you to predict (with a 3-second pause), and ends on the answer, which is that sentence.
+builds it, with at most one new term and one formula. It opens on a hook question, builds in two or three steps, and
+runs straight into the answer, which is that sentence: no prediction question and no thinking pause, so the picture
+keeps moving.
 
 A clarity editor reads every script aloud before anything is recorded and sends back any sentence a newcomer couldn't
 follow, any that is too long, any extra term or side fact, and any analogy that isn't matched up part to part.
@@ -52,7 +53,7 @@ has a beat saying what changes on screen at that word (at most about 30 words ap
 legend keeps each symbol or idea in one colour for the whole video. The animation code fires each beat on its cue
 word, and the layout check reports any beat that comes late.
 
-Narration is paced to **150 words a minute** for every voice, so a short has about 125 words (plus its pause) and a
+Narration is paced to **150 words a minute** for every voice, so a short has about 125 words and a
 full video about 150 words per minute of length. The voice reaches that pace with its own speed setting (Kokoro's speed,
 the cloned voice's speaking rate) rather than by stretching the audio afterwards, which keeps its intonation; only a
 miss of more than 8 % is stretched. Kokoro speaks a few sentences at a time instead of one, so a sentence's tone

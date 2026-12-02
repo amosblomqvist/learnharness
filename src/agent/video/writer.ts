@@ -40,7 +40,7 @@ export function writerPrompt(i: WriterInput): string {
 	const s = i.settings;
 	const parts: string[] = [];
 	if (s.kind === "short") {
-		parts.push(`Write a vertical short: under a minute, about ${i.target} words and never more than ${SHORT_MAX_WORDS}, plus one 3 s prediction pause. One idea: first write the one takeaway sentence, then build only that. Its math shown on screen, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most relevant concept and name it in the title."}`);
+		parts.push(`Write a vertical short: under a minute, about ${i.target} words and never more than ${SHORT_MAX_WORDS}. One idea: first write the one takeaway sentence, then build only that. Its math shown on screen, told through a real-world application only when that makes it clearer.${s.concept ? ` Build it on this concept: ${s.concept}.` : " Pick the single most relevant concept and name it in the title."}`);
 	} else {
 		parts.push(`Write a full landscape explainer of about ${s.minutes} minutes: ${i.target} words in all (within 15 %).`);
 		parts.push(`Time split: ~${s.minutes} min: ${allocationText(s.minutes)}.`);
@@ -105,7 +105,7 @@ const schema = Type.Object({
 		sounds_like: Type.String({ description: "How it sounds, as plain English syllables: \"nah kah moo rah\", \"lip shits\"." }),
 	}), { description: "Names and terms a text-to-speech voice is likely to misread." })),
 });
-type Raw = {
+export type Raw = {
 	title: string; check: string; claims: string[]; pronunciations?: { word: string; sounds_like: string }[];
 	legend: { name: string; color: LegendColor; meaning: string }[];
 	scenes: { name: string; title: string; part: ScenePart; visual: string; segments: { key: string; text: string; beats: { cue: string; show: string }[] }[] }[];
@@ -114,7 +114,7 @@ type Raw = {
 /** "{SLOPE}" → "SLOPE": a beat names its cue without braces. */
 const cueName = (cue: string) => cue.trim().replace(/^\{\s*(.*?)\s*\}$/, "$1");
 
-const toScript = (raw: Raw, previous?: VideoScript): VideoScript => {
+export const toScript = (raw: Raw, previous?: VideoScript): VideoScript => {
 	const scenes = raw.scenes.map((sc) => ({
 		name: sc.name.trim(), title: sc.title.trim(), part: sc.part, visual: sc.visual.trim(),
 		segments: sc.segments.map((sg) => ({ key: sg.key.trim(), text: sg.text.trim(), beats: sg.beats.map((b) => ({ cue: cueName(b.cue), show: b.show.trim() })) })),

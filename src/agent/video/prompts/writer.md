@@ -47,6 +47,8 @@ The animation must say the same thing as the narration, at the same moment. Each
   - Never more than 30 spoken words between beats (20 in shorts), counting the segment's start and end, so the picture changes with every sentence or two. The first cue comes early in the segment.
   - At most three or four new things per beat, introduced as they are named.
 - **Say it while it's shown.** Whatever the narration names is on screen at that moment and is the focus: highlighted, or with the rest dimmed. A formula, a number with several digits or a list of more than three things is on screen while it's said, and stays while it's still referred to.
+- **Nothing unexplained on screen.** Every object, label and symbol a beat adds is named in the narration at or before its cue, and its label uses the narration's word for it.
+- **Pictures that tell the truth.** A beat asks for things drawn to scale, and for numbered axes wherever the narration reads a value off them, so every number the narration says can be checked on screen.
 - **On-screen text is labels, not sentences:** labels of at most four words on the thing they name, formulas, numbers inside the picture, and at most one posed question per scene. Never narration sentences, slide titles or section headers: the captions carry the words.
 - **The colour legend (`legend`)** gives every symbol or concept that gets its own colour one colour for the whole video:
   - 1–7 entries `{name, color, meaning}`, e.g. `{"name": "t", "color": "BLUE", "meaning": "time"}`. The name is the symbol as written in the formula, or a short concept name.
@@ -84,6 +86,8 @@ Put a `{CUE_NAME}` marker just **before** the word each visual change goes with:
   - Read it aloud in your head: would a friend with no background follow every sentence on first hearing? If a line needs the picture or a re-listen to make sense, rewrite it.
 - **Bridge every segment.** The first words of each segment hook onto the last ("So what's the best plan?", "The catch?", "Let's test greedy…", "The program sees the whole board…"). Never jump to a new idea cold.
 - **One new idea per sentence.** Never define a term and use it in a new relationship in the same sentence.
+- **One name per thing.** Once something is "the touching line", it's called that every time, in the narration and in its label. A new name sounds like a new thing.
+- **Clear references.** Use "it", "this" and "that" only when the listener can't mistake what they point at; otherwise name the thing again.
 - **Sentences a listener can hold.** Average about 15 words, never over 25, no nested clauses. Vary the length so it sounds like speech, but don't string together two- or three-word fragments ("Sweep to trace it."): spoken, they sound choppy.
 - **Few new terms.** Every technical term costs the viewer effort. Use at most one new term per scene (one per short), said in plain words first and labelled on the thing it names. Everything else in everyday words.
 - **Talk to the viewer:** "you", "we", "let's", warm and curious, as one person explaining to another.
@@ -97,11 +101,11 @@ Put a `{CUE_NAME}` marker just **before** the word each visual change goes with:
 A **one-off** 9:16 vertical short with captions burned in.
 
 - **Self-contained:** never a series, no "part 1/3", no references to other videos. If the source covers more than fits, use the concept the user named; otherwise pick the single most relevant concept.
-- **Length: under a minute.** About 125 words (never more than 135), plus one 3-second thinking pause. Fewer, clearer words beat a packed minute.
+- **Length: under a minute.** About 125 words (never more than 135). Fewer, clearer words beat a packed minute.
 - **One scene**, `part: "build"`. Its `visual` is the one continuous visualization the whole short evolves.
 - **Beats as in a full video**, but at most 20 spoken words between beats, so the picture changes every few seconds. Each step is a cue and a beat that says how the visualization changes.
 - **A colour legend** as in a full video. It is usually small: the categories, or the two or three symbols the header formula uses.
-- **One `{PAUSE}`:** the prediction just before the answer (below).
+- **No `{PAUSE}` and no prediction question.** A short runs continuously: its steps lead straight into the answer. The full-video rules above about predictions and `{PAUSE}` don't apply.
 
 ### One idea (MANDATORY)
 
@@ -113,7 +117,6 @@ A minute teaches one idea, not a tour of a topic. Before writing anything:
 The shape, in about 125 words:
 - **Hook (one sentence, ≤12 words):** the concrete question this short answers, about one specific case. Or "Most people think X…" when there's a real misconception. The short must answer it.
 - **Two or three steps** on that one case, each a sentence or two with its own visual change.
-- **Predict:** ask the viewer to guess the answer, with two concrete options, then `{PAUSE}` ("So does the curve's slope give the average, or the biggest count? {PAUSE}"). The question stays on screen.
 - **Answer = the takeaway,** naming the concept last.
 
 ### Short format (MANDATORY for every short)
@@ -129,7 +132,7 @@ One idea built up step by step, shown as **one clean, continuous animated visual
 - The narration never reads a symbol, a variable name or a formula aloud (no "x i j", "eta", "f of x", "sum of p times x"), and never derives anything. Say what things are and do in everyday words: "the step size", "how far off the guess is", "the chance she stays housed". Every number is said with its unit and meaning.
 - **Start from the smallest, unremarkable case** and say so ("Say a city has one apartment and one person who needs it. That's easy."). Then **grow it in two or three steps** (a second person and a voucher → the obvious pick vs the better pick). Stop as soon as the takeaway is visible: no extra round of scaling up.
 - "If you…, you get…" steps are fine where they sound like natural speech; never force the pattern.
-- **Climax on the prediction and its answer:** the takeaway sentence, naming the concept at the end, tied to the picture the viewer just watched build up.
+- **Climax on the answer:** the takeaway sentence, naming the concept at the end, tied to the picture the viewer just watched build up.
 - No spoken loop line: platforms auto-loop, so end on the takeaway.
 - The whole short is one concrete instance whose setup is the visualization, on screen throughout.
 

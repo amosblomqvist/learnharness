@@ -131,6 +131,15 @@ class Scene2_Slope(BeatMovingScene):
   - labels: 28–36
   - never below `min_font_size()` (24)
 
+### Honest, readable pictures (CRITICAL)
+
+- **Draw to scale.** Lengths, heights, areas and angles match their numbers: a bar of 0.8 is twice one of 0.4, and 1 % of a grid is 1 % of its cells. Never stretch or squash a picture to fit the layout.
+- **Graphs:** when a slope, angle, distance or shape matters, use the same unit on both axes (`x_length / (x_max − x_min) == y_length / (y_max − y_min)`), and make the plot narrower rather than squash it. Number the axes wherever the narration reads a value off them, and label each axis with what it measures when that isn't obvious.
+- **Every number the narration says can be checked on screen** at that moment: on a numbered axis, as a label on the thing, or in the header.
+- **Nothing unexplained.** Every object, label and symbol on screen has been named in the narration by the time it appears. Don't add decorations, extra labels or symbols the script didn't plan.
+- **Same words as the narration.** A label uses the narration's word for the thing: if the narration says "steepness", the label says "steepness", not "gradient".
+- **Readable on a phone:** short labels at or above the minimum font size, `backstroke()` on anything over a line or plot, and no grey text on a busy area.
+
 ### Layout: zones
 
 - Place things with `place(m, zone)`. It shrinks to fit (never enlarges) and moves `m` into the zone, aligned with `align=UP`, `LEFT`, `UL`, … when given.
@@ -217,7 +226,7 @@ One idea built up step by step, shown as **one clean, continuous animated visual
 **3. Coherence.** Never a blank or near-empty frame: the visualization is always on screen and the header always holds the title or a formula.
 - **Move, don't swap:** after a `Transform(a, b)` into part of a group, hand over with `self.remove(a); self.add(b)` so no ghost copy stays behind.
 - Each visual change fires on its cue with `self.beat()`, so picture and sentence change together.
-- **The prediction `{PAUSE}`:** the header shows the question (or its two options) while the picture holds still; the answer's beat reveals it.
+- **No thinking pause:** a short has no `{PAUSE}`; the picture keeps evolving from the hook to the answer.
 - The scene ends a beat after the last word. No outro, no like/subscribe.
 - **Safe zone:** `safe_bounds()` = x ∈ [-4.1, 3.6], y ∈ [-4.0, 5.76], clear of the top 14% (account name), the bottom 25% (captions + platform UI), and the right 10% (like/share buttons). The validator enforces it.
 

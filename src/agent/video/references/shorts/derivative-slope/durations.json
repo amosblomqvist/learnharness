@@ -1,0 +1,776 @@
+{
+  "Scene1_SlopeAtAPoint": {
+    "scene_duration": 48.597,
+    "scene_file": "/var/folders/yf/v597njms3bggwnhg1bnn7rlc0000gn/T/jlt-reference/ref_derivative_slope/intermediate/audio/video_derivative_slope/Scene1_SlopeAtAPoint.mp3",
+    "segments": {
+      "s1_seg1": {
+        "duration": 16.385,
+        "sentences": [
+          {
+            "text": "How steep is a curve at one point?",
+            "start": 0.0,
+            "end": 2.728,
+            "duration": 2.728,
+            "words": [
+              {
+                "text": "How",
+                "start": 0.06,
+                "end": 0.273
+              },
+              {
+                "text": "steep",
+                "start": 0.273,
+                "end": 0.685
+              },
+              {
+                "text": "is",
+                "start": 0.685,
+                "end": 0.81
+              },
+              {
+                "text": "a",
+                "start": 0.81,
+                "end": 0.935
+              },
+              {
+                "text": "curve",
+                "start": 0.935,
+                "end": 1.41
+              },
+              {
+                "text": "at",
+                "start": 1.41,
+                "end": 1.535
+              },
+              {
+                "text": "one",
+                "start": 1.535,
+                "end": 1.797
+              },
+              {
+                "text": "point",
+                "start": 1.797,
+                "end": 2.66
+              }
+            ]
+          },
+          {
+            "text": "The height is the input squared.",
+            "start": 2.737,
+            "end": 5.329,
+            "duration": 2.592,
+            "words": [
+              {
+                "text": "The",
+                "start": 0.06,
+                "end": 0.223
+              },
+              {
+                "text": "height",
+                "start": 0.223,
+                "end": 0.685
+              },
+              {
+                "text": "is",
+                "start": 0.685,
+                "end": 0.873
+              },
+              {
+                "text": "the",
+                "start": 0.873,
+                "end": 1.073
+              },
+              {
+                "text": "input",
+                "start": 1.073,
+                "end": 1.635
+              },
+              {
+                "text": "squared",
+                "start": 1.635,
+                "end": 2.523
+              }
+            ]
+          },
+          {
+            "text": "Take the point at one. A line through it and a second point at one and a half rises one and a quarter over a run of a half: a slope of two and a half.",
+            "start": 5.337,
+            "end": 16.385,
+            "duration": 11.048,
+            "words": [
+              {
+                "text": "Take",
+                "start": 0.06,
+                "end": 0.398
+              },
+              {
+                "text": "the",
+                "start": 0.398,
+                "end": 0.511
+              },
+              {
+                "text": "point",
+                "start": 0.511,
+                "end": 0.898
+              },
+              {
+                "text": "at",
+                "start": 0.898,
+                "end": 1.023
+              },
+              {
+                "text": "one",
+                "start": 1.023,
+                "end": 1.923
+              },
+              {
+                "text": "A",
+                "start": 2.123,
+                "end": 2.298
+              },
+              {
+                "text": "line",
+                "start": 2.298,
+                "end": 2.748
+              },
+              {
+                "text": "through",
+                "start": 2.748,
+                "end": 3.048
+              },
+              {
+                "text": "it",
+                "start": 3.048,
+                "end": 3.423
+              },
+              {
+                "text": "and",
+                "start": 3.423,
+                "end": 3.561
+              },
+              {
+                "text": "a",
+                "start": 3.561,
+                "end": 3.648
+              },
+              {
+                "text": "second",
+                "start": 3.648,
+                "end": 4.111
+              },
+              {
+                "text": "point",
+                "start": 4.111,
+                "end": 4.536
+              },
+              {
+                "text": "at",
+                "start": 4.536,
+                "end": 4.711
+              },
+              {
+                "text": "one",
+                "start": 4.711,
+                "end": 4.911
+              },
+              {
+                "text": "and",
+                "start": 4.911,
+                "end": 5.011
+              },
+              {
+                "text": "a",
+                "start": 5.011,
+                "end": 5.086
+              },
+              {
+                "text": "half",
+                "start": 5.086,
+                "end": 5.598
+              },
+              {
+                "text": "rises",
+                "start": 5.598,
+                "end": 6.223
+              },
+              {
+                "text": "one",
+                "start": 6.223,
+                "end": 6.511
+              },
+              {
+                "text": "and",
+                "start": 6.511,
+                "end": 6.611
+              },
+              {
+                "text": "a",
+                "start": 6.611,
+                "end": 6.686
+              },
+              {
+                "text": "quarter",
+                "start": 6.686,
+                "end": 7.261
+              },
+              {
+                "text": "over",
+                "start": 7.261,
+                "end": 7.573
+              },
+              {
+                "text": "a",
+                "start": 7.573,
+                "end": 7.686
+              },
+              {
+                "text": "run",
+                "start": 7.686,
+                "end": 7.886
+              },
+              {
+                "text": "of",
+                "start": 7.886,
+                "end": 7.961
+              },
+              {
+                "text": "a",
+                "start": 7.961,
+                "end": 8.036
+              },
+              {
+                "text": "half",
+                "start": 8.036,
+                "end": 8.823
+              },
+              {
+                "text": "a",
+                "start": 8.961,
+                "end": 9.098
+              },
+              {
+                "text": "slope",
+                "start": 9.098,
+                "end": 9.523
+              },
+              {
+                "text": "of",
+                "start": 9.523,
+                "end": 9.698
+              },
+              {
+                "text": "two",
+                "start": 9.698,
+                "end": 9.961
+              },
+              {
+                "text": "and",
+                "start": 9.961,
+                "end": 10.061
+              },
+              {
+                "text": "a",
+                "start": 10.061,
+                "end": 10.123
+              },
+              {
+                "text": "half",
+                "start": 10.123,
+                "end": 10.898
+              }
+            ]
+          }
+        ],
+        "cues": {
+          "CURVE": 2.797,
+          "POINT": 5.397,
+          "SECANT": 7.46,
+          "FIRST": 10.935
+        },
+        "file": "/var/folders/yf/v597njms3bggwnhg1bnn7rlc0000gn/T/jlt-reference/ref_derivative_slope/intermediate/audio/video_derivative_slope/s1_seg1.mp3"
+      },
+      "s1_seg2": {
+        "duration": 14.085,
+        "sentences": [
+          {
+            "text": "Now slide the second point closer.",
+            "start": 0.0,
+            "end": 2.791,
+            "duration": 2.791,
+            "words": [
+              {
+                "text": "Now",
+                "start": 0.06,
+                "end": 0.36
+              },
+              {
+                "text": "slide",
+                "start": 0.36,
+                "end": 0.785
+              },
+              {
+                "text": "the",
+                "start": 0.785,
+                "end": 0.935
+              },
+              {
+                "text": "second",
+                "start": 0.935,
+                "end": 1.385
+              },
+              {
+                "text": "point",
+                "start": 1.385,
+                "end": 1.685
+              },
+              {
+                "text": "closer",
+                "start": 1.685,
+                "end": 2.71
+              }
+            ]
+          },
+          {
+            "text": "At one point two, the slope is two point two.",
+            "start": 2.812,
+            "end": 6.366,
+            "duration": 3.554,
+            "words": [
+              {
+                "text": "At",
+                "start": 0.06,
+                "end": 0.286
+              },
+              {
+                "text": "one",
+                "start": 0.286,
+                "end": 0.536
+              },
+              {
+                "text": "point",
+                "start": 0.536,
+                "end": 0.873
+              },
+              {
+                "text": "two",
+                "start": 0.873,
+                "end": 1.248
+              },
+              {
+                "text": "the",
+                "start": 1.323,
+                "end": 1.46
+              },
+              {
+                "text": "slope",
+                "start": 1.46,
+                "end": 1.873
+              },
+              {
+                "text": "is",
+                "start": 1.873,
+                "end": 2.073
+              },
+              {
+                "text": "two",
+                "start": 2.073,
+                "end": 2.36
+              },
+              {
+                "text": "point",
+                "start": 2.36,
+                "end": 2.748
+              },
+              {
+                "text": "two",
+                "start": 2.748,
+                "end": 3.473
+              }
+            ]
+          },
+          {
+            "text": "At one point one, two point one.",
+            "start": 6.387,
+            "end": 9.379,
+            "duration": 2.992,
+            "words": [
+              {
+                "text": "At",
+                "start": 0.06,
+                "end": 0.31
+              },
+              {
+                "text": "one",
+                "start": 0.31,
+                "end": 0.61
+              },
+              {
+                "text": "point",
+                "start": 0.61,
+                "end": 0.961
+              },
+              {
+                "text": "one",
+                "start": 0.961,
+                "end": 1.398
+              },
+              {
+                "text": "two",
+                "start": 1.51,
+                "end": 1.785
+              },
+              {
+                "text": "point",
+                "start": 1.785,
+                "end": 2.098
+              },
+              {
+                "text": "one",
+                "start": 2.098,
+                "end": 2.898
+              }
+            ]
+          },
+          {
+            "text": "Up close, the curve looks almost straight, just like the line.",
+            "start": 9.413,
+            "end": 14.085,
+            "duration": 4.672,
+            "words": [
+              {
+                "text": "Up",
+                "start": 0.06,
+                "end": 0.372
+              },
+              {
+                "text": "close",
+                "start": 0.372,
+                "end": 0.972
+              },
+              {
+                "text": "the",
+                "start": 1.047,
+                "end": 1.159
+              },
+              {
+                "text": "curve",
+                "start": 1.159,
+                "end": 1.56
+              },
+              {
+                "text": "looks",
+                "start": 1.56,
+                "end": 1.935
+              },
+              {
+                "text": "almost",
+                "start": 1.935,
+                "end": 2.409
+              },
+              {
+                "text": "straight",
+                "start": 2.409,
+                "end": 2.997
+              },
+              {
+                "text": "just",
+                "start": 3.085,
+                "end": 3.335
+              },
+              {
+                "text": "like",
+                "start": 3.335,
+                "end": 3.547
+              },
+              {
+                "text": "the",
+                "start": 3.547,
+                "end": 3.685
+              },
+              {
+                "text": "line",
+                "start": 3.685,
+                "end": 4.522
+              }
+            ]
+          }
+        ],
+        "cues": {
+          "SLIDE": 0.06,
+          "TWO_TWO": 2.872,
+          "TWO_ONE": 6.447,
+          "ZOOM": 9.473
+        },
+        "file": "/var/folders/yf/v597njms3bggwnhg1bnn7rlc0000gn/T/jlt-reference/ref_derivative_slope/intermediate/audio/video_derivative_slope/s1_seg2.mp3"
+      },
+      "s1_seg3": {
+        "duration": 17.26,
+        "sentences": [
+          {
+            "text": "Let the second point slide all the way in.",
+            "start": 0.0,
+            "end": 3.354,
+            "duration": 3.354,
+            "words": [
+              {
+                "text": "Let",
+                "start": 0.06,
+                "end": 0.222
+              },
+              {
+                "text": "the",
+                "start": 0.222,
+                "end": 0.335
+              },
+              {
+                "text": "second",
+                "start": 0.335,
+                "end": 0.798
+              },
+              {
+                "text": "point",
+                "start": 0.798,
+                "end": 1.21
+              },
+              {
+                "text": "slide",
+                "start": 1.21,
+                "end": 1.772
+              },
+              {
+                "text": "all",
+                "start": 1.772,
+                "end": 2.035
+              },
+              {
+                "text": "the",
+                "start": 2.035,
+                "end": 2.147
+              },
+              {
+                "text": "way",
+                "start": 2.147,
+                "end": 2.435
+              },
+              {
+                "text": "in",
+                "start": 2.435,
+                "end": 3.26
+              }
+            ]
+          },
+          {
+            "text": "The lines close in on the one that just touches the curve there, with a slope of exactly two.",
+            "start": 3.388,
+            "end": 10.372,
+            "duration": 6.984,
+            "words": [
+              {
+                "text": "The",
+                "start": 0.06,
+                "end": 0.21
+              },
+              {
+                "text": "lines",
+                "start": 0.21,
+                "end": 0.797
+              },
+              {
+                "text": "close",
+                "start": 0.797,
+                "end": 1.284
+              },
+              {
+                "text": "in",
+                "start": 1.284,
+                "end": 1.659
+              },
+              {
+                "text": "on",
+                "start": 1.659,
+                "end": 1.809
+              },
+              {
+                "text": "the",
+                "start": 1.809,
+                "end": 1.934
+              },
+              {
+                "text": "one",
+                "start": 1.934,
+                "end": 2.247
+              },
+              {
+                "text": "that",
+                "start": 2.247,
+                "end": 2.434
+              },
+              {
+                "text": "just",
+                "start": 2.434,
+                "end": 2.684
+              },
+              {
+                "text": "touches",
+                "start": 2.684,
+                "end": 3.197
+              },
+              {
+                "text": "the",
+                "start": 3.197,
+                "end": 3.309
+              },
+              {
+                "text": "curve",
+                "start": 3.309,
+                "end": 3.747
+              },
+              {
+                "text": "there",
+                "start": 3.747,
+                "end": 4.297
+              },
+              {
+                "text": "with",
+                "start": 4.397,
+                "end": 4.535
+              },
+              {
+                "text": "a",
+                "start": 4.535,
+                "end": 4.647
+              },
+              {
+                "text": "slope",
+                "start": 4.647,
+                "end": 5.072
+              },
+              {
+                "text": "of",
+                "start": 5.072,
+                "end": 5.172
+              },
+              {
+                "text": "exactly",
+                "start": 5.172,
+                "end": 5.922
+              },
+              {
+                "text": "two",
+                "start": 5.922,
+                "end": 6.847
+              }
+            ]
+          },
+          {
+            "text": "That steepness at a single point, the slope of the touching line, is called the derivative.",
+            "start": 10.45,
+            "end": 17.26,
+            "duration": 6.81,
+            "words": [
+              {
+                "text": "That",
+                "start": 0.06,
+                "end": 0.448
+              },
+              {
+                "text": "steepness",
+                "start": 0.448,
+                "end": 1.223
+              },
+              {
+                "text": "at",
+                "start": 1.223,
+                "end": 1.323
+              },
+              {
+                "text": "a",
+                "start": 1.323,
+                "end": 1.435
+              },
+              {
+                "text": "single",
+                "start": 1.435,
+                "end": 1.872
+              },
+              {
+                "text": "point",
+                "start": 1.872,
+                "end": 2.56
+              },
+              {
+                "text": "the",
+                "start": 2.66,
+                "end": 2.81
+              },
+              {
+                "text": "slope",
+                "start": 2.81,
+                "end": 3.223
+              },
+              {
+                "text": "of",
+                "start": 3.223,
+                "end": 3.298
+              },
+              {
+                "text": "the",
+                "start": 3.298,
+                "end": 3.398
+              },
+              {
+                "text": "touching",
+                "start": 3.398,
+                "end": 3.923
+              },
+              {
+                "text": "line",
+                "start": 3.923,
+                "end": 4.61
+              },
+              {
+                "text": "is",
+                "start": 4.747,
+                "end": 4.985
+              },
+              {
+                "text": "called",
+                "start": 4.985,
+                "end": 5.435
+              },
+              {
+                "text": "the",
+                "start": 5.435,
+                "end": 5.535
+              },
+              {
+                "text": "derivative",
+                "start": 5.535,
+                "end": 6.66
+              }
+            ]
+          }
+        ],
+        "cues": {
+          "ANSWER": 0.06,
+          "TANGENT": 3.448,
+          "NAME": 10.51
+        },
+        "file": "/var/folders/yf/v597njms3bggwnhg1bnn7rlc0000gn/T/jlt-reference/ref_derivative_slope/intermediate/audio/video_derivative_slope/s1_seg3.mp3"
+      }
+    }
+  },
+  "segments": {
+    "s1_seg1": 16.385,
+    "s1_seg2": 14.085,
+    "s1_seg3": 17.26
+  },
+  "meta": {
+    "sentence_gap": 0.25,
+    "segment_gap": 0.4,
+    "speed": 0.8,
+    "voice": "af_heart",
+    "pace": 1.0,
+    "wpm": 158.0
+  }
+}

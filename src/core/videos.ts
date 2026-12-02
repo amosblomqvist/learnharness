@@ -237,9 +237,10 @@ export function allocationText(minutes: number): string {
 	return `${mss(a.question)} question → ${mss(a.build)} build → ${mss(a.example)} worked example → ${mss(a.wrap)} wrap`;
 }
 
-/** A short's rewrite target: the usual one, or fewer words when this voice's measured pace would run past a minute. */
+/** A short's rewrite target: the usual one, or fewer words when this voice's measured pace would run past a minute
+ *  (57 s of speech: shorts have no thinking pause). */
 export function shortRewriteTarget(measuredWpm: number): number {
-	return Math.min(SHORT_WORD_TARGET, Math.floor(((57 - PAUSE_SECONDS) * measuredWpm) / 60));
+	return Math.min(SHORT_WORD_TARGET, Math.floor((57 * measuredWpm) / 60));
 }
 export function wordTarget(s: Pick<VideoSettings, "kind" | "minutes" | "voice">): number {
 	return s.kind === "short" ? SHORT_WORD_TARGET : Math.round(s.minutes * NARRATION_WPM);
@@ -371,6 +372,7 @@ export function validateScript(script: VideoScript, s: VideoSettings, knownClaim
 			const hasPause = cues.includes(PAUSE_CUE);
 			if (hasPause) pauses++;
 			if (sg.edited) continue; // the owner's words are theirs
+			if (hasPause && short) return `${sg.key}: a short has no {${PAUSE_CUE}} and no prediction question; its steps lead straight into the answer. Remove the question, {${PAUSE_CUE}} and its beat.`;
 			const n = segmentWords(sg.text);
 			const [lo, hi] = short ? [20, 50] : [60, 100];
 			if (n < lo || n > hi) return `${sg.key} has ${n} words; ${short ? "short" : "full-video"} segments are ${lo}–${hi}.`;
@@ -382,8 +384,7 @@ export function validateScript(script: VideoScript, s: VideoSettings, knownClaim
 			const beats = checkBeats(sg, cues, short);
 			if (beats) return beats;
 		}
-		const most = short ? 1 : 2;
-		if (pauses > most && pauseIn) return `${sc.name} has ${pauses} {${PAUSE_CUE}} cues; ${short ? "a short has one (the prediction before the answer)" : "use at most two per scene (a prediction and a recall question)"}: remove the one in ${pauseIn} (and its beat).`;
+		if (!short && pauses > 2 && pauseIn) return `${sc.name} has ${pauses} {${PAUSE_CUE}} cues; use at most two per scene (a prediction and a recall question): remove the one in ${pauseIn} (and its beat).`;
 	}
 	const unknown = script.claims.find((c) => !knownClaims.has(c));
 	if (unknown) return `unknown claim id ${unknown}; use only ids from the claim list.`;

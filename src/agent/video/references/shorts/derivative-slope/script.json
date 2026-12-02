@@ -1,0 +1,94 @@
+{
+	"title": "The derivative: how steep is a curve at one point?",
+	"legend": [
+		{
+			"name": "y = x²",
+			"color": "BLUE",
+			"meaning": "the curve"
+		},
+		{
+			"name": "rise/run",
+			"color": "ORANGE",
+			"meaning": "the line through two points, and its slope"
+		},
+		{
+			"name": "f'(1)",
+			"color": "GREEN",
+			"meaning": "the touching line's slope: the derivative"
+		}
+	],
+	"check": "x from 1 to 1.5: rise 1.25, run 0.5, slope 2.5\nx from 1 to 1.2: rise 0.44, run 0.2, slope 2.2\nx from 1 to 1.1: rise 0.21, run 0.1, slope 2.1\nx from 1 to 1.01: rise 0.0201, run 0.01, slope 2.01\nlimit: slope at x=1 is 2*1 = 2",
+	"claims": [],
+	"scenes": [
+		{
+			"name": "Scene1_SlopeAtAPoint",
+			"title": "The slope at one point",
+			"part": "build",
+			"visual": "A BLUE curve y = x² on grey axes that both run 1, 2, 3 on the same scale, with a fixed point at x = 1 and an ORANGE line through it and a second point that slides in until the line just touches the curve and turns GREEN.",
+			"segments": [
+				{
+					"key": "s1_seg1",
+					"text": "How steep is a curve at one point? {CURVE} The height is the input squared. {POINT} Take the point at one. {SECANT} A line through it and a second point at one and a half {FIRST} rises one and a quarter over a run of a half: a slope of two and a half.",
+					"beats": [
+						{
+							"cue": "CURVE",
+							"show": "Grey axes that both run 1, 2, 3 on the same scale draw in and the BLUE curve y = x² sweeps up from the origin; the title stays at the top."
+						},
+						{
+							"cue": "POINT",
+							"show": "A white dot appears on the BLUE curve at x = 1."
+						},
+						{
+							"cue": "SECANT",
+							"show": "A second white dot appears on the curve at x = 1.5 and an ORANGE line grows through both dots; the title morphs into the header rise/run."
+						},
+						{
+							"cue": "FIRST",
+							"show": "Grey run and rise legs draw between the dots, labelled 0.5 and 1.25, and the header fills in rise/run = 1.25/0.5 = 2.5 with the 2.5 in ORANGE."
+						}
+					]
+				},
+				{
+					"key": "s1_seg2",
+					"text": "{SLIDE} Now slide the second point closer. {TWO_TWO} At one point two, the slope is two point two. {TWO_ONE} At one point one, two point one. {ZOOM} Up close, the curve looks almost straight, just like the line.",
+					"beats": [
+						{
+							"cue": "SLIDE",
+							"show": "The rise and run legs fade; the second dot starts sliding down the curve toward x = 1, the ORANGE line turning with it."
+						},
+						{
+							"cue": "TWO_TWO",
+							"show": "The second dot rests at x = 1.2; the header updates to rise/run = 0.44/0.2 = 2.2."
+						},
+						{
+							"cue": "TWO_ONE",
+							"show": "The second dot rests at x = 1.1, right beside the first; the header updates to rise/run = 0.21/0.1 = 2.1."
+						},
+						{
+							"cue": "ZOOM",
+							"show": "A ring marks the point at x = 1 and a magnified view of it opens in the empty lower right of the graph: there the BLUE curve and the ORANGE line almost coincide."
+						}
+					]
+				},
+				{
+					"key": "s1_seg3",
+					"text": "{ANSWER} Let the second point slide all the way in. {TANGENT} The lines close in on the one that just touches the curve there, with a slope of exactly two. {NAME} That steepness at a single point, the slope of the touching line, is called the derivative.",
+					"beats": [
+						{
+							"cue": "ANSWER",
+							"show": "The magnified view closes and the second dot slides into the first."
+						},
+						{
+							"cue": "TANGENT",
+							"show": "The ORANGE line becomes the GREEN line that just touches the curve at x = 1, labelled 'slope 2', and the header becomes slope = 2 with slope in GREEN."
+						},
+						{
+							"cue": "NAME",
+							"show": "The header turns into f'(1) = 2 with f'(1) in GREEN, a yellow box surrounds it and the label 'derivative' fades in beside it."
+						}
+					]
+				}
+			]
+		}
+	]
+}

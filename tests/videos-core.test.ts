@@ -170,7 +170,7 @@ test("beat density: at most 30 spoken words (full) or 20 (short) between beats, 
 	assert.match(check(tooSparse, { kind: "short", minutes: 1 })!, /s1_seg1: 21 spoken words run between \{A\} and \{B\} with no beat; shorts keep it to 20/);
 });
 
-test("{PAUSE}: right after a question mark; at most two per full-video scene, one per short", () => {
+test("{PAUSE}: right after a question mark; at most two per full-video scene, none in a short", () => {
 	const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
 	const beats = (cues: string[]) => cues.map((cue) => ({ cue, show: cue === "PAUSE" ? "hold: the question stays up" : "s" }));
 	const paused = (t: string, cues: string[]) => withSegment(script(), 1, 0, { text: t, beats: beats(cues) });
@@ -193,9 +193,7 @@ test("{PAUSE}: right after a question mark; at most two per full-video scene, on
 	withSegment(onlyLearner, 1, 2, { text: `${words(95)} then. {PAUSE} more.`, edited: true });
 	assert.equal(check(onlyLearner), null, "the learner's own lines are never checked");
 	const short = withSegment(script([["build", 4]], 32, 20), 0, 3, { text: `{A} ${words(18)} right? {PAUSE} ${words(13)}.`, beats: beats(["A", "PAUSE"]) });
-	assert.equal(check(short, { kind: "short", minutes: 1 }), null, "a short's prediction before its answer");
-	withSegment(short, 0, 0, { text: `{A} ${words(18)} right? {PAUSE} ${words(13)}.`, beats: beats(["A", "PAUSE"]) });
-	assert.match(check(short, { kind: "short", minutes: 1 })!, /Scene1_Part has 2 \{PAUSE\} cues; a short has one \(the prediction before the answer\)/);
+	assert.match(check(short, { kind: "short", minutes: 1 })!, /s1_seg4: a short has no \{PAUSE\} and no prediction question/, "shorts run without a thinking pause");
 });
 
 test("shorts: 20–50 word segments, at most 135 words", () => {
@@ -300,6 +298,6 @@ test("inParallel lets the others finish before it rethrows the first error", asy
 });
 
 test("a short's rewrite target fits the voice's measured pace into a minute", () => {
-	assert.equal(shortRewriteTarget(120), 108, "54 s of speech (the pause takes 3) at 120 wpm");
+	assert.equal(shortRewriteTarget(120), 114, "57 s of speech at 120 wpm");
 	assert.equal(shortRewriteTarget(170), 125);
 });

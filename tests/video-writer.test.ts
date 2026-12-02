@@ -47,7 +47,7 @@ test("the prompts carry the skill's rules verbatim and the targets", () => {
 	assert.match(p, /\[c1\] Gradient: points uphill/);
 	const short = writerPrompt({ settings: settings({ kind: "short", minutes: 1, concept: "step size" }), sources, target: 155 });
 	assert.match(short, /under a minute/);
-	assert.match(short, /one 3 s prediction pause/);
+	assert.doesNotMatch(short, /pause/i);
 	assert.match(short, /write the one takeaway sentence/);
 	assert.match(short, /step size/);
 	assert.doesNotMatch(short, /Time split/);
