@@ -52,6 +52,7 @@ export type ModelRole =
 	| "teacher"
 	| "researcher"
 	| "demoBuilder"
+	| "notesWriter"
 	| "visualMaker"
 	| "pdfReader"
 	| "extractor"

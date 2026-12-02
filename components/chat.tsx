@@ -71,7 +71,7 @@ import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
 import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, BookOpenIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDock } from "./plugin-question-dock";
@@ -98,6 +98,8 @@ import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
+import { NotesPanel, useSessionNotes, type NoteLocation } from "./session-notes";
+import type { NoteMode } from "@/src/core";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
@@ -266,8 +268,10 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
  * never overlapping the transcript at rest, never covering the scrollbar —
  * and DockOverlay animates its height on variant changes.
  */
+const SESSION_HEADER_BUTTON = "lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground";
+
 export function Chat({
-	chatId,
+	chatId, requestedNotes, requestedSection,
 	title,
 	initialMessages,
 	initialError,
@@ -279,6 +283,8 @@ export function Chat({
 }: {
 	chatId: string;
 	title: string;
+	requestedNotes?: NoteMode;
+	requestedSection?: string;
 	initialMessages: LhMessage[];
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
@@ -300,6 +306,17 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
+	const notes = useSessionNotes(chatId);
+	const [noteLocation, setNoteLocation] = useState<NoteLocation | null>(requestedNotes ? { mode: requestedNotes, sectionId: requestedSection } : null);
+	useEffect(() => {
+		if (requestedNotes) setNoteLocation({ mode: requestedNotes, sectionId: requestedSection });
+	}, [requestedNotes, requestedSection]);
+	const planNotes = new Map<string, NoteLocation>();
+	for (const mode of ["liveNotes", "handout"] as const) {
+		for (const section of notes.view[mode]?.document.sections ?? []) {
+			for (const id of section.nodeIds) planNotes.set(id, { mode, sectionId: section.id });
+		}
+	}
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -1720,6 +1737,15 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
+					<button
+						type="button"
+						aria-expanded={!!noteLocation}
+						className={SESSION_HEADER_BUTTON}
+						onClick={() => setNoteLocation(noteLocation ? null : { mode: notes.view.handout || !notes.view.liveNotesEnabled ? "handout" : "liveNotes" })}
+					>
+						<BookOpenIcon className="size-3.5 text-primary" aria-hidden />
+						Notes
+					</button>
 					{/* The plan chip (owner, plan-placement round): session-level
 					    structure beside the phase chip — access to the full-DAG popup
 					    at every width; the marginalia is the wide-screen glance view. */}
@@ -1732,7 +1758,7 @@ export function Chat({
 								blurAfterPointerClick(e);
 								setPlanOpen(true);
 							}}
-							className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+							className={SESSION_HEADER_BUTTON}
 						>
 							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
 							Plan
@@ -1766,8 +1792,8 @@ export function Chat({
 				</TopBar>
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
-				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
-				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
+				<div ref={sessionFindScopeRef} className="lh-session-body relative flex min-h-0 flex-1">
+				<Conversation className="notes-conversation h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
@@ -2173,6 +2199,7 @@ export function Chat({
 					}}
 				/>
 				</Conversation>
+				{noteLocation && <NotesPanel chatId={chatId} notes={notes} location={noteLocation} navigate={setNoteLocation} close={() => setNoteLocation(null)} />}
 				{sideThread.state?.mode === "panel" && (
 					<SideThreadPanel>
 						<SideThreadBody
@@ -2225,7 +2252,7 @@ export function Chat({
 						onClose={() => setFigureFocus(null)}
 					/>
 				)}
-				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} />}
+				{planOpen && <PlanPopup messages={messages} onClose={() => setPlanOpen(false)} noteNodes={planNotes} onNote={id => { setNoteLocation(planNotes.get(id) ?? null); setPlanOpen(false); }} />}
 				<SelectionToolbar viewport={transcriptElement} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover

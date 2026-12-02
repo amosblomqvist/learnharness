@@ -24,6 +24,8 @@ import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
 import { listJobs } from "./jobs.ts";
+import { runningSessionNotes } from "./session-notes.ts";
+import type { NotesRun } from "../core/session-notes.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
 import type { JobRecord } from "../core/contracts.ts";
@@ -63,6 +65,11 @@ export interface ActivityExtraction {
 	startedAt: number;
 }
 
+export interface ActivityNotes extends NotesRun {
+	costUsd: number | null;
+	contextLimit: number | null;
+}
+
 /** The dock's whole world in one payload: every running process, every view.
  *  Jobs are RUNNING-ONLY — finished jobs belong to their chat's transcript;
  *  the blob disappears when the process ends. Costs are joined here through
@@ -77,6 +84,7 @@ export function activityFeed(): {
 	jobs: ActivityJob[];
 	pluginWorkers: ActivityPluginWorker[];
 	extractions: ActivityExtraction[];
+	notes: ActivityNotes[];
 	graphRevision: number;
 } {
 	const chats = chatStore.listChats();
@@ -123,6 +131,8 @@ export function activityFeed(): {
 		jobs,
 		pluginWorkers,
 		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),
+		notes: runningSessionNotes().map(run => ({ ...run, costUsd: jobCost(run),
+			contextLimit: run.usage ? (limits.get(run.usage.model) ?? null) : null })),
 		graphRevision: graphRevision(),
 	};
 }

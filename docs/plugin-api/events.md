@@ -39,6 +39,9 @@ The core event vocabulary plus the namespaced plugin extension channel.
 
 ```ts
 export interface ServerEvents {
+    "notes-changed": {
+        chatId: string;
+    };
     "turn-started": {
         chatId: string;
     };
@@ -73,6 +76,8 @@ export interface ServerEvents {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- ["notes-changed"](#serverevents-notes-changed)
+- ["notes-changed".chatId](#serverevents-notes-changedchatid)
 - ["turn-started"](#serverevents-turn-started)
 - ["turn-started".chatId](#serverevents-turn-startedchatid)
 - ["turn-settled"](#serverevents-turn-settled)
@@ -95,6 +100,22 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+
+### ServerEvents "notes-changed"
+
+A saved edition, notes generation status, or live-notes preference changed.
+
+```ts
+"notes-changed": {
+    chatId: string;
+};
+```
+
+### ServerEvents "notes-changed".chatId
+
+```ts
+chatId: string;
+```
 
 ### ServerEvents "turn-started"
 

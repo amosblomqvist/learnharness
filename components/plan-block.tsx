@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { BookOpenIcon, MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -310,7 +310,7 @@ export function PlanDiagram({
 	edges,
 	statusOf,
 	glowId,
-	markerId,
+	markerId, noteNodes, onNote,
 	viewBoxOverride,
 	pad: padUnits,
 	textCap,
@@ -325,6 +325,8 @@ export function PlanDiagram({
 	statusOf: (id: string) => PlanNodeStatus;
 	glowId?: string | null;
 	markerId: string;
+	noteNodes?: ReadonlyMap<string, unknown>;
+	onNote?: (id: string) => void;
 	/** A windowed viewBox (the plan window) instead of the full extent. */
 	viewBoxOverride?: string;
 	/** Pads the viewBox by this many svg units so centered strokes and the
@@ -454,10 +456,17 @@ export function PlanDiagram({
 				// offset is needed.
 				const h = layout.nodeH.get(n.id) ?? 0;
 				const w = layout.nodeW.get(n.id) ?? NODE_W_MIN;
+				const hasNote = noteNodes?.has(n.id);
 				const y0 = (h - lines.length * layout.lineH) / 2 + layout.lineH / 2;
 				return (
 					<g
 						key={n.id}
+						role={hasNote ? "button" : undefined}
+						tabIndex={hasNote ? 0 : undefined}
+						aria-label={hasNote ? "Open notes for " + n.title : undefined}
+						className={hasNote ? "cursor-pointer" : undefined}
+						onClick={hasNote ? () => onNote?.(n.id) : undefined}
+						onKeyDown={e => { if (hasNote && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onNote?.(n.id); } }}
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
 						data-testid={`plan-node-${n.id}`}
 						data-status={status}
@@ -484,6 +493,7 @@ export function PlanDiagram({
 								filter={`url(#${markerId}-glow)`}
 							/>
 						)}
+						{hasNote && <BookOpenIcon x={w - 15} y={3} width={12} height={12} aria-hidden="true" />}
 						{lines.map((line, i) => (
 							<text
 								key={i}
@@ -589,7 +599,7 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+export function PlanPopup({ messages, onClose, noteNodes, onNote }: { messages: readonly PopupMessage[]; onClose: () => void; noteNodes?: ReadonlyMap<string, unknown>; onNote?: (id: string) => void }) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -673,7 +683,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
-		if ((e.target as HTMLElement).closest("button")) return;
+		if ((e.target as Element).closest("button, [role='button']")) return;
 		if (atFloor) return;
 		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
 		setPanning(true);
@@ -770,7 +780,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 										: "transform 180ms ease-out, opacity 160ms ease-out",
 							}}
 						>
-							<PlanDiagram
+							<PlanDiagram noteNodes={noteNodes} onNote={onNote}
 								layout={plan.layout}
 								nodes={tree.nodes}
 								edges={tree.edges}

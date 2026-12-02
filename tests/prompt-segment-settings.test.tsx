@@ -39,7 +39,7 @@ it("edits one segment with recoverable Settings writes and refreshes without Pro
 		return { status, ok: status >= 200 && status < 300, json: async () => JSON.parse(body) };
 	};
 	const deferredReads: { signal?: AbortSignal | null; resolve: (response: ReturnType<typeof replyJson>) => void }[] = [];
-	const promptView = () => replyJson({ teacher: [], prober: [], practice: [
+	const promptView = () => replyJson({ notes: [], teacher: [], prober: [], practice: [
 		{ path, sourceText, overrideText, enabled: !!agent.prompts?.[path] && overrideText !== null, shared: false },
 	] });
 	const globals = {

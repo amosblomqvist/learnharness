@@ -63,6 +63,9 @@ function withPayload(test: (fixture: {
 		write(path.join(".next", "static", "runtime.js"));
 		write(path.join("public", "asset.txt"));
 		write(path.join(STANDALONE, PROMPT));
+		write(path.join(STANDALONE, "src", "agent", "prompts", "notes", "00-base.md"));
+		write(path.join(STANDALONE, "app", "session-notes.css"));
+		write(path.join(STANDALONE, "node_modules", "katex", "dist", "fonts", "KaTeX_Main-Regular.woff2"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "teacher", "20-teaching.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "00-base.md"));
 		write(path.join(STANDALONE, "src", "agent", "prompts", "side-chat", "90-style.md"));

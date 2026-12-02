@@ -151,6 +151,7 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Data | Files |
 | --- | --- |
 | Conversations, plans, usage, image snapshots, side questions | `chats/*.json` |
+| Live notes, handouts, and their PDFs | `notes/<chatId>/record.json` and versioned PDF files alongside it |
 | Worker computation and delivery obligations | `jobs/*.json` |
 | Propositions, chains, checkpoints, coverage | `graph/{nodes,chains,sessions,coverage}.jsonl` |
 | Sources, organization, positions, render preferences | JSON maps under `graph/` |
@@ -158,6 +159,10 @@ Extraction is the construction writer, not the only mutation: source/session/nod
 | Core plugin writable records | `core-plugin-data/<id>/` |
 | Community plugin code and writable records | `plugins/<id>/{dist,data}/` |
 | Keys and custom-endpoint binding | Separate `auth.json`, selected by `LH_AUTH_FILE` |
+
+Session notes follow the existing core → service → store boundaries: `core/note-evidence.ts` selects taught passages, `agent/subagents/notes-writer.ts` composes structured notes through the shared submit runner, and `server/session-notes.ts` schedules, cancels, and publishes editions. Notes use upstream worker-request admission. Their five-minute inactivity timer starts after admission and resets on response activity, so queued time is excluded. A failed or stopped run keeps the last saved edition.
+
+Notes use `handout` and `liveNotes` in application code. The store accepts the earlier fork's v1 `final`/`live` fields at its boundary, preserving saved notes and PDFs without rewriting on read. Older links also remain readable. New handouts include an additive `quickReference` and ordered method `steps`. The shared screen/PDF renderer accepts older editions; layout-version changes refresh cached PDFs from saved text without another model call. Markdown exports serialize the selected saved edition through `core/note-markdown.ts`. Source organization and session-folder storage are unchanged.
 
 Adapters use synchronous filesystem operations. JSONL reads skip corrupt/invalid lines; graph derivation merges repeated assertions. Some replacements use temp-file rename, but ordinary whole-file writes are not database transactions. Same-event-loop serialization is not cross-process locking or crash atomicity. Use **one server owner per data/auth profile**.
 

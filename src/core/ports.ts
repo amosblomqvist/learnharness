@@ -31,6 +31,7 @@ import type {
 	TurnUsage,
 	NotesSource,
 } from "./contracts.ts";
+import type { NoteEdition, SessionNotesRecord } from "./session-notes.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
 
@@ -95,6 +96,17 @@ export interface ChatStore {
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
 	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+}
+
+/** Session handouts are published with their PDF after generation finishes. */
+export interface SessionNotesStore {
+	read(chatId: string): SessionNotesRecord;
+	change(chatId: string, edit: (record: SessionNotesRecord) => void): void;
+	saveHandoutPdf(chatId: string, edition: NoteEdition, bytes: Uint8Array): void;
+	/** Refresh only the matching published edition's PDF; leave pending generation intact. */
+	refreshHandoutPdf(chatId: string, edition: NoteEdition, bytes: Uint8Array): boolean;
+	handoutPdf(chatId: string): Uint8Array | null;
+	delete(chatId: string): void;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────
