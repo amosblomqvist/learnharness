@@ -546,7 +546,8 @@ export interface GraphSettings {
  * (owner ruling: on big models the setting rules; on small ones the
  * window rules before the provider overflows).
  *
- * FACTORY DEFAULT 150_000 (owner ruling).
+ * FACTORY DEFAULT 400_000 (owner ruling; was 150_000 — on 1M-window models
+ * that summarized long lessons far earlier than needed).
  *
  * FLOOR 32_000 (implementer's call, the chunk-budget discipline): below
  * the kept tail (20k) + a summary the chat would re-compact every turn —
@@ -677,7 +678,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
-	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	compaction: { thresholdTokens: 400_000, includeReasoning: false }, // = DEFAULT_COMPACTION_THRESHOLD_TOKENS (core/compaction.ts)
 	memory: {
 		enabled: true,
 		autoUpdate: true,

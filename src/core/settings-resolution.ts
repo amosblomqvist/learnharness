@@ -107,7 +107,7 @@ export interface EffectiveSettings {
 	appearance: EffectiveAppearance;
 	graph: Required<GraphSettings>;
 	/** Compaction (owner round 14): resolved concrete — absent record
-	 *  section resolves to the factory 150k. */
+	 *  section resolves to the factory 400k. */
 	compaction: Required<CompactionSettings>;
 	/** Personal memory: every knob concrete over its factory default. */
 	memory: Required<MemorySettings>;
