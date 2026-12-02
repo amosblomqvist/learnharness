@@ -20,7 +20,7 @@ import { createPluginTransport } from "./plugin-transport.ts";
 import { createPluginDocumentConverter } from "./plugin-documents.ts";
 import type { AgentBuildOptions } from "../agent/teacher-agent.ts";
 import { graphStoreFor, stores } from "./stores.ts";
-import { resolveProjectId } from "./projects.ts";
+import { currentProjectId, resolveProjectId } from "./projects.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { compactionInFlight } from "./compaction.ts";
 
@@ -49,6 +49,7 @@ function pluginProject(projectId: string | undefined): string {
 export function createServerLearningData() {
 	return createPluginLearningData({
 		directory: PATHS.data, chatStore: stores.chatStore, graphStore: (projectId) => graphStoreFor(pluginProject(projectId)),
+		currentProjectId,
 		isBusy: isTurnRunning, isCompacting: compactionInFlight,
 		readMetadata(name, projectId) {
 			const project = pluginProject(projectId);

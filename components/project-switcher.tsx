@@ -7,7 +7,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { NewProjectDialog, ProjectSettingsDialog } from "@/components/project-dialogs";
 import { useProject, type ProjectSummary } from "@/components/project-context";
-import { pathAfterSwitch } from "@/components/project-navigation";
+import { NEW_PROJECT_PATH, pathAfterSwitch } from "@/components/project-navigation";
 import { cn } from "@/lib/utils";
 
 /*
@@ -101,7 +101,11 @@ export function ProjectSwitcher() {
 						onSettings={() => { setOpen(false); setEditing(true); }} />
 				</MenuShell>
 			)}
-			<NewProjectDialog open={creating} onClose={() => setCreating(false)} />
+			<NewProjectDialog open={creating} onClose={() => setCreating(false)} onCreated={(id) => {
+				// The new project becomes current and opens on its own home.
+				void switchProject(id);
+				router.push(NEW_PROJECT_PATH);
+			}} />
 			<ProjectSettingsDialog open={editing} projectId={current} onClose={() => setEditing(false)} />
 		</div>
 	);

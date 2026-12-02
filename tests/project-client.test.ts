@@ -8,8 +8,9 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { projectBody, projectFetch, projectUrl } from "../components/project-fetch.ts";
-import { chatIdOfPath, pathAfterSwitch, projectToAdopt, turnStartNeedsRefresh } from "../components/project-navigation.ts";
+import { chatIdOfPath, pathAfterSwitch, projectAfterMove, projectToAdopt, turnStartNeedsRefresh } from "../components/project-navigation.ts";
 import { moveSessionToProject, moveTargets } from "../components/move-session.ts";
+import { cameraStorageKey } from "../components/graph-camera.ts";
 import { folderFilterStorageKey } from "../components/graph-folder-filter.tsx";
 import { SessionStarter } from "../components/start-session.ts";
 import { startDraftSession } from "../components/new-session.tsx";
@@ -90,6 +91,14 @@ describe("auto-switch rules", () => {
 		assert.equal(pathAfterSwitch("/"), null);
 		assert.equal(pathAfterSwitch("/settings"), null);
 	});
+	it("moving the open session makes its target project current; any other session moves without a switch (F2)", () => {
+		assert.equal(projectAfterMove("/chat/abc", "abc", "physics", "default"), "physics");
+		assert.equal(projectAfterMove("/chat/abc/", "abc", "physics", "default"), "physics");
+		assert.equal(projectAfterMove("/chat/abc", "other", "physics", "default"), null, "another session: today's behaviour");
+		assert.equal(projectAfterMove("/", "abc", "physics", "default"), null, "no session open");
+		assert.equal(projectAfterMove("/chat/new", "new", "physics", "default"), null, "the draft is no session");
+		assert.equal(projectAfterMove("/chat/abc", "abc", "default", "default"), null, "already there");
+	});
 	it("a turn start in an unlisted session asks for a refetch once, never forever", () => {
 		const asked = new Set<string>();
 		const list = [{ id: "a" }];
@@ -140,6 +149,11 @@ describe("per-project client state", () => {
 	it("keeps the pre-project folder-filter key for the default project and keys the rest", () => {
 		assert.equal(folderFilterStorageKey("default"), "lh.graph.folder-filter.v1");
 		assert.equal(folderFilterStorageKey("p-1"), "lh.graph.folder-filter.v1.p-1");
+	});
+	it("keeps the pre-project graph camera key for the default project and keys the rest (F4)", () => {
+		assert.equal(cameraStorageKey("default"), "lh.graph.camera.v1");
+		assert.equal(cameraStorageKey("p-1"), "lh.graph.camera.v1.p-1");
+		assert.notEqual(cameraStorageKey("p-1"), cameraStorageKey("p-2"));
 	});
 	it("a new session names its project, and the project is part of the start's identity", async () => {
 		const created: unknown[] = [];

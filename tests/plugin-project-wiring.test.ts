@@ -46,7 +46,9 @@ describe("plugin learning data on the real stores", () => {
 		projectStore.write(registry(B));
 		assert.deepEqual(ids(), ["in-b"], "the current project is resolved per call");
 		assert.deepEqual(learning.graph().propositions.map((n) => n.id), ["in-b"]);
+		assert.equal(learning.currentProjectId(), B, "so is the current project's id");
 		projectStore.write(registry("default"));
+		assert.equal(learning.currentProjectId(), "default");
 	});
 
 	it("refuses a project that is not registered and a malformed id", () => {

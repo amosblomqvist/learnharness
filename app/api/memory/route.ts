@@ -9,7 +9,7 @@
  *            topics and their entries. The Profile stays.
  *
  * An absent projectId means the current project; one that is not a
- * registered project is a 400. DELETE takes no body, or a JSON object: anything else is a
+ * registered project is a 404 (as on the graph routes). DELETE takes no body, or a JSON object: anything else is a
  * 400 rather than a clear of the current project. A memory file this build
  * cannot read answers 500 with the reason; it is never treated as empty.
  */
@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 
 const unreadable = (err: unknown) =>
 	Response.json({ error: err instanceof Error ? err.message : "Could not read memory." }, { status: 500 });
-const badProject = () => Response.json({ error: "projectId must name an existing project" }, { status: 400 });
+const badProject = () => Response.json({ error: "No such project" }, { status: 404 });
 
 export async function GET(req: Request) {
 	const projectId = requestedMemoryProject(new URL(req.url).searchParams.get("projectId"));

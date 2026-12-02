@@ -81,6 +81,7 @@ import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useActivity } from "@/components/activity-dock";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import { useProject } from "@/components/project-context";
+import { cameraStorageKey } from "@/components/graph-camera";
 import { projectFetch } from "@/components/project-fetch";
 import { MenuShell } from "@/components/menu-shell.tsx";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -124,10 +125,6 @@ import {
 /** The uniform node look (no state classes — canvas wants hex, not oklch):
  *  the accent color, until the state model lands. */
 const NODE_COLOR_TOKEN = "--primary";
-
-/** Per-device graph camera persistence (zoom+pan view state). v1 in the
- *  key: the stored shape is the renderer's d3 transform {k, x, y}. */
-const CAMERA_STORAGE_KEY = "lh.graph.camera.v1";
 
 // ---- Render settings (the settings-panel controls) ------------------------
 //
@@ -1340,9 +1337,10 @@ export function GraphView({
 		// user left it — zoom AND pan, in localStorage (per-device view
 		// state, deliberately NOT the server settings ledger). Absent or
 		// corrupt → undefined → the renderer fits on first open, ever.
+		const cameraKey = cameraStorageKey(projectId);
 		let initialCamera: { k: number; x: number; y: number } | null = null;
 		try {
-			const stored = localStorage.getItem(CAMERA_STORAGE_KEY);
+			const stored = localStorage.getItem(cameraKey);
 			if (stored) {
 				const parsed = JSON.parse(stored) as { k?: unknown; x?: unknown; y?: unknown };
 				if (
@@ -1365,7 +1363,7 @@ export function GraphView({
 			cameraTimer = setTimeout(() => {
 				cameraTimer = null;
 				try {
-					localStorage.setItem(CAMERA_STORAGE_KEY, JSON.stringify(t));
+					localStorage.setItem(cameraKey, JSON.stringify(t));
 				} catch {
 					// Storage full/blocked: camera persistence is best-effort.
 				}
@@ -1428,7 +1426,7 @@ export function GraphView({
 				clearTimeout(cameraTimer);
 				cameraTimer = null;
 				try {
-					localStorage.setItem(CAMERA_STORAGE_KEY, JSON.stringify(lastCamera));
+					localStorage.setItem(cameraKey, JSON.stringify(lastCamera));
 				} catch {
 					// best-effort
 				}

@@ -1500,6 +1500,7 @@ export interface PluginLearningData {
     readonly directory: string;
     listSessions(): ChatListItem[];
     getSession(id: string): ChatRecord | null;
+    currentProjectId(): string;
     graph(projectId?: string): GraphSnapshot;
     readGraphFile<K extends keyof PluginGraphFileData>(name: K, projectId?: string): PluginGraphFileData[K];
 }
@@ -1512,6 +1513,7 @@ export interface PluginLearningData {
 - [directory](#pluginlearningdata-directory)
 - [listSessions](#pluginlearningdata-listsessions)
 - [getSession](#pluginlearningdata-getsession)
+- [currentProjectId](#pluginlearningdata-currentprojectid)
 - [graph](#pluginlearningdata-graph)
 - [readGraphFile](#pluginlearningdata-readgraphfile)
 
@@ -1548,6 +1550,18 @@ getSession(id: string): ChatRecord | null;
 | `id` | `string` |
 
 **Returns:** `ChatRecord \| null`.
+
+### PluginLearningData currentProjectId
+
+The id of the project the app currently shows, read fresh on every call.
+A plugin that keeps data per project stamps and filters with it; the
+"projects-changed" event says when it may have changed.
+
+```ts
+currentProjectId(): string;
+```
+
+**Returns:** `string`.
 
 ### PluginLearningData graph
 

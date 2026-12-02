@@ -126,8 +126,9 @@ describe("GET /api/memory per project", () => {
 		assert.deepEqual(((await (await getView("chemistry")).json()) as MemoryView).topics.map((t) => t.name), ["Profile"]);
 	});
 
-	it("400 for a projectId that is not a registered project", async () => {
-		for (const bad of ["../x", "Physics", "", "p-aaaaaaaaaaaa"]) assert.equal((await getView(bad)).status, 400, bad);
+	it("404 for a projectId that is not a registered project (as on the graph routes)", async () => {
+		for (const bad of ["../x", "Physics", "", "p-aaaaaaaaaaaa"]) assert.equal((await getView(bad)).status, 404, bad);
+		assert.deepEqual(await (await getView("p-aaaaaaaaaaaa")).json(), { error: "No such project" });
 	});
 });
 
@@ -148,7 +149,7 @@ describe("GET /api/memory/topics/[id]", () => {
 		assert.equal((await topicOf(physicsTopic)).status, 404);
 		assert.equal((await topicOf(state.topics[1]!.id, "physics")).status, 404);
 		assert.equal((await topicOf("profile", "chemistry")).status, 200);
-		assert.equal((await topicOf("profile", "../x")).status, 400);
+		assert.equal((await topicOf("profile", "../x")).status, 404);
 	});
 });
 
@@ -190,7 +191,7 @@ describe("POST /api/memory/ops (the learner's own edits)", () => {
 		const stored = memoryStore.read();
 		assert.equal(stored.topics.at(-1)!.projectId, "physics");
 		assert.equal(stored.topics[1]!.entries[0]!.text, "Confuses P(A|B) with P(B|A)");
-		assert.equal((await post([{ op: "add_entry", topic: "profile", text: "x" }], "Not An Id")).status, 400);
+		assert.equal((await post([{ op: "add_entry", topic: "profile", text: "x" }], "Not An Id")).status, 404);
 	});
 
 	it("400 for anything that is not a list of operations", async () => {
@@ -219,7 +220,7 @@ describe("DELETE /api/memory (Clear project topics)", () => {
 		const view = (await (await clear()).json()) as MemoryView;
 		assert.deepEqual(view.topics.map((t) => t.id), ["profile"]);
 		assert.deepEqual(memoryStore.read().topics.map((t) => [t.name, t.projectId]), [["Profile", undefined], ["Probability", "physics"], ["Mechanics", "physics"]]);
-		assert.equal((await clear("../x")).status, 400);
+		assert.equal((await clear("../x")).status, 404);
 	});
 
 	it("no body at all also means the default project", async () => {
@@ -431,9 +432,9 @@ describe("the memory manager (POST /api/memory/instruct)", () => {
 		assert.equal(stored.topics[1]!.entries.length, 1);
 	});
 
-	it("the route refuses a projectId that is not a project id before running anything", async () => {
+	it("the route answers 404 for a projectId that is not a project id, before running anything", async () => {
 		const res = await instructRoute.POST(new Request("http://localhost/api/memory/instruct", { method: "POST", body: JSON.stringify({ instruction: "x", projectId: "../x" }) }));
-		assert.equal(res.status, 400);
+		assert.equal(res.status, 404);
 	});
 
 	it("a failed run is a 502 and frees the service", async () => {

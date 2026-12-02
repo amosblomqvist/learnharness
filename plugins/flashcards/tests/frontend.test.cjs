@@ -1365,6 +1365,15 @@ test('the knowledge picker pins the backend to the project it showed and a proje
   } finally { h.dispose(); }
 });
 
+test('a project switch reloads the library, which then shows the new project\x27s decks', async () => {
+  const h = await setup();
+  try {
+    const reads = () => h.calls.filter(([op]) => op === 'get-state').length, before = reads();
+    h.notify('project-reset'); await flush();
+    assert.ok(reads() > before, 'the decks are read again for the project that is now current');
+  } finally { h.dispose(); }
+});
+
 test('a refused project is reported again by the picker', async () => {
   const h = await setup();
   try {

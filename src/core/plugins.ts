@@ -77,6 +77,10 @@ export interface PluginLearningData {
 	/** Read a complete saved native session, or null when absent. Invalid IDs throw.
 	 * Transcripts preserve learner answers/thinking not represented by the graph. */
 	getSession(id: string): ChatRecord | null;
+	/** The id of the project the app currently shows, read fresh on every call.
+	 * A plugin that keeps data per project stamps and filters with it; the
+	 * "projects-changed" event says when it may have changed. */
+	currentProjectId(): string;
 	/** Read one project's graph projection and raw records, without a second query
 	 * language. projectId defaults to the project the app currently shows; an
 	 * unknown project throws. This is not a complete learner-response transcript. */

@@ -245,8 +245,9 @@ export function activate(ctx) {
       generationButton?.update({ disabled: !generationIds.length || busy });
       fileButton?.update({ disabled: !canConvertFiles || busy });
     }
-    // Selected ids belong to the project the picker showed; the backend follows it
-    // for archived flags and generation, and returns to the current project on its own.
+    // Selected ids belong to the project the picker showed; the backend generates in
+    // (and stamps new cards with) that project and returns to the current project on its own.
+    // The library itself lists only the current project, and reloads when it switches.
     let pickerProject;
     const resetProject = () => { pickerProject = undefined; generationIds = []; picker.update({ value: generationIds }); updateGenerationButtons(); };
     onProjectReset = resetProject;

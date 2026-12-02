@@ -6,6 +6,9 @@
  *   citation, a plugin) ends on /chat/<id>, so the session page decides.
  * - Switching project by hand while a session of the old project is open
  *   goes to the new project's home: the session does not belong there.
+ * - Moving the open session to another project makes that project current;
+ *   the session stays open.
+ * - Creating a project switches to it and goes to its home.
  */
 
 /** The session id a /chat/<id> path opens; null for any other path and for
@@ -27,6 +30,17 @@ export function projectToAdopt(sessionProjectId: string, currentProjectId: strin
 export function pathAfterSwitch(pathname: string): string | null {
 	return chatIdOfPath(pathname) === null ? null : "/";
 }
+
+/** The project to switch to after a session was moved: when the moved session is
+ *  the one that is open it goes with it, so the target project becomes current
+ *  and the session stays open (any other session moves without a switch). */
+export function projectAfterMove(pathname: string, movedChatId: string, targetProjectId: string, currentProjectId: string): string | null {
+	if (chatIdOfPath(pathname) !== movedChatId) return null;
+	return targetProjectId === currentProjectId ? null : targetProjectId;
+}
+
+/** Where a newly created project lands: its own home. */
+export const NEW_PROJECT_PATH = "/";
 
 /** A turn started in a session the list does not show. A brand-new session
  *  earns one refetch; one the refetch still does not show belongs to

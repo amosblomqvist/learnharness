@@ -8,8 +8,8 @@
  *   the current project.
  *   → 200 { results, memory }: one result per operation (applied, or
  *     rejected with the reason) and the project's refreshed MemoryView.
- *   → 400 for a body that is not a list of operations, or a projectId that
- *     is not a registered project.
+ *   → 400 for a body that is not a list of operations; 404 for a projectId
+ *     that is not a registered project.
  */
 
 import { applyUserMemoryOps, memoryView, requestedMemoryProject } from "@/src/server";
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
 		return Response.json({ error: `operations must be a list of 1 to ${MAX_OPERATIONS} memory operations` }, { status: 400 });
 	}
 	const projectId = requestedMemoryProject(body?.projectId);
-	if (projectId === null) return Response.json({ error: "projectId must name an existing project" }, { status: 400 });
+	if (projectId === null) return Response.json({ error: "No such project" }, { status: 404 });
 	try {
 		// Field-level problems are per-operation rejections from the reducer, not a 400.
 		const results = applyUserMemoryOps(projectId, operations as MemoryOp[]);

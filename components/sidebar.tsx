@@ -22,7 +22,7 @@ import { useSourceDirectory } from "@/components/source-directory";
 import { useProject } from "@/components/project-context";
 import { ProjectSwitcher } from "@/components/project-switcher";
 import { projectFetch } from "@/components/project-fetch";
-import { turnStartNeedsRefresh } from "@/components/project-navigation";
+import { projectAfterMove, turnStartNeedsRefresh } from "@/components/project-navigation";
 import { moveSessionToProject } from "@/components/move-session";
 import { MoveToProjectItems } from "@/components/move-to-project-menu";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
@@ -449,9 +449,11 @@ function SessionsSidebar() {
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
 	// The list, the folders and the search all belong to the current project.
-	const { current: projectId, projects } = useProject();
+	const { current: projectId, projects, switchProject } = useProject();
 	const projectRef = useRef(projectId);
 	projectRef.current = projectId;
+	const pathnameRef = useRef(pathname);
+	pathnameRef.current = pathname;
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -710,7 +712,8 @@ function SessionsSidebar() {
 
 	// Move success: the row leaves this project's list at once (the events
 	// channel is the backstop), and the graph views refetch — the old
-	// project lost the session's contribution.
+	// project lost the session's contribution. Moving the OPEN session makes
+	// the target project current: it stays open and the list follows it.
 	const moveSession = useCallback(async (id: string, target: string) => {
 		setMoveFailure(null);
 		const outcome = await moveSessionToProject(id, target);
@@ -718,8 +721,10 @@ function SessionsSidebar() {
 		if (outcome.moved) {
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: outcome.graphRevision } }));
+			const follow = projectAfterMove(pathnameRef.current, id, target, projectRef.current);
+			if (follow !== null) void switchProject(follow);
 		}
-	}, []);
+	}, [switchProject]);
 
 	useEffect(() => {
 		const onFocusSearch = () => {

@@ -70,7 +70,7 @@ export function memorySpend(store: MemoryStore = stores.memoryStore): MemorySpen
 
 /** The project a memory request names: its `projectId`, the current
  *  project when it names none, or null for a value that is not the id of a
- *  registered project (the routes answer 400). */
+ *  registered project (the routes answer 404). */
 export function requestedMemoryProject(raw: unknown): string | null {
 	const registry = stores.projectStore.read();
 	if (raw === undefined || raw === null) return currentProjectOf(registry);

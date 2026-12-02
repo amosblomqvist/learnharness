@@ -9,6 +9,8 @@ export interface PluginLearningDeps {
 	/** One project's graph store, resolved per call (the project can change).
 	 * Undefined means the current project; an unknown project throws. */
 	graphStore: (projectId?: string) => GraphStore;
+	/** The project the app currently shows. */
+	currentProjectId(): string;
 	isBusy(id: string): boolean;
 	isCompacting(id: string): boolean;
 	readMetadata(name: "render-settings.json" | "format.json", projectId?: string): unknown;
@@ -37,6 +39,7 @@ export function createPluginLearningData(deps: PluginLearningDeps): PluginLearni
 	};
 	return {
 		directory: deps.directory,
+		currentProjectId: () => deps.currentProjectId(),
 		listSessions: () => deps.chatStore.listChats().map((s) => ({ ...s, busy: deps.isBusy(s.id), compacting: deps.isCompacting(s.id) })),
 		getSession: (id) => {
 			if (typeof id !== "string" || !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid learning session id");

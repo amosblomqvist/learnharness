@@ -523,6 +523,7 @@ writes for important plugin-owned state under `ctx.dataDirectory`.
 | --- | --- |
 | `directory` | Learning-data path, not a credential path |
 | `listSessions()`, `getSession(id)` | Summaries (every project's, each with its `projectId`) and complete native records |
+| `currentProjectId()` | The id of the project the app shows, read fresh on each call; a plugin that keeps data per project stamps and filters with it, and resets on the `projects-changed` event |
 | `graph(projectId?)` | One project's graph projection; defaults to the project the app shows |
 | `readGraphFile(name, projectId?)` | Host-interpreted ledgers, sources, positions, format/render metadata of one project (default: the current one); sources are a record array |
 

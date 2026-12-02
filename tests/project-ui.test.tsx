@@ -329,9 +329,11 @@ describe("ProjectSwitcher", () => {
 		const pushes: string[] = [];
 		const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push(href: string) { pushes.push(href); }, replace() {}, async prefetch() {} };
 		let serverCurrent = "default";
+		let created = false;
 		await mounted((call) => {
 			if (call.method === "PUT") { serverCurrent = (call.body as { projectId: string }).projectId; return Response.json({ current: serverCurrent }); }
-			return Response.json(registry(serverCurrent));
+			if (call.method === "POST") { created = true; return Response.json({ project: { id: "p-chem", name: "Chemistry" } }); }
+			return Response.json(registry(serverCurrent, created ? [DEFAULT, PHYSICS, { id: "p-chem", name: "Chemistry", instructions: "", sessionCount: 0 }] : [DEFAULT, PHYSICS]));
 		}, async (f) => {
 			await f.render(
 				<AppRouterContext.Provider value={router}>
@@ -364,6 +366,25 @@ describe("ProjectSwitcher", () => {
 			assert.equal(calls.filter((c) => c.method === "PUT").length, 1);
 			assert.equal($("project-menu"), null, "the menu closes");
 			assert.equal($("probe-current")!.textContent, "p-physics");
+		});
+	});
+
+	it("creating a project switches to it and goes to its home (F3)", async () => {
+		await withSwitcher("/graph", async ({ $, click, settle, pushes, calls }) => {
+			await click("project-switcher");
+			await click("project-new");
+			const input = $("new-project-name") as HTMLInputElement;
+			assert.ok(input);
+			// linkedom has no input-event support React accepts; call the field's onChange as React would.
+			const propsKey = Object.keys(input).find((k) => k.startsWith("__reactProps$"))!;
+			await act(async () => { (input as unknown as Record<string, { onChange: (e: unknown) => void }>)[propsKey]!.onChange({ target: { value: "Chemistry" } }); });
+			await settle();
+			await act(async () => { $("new-project-dialog")!.dispatchEvent(new (globalThis.window as unknown as { Event: typeof Event }).Event("submit", { bubbles: true, cancelable: true })); });
+			await settle();
+			assert.equal(calls.filter((c) => c.method === "POST").length, 1);
+			assert.deepEqual(calls.filter((c) => c.method === "PUT").map((c) => c.body), [{ projectId: "p-chem" }], "the created project is made current");
+			assert.deepEqual(pushes, ["/"], "and its home opens");
+			assert.equal($("probe-current")!.textContent, "p-chem");
 		});
 	});
 

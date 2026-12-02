@@ -107,7 +107,7 @@ test("external native backend composes host, inference, persistent managed input
 	const graphReads: Pick<GraphStore, "readNodes" | "readChains" | "readCheckpoints" | "readCoverage" | "readSources" | "readPositions"> = {
 		readNodes: () => [], readChains: () => [], readCheckpoints: () => [], readCoverage: () => [], readSources: () => [], readPositions: () => ({}),
 	};
-	const learning = createPluginLearningData({ directory: learningDirectory, chatStore: chatReads as ChatStore, graphStore: () => graphReads as GraphStore, isBusy: () => false, isCompacting: () => false, readMetadata: name => name === "format.json" ? { version: 1 } : null });
+	const learning = createPluginLearningData({ directory: learningDirectory, currentProjectId: () => "default", chatStore: chatReads as ChatStore, graphStore: () => graphReads as GraphStore, isBusy: () => false, isCompacting: () => false, readMetadata: name => name === "format.json" ? { version: 1 } : null });
 
 	const notifications: PluginNotification[] = [];
 	const observers = new Set<(notification: PluginNotification) => void>();
