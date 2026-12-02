@@ -18,7 +18,7 @@ it("one Escape cancels inline source/folder editing without closing the overlay 
 	let closed = 0, writes = 0, windowEscapes = 0;
 	globalThis.fetch = async (_url, init) => {
 		if (init?.method === "POST") writes++;
-		return Response.json({ organization: { version: 1, folders: [], placements: {} }, sources: [{ id: "chat", kind: "chat", label: "Unextracted", createdAt: "2026-10-30" }] });
+		return Response.json({ organization: { version: 1, folders: [{ id: "parent", name: "Chemistry", parentId: null, createdAt: "2026-12-02" }], placements: {} }, sources: [{ id: "chat", kind: "chat", label: "Unextracted", createdAt: "2026-10-30" }] });
 	};
 	const root = createRoot(document);
 	const onWindow = (event: KeyboardEvent) => { if (!event.defaultPrevented) windowEscapes++; };
@@ -45,6 +45,10 @@ it("one Escape cancels inline source/folder editing without closing the overlay 
 		await escape();
 		await act(async () => { (document.querySelector('[data-testid="add-source-folder"]') as HTMLElement).click(); });
 		await escape();
+		await act(async () => { (document.querySelector('[data-testid="folder-new-subfolder-parent"]') as HTMLElement).click(); });
+		assert.ok(document.querySelector('[data-testid="new-subfolder-row-parent"]'));
+		await escape();
+		assert.equal(document.querySelector('[data-testid="new-subfolder-row-parent"]'), null);
 		const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true }); Object.defineProperty(event, "key", { value: "Escape" });
 		await act(async () => { document.querySelector('[data-testid="chain-table"]')!.dispatchEvent(event); });
 		assert.equal(closed, 1, "the next Escape closes the overlay normally"); assert.equal(windowEscapes, 0);
