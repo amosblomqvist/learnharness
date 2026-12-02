@@ -336,6 +336,15 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 		assert.ok(!text.toLowerCase().includes("plan-block"), "UI-only markers never serialize");
 	});
 
+	it("serializes a learner message with attached images: text kept, each image an [image] marker, no base64", () => {
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT", mimeType: "image/png" };
+		const text = serializeForSummary([newUserMessage("look at my circuit", [image, image]), assistantText("a1", "nice")]);
+		assert.ok(text.includes("[LEARNER] look at my circuit\n[image]\n[image]"));
+		assert.ok(text.includes("[TUTOR] nice"));
+		assert.ok(!text.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
+		assert.ok(serializeForSummary([newUserMessage("", [image])]).includes("[LEARNER] [image]"), "an image-only message");
+	});
+
 	it("preserves legacy summary text when the caller has no separately supplied prior summary", () => {
 		const marker = newCompactionMarker("LEGACY SUMMARY", { firstKeptMessageId: "missing", tokensBefore: 1, at: "fixture" });
 		assert.ok(serializeForSummary([marker]).includes("LEGACY SUMMARY"));
@@ -494,6 +503,13 @@ describe("tutor citations leaving the record", () => {
 	it("serializes learner citations as readable quotes for the summarizer", () => {
 		const text = serializeForSummary([newUserMessage(`see ${link}`)]);
 		assert.ok(text.includes("[LEARNER] see \n\n> Tutor quote:\n> x y"));
+		assert.ok(!text.includes("lh-citation:"));
+	});
+
+	it("serializes citations inside text blocks of image-bearing learner messages as readable quotes", () => {
+		const text = serializeForSummary([newUserMessage(`see ${link}`, [{ type: "image", data: "AAAA", mimeType: "image/png" }])]);
+		assert.ok(text.includes("[LEARNER] see \n\n> Tutor quote:\n> x y"));
+		assert.ok(text.endsWith("\n[image]"));
 		assert.ok(!text.includes("lh-citation:"));
 	});
 });

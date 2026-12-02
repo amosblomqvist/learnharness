@@ -338,6 +338,19 @@ describe("the compaction service", () => {
 		assert.equal(activeCompactionOf(chatStore.getChat(chatId)!.messages), null);
 	});
 
+	it("compacts a record whose learner messages carry images: the summary reads their text and an [image] marker, never the image data", async () => {
+		const chat = chatStore.createChat("compact: learner images");
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT", mimeType: "image/png" };
+		const filler = "x".repeat(100 * 1024);
+		chatStore.saveMessages(chat.id, ["m1", "m2", "m3"].map((label) => newUserMessage(`${label}: ${filler}`, [image])).concat(newUserMessage("recent")));
+		const deps = depsOf(chat.id, 40_000);
+		let summarized = "";
+		await ensureCompacted({ ...deps, summarize: async (prompt, engine) => { summarized = prompt; return deps.summarize!(prompt, engine); } }, chat.id);
+		assert.ok(activeCompactionOf(chatStore.getChat(chat.id)!.messages), "the marker landed (serializing the span did not throw)");
+		assert.ok(summarized.includes(`[LEARNER] m1: ${filler}\n[image]`));
+		assert.ok(!summarized.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
+	});
+
 	it("includes prospective side cargo in the trigger but never records or summarizes that undelivered cargo", async () => {
 		const chat = chatStore.createChat("compact: prospective side exchanges");
 		chatStore.saveMessages(chat.id, [big("old lesson 1", 40), big("old lesson 2", 40), big("old lesson 3", 40), newUserMessage("recent lesson")]);

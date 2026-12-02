@@ -175,6 +175,19 @@ describe("the memory worker", () => {
 		assert.equal(usage[0]!.steps.length, 2);
 	});
 
+	it("reads a learner message with an attached image: its text and an [image] marker, never the image data", async () => {
+		seedMemory();
+		const withImage = { ...learner(""), content: [{ type: "text", text: long("my sketch of the circuit") }, { type: "image", data: "QkFTRTY0UElYRUxT", mimeType: "image/png" }] } as LhMessage;
+		const messages = [withImage, tutor("ok")];
+		assert.deepEqual(memoryBatches(messages, BUDGET).map((batch) => batch.length), [2], "sizing it does not throw");
+		const chatId = session(messages);
+		const { worker: w, seen } = worker([submit([])]);
+		assert.deepEqual(await w.run(chatId), { batches: 1, applied: 0 });
+		assert.ok(seen[0]!.user.includes(`[LEARNER] ${long("my sketch of the circuit")}\n[image]`));
+		assert.ok(!seen[0]!.user.includes("QkFTRTY0UElYRUxT"));
+		assert.equal(watermark(chatId), messages[1]!.id);
+	});
+
 	it("an empty submission changes nothing but still advances the watermark", async () => {
 		const state = seedMemory();
 		const messages = [learner(long("routine")), tutor("ok")];
