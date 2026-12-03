@@ -13,7 +13,7 @@ const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url))
 const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 
-function fixture({ packaged = true, updaterMissing = false } = {}) {
+function fixture({ packaged = true, updaterMissing = false, platform = "linux" } = {}) {
 	let settings: string | Error = JSON.stringify({ version: 1, general: { autoUpdate: true } });
 	const settingsReads: string[] = [];
 	const order: string[] = [];
@@ -106,7 +106,7 @@ function fixture({ packaged = true, updaterMissing = false } = {}) {
 			};
 			return mainRequire(id);
 		},
-		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform: "darwin", on() {} },
+		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform, on() {} },
 		__dirname: path.dirname(mainFile), URL, AbortController,
 		setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
 		setTimeout() {},
@@ -236,6 +236,22 @@ describe("status observation never controls the updater", () => {
 		assert.equal(f.updater.autoDownload, true); assert.equal(f.updater.autoInstallOnAppQuit, true);
 		f.run("serverProcess = fixtureChild; installUpdateNow()");
 		assert.deepEqual(f.order, ["SIGTERM", "install"]);
+	});
+});
+
+describe("unsigned macOS builds", () => {
+	it("check for a newer version but never download or install it", async () => {
+		const f = fixture({ platform: "darwin" }); f.run("setupAutoUpdater()");
+		assert.equal(f.updater.autoDownload, false);
+		assert.equal(f.updater.autoInstallOnAppQuit, false);
+		f.updater.emit("update-available", { version: "0.3.8" });
+		assert.equal(f.state().status, "available"); assert.equal(f.state().version, "0.3.8");
+		const available = f.state();
+		await f.check();
+		assert.equal(f.updater.checks, 1);
+		assert.deepEqual(f.state(), available, "a later check must not hide the notice");
+		f.run("serverProcess = fixtureChild; installUpdateNow()");
+		assert.deepEqual(f.order, []);
 	});
 });
 

@@ -6,7 +6,7 @@ This is a maintainer reference. For installation and normal use, start with [Get
 
 | Platform | Release runner | Packages | In-app update |
 | --- | --- | --- | --- |
-| macOS, Apple Silicon | `macos-26` arm64 | DMG + ZIP, unsigned in this fork (see [Signing secrets](#signing-secrets)) | ZIP through Squirrel.Mac |
+| macOS, Apple Silicon | `macos-26` arm64 | DMG + ZIP, unsigned in this fork (see [Signing secrets](#signing-secrets)) | None: the app reports a newer version and links to GitHub Releases |
 | Windows, x64 | `windows-2025` | Unsigned per-user NSIS installer | NSIS |
 | Linux, x64 | `ubuntu-24.04` | AppImage + `.deb` | AppImage replacement; `.deb` through dpkg/apt, with elevation if needed |
 
@@ -116,7 +116,7 @@ Shell, native-module, packaging/updater, or Electron changes warrant focused pla
 
 ## Updates and website notification
 
-Packaged apps check at startup and every 24 hours by default, download automatically, and install on quit or Restart. **Settings → General** provides release notes, manual checks, status, and Automatic updates. Disabling automatic checks does not cancel downloads/staged installs; manual checks still download updates. Dev builds disable the updater. Errors go to `userData/logs/main.log`; `LH_UPDATE_FEED` is a test-only generic-feed override.
+Packaged apps check at startup and every 24 hours by default. Windows and Linux download automatically and install on quit or Restart. macOS builds are unsigned and cannot self-update: the app only reports the newer version and links to [GitHub Releases](https://github.com/MrJoelao/learnharness/releases). **Settings → General** provides release notes, manual checks, status, and Automatic updates. Disabling automatic checks does not cancel downloads/staged installs; manual checks still download updates on Windows and Linux. Dev builds disable the updater. Errors go to `userData/logs/main.log`; `LH_UPDATE_FEED` is a test-only generic-feed override.
 
 Sources: [`electron/main.cjs`](../electron/main.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 

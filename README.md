@@ -76,7 +76,7 @@ Installing plugins from the plugin store needs Node.js and npm.
 
 See [Getting started](docs/getting-started.md) for model setup, dictation, files, and notes imports, and [context, caching, and costs](docs/compaction-accounting.md) for advanced cache preferences.
 
-All three platforms support in-app updates.
+Windows and Linux support in-app updates. On macOS the app tells you when a newer version exists; download it from [GitHub Releases](https://github.com/MrJoelao/learnharness/releases).
 
 ## Your keys, your data
 

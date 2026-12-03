@@ -440,9 +440,10 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  * banner; checks at startup + every 24h) ─────────────────────────────────
  *
  * Feed: GitHub Releases (electron-builder.yml publish → app-update.yml,
- * baked + signed into the bundle). macOS needs the app signed (it is —
- * Developer ID) and updates ride the zip target (Squirrel.Mac); blockmaps
- * give differential downloads for free. Windows uses NSIS; Linux uses
+ * baked into the bundle). macOS builds are unsigned, and Squirrel.Mac only
+ * installs signed updates: there the shell just checks and reports
+ * "available", and the user downloads from GitHub Releases. Blockmaps give
+ * differential downloads for free. Windows uses NSIS; Linux uses
  * AppImage or DebUpdater (6.8.9 supports deb; installation can request
  * administrator permission via the package manager — owner 2026-10-11).
  *
@@ -457,8 +458,8 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  *    latest-mac.yml + zip + blockmap from any localhost HTTP dir and
  *    watch a real installed copy find/download/restart). Test-only seam.
  *
- * Install path: the downloaded update applies on quit (autoInstallOnAppQuit
- * — Squirrel.Mac stages natively and swaps on relaunch). The renderer
+ * Install path (Windows/Linux): the downloaded update applies on quit
+ * (autoInstallOnAppQuit). The renderer
  * banner asks for an immediate restart via "lh:update-install"; we kill
  * the child server FIRST — deterministic ordering: the server lives
  * inside the .app bundle Squirrel is about to replace (extraResources),
@@ -471,8 +472,8 @@ let updateState = { status: "idle", version: null, revision: 0 };
 
 function reportUpdateStatus(status, version = null) {
 	try {
-		// A later check/error must not hide an update already staged for quit.
-		if (updateState.status === "downloaded" && status !== "downloaded") return;
+		// A later check/error must not hide an update the user can already act on.
+		if (["downloaded", "available"].includes(updateState.status) && status !== updateState.status) return;
 		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1 };
 		for (const win of BrowserWindow.getAllWindows()) {
 			try {
@@ -520,6 +521,7 @@ function checkForUpdates({ manual = false } = {}) {
 }
 
 function installUpdateNow() {
+	if (process.platform === "darwin") return; // nothing is ever staged there
 	// Kill the server BEFORE the quit-and-install (see block comment).
 	try {
 		killServer();
@@ -547,8 +549,10 @@ function setupAutoUpdater() {
 		autoUpdater.setFeedURL({ provider: "generic", url: feed });
 		log(`auto-update: LH_UPDATE_FEED override → ${feed}`);
 	}
-	autoUpdater.autoDownload = true;
-	autoUpdater.autoInstallOnAppQuit = true;
+	// Unsigned macOS builds cannot install updates: never download or stage one.
+	const canInstall = process.platform !== "darwin";
+	autoUpdater.autoDownload = canInstall;
+	autoUpdater.autoInstallOnAppQuit = canInstall;
 	// Route every updater log line through the shell's own log (userData/
 	// logs/main.log) — feed failures must be diagnosable after the fact.
 	autoUpdater.logger = {
@@ -558,7 +562,7 @@ function setupAutoUpdater() {
 		error: (m) => log(`updater error: ${m}`),
 	};
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
-	autoUpdater.on("update-available", (info) => reportUpdateStatus("downloading", info?.version));
+	autoUpdater.on("update-available", (info) => reportUpdateStatus(canInstall ? "downloading" : "available", info?.version));
 	autoUpdater.on("update-not-available", () => reportUpdateStatus("up-to-date"));
 	autoUpdater.on("update-downloaded", (info) => {
 		log(`update downloaded: ${info?.version} — banner shown`);
