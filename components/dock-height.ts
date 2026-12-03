@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, type RefObject } from "react";
-
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+import { useCallback, type RefObject } from "react";
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 
 export interface DockHeightMeasurements {
 	columnHeight: number;

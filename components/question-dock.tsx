@@ -63,8 +63,7 @@ import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
-
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 
 // ─── The question card's static geometry ────────────────────────────────────
 // Shared by the card's JSX and by questionCardStandIn below (answered cards

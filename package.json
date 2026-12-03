@@ -26,8 +26,7 @@
 		"dev:fresh": "bash scripts/dev-fresh.sh",
 		"desktop:dist": "rm -rf dist .next/standalone && npm run plugins:setup && npm run build && node scripts/build-server.mjs && node scripts/smoke-server.mjs && DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer} APPLE_KEYCHAIN_PROFILE=LH_NOTARY APPLE_TEAM_ID=JS6XN22HY6 electron-builder --mac --arm64",
 		"release:mac": "node scripts/release-mac.mjs",
-		"desktop:local": "npm run plugins:setup && npm run build && node scripts/build-server.mjs && node scripts/smoke-server.mjs --electron && node scripts/build-local-desktop.mjs",
-		"postinstall": "patch-package"
+		"desktop:local": "npm run plugins:setup && npm run build && node scripts/build-server.mjs && node scripts/smoke-server.mjs --electron && node scripts/build-local-desktop.mjs"
 	},
 	"dependencies": {
 		"@earendil-works/pi-agent-core": "1.7.0",
@@ -103,7 +102,6 @@
 		"eslint": "^9.39.5",
 		"eslint-import-resolver-typescript": "^4.4.5",
 		"eslint-plugin-import": "^2.32.0",
-		"patch-package": "8.0.1",
 		"tailwindcss": "^4.3.3",
 		"tsx": "^4.19.0",
 		"typescript": "^5.6.0"

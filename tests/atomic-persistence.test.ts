@@ -69,8 +69,8 @@ it("replacement preserves existing permissions even under a more restrictive uma
 	assert.equal(fs.statSync(SETTINGS_FILE).mode & 0o777, 0o660);
 });
 
-it("an explicit mode replaces the saved mode; fsync and exclusive create are opt-in", async () => {
-	const { writeFileAtomic } = await import("../src/store/write-file.ts");
+it("an explicit mode replaces the saved mode and fsyncs the exclusive temp file", async () => {
+	const { writeFileAtomicSync } = await import("../src/store/atomic-write.ts");
 	const file = path.join(root, "explicit-mode.json");
 	fs.writeFileSync(file, "old");
 	fs.chmodSync(file, 0o644);
@@ -78,19 +78,15 @@ it("an explicit mode replaces the saved mode; fsync and exclusive create are opt
 	const opens: unknown[] = [];
 	let fsyncs = 0;
 	try {
-		const open = fs.openSync, fsync = fs.fsyncSync, write = fs.writeFileSync;
+		const open = fs.openSync, fsync = fs.fsyncSync;
 		mock.method(fs, "openSync", (...args: Parameters<typeof fs.openSync>) => { opens.push(args.slice(1)); return open(...args); });
 		mock.method(fs, "fsyncSync", (fd: number) => { fsyncs++; fsync(fd); });
-		mock.method(fs, "writeFileSync", (...args: Parameters<typeof write>) => {
-			if (typeof args[0] === "string") { const { flag, mode } = args[2] as fs.WriteFileOptions & object; opens.push([flag, mode]); }
-			return write(...args);
-		});
-		writeFileAtomic(file, "new", { mode: 0o600, fsync: true, exclusive: true });
+		writeFileAtomicSync(file, "new", { mode: 0o600 });
 		assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-		writeFileAtomic(file, "plain");
+		writeFileAtomicSync(file, "plain");
 	} finally { mock.restoreAll(); process.umask(previous); }
-	assert.deepEqual(opens, [["wx", 0o600], ["w", 0o100600]]);
-	assert.equal(fsyncs, 1);
+	assert.deepEqual(opens, [["wx", 0o600], ["wx", 0o600]]);
+	assert.equal(fsyncs, 2);
 	assert.equal(fs.readFileSync(file, "utf8"), "plain");
-	assert.ok(!fs.readdirSync(root).some(name => name.endsWith(".tmp")));
+	assert.ok(!fs.readdirSync(root).some(name => name.includes(".tmp-")));
 });

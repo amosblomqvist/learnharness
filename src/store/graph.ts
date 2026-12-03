@@ -37,6 +37,7 @@ import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatSignature } from "./stat-signature.ts";
 import type {
 	GraphChain,
 	GraphNode,
@@ -159,7 +160,7 @@ function coverageLedger(): CoverageLedger {
 	let raw: string;
 	try {
 		const stat = fs.statSync(file);
-		signature = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+		signature = fileStatSignature(stat);
 		if (coverageCache?.signature === signature) return coverageCache;
 		raw = fs.readFileSync(file, "utf-8");
 	} catch {

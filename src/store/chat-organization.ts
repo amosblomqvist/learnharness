@@ -23,6 +23,7 @@ import path from "node:path";
 
 import { PATHS } from "../../config.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatSignature } from "./stat-signature.ts";
 
 export interface ChatOrganization {
 	pinned?: boolean;
@@ -99,7 +100,7 @@ export function createChatOrganizationStore(file: string): ChatOrganizationStore
 			cache = undefined;
 			return new Map();
 		}
-		const signature = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+		const signature = fileStatSignature(stat);
 		if (cache?.signature === signature) return cache.entries;
 		let entries: Map<string, ChatOrganization>;
 		try {

@@ -9,6 +9,7 @@ import path from "node:path";
 import { PATHS } from "../../config.ts";
 import { isAgentVersion, sanitizeLevels, sanitizeModelEntry } from "../core/contracts/antigravity.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatSignature } from "./stat-signature.ts";
 
 export interface AntigravityModelEntry {
 	id: string;
@@ -64,7 +65,7 @@ export function createAntigravityStore(file: string): AntigravityStore {
 		let stat: fs.Stats | undefined;
 		try { stat = fs.statSync(/* turbopackIgnore: true */ file, { throwIfNoEntry: false }); } catch { stat = undefined; }
 		if (!stat) return sanitizeAntigravityRecord(undefined);
-		const key = `${stat.mtimeMs}:${stat.size}:${stat.ino}`;
+		const key = fileStatSignature(stat);
 		if (cache?.key === key) return structuredClone(cache.record);
 		let record: AntigravityRecord;
 		try { record = sanitizeAntigravityRecord(JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ file, "utf-8"))); }

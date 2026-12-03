@@ -10,6 +10,7 @@ import { Hint } from "@/components/ui/hint";
 import { useSessionOverlay } from "@/components/session-overlay";
 import { ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Button } from "@/components/ui/button";
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 import { dockStateKey } from "@/components/dock-state-key";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
@@ -48,9 +49,6 @@ export const GRADIENT_H = 96;
 // absorbs trackpad drift.
 const COLLAPSE_DIST = 96;
 const EXPAND_DIST = 16;
-
-/** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * How a teach-phase question arrives: collapsed behind the reveal button when

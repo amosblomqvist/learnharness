@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 import { ListChecksIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { useSessionOverlay } from "@/components/session-overlay";
@@ -117,8 +118,6 @@ export function planViewHeight(areaWidth: number, cardMaxHeight: number, content
 	const room = Math.floor(cardMaxHeight - contentHeight - SECTION_GAP);
 	return room >= PLAN_VIEW_MIN_H ? Math.min(room, PLAN_VIEW_MAX_H) : null;
 }
-
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const CHIP =
 	"lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors";

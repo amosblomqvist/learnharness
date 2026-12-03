@@ -15,7 +15,8 @@
  * images, fonts) measures again.
  */
 
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 import {
 	createProbeHost,
 	measureQuestionLayout,
@@ -27,8 +28,6 @@ import {
 	type QuestionMeasure,
 	type QuestionParts,
 } from "@/components/question-layout";
-
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** Adaptive layout inputs (px; null = adaptation off). */
 export interface QuestionLayoutRequest {

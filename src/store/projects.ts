@@ -5,7 +5,7 @@ import { PATHS } from "../../config.ts";
 import type { ProjectRecord } from "../core/projects.ts";
 import { cleanName } from "../core/contracts.ts";
 import { emit } from "../core/events.ts";
-import { writeFileAtomic } from "./write-file.ts";
+import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 export function createProjectStore(root: string) {
 	// Ids are "project_" + a UUID; the length bound keeps an over-long link from
 	// reaching the filesystem (ENAMETOOLONG) instead of reading as not found.
@@ -27,7 +27,7 @@ export function createProjectStore(root: string) {
 	};
 	const save = (record: ProjectRecord) => {
 		fs.mkdirSync(root, { recursive: true });
-		writeFileAtomic(file(record.id), JSON.stringify(record, null, 2), { mode: 0o600 });
+		writeFileAtomicSync(file(record.id), JSON.stringify(record, null, 2), { mode: 0o600 });
 		emit("chats-changed", {});
 		return record;
 	};
@@ -61,11 +61,13 @@ export function createProjectStore(root: string) {
 		},
 		/** Delete the project record (its chats are the caller's to move first). */
 		remove(id: string): boolean {
+			const target = file(id);
 			try {
-				fs.unlinkSync(file(id));
+				fs.unlinkSync(target);
 			} catch {
 				return false;
 			}
+			removeLeftoverTemps(target);
 			emit("chats-changed", {});
 			return true;
 		},

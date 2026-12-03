@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 import { useChatDrop } from "@/components/chat-drag";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,7 +19,6 @@ type ProjectChats = {
 	/** An expanded project with no chats under the current filter. */
 	emptyText?: string;
 };
-const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 export function ProjectSidebar({
 	projects,
 	chats,
@@ -200,7 +200,7 @@ function ProjectFolder({
 	const [renameError, setRenameError] = useState("");
 	const storageKey = "lh:project-expanded:" + project.id;
 	// Restore before paint; initial rendering never overwrites a saved choice.
-	useBrowserLayoutEffect(() => {
+	useIsoLayoutEffect(() => {
 		try {
 			setExpanded(window.localStorage.getItem(storageKey) === "1");
 		} catch {
