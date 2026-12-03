@@ -28,12 +28,13 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	const coreSettings = new Promise<Response>((_resolve, reject) => { rejectCore = reject; });
 	const listing = { id: "synthetic", name: "Synthetic", author: "Fixture", description: "Test listing", repository: "fixture/synthetic", releases: [] };
 	const offer: CommunityOffer = { listing, action: "Install", release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64) } };
+	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null };
 	let communityEnabled = true, catalogReads = 0;
 	let replyToInstall!: (response: Response) => void;
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		fetch: async (url: string) => {
-			if (url === "/api/plugin-catalog") { catalogReads++; return Response.json({ offers: [offer] }); }
+			if (url === "/api/plugin-catalog") { catalogReads++; return Response.json({ offers: [offer, installedOffer] }); }
 			coreRequests.push(String(url)); return coreSettings;
 		}, IS_REACT_ACT_ENVIRONMENT: true });
 	const restoreModalDom = installModalDom(dom);
@@ -101,6 +102,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const browse = '[data-testid="section-plugins"] button[aria-haspopup="dialog"]';
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
+		const card = `${dialog} [aria-label="Open Synthetic"]`;
+		const detail = `${dialog} [data-testid="community-plugin-details"]`;
 		const install = `${dialog} [aria-label="Install Synthetic"]`;
 		const gate = () => [...document.querySelectorAll("button")].find(button => /^(Exit|Turn on) restricted mode$/.test(button.textContent ?? ""))!;
 		const toggleMode = async () => { await act(async () => { gate().click(); }); };
@@ -115,7 +118,20 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(search)?.getAttribute("aria-label"), "Search plugins");
 		assert.equal(document.querySelector(search)?.getAttribute("placeholder"), "Search plugins…");
 		assert.equal(document.querySelector(search)?.previousElementSibling?.getAttribute("aria-hidden"), "true");
-		await key("Tab"); assert.equal(document.activeElement, document.querySelector(install));
+		assert.equal(document.querySelector(detail), null);
+		assert.equal(document.querySelector(install), null, "install actions are never on cards");
+		assert.doesNotMatch(document.querySelector(card)!.textContent!, /1\.0\.0|Oct|Plugin bugs|Listing problem/);
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(card));
+		await click(card);
+		assert.ok(document.querySelector(detail)?.textContent?.includes("v1.0.0"));
+		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
+		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
+		assert.ok(document.querySelector(search), "search remains available with details open");
+		await click(`${detail} [aria-label="Back to catalog"]`);
+		assert.equal(document.querySelector(detail), null);
+		assert.equal(document.activeElement, document.querySelector(card));
+		await click(card);
+		(document.querySelector(install) as HTMLElement).focus();
 		await key("Tab"); assert.equal(document.activeElement?.textContent, "Source");
 		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(install));
 		await click(install);
@@ -137,6 +153,13 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		communityEnabled = true;
 		await act(async () => { await owner.manager.reload(); });
 		assert.ok(document.querySelector(browse)); assert.equal(document.querySelector(dialog), null); assert.equal(catalogReads, 2);
+		await click(browse);
+		await click(`${dialog} [aria-label="Open ZZ Backend"]`);
+		assert.equal(document.querySelector(`${detail} [role="switch"]`)?.getAttribute("aria-checked"), "true");
+		assert.match(document.querySelector(detail)!.textContent!, /Installed v1\.0\.0 \(not from this catalog source\)/);
+		await click(`${detail} [aria-label="Settings for Plugin backend"]`);
+		assert.equal(document.querySelector(dialog), null);
+		assert.ok(page()?.querySelector('[data-testid="section-plugin-backend"]'), "catalog gear opens existing plugin settings");
 		await click('[data-testid="settings-nav-plugin:schema"]');
 		await click('[data-testid="section-plugin-schema"] [role="switch"]');
 		assert.deepEqual(changes, [true]);

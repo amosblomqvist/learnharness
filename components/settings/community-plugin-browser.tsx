@@ -1,36 +1,48 @@
 "use client";
 
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import { Puzzle, Search, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowLeft, Puzzle, Search, X } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import type { CatalogOperation } from "@/components/plugin-manager";
+import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manager";
+import { usePlugins } from "@/components/plugins";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, communitySource, type CommunityOffer } from "@/src/core";
+import { PluginEnableControls } from "./plugin-enable-controls";
 
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
 const date = (timestamp: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
 	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
-export function CommunityPluginBrowser({ onClose, onInstall, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; operation?: CatalogOperation }) {
-	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation } | null>(null);
+
+export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
+	const { snapshot } = usePlugins();
+	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation; revision: string } | null>(null);
 	const [query, setQuery] = useState("");
+	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [problem, setProblem] = useState<string | null>(null);
 	const [attempt, retry] = useState(0);
 	const title = useId();
+	const detailId = useId();
+	const searchRef = useRef<HTMLInputElement>(null);
+	const selectedCardRef = useRef<HTMLButtonElement>(null);
+	const detailRef = useRef<HTMLElement>(null);
 	const interactions = useInteractionLayers();
-	const busy = operation?.phase === "pending";
 	const completed = operation?.phase === "success" ? operation : undefined;
+	// Enable/disable is now reachable in Browse itself. Refresh the server's
+	// offer decisions when local package eligibility changes.
+	const revision = JSON.stringify(snapshot.plugins.filter(plugin => plugin.info.origin === "community").map(({ info, busy }) => [info.id, info.revision, info.enabled, info.status, info.restartRequired, info.repository, busy]));
 	useEffect(() => {
 		const load = new AbortController();
 		void fetch("/api/plugin-catalog", { signal: load.signal }).then(async response => {
 			const body = await response.json();
 			if (!response.ok) throw new Error(body.error || "Community catalog request failed.");
-			if (!load.signal.aborted) { setProblem(null); setCatalog({ offers: body.offers, completed }); }
+			if (!load.signal.aborted) { setProblem(null); setCatalog({ offers: body.offers, completed, revision }); }
 		}).catch(error => { if (!load.signal.aborted) setProblem(error.message); });
 		return () => load.abort();
-	}, [attempt, completed]);
+	}, [attempt, completed, revision]);
 	function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
 		// The host suppresses native Tab. Cycle only inside this dialog, without
 		// changing the app's shortcut policy or trapping other modal layers.
@@ -46,40 +58,82 @@ export function CommunityPluginBrowser({ onClose, onInstall, operation }: { onCl
 	const match = query.trim().toLocaleLowerCase();
 	const visible = catalog?.offers.filter(({ listing }) => [listing.name, listing.author, listing.description, listing.id].some(value => value.toLocaleLowerCase().includes(match)))
 		.sort((a, b) => a.listing.name.localeCompare(b.listing.name) || a.listing.id.localeCompare(b.listing.id));
+	const selected = catalog?.offers.find(offer => offer.listing.id === selectedId);
+	const installed = selected && snapshot.plugins.find(plugin => plugin.info.origin === "community" && plugin.info.id === selected.listing.id);
+	function back() {
+		(selectedCardRef.current ?? searchRef.current)?.focus();
+		setSelectedId(null);
+	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop mx-4 max-h-[85vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-md border border-border bg-card p-5 shadow-xl" />}>
-		<div className="flex items-center justify-between gap-3">
+		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop mx-4 flex h-[760px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col gap-4 overflow-hidden rounded-md border border-border bg-card p-5 shadow-xl" />}>
+		<div className="flex shrink-0 items-center justify-between gap-3">
 			<h2 id={title} className="text-sm uppercase tracking-widest">Browse community plugins</h2>
 			<Button type="button" size="icon-sm" variant="ghost" aria-label="Close Browse" onClick={onClose}><X aria-hidden="true" /></Button>
 		</div>
-		<div className="relative">
-			<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-			<input type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
-				className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
-		</div>
-		{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
+		{problem && <div role="alert" className="shrink-0 space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
 		<CatalogOperationStatus operation={operation} />
-		{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
-		{visible?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No plugins match.</p>}
-		<div className="grid gap-3 sm:grid-cols-2">
-			{visible?.map(offer => {
-				const { listing, release, action } = offer;
-				const source = communitySource(listing.repository);
-				return <article key={listing.id} className="flex min-w-0 flex-col gap-2 rounded-md border border-border p-3 text-sm">
-					<div className="flex gap-2"><Puzzle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><div className="min-w-0"><h3 className="break-words font-semibold">{listing.name}</h3><p className="break-words text-xs text-muted-foreground">{listing.author}</p></div></div>
-					<p className="flex-1 break-words font-prose text-muted-foreground">{listing.description}</p>
-					<p className="text-xs text-muted-foreground">{release ? <>v{release.version} · <time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : "No compatible packaged release"}</p>
-					{action && (catalog?.completed === completed || completed?.id !== listing.id) && <Button type="button" variant="outline" size="sm" className="self-start" aria-label={`${action} ${listing.name}`} disabled={busy} onClick={() => onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
-					<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-						<a className={pluginLinkClass} href={source} target="_blank" rel="noreferrer">Source</a>
-						<a className={pluginLinkClass} href={`${source}/issues`} target="_blank" rel="noreferrer">Plugin bugs</a>
-						<a className={pluginLinkClass} href={communityListingReport(listing)} target="_blank" rel="noreferrer">Listing problem</a>
+		<div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
+			<div className={cn("flex min-h-0 min-w-0 flex-col gap-3", selected ? "max-h-[35%] md:max-h-none md:w-1/4 md:shrink-0" : "flex-1")}>
+				<div className="relative shrink-0">
+					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
+						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
+				</div>
+				<div className="min-h-0 flex-1 space-y-3 overflow-y-auto" data-testid="community-plugin-list">
+					{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
+					{visible?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No plugins match.</p>}
+					<div className={cn("grid gap-3", !selected && "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4")}>
+						{visible?.map(({ listing }) => {
+							const active = selected?.listing.id === listing.id;
+							return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
+								className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
+								onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
+								<span className="flex gap-2"><Puzzle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
+								<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>
+							</button>;
+						})}
 					</div>
-				</article>;
-			})}
+					<div className="space-y-1 text-xs text-muted-foreground">
+						<p><a className={pluginLinkClass} href={COMMUNITY_SECURITY_URL} target="_blank" rel="noreferrer">Report suspected malicious code or security issues privately</a>.</p>
+						<p>Seeded from the <a className={pluginLinkClass} href={COMMUNITY_CREDIT_URL} target="_blank" rel="noreferrer">awesome list by RA!DEN (tn-lorenz)</a>. Thanks to the plugin authors.</p>
+					</div>
+				</div>
+			</div>
+			{selected && <section ref={detailRef} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto border-t border-border pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-4">
+				<Button type="button" variant="ghost" size="sm" aria-label="Back to catalog" onClick={back}><ArrowLeft aria-hidden="true" /> Back</Button>
+				<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onOpenSettings={onOpenSettings} />
+			</section>}
 		</div>
-		<p className="text-xs text-muted-foreground"><a className={pluginLinkClass} href={COMMUNITY_SECURITY_URL} target="_blank" rel="noreferrer">Report suspected malicious code or security issues privately</a>.</p>
-		<p className="text-xs text-muted-foreground">Seeded from the <a className={pluginLinkClass} href={COMMUNITY_CREDIT_URL} target="_blank" rel="noreferrer">awesome list by RA!DEN (tn-lorenz)</a>. Thanks to the plugin authors.</p>
 	</HostDialog>;
+}
+
+function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void }) {
+	const { listing, release, action } = offer;
+	const source = communitySource(listing.repository);
+	const busy = operation?.phase === "pending";
+	return <>
+		<header className="space-y-3 border-b border-border pb-4">
+			<div className="space-y-1">
+				<h3 className="break-words font-title text-2xl tracking-tight">{listing.name}</h3>
+				<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
+				<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : "No compatible packaged release"}</p>
+			</div>
+			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
+			<div className="flex flex-wrap items-center gap-3">
+				{action && actionCurrent && <Button type="button" aria-label={`${action} ${listing.name}`} disabled={busy || plugin?.busy} onClick={() => onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
+				{plugin && <div className="flex flex-wrap items-center gap-2">
+					<span className="font-prose text-sm text-muted-foreground">Installed{plugin.info.manifest ? ` v${plugin.info.manifest.version}` : ""}{plugin.info.repository !== listing.repository ? " (not from this catalog source)" : ""}</span>
+					<span className="font-prose text-sm text-muted-foreground">{plugin.busy ? "Saving…" : plugin.info.enabled ? "Enabled" : "Disabled"}</span>
+					<PluginEnableControls plugin={plugin} onSettings={() => onOpenSettings(plugin.info.id)} />
+				</div>}
+			</div>
+			{plugin?.error && <p role="alert" className="break-words font-prose text-sm text-destructive">{plugin.error}</p>}
+			<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+				<a className={pluginLinkClass} href={source} target="_blank" rel="noreferrer">Source</a>
+				<a className={pluginLinkClass} href={`${source}/issues`} target="_blank" rel="noreferrer">Plugin bugs</a>
+				<a className={pluginLinkClass} href={communityListingReport(listing)} target="_blank" rel="noreferrer">Listing problem</a>
+			</div>
+		</header>
+	</>;
 }
