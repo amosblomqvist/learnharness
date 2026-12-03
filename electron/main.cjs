@@ -142,6 +142,8 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+let stoppingServer = null; // signalled, not yet exited
+let restartToInstall = false;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -276,6 +278,7 @@ function killServer() {
 	if (!serverProcess) return;
 	const child = serverProcess;
 	serverProcess = null;
+	stoppingServer = child;
 	child.kill("SIGTERM");
 	setTimeout(() => {
 		try {
@@ -284,6 +287,29 @@ function killServer() {
 			/* already gone */
 		}
 	}, 3000);
+}
+
+/** will-quit: every window has closed, so nothing can cancel the quit any
+ *  more. (before-quit runs while a page may still refuse to unload, and the
+ *  server must survive that.) Hold the exit until the child is gone: the
+ *  SIGKILL timer dies with this process, and an orphan would keep running. */
+function onWillQuit(event) {
+	killServer();
+	const child = stoppingServer;
+	const running = child?.exitCode === null && child.signalCode === null;
+	const install = restartToInstall;
+	restartToInstall = false;
+	if (!running && !install) return;
+	event.preventDefault();
+	const finish = () => {
+		stoppingServer = null;
+		// quitAndInstall quits by itself; quit() also covers a failed install,
+		// which would otherwise leave a windowless app without a server.
+		if (install) autoUpdater?.quitAndInstall();
+		setImmediate(() => app.quit());
+	};
+	if (running) child.once("exit", finish);
+	else finish();
 }
 
 /** Links leaving the app window may open only in a browser or mail client:
@@ -415,6 +441,21 @@ function createWindow(url) {
 		event.preventDefault();
 	});
 
+	// A page's beforeunload refused to close or reload. Electron cancels
+	// silently unless asked; preventDefault here means "unload anyway".
+	win.webContents.on("will-prevent-unload", (event) => {
+		const choice = dialog.showMessageBoxSync(win, {
+			type: "question",
+			buttons: ["Leave", "Stay"],
+			defaultId: 1,
+			cancelId: 1,
+			message: "Leave with unsaved changes?",
+			detail: "Changes you have not saved will be lost.",
+		});
+		if (choice === 0) event.preventDefault();
+		else restartToInstall = false;
+	});
+
 	win.once("ready-to-show", () => win.show());
 	return win;
 }
@@ -460,10 +501,9 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  *
  * Install path (Windows/Linux): the downloaded update applies on quit
  * (autoInstallOnAppQuit). The renderer
- * banner asks for an immediate restart via "lh:update-install"; we kill
- * the child server FIRST — deterministic ordering: the server lives
- * inside the .app bundle Squirrel is about to replace (extraResources),
- * and before-quit alone would race the swap. */
+ * banner asks for an immediate restart via "lh:update-install": we quit
+ * normally, so unsaved pages can still refuse, and install from will-quit
+ * once the child server (it runs from the files being replaced) has exited. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
 // Observational only: this snapshot NEVER gates a check, download or install.
@@ -522,13 +562,8 @@ function checkForUpdates({ manual = false } = {}) {
 
 function installUpdateNow() {
 	if (process.platform === "darwin") return; // nothing is ever staged there
-	// Kill the server BEFORE the quit-and-install (see block comment).
-	try {
-		killServer();
-	} catch {
-		/* already dead */
-	}
-	autoUpdater?.quitAndInstall();
+	restartToInstall = true;
+	app.quit();
 }
 
 function setupAutoUpdater() {
@@ -670,7 +705,7 @@ async function main() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("will-quit", onWillQuit);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 

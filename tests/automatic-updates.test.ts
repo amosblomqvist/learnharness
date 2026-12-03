@@ -22,6 +22,9 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 	const listeners = new Map<string, (event: unknown) => void>();
 	const windows: FakeWindow[] = [];
 	let enumerationFails = false;
+	let quits = 0;
+	let dialogChoice = 0;
+	const dialogs: unknown[] = [];
 	let userData = "/fixture/custom-user-data";
 	let menu: { submenu?: { label?: string; click?: () => void }[] }[] = [];
 	class FakeUpdater extends EventEmitter {
@@ -77,11 +80,12 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 		getPath: (name: string) => name === "appData" ? "/fixture/app-data" : userData,
 		setPath: (_: string, value: string) => { userData = value; },
 		requestSingleInstanceLock: () => false,
-		quit() {},
+		quit() { quits++; },
 		whenReady: async () => {},
 	});
 	const electron = {
 		app, BrowserWindow: FakeWindow,
+		dialog: { showMessageBoxSync: (_: unknown, options: unknown) => { dialogs.push(options); return dialogChoice; } },
 		Menu: { buildFromTemplate: (value: typeof menu) => value, setApplicationMenu: (value: typeof menu) => { menu = value; } },
 		ipcMain: { on: (channel: string, fn: (event: unknown) => void) => listeners.set(channel, fn), handle: (channel: string, fn: (event: unknown) => unknown) => handles.set(channel, fn) },
 		nativeTheme: { shouldUseDarkColors: true, themeSource: "system", on() {} },
@@ -110,12 +114,29 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 		__dirname: path.dirname(mainFile), URL, AbortController,
 		setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
 		setTimeout() {},
+		setImmediate: (callback: () => void) => callback(),
 		fixtureChild: { kill: (signal: string) => order.push(signal) },
 	});
 	runInContext(mainSource, context, { filename: mainFile });
 	const run = (code: string) => runInContext(code, context);
 	return {
-		run, updater, windows, intervals, handles, listeners, settingsReads, order, app,
+		run, updater, windows, dialogs,
+		quits: () => quits,
+		setDialogChoice: (value: number) => { dialogChoice = value; },
+		/** What Electron emits once every window has agreed to close. */
+		willQuit: () => {
+			let prevented = false;
+			(context as { quitEvent?: unknown }).quitEvent = { preventDefault: () => { prevented = true; } };
+			run("onWillQuit(quitEvent)");
+			return prevented;
+		},
+		/** A server child that is still running until `exit` is called. */
+		runningServer: () => {
+			const child = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null, kill: (signal: string) => { order.push(signal); } });
+			(context as { liveChild?: unknown }).liveChild = child;
+			run("serverProcess = liveChild");
+			return { exit: () => { child.exitCode = 0; child.emit("exit", 0, null); } };
+		}, intervals, handles, listeners, settingsReads, order, app,
 		setSettings: (value: unknown) => { settings = JSON.stringify(value); },
 		setSettingsFailure: (value: string | Error) => { settings = value; },
 		setEnumerationFailure: (value: boolean) => { enumerationFails = value; },
@@ -227,14 +248,66 @@ describe("status observation never controls the updater", () => {
 		assert.equal(f.updater.checks, 3);
 	});
 
-	it("OFF does not cancel in-flight events or alter staging/install-on-quit; Restart kills server first", async () => {
+	it("OFF does not cancel in-flight events or alter staging/install-on-quit; Restart stops the server before installing", async () => {
 		const f = fixture(); f.run("setupAutoUpdater()");
 		f.updater.emit("update-available", { version: "0.3.8" });
 		f.setSettings({ general: { autoUpdate: false } });
 		f.updater.emit("update-downloaded", { version: "0.3.8" }); await f.check();
 		assert.equal(f.state().status, "downloaded"); assert.equal(f.updater.checks, 0);
 		assert.equal(f.updater.autoDownload, true); assert.equal(f.updater.autoInstallOnAppQuit, true);
+		const quits = f.quits();
 		f.run("serverProcess = fixtureChild; installUpdateNow()");
+		assert.equal(f.quits(), quits + 1);
+		assert.deepEqual(f.order, [], "pages may still refuse to close, so the server stays up");
+		f.willQuit();
+		assert.deepEqual(f.order, ["SIGTERM", "install"]);
+	});
+});
+
+describe("quitting with unsaved changes", () => {
+	const unload = (f: ReturnType<typeof fixture>) => {
+		let allowed = false;
+		f.windows[0]!.webContents.emit("will-prevent-unload", { preventDefault: () => { allowed = true; } });
+		return allowed;
+	};
+
+	it("keeps the server through before-quit and stops it only at will-quit, waiting for its exit", async () => {
+		const f = fixture(); await f.run("main()");
+		const server = f.runningServer();
+		f.app.emit("before-quit");
+		assert.deepEqual(f.order, []);
+		assert.equal(f.app.listenerCount("will-quit"), 1);
+		assert.equal(f.willQuit(), true, "the app waits for the child");
+		assert.deepEqual(f.order, ["SIGTERM"]);
+		assert.equal(f.willQuit(), true, "a second quit still waits");
+		const quits = f.quits();
+		server.exit();
+		assert.ok(f.quits() > quits);
+		assert.equal(f.willQuit(), false);
+	});
+
+	it("asks before discarding changes: Leave unloads, Stay does not", async () => {
+		const f = fixture(); await f.run("main()");
+		f.setDialogChoice(0); assert.equal(unload(f), true);
+		f.setDialogChoice(1); assert.equal(unload(f), false);
+		assert.equal(f.dialogs.length, 2);
+	});
+
+	it("Stay cancels a pending restart-to-update and leaves the server running", async () => {
+		const f = fixture(); await f.run("main()"); f.runningServer();
+		f.run("installUpdateNow()");
+		f.setDialogChoice(1); unload(f);
+		assert.deepEqual(f.order, []);
+		f.willQuit(); // a later, ordinary quit
+		assert.deepEqual(f.order, ["SIGTERM"]);
+	});
+
+	it("installs only after the running server has exited", async () => {
+		const f = fixture(); await f.run("main()"); const server = f.runningServer();
+		f.run("installUpdateNow()");
+		f.willQuit();
+		assert.deepEqual(f.order, ["SIGTERM"]);
+		server.exit();
 		assert.deepEqual(f.order, ["SIGTERM", "install"]);
 	});
 });
@@ -313,6 +386,7 @@ describe("startup, timer, trusted IPC and menu wiring", () => {
 		assert.deepEqual(f.order, [], "untrusted requests neither kill the server nor reach quit-and-install");
 		sender.mainFrame.url = ownUrl;
 		install({ sender, senderFrame: sender.mainFrame });
+		f.willQuit();
 		assert.deepEqual(f.order, ["SIGTERM", "install"], "legitimate Restart still stops the server before installation");
 		win.emit("closed");
 		install({ sender, senderFrame: sender.mainFrame });
