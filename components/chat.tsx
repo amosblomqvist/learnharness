@@ -104,6 +104,7 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
+import { SessionStarter } from "@/components/start-session";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
 import {
@@ -284,8 +285,8 @@ export function Chat({
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
 	 *  renders no phase chip (no probe→teach arc applies) and a Practice
-	 *  tag rides the header instead. */
-	kind?: "teach" | "practice";
+	 *  tag rides the header instead; notes renders a Quick Notes tag. */
+	kind?: "teach" | "practice" | "notes";
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
 	 * (navigated away mid-turn, returned while in flight). */
@@ -1071,6 +1072,7 @@ export function Chat({
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const selectionActions = useMemo(() => [citeAction, ...sideActions], [citeAction, sideActions]);
 	const router = useRouter();
+	const notesPracticeStarter = useRef(new SessionStarter());
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
 	const citationActions = useMemo<CitationActions>(() => ({
@@ -1743,13 +1745,20 @@ export function Chat({
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
 					    numbers. Before the phase label — the chips cluster right. */}
-					{/* Practice (owner, 2026-10-04): the coverage ring hides —
-				    practice never extracts, so an ever-filling ring with no
-				    run behind it would lie. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice sessions: no phase arc — a quiet Practice tag
+					{/* Practice and notes never extract, so hide the coverage ring. */}
+					{kind !== "practice" && kind !== "notes" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					{/* Practice/notes sessions: no phase arc — a quiet kind tag
 					    instead of the phase chip. */}
-					{kind === "practice" ? (
+					{kind === "notes" ? (
+						<span
+							data-testid="phase-chip"
+							data-phase="notes"
+							aria-hidden="true"
+							className="pointer-events-none shrink-0 select-none text-xs font-medium uppercase tracking-wide text-muted-foreground"
+						>
+							Quick Notes
+						</span>
+					) : kind === "practice" ? (
 						<span
 							data-testid="phase-chip"
 							data-phase="practice"
@@ -1765,6 +1774,34 @@ export function Chat({
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 
+				{kind === "notes" && (
+					<div data-testid="notes-actions" className="flex shrink-0 flex-wrap gap-3 border-b border-border/50 px-4 py-1.5 text-xs">
+						<button
+							type="button"
+							disabled={!sendAllowed || busy}
+							onClick={() => { void prepareText("Go deeper on the most important concept in these notes, with a worked example."); }}
+							className="cursor-pointer text-primary disabled:cursor-default disabled:opacity-40"
+						>
+							Go deeper
+						</button>
+						<button
+							type="button"
+							disabled={busy || !messages.some((m) => m.role === "assistant" && m.parts.some((p) => p.type === "text" && typeof p.text === "string" && p.text.trim().length > 0))}
+							onClick={() => {
+								const notes = messages.flatMap((m) => (m.role === "assistant" ? m.parts.filter((p) => p.type === "text").map((p) => p.text ?? "") : [])).join("\n\n").slice(0, 24000);
+								void notesPracticeStarter.current.start({ kind: "practice", title: `Quiz me on these revision notes about ${titleText}:\n\n${notes}` }, fetch)
+									.then((href) => router.push(href))
+									.catch(() => setPreparationError("Could not start practice. Please try again."));
+							}}
+							className="cursor-pointer text-primary disabled:cursor-default disabled:opacity-40"
+						>
+							Quiz me on this
+						</button>
+						<a href={`/api/chats/${encodeURIComponent(chatId)}/markdown`} download className="text-primary">
+							Export Markdown
+						</a>
+					</div>
+				)}
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
@@ -1775,7 +1812,7 @@ export function Chat({
 							{messages.length === 0 && !busy && (
 								<ConversationEmptyState
 									title="New session"
-									description="The teacher will open by probing what you already know."
+									description={kind === "notes" ? "Your revision notes will appear here." : "The teacher will open by probing what you already know."}
 								/>
 							)}
 
