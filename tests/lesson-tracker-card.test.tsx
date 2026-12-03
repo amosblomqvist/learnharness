@@ -276,18 +276,20 @@ it("makes room: while shown on a wide session area the column clears the card; o
 	assert.ok(cls.includes("w-64") && cls.includes("right-3"));
 	// The chat applies them: the session area and the transcript column.
 	const chat = fs.readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
+	const chrome = fs.readFileSync(new URL("../components/fork-session-chrome.tsx", import.meta.url), "utf8");
 	// A docked pinned demo/diagram takes the card's column, so no room then.
-	assert.match(chat, /lessonTrackerRoom\(hasTracking && \(tutorOpen \? progressOverTutor : trackerCard\.shown\) && !pinned\.docked\)/);
+	assert.match(chrome, /lessonTrackerRoom\(\s*hasTracking && \(sideTutorOpen \? progressOverTutor : trackerCard\.shown\) && !pinned\.docked,/);
 	assert.match(chat, /className=\{`relative flex min-h-0 flex-1 \$\{trackerRoom\.area\}`\}/);
 	assert.match(chat, /data-session-find-root="" className=\{`\$\{COLUMN\}[^`]*\$\{trackerRoom\.column\}`\}/);
 });
 
 it("side tutor open: the card steps aside (it would cover the narrowed transcript) and the chip still toggles it", async () => {
 	const chat = fs.readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /const tutorOpen = sideTutor !== null;/);
-	assert.match(chat, /useEffect\(\(\) => setProgressOverTutor\(false\), \[tutorOpen\]\);/, "hidden again each time the tutor opens");
-	assert.match(chat, /const trackerShown = pinned\.docked \? progressOverPin : !drawerOpen && \(tutorOpen \? progressOverTutor : trackerCard\.shown\);/);
-	assert.match(chat, /: tutorOpen \? \(\) => setProgressOverTutor\(\(v\) => !v\) : trackerCard\.toggle;/);
+	const chrome = fs.readFileSync(new URL("../components/fork-session-chrome.tsx", import.meta.url), "utf8");
+	assert.match(chat, /sideTutorOpen: sideTutor !== null/);
+	assert.match(chrome, /useEffect\(\(\) => setProgressOverTutor\(false\), \[sideTutorOpen\]\);/, "hidden again each time the tutor opens");
+	assert.match(chrome, /const trackerShown = pinned\.docked\s*\?\s*progressOverPin\s*:\s*!drawerOpen && \(sideTutorOpen \? progressOverTutor : trackerCard\.shown\);/);
+	assert.match(chrome, /:\s*sideTutorOpen\s*\?\s*\(\) => setProgressOverTutor\(\(v\) => !v\)\s*:\s*trackerCard\.toggle;/);
 	// The header chip row scrolls sideways with no scrollbar: the app-wide
 	// unlayered `* { scrollbar-width: thin }` beats a plain utility.
 	assert.match(chat, /overflow-x-auto \[scrollbar-width:none\]!/);
@@ -671,6 +673,6 @@ it("PROGRESS never claims a card that isn't there: a cramped card reports it, an
 });
 
 it("PROGRESS over an open pin drawer closes the drawer and shows the card in one click", () => {
-	const chat = fs.readFileSync(new URL("../components/chat.tsx", import.meta.url), "utf8");
-	assert.match(chat, /drawerOpen \? \(\) => \{ pinned\.toggleDrawer\(\); if \(tutorOpen\) setProgressOverTutor\(true\); else if \(!trackerCard\.shown\) trackerCard\.toggle\(\); \}/);
+	const chrome = fs.readFileSync(new URL("../components/fork-session-chrome.tsx", import.meta.url), "utf8");
+	assert.match(chrome, /drawerOpen\s*\?\s*\(\) => \{\s*pinned\.toggleDrawer\(\);\s*if \(sideTutorOpen\) setProgressOverTutor\(true\);\s*else if \(!trackerCard\.shown\) trackerCard\.toggle\(\);\s*\}/);
 });
