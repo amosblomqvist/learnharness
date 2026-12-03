@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Settings, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
@@ -18,6 +18,13 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 	const allowed = snapshot.communityEnabled === true;
 	const modeBusy = snapshot.loading || snapshot.communityChanging || (!allowed && (snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)));
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
+	// Off (here or in another window) drops the Browse page and its open intent.
+	const browsable = !core && allowed && !snapshot.communityChanging;
+	const [browsing, setBrowsing] = useState(false);
+	const refocusBrowse = useRef(false);
+	useEffect(() => { if (!browsable) setBrowsing(false); }, [browsable]);
+	if (browsable && browsing) return <CommunityPluginBrowser operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)}
+		onClose={() => { refocusBrowse.current = true; setBrowsing(false); }} />;
 	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>
 		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
 			: plugins.map(plugin => <PluginRow key={plugin.info.id} plugin={plugin} onSettings={() => onOpenSettings?.(plugin.info.id)} />);
@@ -40,7 +47,12 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 				</div>
 				{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			</div>
-			{allowed && !snapshot.communityChanging && <BrowseControl />}
+			{browsable && <div className="space-y-3">
+				<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
+					<Button type="button" data-testid="browse-community-plugins" ref={element => { if (element && refocusBrowse.current) { refocusBrowse.current = false; element.focus(); } }} onClick={() => setBrowsing(true)}>Browse</Button>
+				</PluginSettingsAction>
+				<CatalogOperationStatus operation={snapshot.catalogOperation} />
+			</div>}
 			<div className="space-y-3" data-testid="plugin-authoring-help">
 				<h3 className="text-xs uppercase tracking-widest text-muted-foreground">Build a plugin</h3>
 				<PluginSettingsAction label="Authoring skill" hint="Download the authoring skill for your coding agent.">
@@ -93,20 +105,6 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 		{snapshot.conflicts.map(conflict => <p role="alert" key={conflict.id} className="break-words font-prose text-sm text-destructive">{conflict.error}</p>)}
 		<p className="font-prose text-sm text-muted-foreground">Community plugins are unreviewed and not sandboxed. Only enable plugins you trust.</p>
 		{children}
-	</div>;
-}
-
-// Off removes this subtree, including the open intent, even when the change
-// originated in another window. Operation status lives in the window manager.
-function BrowseControl() {
-	const { manager, snapshot } = usePlugins();
-	const [open, setOpen] = useState(false);
-	return <div className="space-y-3">
-		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
-			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
-		</PluginSettingsAction>
-		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} />
-			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 	</div>;
 }
 

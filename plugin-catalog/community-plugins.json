@@ -7,6 +7,8 @@
       "author": "Singh-Mehtab",
       "description": "Draft cards from graph nodes, edit and approve, then send one way to Anki.",
       "repository": "Singh-Mehtab/learnharness-anki-bridge",
+      "downloads": 21,
+      "listedAt": "2026-11-20T11:15:12Z",
       "releases": [
         {
           "version": "0.9.0",
@@ -25,6 +27,8 @@
       "author": "prinxipia",
       "description": "Your own image behind the whole app, with a frosted reading area and optional chrome-style controls. Works with any color theme.",
       "repository": "prinxipia/learnharness-backdrop",
+      "downloads": 5,
+      "listedAt": "2026-11-14T21:02:53Z",
       "releases": [
         {
           "version": "0.1.0",
@@ -43,6 +47,8 @@
       "author": "Giuliano Testa",
       "description": "Version your learning data with Git: automatic commit, pull and push, a Source Control view and commit history.",
       "repository": "heohlee/learnharness-git",
+      "downloads": 35,
+      "listedAt": "2026-11-13T18:01:49Z",
       "releases": [
         {
           "version": "0.1.2",
@@ -61,6 +67,8 @@
       "author": "GGabrielDev",
       "description": "Search Wikipedia for your next message and attach article text as ordinary lesson sources.",
       "repository": "GGabrielDev/learnharness-wikipedia",
+      "downloads": 7,
+      "listedAt": "2026-11-27T23:39:08Z",
       "releases": [
         {
           "version": "0.2.1",
@@ -79,6 +87,8 @@
       "author": "kerr-mwv",
       "description": "Design and follow a pedagogical learning path built on canonical sources, with child teaching and practice sessions for every node.",
       "repository": "kerr-mwv/learning-path-plugin",
+      "downloads": 93,
+      "listedAt": "2026-11-12T17:44:42Z",
       "releases": [
         {
           "version": "0.1.0",
@@ -97,6 +107,8 @@
       "author": "GGabrielDev",
       "description": "Early scaffold for loose LaTeX formula and derivation questions with deterministic-first grading.",
       "repository": "GGabrielDev/learnharness-math-integration",
+      "downloads": 8,
+      "listedAt": "2026-11-28T17:41:09Z",
       "releases": [
         {
           "version": "0.1.0",
@@ -115,6 +127,8 @@
       "author": "Hardik",
       "description": "Review mistakes from practice: the agent proposes entries for thinking gaps, and you choose which to save and review by subject.",
       "repository": "hrdkj/mistracker-plugin",
+      "downloads": 8,
+      "listedAt": "2026-11-27T22:51:55Z",
       "releases": [
         {
           "version": "0.3.0",
@@ -133,6 +147,8 @@
       "author": "MichaelOlea",
       "description": "Use NVIDIA Nemotron 3.5 ASR for on-device dictation after downloading the engine and model. macOS requires a separate Node.js installation.",
       "repository": "MichaelOlea/learnharness-on-device-dictation",
+      "downloads": 2,
+      "listedAt": "2026-11-28T17:41:09Z",
       "releases": [
         {
           "version": "0.2.0",
@@ -151,6 +167,8 @@
       "author": "sevenRevy",
       "description": "Reusable, versioned question patterns with per-session teaching and practice switches.",
       "repository": "sevenRevy/question-patterns",
+      "downloads": 20,
+      "listedAt": "2026-11-14T00:51:16Z",
       "releases": [
         {
           "version": "0.1.1",
@@ -169,6 +187,8 @@
       "author": "jayden-husein",
       "description": "Learn a codebase by re-deriving its design decisions, with normal teaching when a concept is missing.",
       "repository": "jayden-husein/rederive-lh",
+      "downloads": 10,
+      "listedAt": "2026-11-15T21:53:30Z",
       "releases": [
         {
           "version": "0.3.2",
@@ -187,6 +207,8 @@
       "author": "wangdepin",
       "description": "把自己想说的中文变成英语，每天跟读、试背、按遗忘进度复习。翻译用你配置的模型，合成用 ElevenLabs，评分用 Azure 语音，三者都可能产生费用。",
       "repository": "wangdepin/speak-english-plugin",
+      "downloads": 5,
+      "listedAt": "2026-11-14T16:49:20Z",
       "releases": [
         {
           "version": "0.2.0",
