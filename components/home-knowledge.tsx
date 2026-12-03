@@ -7,9 +7,6 @@ import { GraphStage } from "@/components/graph/graph-stage";
 import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
 import { fieldGroupOf, useFieldTags } from "@/components/graph/use-field-tags";
 
-/** Home's right column: a small live preview of the knowledge graph,
- *  opening the full graph on click. Only the heading shows until there
- *  is something to preview. */
 export function HomeKnowledge() {
 	const { snapshot } = useGraphSnapshot();
 	const fields = useFieldTags();

@@ -1,10 +1,10 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Pencil, Quote } from "lucide-react";
 import { MenuShell } from "./menu-shell";
 import { citationLabel, type TutorCitation } from "@/src/core";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 
 /** Where a composer chip's link sits in the draft (for comment edits). */
@@ -42,7 +42,7 @@ export function CitationQuoteCard({ citation, onOpenSource }: { citation: TutorC
 
 export function CitationChip({ citation, variant, contentEditable, source }: CitationChipProps) {
 	const actions = useContext(CitationActionsContext);
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const label = citationLabel(citation);
 	const [cardOpen, setCardOpen] = useState(false);
 	const labelRef = useRef<HTMLButtonElement>(null);

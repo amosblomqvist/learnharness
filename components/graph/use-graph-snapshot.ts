@@ -4,9 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { GraphSnapshot } from "@/src/core";
 
-/** The graph snapshot, kept fresh: refetched on `lh:graph-revision`
- *  (deletes) and whenever an extraction run leaves the status feed (its
- *  merge has landed). `null` while the first read is in flight. */
+// Refetches on `lh:graph-revision` and when an extraction run leaves the status feed (its merge has landed).
 export function useGraphSnapshot(): { snapshot: GraphSnapshot | null; failed: boolean; refresh: () => void } {
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [failed, setFailed] = useState(false);

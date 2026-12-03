@@ -19,9 +19,8 @@ export const SEND_TO_USER_DELIVERY_RULE =
 export function narrationGuardApplies(
 	kind: string,
 	model: { provider: string; id: string },
-	toolsOverridden: boolean,
 ): boolean {
-	return kind === "teacher" && sendToUserApplies(kind, model, toolsOverridden);
+	return kind === "teacher" && sendToUserApplies(kind, model);
 }
 
 export function isNarrationBlock(block: { type: string; thinkingSignature?: string }): boolean {
@@ -41,9 +40,8 @@ export function questionLacksDeliveredProse(message: AssistantMessage, toolName:
 
 export function makeNarrationGuard(): ToolCallHooks {
 	let blocked = 0;
-	// The sequential output/question tools run in call order. Credit only a
-	// successful output already executed for THIS response, never a later
-	// call, an older lesson, or a failed/aborted output. State is run-local.
+	// Credit only a successful output already executed for this response, never a later call, an
+	// older lesson, or a failed/aborted output.
 	const delivered = new WeakSet<AssistantMessage>();
 	return {
 		beforeToolCall: async ({ assistantMessage, toolCall }) => {

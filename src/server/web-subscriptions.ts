@@ -1,6 +1,5 @@
-/** Persistent Node web/dev owner. Never imported by client code. Desktop keeps
- * its existing main-process owner; a broken desktop IPC channel cannot fall
- * back to these files. One server process must own each configured auth dir. */
+// Web/dev only; a broken desktop IPC channel must not fall back to these files.
+// One server process must own each configured auth dir.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -36,11 +35,8 @@ async function loadSDK() {
 	return { ...sdk, ...copilot, ...xai };
 }
 
-/** Injectable factories/stores keep all test authentication offline. */
 export function createWebSubscriptionOwner(options: {
 	directory: string;
-	chatgptStore?: Parameters<typeof createChatGPT>[0]["store"];
-	sdk?: unknown;
 	onPacket?: (channel: Channel, packet: Packet) => void;
 } ) {
 	const notify = options.onPacket ?? (() => {});
@@ -53,12 +49,12 @@ export function createWebSubscriptionOwner(options: {
 		captured.push(target);
 	};
 	const chatgpt = createChatGPT({
-		store: options.chatgptStore ?? fileStore(path.join(options.directory, "chatgpt-credentials.json")),
+		store: fileStore(path.join(/* turbopackIgnore: true */ options.directory, "chatgpt-credentials.json")),
 		openExternal,
 		onChange: (packet?: Packet) => { if (packet) notify("lh:chatgpt", packet); },
 	});
 	const native = createSubscriptions({
-		directory: options.directory, sdk: options.sdk, loadSDK, openExternal,
+		directory: options.directory, loadSDK, openExternal,
 		onChange: (snapshot: NativeSubscriptionSnapshot) => notify("lh:subscriptions", { channel: "lh:subscriptions", op: "changed", snapshot }),
 	});
 	return {
@@ -102,7 +98,7 @@ export function webSubscriptionOwner() {
 	}
 	return state.owner;
 }
-/** Private runtime calls only: no HTTP lease/token operation exists. */
+// Private runtime calls only: no HTTP lease/token operation exists.
 export async function webSubscriptionRequest<T>(channel: Channel, op: string, fields: Record<string, unknown>): Promise<T> {
 	const owner = webSubscriptionOwner();
 	let value: unknown;

@@ -4,9 +4,6 @@ import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { QUESTION_TYPE_LABEL, type PracticeConfig, type PracticeProblem, type QuestionType, validateProblems } from "../../core/practice.ts";
 
-/** Writes a quiz or exam (Just Learn Things, project 2): one submit call
- *  with every problem, its key and its worked solution. */
-
 export const MATH_TEXT_RULE =
 	"MATH TEXT: every statement, choice, answer and solution step is plain prose with inline math in $…$ and display math in $$…$$. " +
 	"You may use **bold** and *italic*. Separate paragraphs with a blank line. Use NO other LaTeX outside math: no \\textbf, no \\begin{…}, no \\item, no \\section. " +
@@ -50,7 +47,6 @@ export type WriterSource = { name: string; text: string };
 
 export interface WriterInput {
 	config: PracticeConfig;
-	/** Graph claims linked to the topics. */
 	claims: WriterClaim[];
 	/** Text of the notes, slides or readings (already capped). */
 	scope: WriterSource[];

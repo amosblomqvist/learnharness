@@ -1,13 +1,11 @@
 "use client";
 
-/** #451's single floating/docked companion, backed by #487's durable service.
- * Closing detaches a view; messages are already saved, and returning can
- * subscribe to a still-running answer. No close-time commits or tutor notes. */
+// Closing detaches a view; messages are already saved, and returning can subscribe to a still-running answer.
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { serializeCitation, sideSegmentId, type LhMessage, type TextSelector, type SideChatMessage, type SideChatThread } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 
-export type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement } | { kind: "composer" };
+type SideThreadAnchor = { kind: "range"; range: Range } | { kind: "element"; element: HTMLElement } | { kind: "composer" };
 export interface SidePassage { text: string; sourceMessageId: string; selector?: Omit<TextSelector, "text"> }
 export interface SideThreadOpenArgs {
 	anchor: SideThreadAnchor;

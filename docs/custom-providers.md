@@ -34,7 +34,7 @@ Reasoning support declares a capability; it does not enable execution. The norma
 
 All custom models are Vision-selectable; reported image-capable models appear first. Choose a backend that actually understands images.
 
-Every custom-engine image-bearing request attempts delivery even when discovery omitted image support. This includes file reads, PDF pages, and visual previews. A request-local model allowance lets Pi encode images without changing the catalog's capability claims. Text-only servers may reject them; errors surface without silent text-only fallback. Payload delivery tests do not establish real-model image quality.
+Every custom-engine image-bearing request attempts delivery even when discovery omitted image support. This includes file reads, PDF pages, and visual previews. A request-local model allowance lets Pi encode images without changing the catalog's capability claims. Text-only servers may reject them; errors surface without silent text-only fallback.
 
 ## Editing, credentials, and recovery
 
@@ -57,5 +57,3 @@ The earlier unshipped `models.json` configuration is not read or migrated. Exist
 - [`server/custom-provider.ts`](../src/server/custom-provider.ts): discovery/registration; [`custom-provider-http.ts`](../src/server/custom-provider-http.ts): HTTP revisions and mutation boundaries.
 - [`custom-provider-auth.ts`](../src/server/custom-provider-auth.ts) and the [binding contract](../src/core/custom-provider-auth.ts): credential authorization and restart behavior.
 - [`agent/models.ts`](../src/agent/models.ts): per-operation engine resolution and image allowance.
-
-`tests/custom-provider-*.test.*` covers fake endpoints, binding/restart failures, concurrent editing, UI, and payload delivery—not backend installation or real-model capabilities.

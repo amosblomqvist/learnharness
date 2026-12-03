@@ -21,7 +21,6 @@ export function dictationStatusLine(status: Status | null): string {
 	}
 }
 
-/** Settings → Dictation: on-device Whisper, its language, and the shortcut. */
 export function DictationPage() {
 	const [status, setStatus] = useState<Status | null>(null);
 	const hub = useNotifyHub();

@@ -1,11 +1,7 @@
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 
-/**
- * PDF → Markdown by rule, no model: pdfjs text positions and font sizes become headings,
- * line-separated text and lists. Serves the notes import (whose chunker then splits the Markdown)
- * and the pdf-reader tools. Preserve extracted lines, words and repeated margin text: the model
- * interprets the source, rather than relying on deletion or wrapped-line reconstruction here.
- */
+// PDF to Markdown by rule, no model. Extracted lines, words and repeated margin text are kept:
+// the model interprets the source, so nothing is deleted or re-wrapped here.
 
 export type PdfPage =
 	| { kind: "text"; number: number; markdown: string }
@@ -59,7 +55,7 @@ const mostlyLetters = (s: string) => (s.match(/\p{L}/gu) ?? []).length >= s.repl
 
 function toGlyph(item: TextContentItem): Glyph | null {
 	if (!("str" in item)) return null;
-	const [a, b, c, d, x, y] = item.transform.map(Number);
+	const [a, b, c, , x, y] = item.transform.map(Number);
 	return {
 		str: item.str,
 		rtl: item.dir === "rtl",
@@ -103,7 +99,6 @@ function toLine(glyphs: Glyph[]): Line | null {
 
 const visible = (line: readonly Glyph[]) => line.filter((g) => g.str.trim() && !g.rotated && !g.rtl).sort((p, q) => p.x - q.x);
 
-/** Gaps of at least a font size between neighbouring glyphs of one line. */
 function gapsIn(line: readonly Glyph[]): { lo: number; hi: number; y: number; size: number }[] {
 	const v = visible(line);
 	return v.slice(1).flatMap((g, k) => {
@@ -168,8 +163,7 @@ async function scanPage(page: PDFPageProxy, signal?: AbortSignal): Promise<PageS
 	return { page, lines };
 }
 
-/** Whether a page without text draws a picture. Asked only of such pages: building the operator list
- * was two thirds of the conversion time when every page paid for it. */
+// Asked only of pages without text, because building the operator list is expensive.
 async function drawsImage(page: PDFPageProxy, signal?: AbortSignal): Promise<boolean> {
 	signal?.throwIfAborted();
 	const { OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -290,7 +284,6 @@ export async function documentToMarkdown(doc: PDFDocumentProxy, pageNumbers?: re
 	return out;
 }
 
-/** The pages that carry text, each under a `--- Page N ---` marker (the pdf-reader's existing format). */
 export function joinPages(pages: readonly PdfPage[]): string {
 	return pages.flatMap((p) => (p.kind === "text" ? [`--- Page ${p.number} ---\n\n${p.markdown}`] : [])).join("\n\n");
 }

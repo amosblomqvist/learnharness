@@ -5,22 +5,7 @@ import { SearchIcon, XIcon } from "lucide-react";
 import { bindingForAction, formatBinding, type KeyAction } from "@/src/core";
 import { cn } from "@/lib/utils";
 
-/**
- * The app's one search box (owner, 2026-12-02: the search boxes' "size/looks
- * look offputting compared to the rest of the app"). Interface type (Inter,
- * 13 px), a quiet magnifier, a hairline border that warms on hover and
- * focus like the other controls, and no native search clear button or
- * focus ring.
- *
- * - `bar` (28 px) sits in title bars and toolbars; `menu` (32 px, full
- *   width) heads a dropdown list.
- * - `shortcut` shows the action's live key ("⌘F") at the right while the
- *   box is empty and unfocused.
- * - `onClear` adds a small ✕ while there is text.
- *
- * Every other prop goes to the <input>, so ids, test ids, refs and key
- * handlers stay where callers expect them.
- */
+// Every other prop goes to the <input>, so ids, test ids, refs and key handlers stay where callers expect them.
 export function SearchField({
 	variant = "bar",
 	shortcut,
@@ -33,7 +18,6 @@ export function SearchField({
 	variant?: "bar" | "menu";
 	shortcut?: KeyAction;
 	onClear?: () => void;
-	/** The box (width, margins). */
 	className?: string;
 	inputClassName?: string;
 }) {

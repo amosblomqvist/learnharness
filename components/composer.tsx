@@ -5,46 +5,25 @@ import { ArrowRightIcon, CornerDownLeftIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 
-/**
- * The chat composer — content row ONLY (the persistent rounded shell lives in
- * the chat view's overlay, so the shell can later morph chat → question
- * without remounting).
- *
- * Corner-radius math (concentric with the shell): shell rounded-2xl (16px) −
- * row padding p-1.5 (6px) = button rounded-[10px] = 25% of the 40px button.
- */
-/** What one Enter press does, in precedence order: stop a busy stream,
- *  otherwise send the message, otherwise — practice sessions only — fire
- *  the next-problem signal while the between-problems pause is live
- *  (owner round 16: Enter on an EMPTY composer is the go-ahead; typing
- *  anything makes Enter a send again). Pure so the static-render harness
- *  can pin the decision (key events can't be simulated in
- *  renderToStaticMarkup). */
+// Corner radii are concentric: shell rounded-2xl (16px) − row padding p-1.5 (6px) = button rounded-[10px].
+/** Precedence: stop a busy stream, else send, else (practice pause only) fire the next-problem signal. */
 export function enterAction(state: {
 	busy: boolean;
 	canSend: boolean;
-	/** The between-problems pause is live: practice session, nothing
-	 *  active, no turn/compaction in flight (the caller's fold). */
+	/** Practice session, nothing active, no turn or compaction in flight. */
 	nextProblem?: boolean;
 }): "stop" | "send" | "next" | "none" {
-	// Composer steering (owner arc 2026-10-03): while a turn runs, typed
-	// text makes Enter a STEER (the queue-and-redirect send); Enter with
-	// an empty composer stays the stop shortcut. The button itself keeps
-	// the square — Stop stays one click away at all times.
+	// While a turn runs, typed text makes Enter a steer; an empty composer's Enter stays stop.
 	if (state.busy) return state.canSend ? "send" : "stop";
 	if (state.canSend) return "send";
 	if (state.nextProblem) return "next";
 	return "none";
 }
 
-/**
- * Session composer with local keystroke state. The owning Chat keeps the
- * current draft in a ref for send/dictation, so typing doesn't rerender the
- * transcript; revision signals explicit parent-driven draft resets.
- */
+/** The owning Chat keeps the draft in a ref so typing doesn't rerender the transcript; `revision` signals parent-driven resets. */
 export function ChatSessionComposer({
 	busy,
 	value,
@@ -123,25 +102,16 @@ export function Composer({
 	onStop: () => void;
 	canSend: boolean;
 	autoFocus?: boolean;
-	/** The page's handle to the textarea — the dictation-end focus (owner,
-	 *  2026-10-01): a run ending hands the cursor to the bare composer. */
+	/** Focused when a dictation run ends. */
 	inputRef?: React.RefObject<HTMLDivElement | null>;
-	/** Escape while a dictation runs stops it (STT wave, 2026-09-17). No-op
-	 *  when absent — Esc otherwise means nothing in the composer. */
+	/** Stops a running dictation on Escape. */
 	onEscape?: () => void;
-	/** The textarea's placeholder (owner refinement round, 2026-09-24):
-	 *  active sessions read "Ask, answer, or steer the lesson…"; the fresh
-	 *  new-session page asks the graph view's opening question instead. */
 	placeholder?: string;
-	/** The practice pause is live (owner round 16): Enter on the empty
-	 *  composer fires the next-problem signal instead of doing nothing —
-	 *  the keyboard-first move-on. */
+	/** Enter on the empty composer fires the next-problem signal. */
 	nextProblem?: boolean;
-	/** The signal's dispatcher (send({type:"next"})) — the chip and the
-	 *  empty-Enter share it. */
 	onNext?: () => void;
 }) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const act = () => {
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
@@ -167,20 +137,14 @@ export function Composer({
 				defaultDropTarget
 				onKeyDown={(e) => {
 					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-					// Esc ends dictation before anything else Esc might someday mean
-					// here (the dictate decisions: click-again or Esc to stop).
-					// stopPropagation claims the Esc (keyboard wave A): the
-					// window-level chain must not also abort a turn under us.
+					// stopPropagation so the window-level chain doesn't also abort a turn.
 					if (e.key === "Escape" && onEscape) {
-						controller?.claimEscape(e);
+						controller.claimEscape(e);
 						e.preventDefault();
 						e.stopPropagation();
 						onEscape();
 						return;
 					}
-					// Chat convention: Enter sends, Shift+Enter is a newline.
-					// ⌘/Ctrl+Enter also sends — the universal submit shortcut
-					// across every input in the app (thinking field, answers).
 					if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
 						e.preventDefault();
 						act();
@@ -191,20 +155,8 @@ export function Composer({
 				className="field-sizing-content lh-input jlt-ui-input max-h-[9.5rem] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-1 outline-none placeholder:text-jlt-faint"
 			/>
 			
-			{/* The button follows the text (owner report 2026-10-03): while
-				 a turn runs WITH text typed it stays the SEND affordance
-				 (click = steer — steering must be clickable, not Enter-only);
-				 only an empty composer morphs it to Stop. ESC keeps its
-				 confirm-popup abort in every state, so stop is never
-				 unreachable. No tooltip — the ↵ glyph is the affordance
-				 (owner, subtlety round 2026-09-25).
-
-				 THE NEXT MORPH (owner round 16 refinement, 2026-10-06): an
-				 empty composer in the practice pause morphs the button into
-				 a wide green NEXT PROBLEM — the affordance IS the button
-				 (click and Enter share one lane), and typing anything
-				 returns the regular send. The green is the app's correct-
-				 answer register (answered-card's success token). */}
+			{/* With text typed during a turn the button stays Send (steering must be clickable); only an empty
+				 composer shows Stop. In the practice pause an empty composer shows Next problem. */}
 				{nextProblem && !busy && !canSend ? (
 					<button
 						type="submit"

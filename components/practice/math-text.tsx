@@ -12,8 +12,7 @@ function proseHtml(s: string): string {
 		.replace(/(^|[^*])\*([^*\s][^*]*?)\*(?!\*)/g, "$1<em>$2</em>");
 }
 
-/** Math text (prose, `$…$`, `$$…$$`, **bold**, *italic*, blank-line
- *  paragraphs) as HTML. Pure, for tests. */
+/** Prose, `$…$`, `$$…$$`, **bold**, *italic* and blank-line paragraphs. */
 export function mathTextHtml(text: string): string {
 	const paragraphs = text.replace(/\r\n?/g, "\n").split(/\n{2,}/).filter((p) => p.trim());
 	return paragraphs.map((p) => {
@@ -34,7 +33,6 @@ export function MathText({ text, className }: { text: string; className?: string
 	return <div className={`jlt-math-text ${className ?? ""}`} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-/** One line of math text, inline (choices, titles). */
 export function MathInline({ text, className }: { text: string; className?: string }) {
 	const html = useMemo(() => mathTextHtml(text).replace(/^<p>|<\/p>$/g, "").replace(/<\/p><p>/g, " "), [text]);
 	return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;

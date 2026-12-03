@@ -37,8 +37,7 @@ export function chatGPTPayload(raw: unknown, selectedModelId: string): Record<st
 
 /** Only ChatGPT history is translated. Mixed API-key history keeps its actual identity. */
 export function chatGPTHistory(context: TranscriptContext, logicalModel: Model<Api>): TranscriptContext {
-	// Apply Pi's normal foreign-model signature treatment BEFORE the alias
-	// becomes openai, or real API-key turns could look like subscription turns.
+	// Must run before the alias becomes openai, or real API-key turns could look like subscription turns.
 	const messages = transformMessages(context.messages, logicalModel);
 	return { ...context, messages: messages.map((m) => m.role === "assistant" && m.provider === "chatgpt" ? { ...m, provider: "openai" } : m) };
 }
@@ -66,7 +65,7 @@ export function chatGPTStream(background: () => boolean, lifecycle?: ChatGPTDisp
 				lifecycle?.captured(scope);
 				const credentials = await chatGPTLease(scope, purpose);
 				check();
-				// NEVER dispatch through Models under openai: that would expose ambient API-key fallback.
+				// Never dispatch through Models under openai: that would allow an ambient API-key fallback.
 				const transport: Model<"openai-responses"> = { ...logicalModel, api: "openai-responses", provider: "openai", baseUrl: "https://api.openai.com/v1", headers: undefined, samplingParams: undefined, compat: { ...logicalModel.compat, supportsDeveloperRole: true } };
 				const delegate = options?.fetch ?? globalThis.fetch;
 				const source = streamSimple(transport, chatGPTHistory(context, logicalModel), {

@@ -6,12 +6,7 @@ import { createSimulation, groupAnchors, hierarchicalAnchors, layoutGraph, type 
 import { placeClaimLabels, placeGroupLabels, type Rect } from "./label-placement.ts";
 import { texHtml } from "./inline-tex.ts";
 
-/** The knowledge graph's renderer: one canvas for points and lines, one
- *  HTML layer for labels (KaTeX, constant screen size). One rAF loop runs
- *  only while the layout is moving, the camera is flying, or opacities are
- *  still easing; otherwise nothing is scheduled. DOM-bound, so it is
- *  exercised live; the pure parts live in graph-model, graph-layout and
- *  label-placement. */
+/** The rAF loop runs only while the layout moves, the camera flies, or opacities ease; otherwise nothing is scheduled. */
 
 const COLORS = {
 	canvas: "#2b2622",
@@ -44,7 +39,7 @@ type LabelEl = { el: HTMLDivElement; name: string; w: number; h: number; measure
 type GroupEl = { el: HTMLElement; group: GroupNode; w: number; h: number; measured: boolean };
 
 const easeCubicInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export class GraphRenderer {
 	private canvas: HTMLCanvasElement;
@@ -83,7 +78,7 @@ export class GraphRenderer {
 	private frame = 0;
 	private last = 0;
 	private drag: { node: LayoutNode; x: number; y: number; moved: boolean } | null = null;
-	private resize: ResizeObserver | null = null;
+	private resize: ResizeObserver;
 	private destroyed = false;
 
 	constructor(private container: HTMLElement, private opts: RendererCallbacks & { preview?: boolean } = {}) {
@@ -95,20 +90,16 @@ export class GraphRenderer {
 		this.layer.className = "jlt-graph-labels pointer-events-none absolute inset-0 overflow-hidden";
 		container.append(this.canvas, this.layer);
 		this.measureBox();
-		if (typeof ResizeObserver === "function") {
-			this.resize = new ResizeObserver(() => { this.measureBox(); if (!this.userMoved) this.fit(false); this.schedule(); });
-			this.resize.observe(container);
-		}
+		this.resize = new ResizeObserver(() => { this.measureBox(); if (!this.userMoved) this.fit(false); this.schedule(); });
+		this.resize.observe(container);
 		if (!opts.preview) this.attachInput();
-		document.fonts?.ready.then(() => {
+		document.fonts.ready.then(() => {
 			if (this.destroyed) return;
 			for (const l of this.labels.values()) l.measured = false;
 			for (const g of this.groupEls.values()) g.measured = false;
 			this.schedule();
 		});
 	}
-
-	// ── public API ──────────────────────────────────────────────────────────
 
 	setModel(model: GraphModel) {
 		const seed = new Map(this.nodes.map((n) => [n.id, { x: n.x ?? 0, y: n.y ?? 0 }]));
@@ -190,13 +181,11 @@ export class GraphRenderer {
 		this.destroyed = true;
 		cancelAnimationFrame(this.frame);
 		this.sim?.stop();
-		this.resize?.disconnect();
+		this.resize.disconnect();
 		if (this.zoomer) select(this.canvas).on(".zoom", null);
 		this.canvas.remove();
 		this.layer.remove();
 	}
-
-	// ── input ───────────────────────────────────────────────────────────────
 
 	private attachInput() {
 		const canvas = this.canvas;
@@ -278,8 +267,6 @@ export class GraphRenderer {
 		return best;
 	}
 
-	// ── state ───────────────────────────────────────────────────────────────
-
 	private recomputeLit() {
 		const focus = this.selected ?? this.hover;
 		if (!focus || !this.model?.byId.has(focus)) { this.lit = null; return; }
@@ -336,8 +323,6 @@ export class GraphRenderer {
 		this.schedule();
 	}
 
-	// ── labels ──────────────────────────────────────────────────────────────
-
 	private syncLabelEls() {
 		const keep = new Set<string>();
 		for (const c of this.model?.claims ?? []) {
@@ -380,7 +365,6 @@ export class GraphRenderer {
 		const lit = this.lit;
 		const dimmed = lit !== null || this.spotlight !== null;
 
-		// Group bounds in screen space.
 		const gb = new Map<string, { x0: number; x1: number; y0: number }>();
 		const onScreen: { id: string; x: number; y: number }[] = [];
 		for (const c of model.claims) {
@@ -468,8 +452,6 @@ export class GraphRenderer {
 		}
 	}
 
-	// ── frame loop ──────────────────────────────────────────────────────────
-
 	private schedule() {
 		if (this.frame || this.destroyed) return;
 		this.frame = requestAnimationFrame((now) => this.tick(now));
@@ -550,7 +532,6 @@ export class GraphRenderer {
 		ctx.scale(k, k);
 		const lit = this.lit;
 
-		// Edges.
 		ctx.lineWidth = 1 / k;
 		for (let i = 0; i < this.links.length; i++) {
 			const l = this.links[i]!;
@@ -571,7 +552,6 @@ export class GraphRenderer {
 		}
 		ctx.setLineDash([]);
 
-		// Junctions (lit chain only).
 		if (lit) {
 			ctx.fillStyle = COLORS.down;
 			for (const n of this.nodes) {
@@ -585,7 +565,6 @@ export class GraphRenderer {
 			}
 		}
 
-		// Points.
 		const r = (this.opts.preview ? 2.5 : POINT_R) / k;
 		ctx.lineWidth = (this.opts.preview ? 1 : 2) / k;
 		ctx.strokeStyle = COLORS.canvas;
@@ -603,7 +582,6 @@ export class GraphRenderer {
 			ctx.stroke();
 		}
 
-		// The selected claim: a larger hollow ring.
 		const sel = this.selected ? this.nodeById.get(this.selected) : undefined;
 		if (sel) {
 			ctx.globalAlpha = 1;

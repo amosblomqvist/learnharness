@@ -1,23 +1,8 @@
 "use client";
-/**
- * The Keyboard section (thin settings wave): view / rebind / reset over
- * core/keyboard.ts's registry. The overrides persist in localStorage
- * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), so rebinding
- * is INSTANT — the dispatcher reads the map per keydown, no reload.
- *
- * Rebind flow: click Rebind → the row listens for the next keydown
- * (capture phase, preventDefault — nothing types anywhere), eventBinding
- * normalizes it, saveOverrides persists. Escape cancels. displayOnly
- * actions (a surface owns those keys — the question dock's row machine)
- * are listed for reading but never rebindable.
- *
- * Thin: no conflict detection — if a new binding collides with another
- * action's, the first match in registry order wins; the cheat sheet shows
- * both. Detection belongs to the designed wave.
- */
+// No conflict detection: on a collision the first match in registry order wins.
 
 import { useEffect, useRef, useState } from "react";
-import { useOptionalInteractionLayers } from "../interaction-layers";
+import { useInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../interaction-scope";
 import {
 	KEYBOARD_ACTIONS,
@@ -39,8 +24,7 @@ const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "graph", label: "Graph" },
 ];
 
-/** The overrides map after ONE change (pure — exported for tests):
- *  binding null = reset the action to its default (key removed). */
+/** binding null resets the action to its default. */
 export function nextOverrides(
 	current: KeymapOverrides,
 	id: KeymapAction,
@@ -53,7 +37,7 @@ export function nextOverrides(
 }
 
 export function KeyboardSection() {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [overrides, setOverrides] = useState<KeymapOverrides>({});
 	const [rebinding, setRebinding] = useState<KeymapAction | null>(null);
@@ -66,21 +50,18 @@ export function KeyboardSection() {
 		setOverrides(loadOverrides());
 	}, [nonce, revision]);
 
-	// The capture listener — only while a rebind is armed.
 	useEffect(() => {
 		if (!rebinding) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
-			if (e.key === "Escape") controller?.claimEscape(e);
+			if (e.key === "Escape") controller.claimEscape(e);
 			e.preventDefault();
 			e.stopPropagation();
 			if (e.key === "Escape") {
 				setRebinding(null);
 				return;
 			}
-			// Modifier keydowns arrive one by one (⌘ down, then ⇧, then the
-			// key) — each is a keydown this capture listener sees. They are
-			// not bindings; keep listening for the real key.
+			// Modifier keydowns arrive one by one; they aren't bindings, so keep listening.
 			if (e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift") return;
 			const binding = eventBinding(e);
 			if (!binding) return;

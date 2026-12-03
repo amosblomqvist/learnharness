@@ -1,7 +1,3 @@
-/** Field taxonomy helpers (pure, browser-safe). The taxonomy itself — a
- *  snapshot of Wikipedia's Outline of academic disciplines — is data the
- *  server loads; these functions flatten, display and edit it. */
-
 export type FieldNode = { name: string; children?: FieldNode[] };
 
 export interface FieldTaxonomy {
@@ -17,9 +13,7 @@ export interface FieldTaxonomy {
 
 export type FieldEntry = { id: number; path: string[] };
 
-export const pathKey = (path: readonly string[]) => path.join(" / ");
-
-/** Every entry, numbered in depth-first order from 1. */
+// Numbered in depth-first order from 1.
 export function flattenFields(tree: readonly FieldNode[]): FieldEntry[] {
 	const out: FieldEntry[] = [];
 	const walk = (nodes: readonly FieldNode[], prefix: string[]) => {
@@ -43,13 +37,10 @@ export function displayFieldPath(path: readonly string[], groupingLayers: readon
 	return { branch, discipline: real[0] ?? branch, subdiscipline: real[1] ?? null };
 }
 
-/** The list as the model sees it: one entry per line, indented two
- *  spaces per level, each with its number. */
 export function fieldPromptList(tree: readonly FieldNode[]): string {
 	return flattenFields(tree).map((e) => `${"  ".repeat(e.path.length - 1)}${e.id} ${e.path.at(-1)}`).join("\n");
 }
 
-/** The editable outline: names only, two spaces per level. */
 export function outlineText(tree: readonly FieldNode[]): string {
 	return flattenFields(tree).map((e) => `${"  ".repeat(e.path.length - 1)}${e.path.at(-1)}`).join("\n");
 }
@@ -82,7 +73,6 @@ export function parseOutlineText(text: string): { tree: FieldNode[] } | { error:
 	return { tree: root.children.map(freeze) };
 }
 
-/** True when `path` is an entry of the tree. */
 export function hasFieldPath(tree: readonly FieldNode[], path: readonly string[]): boolean {
 	let level: readonly FieldNode[] = tree;
 	for (const name of path) {

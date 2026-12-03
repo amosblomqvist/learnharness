@@ -1,29 +1,23 @@
 #!/usr/bin/env bash
 #
-# THE EXACT NEW-USER SIMULATOR (owner, interlude 2026-09-22): one command,
-# a fresh instance with zero keys and zero data — setup stage 1, every
-# launch. The owner's repeatable first-run BYOK test bed.
+# Runs a fresh instance with no keys and no data, to test first-run setup.
 #
 #   bash scripts/dev-fresh.sh            # http://localhost:3005
 #   npm run dev:fresh                    # the same, via package.json
-#   scripts/dev-fresh.sh --port 3006    # any port OUTSIDE 3000-3004
+#   scripts/dev-fresh.sh --port 3006    # any port outside 3000-3004
 #   scripts/dev-fresh.sh --keep         # don't wipe between runs
-#                                        (multi-session testing)
 #
-# WHY A SWITCH, NOT AN ENV SCRUB: a script cannot merely unset shell
-# *_API_KEY vars — Next injects .env.local (the dev secrets) into the
-# server env at boot, so a "fresh" instance would silently federate the
-# real keys. LH_IGNORE_ENV_KEYS=1 (the keys seam, src/server/keys.ts)
-# deletes every managed key var from the process after Next's env load:
-# pi-ai reads provider keys from process.env NATIVELY at every request,
-# so deletion hides keys from the whole app, model engines included.
+# Unsetting *_API_KEY in the shell is not enough: Next loads .env.local into
+# the server env at boot. LH_IGNORE_ENV_KEYS=1 deletes the managed key vars
+# after that load, which hides them from the whole app.
 #
 #   LH_DATA_DIR     → .fresh-data/ (wiped each launch unless --keep)
-#   LH_AUTH_FILE    → .fresh-data/auth.json (NEVER the repo-root auth.json
-#                     — that file may symlink the real keys)
+#   LH_AUTH_FILE    → .fresh-data/auth.json (never the repo-root auth.json,
+#                     which may link to the real keys)
 #   LH_IGNORE_ENV_KEYS=1
 #
-# Safe to rerun. The data dir is disposable scratch — never copy it back.
+# Safe to rerun. The data dir is disposable; never copy it back.
+#
 
 set -euo pipefail
 
@@ -32,6 +26,7 @@ PORT="3005"
 DATA_DIR="$ROOT/.fresh-data"
 KEEP=false
 
+# Prints lines 2-20 of this file's header.
 usage() {
 	sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
 }
@@ -78,8 +73,6 @@ esac
 if [ "$KEEP" != "true" ]; then
 	rm -rf "$DATA_DIR"
 else
-	# --keep preserves prior sessions (multi-session testing); the dir is
-	# still created if this is the first run.
 	:
 fi
 mkdir -p "$DATA_DIR"

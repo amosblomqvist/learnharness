@@ -8,9 +8,7 @@ import { SessionStarter } from "@/components/start-session";
 
 export type LessonClaim = { id: string; name: string; statement: string };
 
-/** Opens a lesson from practice results (Review these claims, Ask about
- *  this question), behind home's guards: setup first when unconfigured,
- *  the model picker when the model is unavailable. */
+/** Behind home's guards: setup first when unconfigured, the model picker when the model is unavailable. */
 export function useLessonStart() {
 	const router = useRouter();
 	const { catalog, configured, zeroKeys } = useModelSetup(true);

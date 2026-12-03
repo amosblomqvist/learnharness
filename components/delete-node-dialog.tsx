@@ -3,31 +3,10 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 
-/** The 409 extraction_running line (owner phrasing, node interlude):
- *  the server's error names the extraction; the ACTIVITY DOCK is the
- *  surface the user actually watches drain. Exported pure for pins. */
 export const EXTRACTION_RETRY_LINE = "An extraction is running — try again when the activity dock drains.";
 
-/**
- * Node deletion (node interlude, Platform's 50bfcba engine) — the
- * confirm surface, portaled z-50 like the session-delete dialog whose
- * tone it follows. FULL DEATH by owner ruling: the node, every edge
- * touching it, every event naming it, its position.
- *
- * MINIMAL BY OWNER RULING (2026-09-30): NO pre-flight impact read —
- * what full death takes is obvious (the edges die with the node), the
- * fetch flickered the dialog open-closed, and richer facts would only
- * grow more confusing as deletion semantics evolve (rewiring talk is
- * on the table). The screen is: title, names, one permanence line,
- * Cancel / Delete. The 409 extraction_running still gets the dock
- * phrasing with a Try-again — the run is never aborted server-side,
- * it clears on its own; other failures state themselves plainly.
- *
- * WORDING: "node"/"nodes" — THE UI word for graph objects (owner
- * ruling, same day, standardized everywhere in the UI).
- */
-/** The dialog's pure body — exported for SSR pins (the settings-dialog
- *  body pattern). The wrapper owns state + effects + the portal. */
+// Deletes the node, every edge touching it, every event naming it and its position.
+// No pre-flight impact read: it made the dialog flicker.
 export function DeleteNodeBody({
 	nodes,
 	folders = [],
@@ -37,16 +16,14 @@ export function DeleteNodeBody({
 	onRun,
 	renderFrame,
 }: {
-	/** One node (the canvas context menu) or many (the chain table's
-	 *  selection). One names it alone; many pluralize the title and
-	 *  list the names. */
+	/** One from the canvas context menu, many from the chain table's selection. */
 	nodes: { id: string; name: string }[];
 	folders?: { id: string; name: string }[];
 	busy: boolean;
 	failure: { code: string; error: string } | null;
 	onClose: () => void;
 	onRun: () => void;
-	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
+	renderFrame: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
 	const frame = (
 		<div
@@ -60,15 +37,7 @@ export function DeleteNodeBody({
 			<h2 className="text-sm font-semibold text-destructive">
 				{folders.length > 0 ? (nodes.length > 0 ? "Delete nodes and remove empty folders?" : "Remove empty folders?") : nodes.length === 1 ? "Delete node?" : `Delete ${nodes.length} nodes?`}
 			</h2>
-			{/* The node name(s) below the title in JetBrains Mono (owner,
-			    2026-09-24): the name is the payload — mono suits it, and
-			    NO code-block chrome (the font already says code). Owner,
-			    2026-10-13 polish: title loses the serif display look for the
-			    abort-turn look (text-sm font-semibold mono, red kept), and
-			    the names drop the sized-up text-lg for normal text-sm —
-			    still white, still mono. Same shape as the session dialog.
-			    A multi-selection lists its names (capped at 8 + "and K
-			    more" — the count in the title carries the full number). */}
+			{/* Names are capped at 8 + "and K more"; the title carries the full count. */}
 			<div className="mt-1.5">
 				{nodes.length === 1 ? (
 					<code data-testid="node-name-code" className="font-mono text-sm text-foreground">
@@ -125,9 +94,6 @@ export function DeleteNodeBody({
 					data-testid="node-delete-confirm"
 					onClick={onRun}
 					disabled={busy}
-					// Destructive red (owner, polish round) — the
-					// app's established destructive pair (chat's
-					// refusal banner): border + text, fill on hover.
 					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
 					{busy ? "Deleting…" : "Delete"}
@@ -135,7 +101,7 @@ export function DeleteNodeBody({
 			</div>
 		</div>
 	);
-	return renderFrame ? renderFrame(frame) : frame;
+	return renderFrame(frame);
 }
 
 export function DeleteNodeDialog({
@@ -146,25 +112,19 @@ export function DeleteNodeDialog({
 	onClose,
 	onDeleted,
 }: {
-	/** The nodes up for deletion; null/empty = closed. One (the canvas
-	 *  context menu) or many (the chain table's selection). Names from
-	 *  the client's snapshot — what the user sees is what the dialog
-	 *  names. */
+	/** Null or empty means closed. Names come from the client's snapshot, so the dialog names what the user sees. */
 	nodes: { id: string; name: string }[] | null;
 	folders?: { id: string; name: string }[];
 	onRemoveFolder?: (id: string) => Promise<void>;
 	onFoldersDeleted?: (ids: string[]) => void;
 	onClose: () => void;
-	/** Success path — the callers announce lh:graph-revision so the
-	 *  snapshot refetches. The deleted ids ride along so
-	 *  selection-side callers can prune. */
+	/** Callers announce lh:graph-revision so the snapshot refetches; the ids let selection holders prune. */
 	onDeleted: (nodeIds: string[], graphRevision: number) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	const hasItems = Boolean(nodes?.length || folders.length);
 	const [failure, setFailure] = useState<{ code: string; error: string } | null>(null);
 
-	// Fresh state per dialog: closing resets.
 	useEffect(() => {
 		if (!hasItems) {
 			setBusy(false);
@@ -172,11 +132,8 @@ export function DeleteNodeDialog({
 		}
 	}, [hasItems]);
 
-	// Sequential full deaths — never parallel (the store's revision
-	// counter and the sweep must observe them in order). A failure STOPS
-	// the run: what died, died; the failure line names why the rest
-	// still stands (extraction_running especially must not be plowed
-	// through). onDeleted fires with everything that actually died.
+	// Sequential, never parallel: the store's revision counter and the sweep must see them in order.
+	// A failure stops the run (extraction_running must not be plowed through).
 	const run = async () => {
 		if (!hasItems || busy) return;
 		setBusy(true);

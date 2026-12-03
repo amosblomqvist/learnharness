@@ -31,7 +31,6 @@ function fetchCatalog(revalidate = false): void {
 		.finally(() => { if (generation === catalogGeneration) catalogInflight = undefined; });
 }
 
-/** Explicit settings action, separate from ordinary reads/rereads. */
 export async function refreshRemoteModelCatalog() {
 	const generation = catalogGeneration;
 	const response = await fetch("/api/models", { method: "POST" });
@@ -44,8 +43,7 @@ export async function refreshRemoteModelCatalog() {
 		catalogError = false;
 		publishCatalog();
 	} else {
-		// A settings/connection change superseded this response. Re-read the
-		// local catalog instead of reviving a stale selection or connection.
+		// A settings change superseded this response; re-read rather than revive stale data.
 		fetchCatalog(true);
 	}
 	return outcome;

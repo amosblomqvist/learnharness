@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { isInteractionScopeEligible } from "./interaction-scope";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 
 import { navigateTreeRows as navigateChainRows } from "./tree-navigation";
 export { navigateChainRows };
@@ -12,7 +12,7 @@ export function chainRow(parts: string[], depth: number, expanded?: boolean) {
 		"data-chain-nav-expanded": expanded, tabIndex: -1 };
 }
 export function useChainNavigation(rootRef: RefObject<HTMLDivElement | null>, searchRef: RefObject<HTMLInputElement | null>, enabled: boolean) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const active = useRef<string | null>(null);
 	const pendingEnter = useRef<string | null>(null);
 	const pendingFocus = useRef<string | null>(null);
@@ -41,8 +41,6 @@ export function useChainNavigation(rootRef: RefObject<HTMLDivElement | null>, se
 			pendingEnter.current = null; highlight(key, true);
 		} else highlight(active.current);
 	});
-	// Reattach with the current render's refs; handlers always read the visible
-	// rows rather than maintaining a second, potentially stale hierarchy.
 	useEffect(() => {
 		if (!enabled) return;
 		const root = rootRef.current;
@@ -68,8 +66,7 @@ export function useChainNavigation(rootRef: RefObject<HTMLDivElement | null>, se
 			const fromSearch = target === searchRef.current;
 			if (fromSearch ? event.key !== "ArrowDown" : target?.closest('input:not([type="checkbox"]),textarea,[contenteditable="true"]')) return;
 			if (event.key === " ") {
-				// Rich statement actions own Space; row/checkbox selection and
-				// the existing disclosure/arrow contracts remain unchanged.
+				// Buttons inside a statement keep Space.
 				if (target?.closest('button,a[href],[role="button"]') &&
 					(!target.closest("[data-chain-nav-row]") || target.closest("[data-chain-statement]"))) return;
 				const row = readRows().find((row) => row.key === active.current);

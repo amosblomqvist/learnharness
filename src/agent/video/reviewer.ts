@@ -6,9 +6,7 @@ import type { PiEngine } from "../models.ts";
 import { runSubagent } from "../subagents/pi-run.ts";
 import { LEGEND_HEX, type LegendEntry, type VideoKind } from "../../core/videos.ts";
 
-/** Reads the validator's screenshots (Vision slot): layout, plus whether each
- *  frame shows what its narration says. Advisory: its findings go back to the
- *  scene coder, never block the video. */
+// Advisory: findings go back to the scene coder and never block the video.
 
 export const REVIEW_BATCH = 12;
 

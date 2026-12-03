@@ -9,7 +9,6 @@ import { activeProblemOccurrenceOf, buildAnswer } from "@/src/core";
 import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
-import { cn } from "@/lib/utils";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
 import {
@@ -18,7 +17,7 @@ import {
 	ConversationEmptyState,
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { Message, MessageContent } from "@/components/ai-elements/message";
 import { RevealText } from "@/components/reveal-text";
 import { MakeVideoButton } from "@/components/videos/make-video-button";
 import { PathText } from "@/components/file-path-chip";
@@ -32,7 +31,6 @@ import { MalformedQuestion } from "@/components/malformed-question";
 import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
@@ -42,7 +40,7 @@ import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type Qu
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 import { JobsContext } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
@@ -60,8 +58,8 @@ import {
 	kbdEventForAction as kbdEventForChat,
 	DISCLOSURE_KINDS,
 	DISCLOSURES,
+	MODELS_NOT_CONFIGURED_CODE,
 	type ChatInput,
-	type ChatSettings,
 	type LhMessage,
 	type ModelSlotName,
 } from "@/src/core";
@@ -75,7 +73,7 @@ import { composerPlaceholder } from "@/components/composer-placeholder";
 import { BackgroundWorkLine } from "@/components/background-work-line";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, MessageCircleQuestionIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { composingQuestionKey } from "./ime";
@@ -96,7 +94,7 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import { TopBar } from "@/components/top-bar";
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
-import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
+import { PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
 	CompactionMomentDivider,
@@ -119,60 +117,35 @@ import {
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { toggleAllDisclosures } from "@/components/disclosure-store";
 
-/**
- * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
- * full session width with a thin px-6 margin; the composer/question DOCK is
- * deliberately narrower (~46rem centered) per the reference. Same ELEMENT,
- * same place — width polish only.
- *
- * Transcript width (Appearance, session-appearance-layout): an optional cap
- * on the whole transcript, centered (globals.css .lh-transcript-column).
- * Full (unset) is exactly the full-bleed column above.
- */
+// The dock is deliberately narrower than the prose column.
 const COLUMN = "lh-transcript-column mx-auto w-full px-6";
-/** The lesson outline docks beside the transcript at this session width
- *  (a ~45rem reading column plus the 15rem rail and some air); narrower,
- *  it opens from the title bar instead. */
+// px. Narrower sessions open the lesson outline from the title bar instead of docking it.
 const RAIL_MIN_WIDTH = 1040;
 const OUTLINE_STORAGE_KEY = "jlt:lesson-outline";
 const DOCK = "mx-auto w-full max-w-[46rem] px-4";
-// The dock overlay's gradient band (h-24) — part of the reserved tail.
+// The dock overlay's gradient band (h-24), part of the reserved tail.
 const GRADIENT_H = 96;
-// Fold thresholds (owner, scroll round 1, tuned round 3): pixel distance
-// from the bottom — position, not velocity. Leave the bottom → the box
-// folds (visual only); reach it again → it re-opens. 96 (was 64, owner
-// round 3) tolerates a small peek upward without folding; the dead band
-// vs EXPAND_DIST absorbs trackpad drift.
+// px from the bottom. Leaving the bottom folds the dock (visual only); returning
+// re-opens it. The gap between the two absorbs trackpad drift.
 const COLLAPSE_DIST = 96;
 const EXPAND_DIST = 16;
 
-/**
- * Server-sync channel for artifact renderers: the CENTRAL jobs poll in Chat
- * calls syncFromServer() when a background job settles — the wake turn's
- * steer + response are already persisted by then, so fresh messages replace
- * local state in one pull. sendText feeds the demo error-fix loop.
- * (contracts.ts "THE ASYNC PROTOCOL" §4.)
- */
+/** The central jobs poll calls syncFromServer when a background job settles; its
+ * wake turn is already persisted by then, so one pull replaces local state. */
 export const ChatActionsContext = createContext<{
 	chatId: string;
 	syncFromServer: () => Promise<void>;
-	/** Send a user message into the session (demo error-fix loop, W6). */
 	sendText: (text: string) => void;
-	/** Opens the model setup dialog (BYOK, 2026-09-22): refused job cards
-	 *  deep-link into the same SetupDialog the send interception uses. */
 	openSetup: () => void;
 } | null>(null);
 
-/** The BYOK refusal envelope from the transport's error text: the
- *  DefaultChatTransport throws the 503 body VERBATIM as the error message,
- *  so the machine-readable {code, missing} shape survives to here. Real
- *  errors (any other text) read as null and keep the honest banner.
- *  Exported pure for tests. */
+/** The transport throws the 503 body verbatim as the error message, so the
+ * {code, missing} envelope survives to here. Any other text reads as null. */
 export function parseModelsRefusal(message: string | undefined): ModelSlotName[] | null {
 	if (!message) return null;
 	try {
 		const body = JSON.parse(message) as { code?: unknown; missing?: unknown };
-		if (body.code === "models_not_configured" && Array.isArray(body.missing)
+		if (body.code === MODELS_NOT_CONFIGURED_CODE && Array.isArray(body.missing)
 			&& body.missing.every((s) => typeof s === "string")) {
 			return body.missing as ModelSlotName[];
 		}
@@ -182,11 +155,8 @@ export function parseModelsRefusal(message: string | undefined): ModelSlotName[]
 	}
 }
 
-/** The provider-key refusal's transport seam (zero-keys wave, Platform's
- *  66dbea9): same discipline as parseModelsRefusal — the 503 body rides
- *  the thrown error message verbatim, so the envelope's own matcher
- *  (core, invariant-tail) decides; the wording can never drift client-
- *  side. Exported pure for tests. */
+/** The 503 body rides the error message verbatim; core's matcher decides, so
+ * the wording can't drift client-side. */
 export function parseProviderKeyRefusal(message: string | undefined): boolean {
 	if (!message) return false;
 	try {
@@ -197,10 +167,9 @@ export function parseProviderKeyRefusal(message: string | undefined): boolean {
 	}
 }
 
-/** Retry sends no composer text. Its refusal must not resurrect the draft
- * from an earlier, already-durable text send over today's unsent composer.
- * Retire that fallback synchronously, never when the async Retry settles:
- * a later ordinary send may own a new recovery draft by then. */
+/** Retry sends no composer text, so its refusal must not resurrect an earlier
+ * send's draft over the unsent composer. Clear it synchronously: by the time
+ * Retry settles, a later send may own a new recovery draft. */
 export function retryFailedResponse(
 	send: (input: ChatInput) => void,
 	submittedDraft: { current: string | null },
@@ -209,14 +178,9 @@ export function retryFailedResponse(
 	void send({ type: "retry" });
 }
 
-/** useLayoutEffect that is silent during SSR (client components still render on the server in Next). */
+// useLayoutEffect warns during SSR (client components still render on the server).
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-/** A wake-pipeline steer message: user-role delivery whose metadata marks it
- * as a sub-agent result — rendered as an artifact card, never a bubble. */
-/** The quiet system line (custom-message scheme rendering): centered, muted,
- *  small — the transcript's voice for events that are not speech (wake
- *  scaffolding). */
 function SystemLine({ children, testId }: { children: React.ReactNode; testId?: string }) {
 	return (
 		<div
@@ -228,7 +192,6 @@ function SystemLine({ children, testId }: { children: React.ReactNode; testId?: 
 	);
 }
 
-/** One immediate optimistic placeholder. */
 export function PendingTurnIndicator() {
 	return (
 		<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -239,20 +202,15 @@ export function PendingTurnIndicator() {
 }
 
 /**
- * The teaching session. All chat state lives in useChat; the server persists
- * the canonical transcript after every turn.
- *
- * The bottom blob is ONE persistent shell whose contents swap (chat composer ↔
- * question dock ↔ collapsed bar). The shell is sticky INSIDE the scroller —
- * never overlapping the transcript at rest, never covering the scrollbar —
- * and DockOverlay animates its height on variant changes.
+ * The bottom dock is one persistent shell whose contents swap (composer,
+ * question dock, collapsed bar). It is sticky inside the scroller so it never
+ * covers the transcript at rest or the scrollbar.
  */
 export function Chat({
 	chatId,
 	title,
 	initialMessages,
 	initialError,
-	initialPrompt,
 	initiallyInFlight,
 	initiallyCompacting = false,
 	initialConfigured = false,
@@ -261,44 +219,25 @@ export function Chat({
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
-	/** Memory-only settlement notice supplied on reopening. */
+/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
-	/** The session kind (practice sessions, owner 2026-10-04): practice
-	 *  renders no phase chip (no probe→teach arc applies) and a Practice
-	 *  tag rides the header instead. */
 	kind?: "teach" | "practice";
-	initialPrompt?: string;
-	/** A teacher turn is running server-side but attached to no client
-	 * (navigated away mid-turn, returned while in flight). */
+/** A teacher turn is running server-side with no client attached. */
 	initiallyInFlight?: boolean;
-	/** A compaction holds the chat's model gate at mount (navigated away
-	 * mid-compaction — the registry is live server state, the
-	 * compaction-changed event already fired). The transcript spinner
-	 * and send gates key on it. */
+/** A compaction holds the model gate at mount; its event already fired. */
 	initiallyCompacting?: boolean;
-	/** slotsConfigured(server record) — the persistent setup CTA keys on
-	 *  it (BYOK, owner 2026-09-22). The server gate stays the truth; this
-	 *  only decides whether the pill rides the composer. */
+/** Only decides whether the setup pill shows; the server gate stays the truth. */
 	initialConfigured?: boolean;
 }) {
-	// Reattach plumbing (background-turn runner wave): the hook holds the
-	// settled terminal's callback — a stable ref assigned below, once
-	// syncFromServer exists (refs, not closures: no stale capture).
+	// Assigned below once syncFromServer exists; a ref avoids a stale capture.
 	const reattachSettledRef = useRef<() => void>(() => {});
 
-	// THE SESSION HOOK (Wave D, owner-approved 2026-09-26): the app-owned
-	// replacement for useChat + the AI-SDK transport. The record is native
-	// history; the VIEW (grouped, golden-master) is derived client-side
-	// (core/view.ts projectView); sends are ONE explicit input event each
-	// ({chatId, input} — the stash indirection died with the SDK), and the
-	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
 	const { reconciliation, reconcile, readRecord, readStats, messages, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, saveQuestionDraft, status, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight });
 
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const sessionFindScopeRef = useRef<HTMLDivElement | null>(null);
-	// ONE SEND AT A TIME (components/send-lease.ts): a press while a send is
-	// being prepared or POSTed is ignored.
+	// A press while a send is being prepared or posted is ignored.
 	const [sending, setSending] = useState(false);
 	const [sendLease] = useState(() => new SendLease(setSending));
 	const [preparationError, setPreparationError] = useState<string>();
@@ -306,8 +245,7 @@ export function Chat({
 	useEffect(() => { sendMounted.current = true; return () => { sendMounted.current = false; }; }, []);
 	const sendLive = useRef({ nativeMessages, ready: true });
 	sendLive.current = { nativeMessages, ready: true };
-	/** One send under the lease: dictation finishes first; a thrown error
-	 * keeps the learner's input and says so. */
+	// Dictation finishes first; a thrown error keeps the learner's input.
 	const runSend = (current: () => boolean, deliver: (release: () => void) => boolean | Promise<boolean>): Promise<boolean> =>
 		sendLease.run(
 			() => sendMounted.current && current(),
@@ -320,11 +258,8 @@ export function Chat({
 		);
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
-	// Text already on screen when the lesson opened renders as is; text that
-	// arrives while you watch eases in (RevealText). The first non-empty
-	// transcript is the "already there" snapshot, per chat.
-	// Graded answers follow the same rule (the grading plays in only for an
-	// answer you just gave), keyed "answer:<toolCallId>".
+	// Text on screen when the lesson opened renders as is; text that arrives
+	// later eases in. Graded answers follow the same rule, keyed "answer:<toolCallId>".
 	const settledText = useRef<{ chatId: string; ids: Set<string> } | null>(null);
 	const onScreenIds = (list: typeof messages) => list.flatMap((m) => m.parts.flatMap((p) =>
 		p.type === "text" && p.id ? [p.id] : p.type.startsWith("tool-") && p.state === "output-available" && p.toolCallId ? [`answer:${p.toolCallId}`] : []));
@@ -335,23 +270,14 @@ export function Chat({
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
 
-	// The reattach settled terminal → the sync-and-continue seam (below).
 	setReattachSettled(() => reattachSettledRef.current());
 
-	// A turn running server-side, attached to no live view of ours (navigate
-	// away mid-turn, or a wake turn discovered mid-session): the reattach
-	// stream is the primary channel (resumeStream — the same rendering path
-	// as a live turn); this flag is the FALLBACK liveness source — it gates
-	// the composer, shows the pre-first-chunk shimmer, and drives the 1500ms
-	// record poll that adopts at settle if the stream can't attach.
+	// Fallback liveness for a server-side turn not attached to this view: gates the
+	// composer, shows the shimmer, and drives the record poll if the reattach stream can't attach.
 	const [turnInFlight, setTurnInFlight] = useState(initiallyInFlight ?? false);
 
-	// Session title: click-to-rename (owner, 2026-09-17). Clicking the header
-	// title opens edit mode with everything selected — typing replaces, arrows
-	// move inside. Enter or a click away commits (PUT /api/chats/:id); Escape
-	// discards. The server never bumps updatedAt on a rename (sidebar order
-	// must not churn), and the sidebar patch is instant via the window event —
-	// its 2.5s poll is only a backstop.
+	// The server never bumps updatedAt on a rename so the sidebar doesn't reorder;
+	// the window event patches the sidebar instantly.
 	const [titleText, setTitleText] = useState(title);
 	const [renaming, setRenaming] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
@@ -380,8 +306,6 @@ export function Chat({
 		[chatId, titleText],
 	);
 
-	// Select-all when edit mode opens: the click means "replace", so the
-	// whole title highlights on entry (owner ask, 2026-09-17).
 	useEffect(() => {
 		if (renaming) {
 			const el = titleInputRef.current;
@@ -392,8 +316,7 @@ export function Chat({
 		}
 	}, [renaming]);
 
-	// ── Keyboard seams (shortcut wave A, 2026-09-17) ──
-	// F2 opens the title rename (the chat header owns the editing state).
+	// F2 opens the title rename.
 	useEffect(() => {
 		const onRename = () => {
 			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
@@ -404,10 +327,7 @@ export function Chat({
 		return () => window.removeEventListener("lh:kbd-rename-session", onRename);
 	}, [titleText, controller]);
 
-	// The OTHER rename surface (wave 6: the sidebar's inline rename): its
-	// commit dispatches the same lh:chat-renamed event this header's rename
-	// does — if it renamed THIS chat, patch the header title in place (the
-	// event is the single source of truth; the header is one more listener).
+	// The sidebar's rename fires the same event; patch the header if it renamed this chat.
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
@@ -417,13 +337,8 @@ export function Chat({
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
 	}, [chatId]);
 
-	// The Esc chain's last link: abort the turn. The background runner
-	// decoupled turns from views, so the abort is ALWAYS the remote kill
-	// (POST /api/activity/abort — any in-flight turn dies server-side, our
-	// view renders the aborted-partial close when the finish arrives). A
-	// LOCAL view also detaches first — stop() settles the client instantly
-	// and keeps the partial; the server-side partial persists via the
-	// abort's own onFinish. Inert when nothing runs (busyRef gate).
+	// Always the remote kill, since turns run decoupled from views. A local stream
+	// also stops first so the client settles instantly and keeps the partial.
 	const abortInFlightTurn = useCallback(() => {
 		if (localStreamRef.current) stop();
 		void fetch("/api/activity/abort", {
@@ -431,19 +346,12 @@ export function Chat({
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ kind: "turn", id: chatId }),
 		}).catch(() => {
-			/* transient — the turn settles on its own; the record poll adopts */
+			/* transient; the turn settles on its own and the record poll adopts */
 		});
-		// 409 not_running is the benign raced-settle: the stream's finish
-			// already settled the view (or the poll fallback adopts) — nothing owed.
+		// 409 not_running is a benign raced settle.
 	}, [chatId, stop]);
-	// ESC-abort guard (owner, 2026-10-02): the abort chain opens a confirm
-	// popup EVERYWHERE (streams and pending questions alike). Both window
-	// listeners fire per Esc, so the state gate here — not stopPropagation
-	// ordering — is what keeps the popup's own Esc from chaining.
-	// LAYERED ESC (owner, 2026-10-04): an open overlay CLAIMS Esc — closing
-	// itself — before the abort chain may open its confirm. A mermaid focus,
-	// the plan popup, or the setup dialog over a pending question must not
-	// dismiss the question underneath.
+	// Both window listeners fire per Esc, so this state gate (not propagation order)
+	// keeps the confirm popup's own Esc from chaining. An open overlay claims Esc first.
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
@@ -467,7 +375,7 @@ export function Chat({
 			else if (target === "turn") setAbortAsk("turn");
 			else if (target === "mermaid") setMermaidFocus(null);
 			else if (target === "plan") setPlanOpen(false);
-			// setup closes itself; null = nothing to do — both claimed.
+			// setup closes itself; null means nothing to do.
 		};
 		window.addEventListener("lh:kbd-abort-turn", onAbort);
 		return () => window.removeEventListener("lh:kbd-abort-turn", onAbort);
@@ -479,12 +387,8 @@ export function Chat({
 				abortInFlightTurn();
 				return;
 			}
-			// From a pending question the dismiss is silent (A2, 2026-10-03):
-			// the skipped toolResult lands via the SILENT route, no turn, no
-			// wake — the next plain send is the wake. MID-TURN (owner,
-			// 2026-10-04 — the GLM loop): the question can only dangle because a
-			// turn is STILL RUNNING, so the discard ALSO kills that turn; the
-			// route parks the dismissal (202) and the settle applies it.
+			// Dismissing a pending question is silent (no turn); the next send wakes the
+			// teacher. Mid-turn the question dangles because a turn is still running, so kill it too.
 			const p = pendingRef.current;
 			if (p) {
 				const question = (p.input as { question?: string } | null)?.question ?? "";
@@ -500,10 +404,8 @@ export function Chat({
 				if (busyRef.current) abortInFlightTurn();
 				return;
 			}
-			// The practice discard (owner, 2026-10-04): ask-style — the
-			// silent marker route; the conclude synthesis rides the user's
-			// next input. The composer returns immediately. Mid-turn the
-			// discard also kills the running turn (same park + settle law).
+			// A practice discard goes through the silent marker route; the conclude
+			// synthesis rides the next input. Mid-turn it also kills the running turn.
 			const problem = activeProblemRef.current;
 			if (problem) {
 				void dismissProblem(problem.toolCallId);
@@ -512,32 +414,25 @@ export function Chat({
 		},
 		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk],
 	);
-	// Mount continuation: if the stored transcript ends with a fulfilled tool
-	// (a job result landed while no client was open), resume the lesson — the
-	// SDK's sendAutomaticallyWhen only fires inside addToolOutput, so reloads
-	// need this nudge. Once per mount; the turn that follows ends in text (or
-	// a pending question), so no loop. NEVER while a turn is already running
-	// server-side — that would double-run the teacher (the server would 409
-	// it; the poll below resumes instead).
+	// If the stored transcript ends with a fulfilled tool (a job result landed while
+	// no client was open), resume the lesson once per mount. Never while a turn is
+	// already running server-side, which would double-run the teacher.
 	const mountContinuation = useRef(false);
 	useEffect(() => {
 		if (mountContinuation.current) return;
 		mountContinuation.current = true;
 		if (!turnInFlight) continueIfOwed(initialMessages);
-		// mount-only by design (turnInFlight read at initial value)
+		// mount-only by design (turnInFlight read at its initial value)
 	}, []);
 
 	const pending = findPendingToolCall(messages, pendingQuestionOf(nativeMessages));
 	const malformedQuestions = malformedQuestionsOf(nativeMessages);
-	// The abort handler reads the pending question from a ref (the window
-	// listener is mount-scoped; the value it needs is render-scoped).
+	// The abort listener is mount-scoped but needs the render-scoped value.
 	const pendingRef = useRef(pending);
 	pendingRef.current = pending;
 
-	// THE ACTIVE PRACTICE PROBLEM (practice sessions, 2026-10-04): the
-	// same dock-ownership rule as a pending question — an active problem
-	// replaces the composer. Computed from the NATIVE record (the fold is
-	// the gate the tools themselves read), not the projected view.
+	// An active problem replaces the composer, like a pending question. Read from the
+	// native record because the tools gate on it, not on the projected view.
 	const activeProblem = activeProblemOf(nativeMessages);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
@@ -546,22 +441,16 @@ export function Chat({
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
-	// The attach handoff (stream-reattach wave): the moment a resumed
-	// stream takes over the rendering — the SDK left "ready", so
-	// submitted/streaming means chunks are flowing — localStream covers
-	// busy/shimmer/gates on its own. Keeping turnInFlight set would only
-	// double-render the shimmer and keep the 1500ms fallback poll fighting
-	// the live stream it was a fallback FOR.
+	// Once a resumed stream takes over rendering, localStream covers busy and the
+	// shimmer; keeping turnInFlight would double the shimmer and keep the fallback
+	// poll fighting the live stream.
 	useEffect(() => {
 		if (turnInFlight && (status === "submitted" || status === "streaming")) setTurnInFlight(false);
 	}, [status, turnInFlight]);
 
-	// Mid-session discovery (jobs poll, handoff watch): a server-side turn
-	// exists that none of our views holds — attach to it through the same
-	// resume path as mount reattach (live rendering, instant catch-up). The
-	// flag stays as the fallback until the stream attaches (watcher above);
-	// concurrent resume calls are SDK-guarded (a newer one aborts the older
-	// request), so discovery ticks re-firing this are harmless.
+	// A server-side turn none of our views holds: attach through the same resume
+	// path as mount reattach. Concurrent resume calls abort the older request, so
+	// repeat discovery ticks are harmless.
 	const turnInFlightRef = useRef(turnInFlight);
 	turnInFlightRef.current = turnInFlight;
 	const attachToRunningTurn = useCallback(() => {
@@ -569,11 +458,8 @@ export function Chat({
 		void resumeStream();
 	}, [resumeStream]);
 
-	// The practice dock's send (ONE lane, owner 2026-10-05): POSTs the
-	// thinking against the ACTIVE problem — whether it claims an answer is
-	// read from the text by the agent, not declared here. Starts a turn;
-	// the dock stays mounted (the problem is still active until the agent
-	// concludes).
+	// Whether the thinking claims an answer is read from the text by the agent, not
+	// declared here. The dock stays mounted until the agent concludes.
 	const submitThinking = useCallback(
 		(text: string) => {
 			const problem = activeProblemRef.current;
@@ -583,21 +469,13 @@ export function Chat({
 		[send],
 	);
 
-	// Teach-phase check (W5, vision §2): a pending QUIZ that lands once a
-	// plan node is OCCUPIED (phaseAt3 "teach") starts collapsed behind a
-	// "Check your understanding" reveal button; probe- and plan-phase
-	// questions auto-open as today. Both teach quizzing tools obey the
-	// law (owner, 2026-10-09: explain checks join quiz checks behind the
-	// reveal); predictions of either mechanic and ask always arrive open.
-	// A pending question can never precede its phase's seam in the transcript (the teacher's turn
-	// ends at the question call), so the session's current phase IS the
-	// question's phase.
+	// A teach-phase check starts collapsed behind a reveal button; probe- and
+	// plan-phase questions and predictions open directly. A pending question always
+	// ends the teacher's turn, so the session's current phase is the question's phase.
 	const requiresReveal = pending !== null && questionNeedsReveal(pending.tool, pending.input, phaseAt3(messages));
 
-	/* The READING-THINKING channel (owner 2026-10-03): a draft field for
-	 * thinking while reading the teaching prose, mounted while a check waits
-	 * behind its reveal, riding the check answer (or its dismissal) as the
-	 * separate `readingThinking` field. Reset per pending question. */
+	// A draft field for thinking while reading, mounted while a check waits behind
+	// its reveal; it rides the answer (or dismissal) as `readingThinking`.
 	const [readingThinkingSeed, setReadingThinkingSeed] = useState({ questionId: null as string | null, value: "", revision: 0 });
 	const readingThinkingRef = useRef("");
 
@@ -626,8 +504,8 @@ export function Chat({
 	}, []);
 	const pendingQuestionId = pending?.key ?? null;
 	useLayoutEffect(() => {
-		// Different calls never share a draft; a failed submission of THIS
-		// call restores the reading channel alongside the form's snapshot.
+			// Different calls never share a draft; a failed submission of this call
+			// restores the reading channel alongside the form's snapshot.
 		const value = pendingQuestionId ? questionDraft(pendingQuestionId)?.readingThinking ?? "" : "";
 		readingThinkingRef.current = value;
 		setReadingThinkingSeed((previous) =>
@@ -637,16 +515,10 @@ export function Chat({
 		);
 	}, [pendingQuestionId, questionDraft]);
 
-	// The phase at every message (one linear fold): the transcript draws a
-	// color-coded dotted divider at each boundary; the header chip reads the
-	// session's current phase.
 	const phases = useMemo(() => phaseTimeline(messages), [messages]);
 
-	// LESSON PAGES (2026-12-02): the lesson cut into parts (Getting started,
-	// Plan, one per plan step — components/lesson-parts.ts), one part on
-	// screen at a time. pageChoice is the part the learner opened; null
+	// The lesson is cut into parts, one on screen at a time. A null pageChoice
 	// follows the live (last) part, so a new step turns the page by itself.
-	// Practice sessions and lessons still probing stay one page.
 	const planTree = useMemo(() => latestTree(messages), [messages]);
 	const planStepList = useMemo(
 		() => (planTree ? planSteps(planTree, derivePlanStatuses(planTree, messages as Parameters<typeof derivePlanStatuses>[1])) : []),
@@ -663,12 +535,10 @@ export function Chat({
 	const chosenPart = pageChoice === null ? -1 : lessonPartList.findIndex((part) => part.key === pageChoice);
 	const selectedPart = chosenPart >= 0 ? chosenPart : livePart;
 	const selectedPartKey = lessonPartList[selectedPart]?.key ?? "start";
-	// Find in session searches every page: while it is open the lesson shows
-	// all its parts, one after another.
+	// While Find is open the lesson shows all its parts, so Find searches every page.
 	const [findOpen, setFindOpen] = useState(false);
-	// Where the scroller lands after the view changes: the top of a page you
-	// opened (and of a page the lesson turned to), the bottom when you return
-	// to the live part to keep going, or a Find match's spot on its page.
+	// Where the scroller lands after the view changes: the top of an opened page,
+	// the bottom when returning to the live part, or a Find match's spot.
 	const pageScrollRef = useRef<"top" | "bottom" | { offset: number } | null>(null);
 	const selectedPartRef = useRef(selectedPart);
 	selectedPartRef.current = selectedPart;
@@ -709,7 +579,6 @@ export function Chat({
 	}, []);
 	const lessonPartListRef = useRef(lessonPartList);
 	lessonPartListRef.current = lessonPartList;
-	// The direction of the last page turn, for the slide (forward/back).
 	const pageTurn = useRef<{ key: string | null; index: number; turn: "forward" | "back" | null }>({ key: null, index: -1, turn: null });
 	if (pageTurn.current.key !== selectedPartKey) {
 		pageTurn.current = {
@@ -718,17 +587,16 @@ export function Chat({
 			turn: pageTurn.current.key === null ? null : selectedPart >= pageTurn.current.index ? "forward" : "back",
 		};
 	}
-	// Whatever is on screen when the view changes counts as seen: a page you
-	// come back to renders as it is instead of replaying its arrival.
+	// Whatever is on screen when the view changes counts as seen, so a page you
+	// come back to doesn't replay its arrival.
 	const viewKey = `${selectedPartKey}|${findOpen}`;
 	const lastViewKey = useRef(viewKey);
 	if (lastViewKey.current !== viewKey) {
 		lastViewKey.current = viewKey;
 		if (settledText.current) for (const id of onScreenIds(messages)) settledText.current.ids.add(id);
 	}
-	// A link into the lesson (a graph claim's source, a citation chip) opens
-	// the page that holds the passage before the scroll-to runs. Returns
-	// true when the page had to change.
+	// A link into the lesson opens the page holding the passage before the
+	// scroll-to runs. Returns true when the page had to change.
 	const pageNavRef = useRef({ paged, lessonPartList, messages, selectedPart, openPart });
 	pageNavRef.current = { paged, lessonPartList, messages, selectedPart, openPart };
 	const openPageForSource = useCallback((sourceMessageId: string): boolean => {
@@ -770,8 +638,6 @@ export function Chat({
 	}, []);
 	const toggleOutlineRef = useRef(toggleOutline);
 	toggleOutlineRef.current = toggleOutline;
-	// Docked when the session column is wide enough for the reading column
-	// and the rail side by side (and no side question holds the right edge).
 	const sessionColumnRef = useRef<HTMLDivElement | null>(null);
 	const sessionWidth = useElementWidth(sessionColumnRef);
 	const railDockedRef = useRef(false);
@@ -805,7 +671,7 @@ export function Chat({
 		scrolledView.current = { key: selectedPartKey, find: findOpen };
 		const intent = pageScrollRef.current ?? (previous && !findOpen && (previous.key !== selectedPartKey || previous.find) ? "top" : null);
 		pageScrollRef.current = null;
-		// First paint: the scroller's own initial stick-to-bottom owns it.
+		// First paint: the scroller's initial stick-to-bottom owns it.
 		// Opening Find: Find scrolls to its first match itself.
 		if (!previous || !intent) return;
 		const context = scrollContextRef.current;
@@ -826,9 +692,8 @@ export function Chat({
 	}, [selectedPartKey, findOpen]);
 
 	const [composerDraftRevision, setComposerDraftRevision] = useState(0);
-	/* The composer draft ref is synchronous, so sends and dictation flushes
-	 * read the latest text without a parent render per input event. Explicit
-	 * resets still bump a revision so the local field can sync. */
+	// A ref, so sends and dictation flushes read the latest text without a parent
+	// render per keystroke. Explicit resets bump a revision so the field can sync.
 	const textRef = useRef("");
 	const composerEditRevision = useRef(0);
 	const applyText = useCallback((v: string) => {
@@ -838,18 +703,15 @@ export function Chat({
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
 	}, []);
-	// Saved slot completeness is live, but the session's selected route
-	// comes from its own ordinary model control, never today's Strong pin.
+	// Slot completeness is live, but the session's model comes from its own
+	// model control, never the current Strong pin.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const catalogRef = useRef(catalog);
 	catalogRef.current = catalog;
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 	const [setupOpen, setSetupOpen] = useState(false);
-	/** The last explicitly-sent draft (composer send): the
-	 *  refusal flow restores it into the composer, where it waits for the
-	 *  learner to re-send (Save never auto-sends, owner 2026-10-09).
-	 *  Auto-continuations (probe answers) never set it — their refusal
-	 *  opens recovery with no replay. */
+	// The last explicitly sent draft, restored into the composer on a refusal; it
+	// waits there for the learner to re-send. Auto-continuations never set it.
 	const draftRef = useRef<string | null>(null);
 	const openingDraftRef = useRef<string | null>(null);
 	const [openingError, setOpeningError] = useState(false);
@@ -859,10 +721,8 @@ export function Chat({
 		return () => { openingMountedRef.current = false; };
 	}, []);
 
-	// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1): graded by
-	// buildAnswer and sent with the call's occurrence. The form snapshot
-	// (captured by the dock) and the reading channel are saved first, so a
-	// refused send restores both.
+	// The form snapshot and reading channel are saved first, so a refused send
+	// restores both.
 	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent }: BuiltinSubmissionCapture) => {
 		const original = pending, reveal = requiresReveal;
 		if (!original || busyRef.current || compacting) return;
@@ -878,8 +738,7 @@ export function Chat({
 			return send({ type: "answer", toolCallId: original.toolCallId, occurrence, answer }, undefined, original.key, release);
 		});
 	};
-	// The practice dock's send (ONE lane): the thinking against the ACTIVE
-	// problem's occurrence; the field clears only on acknowledgment.
+	// The field clears only on acknowledgment.
 	const prepareThinking: PrepareThinkingSubmission = (capture, clear) => {
 		const occurrence = activeProblemOccurrenceOf(nativeMessages);
 		if (!activeProblem || !occurrence || busyRef.current || compacting) return;
@@ -890,8 +749,8 @@ export function Chat({
 			return send({ type: "thinking", problemCallId: occurrence.toolCallId, occurrence, text: captured }, () => clear(captured), undefined, release);
 		});
 	};
-	// The composer's send: the composer clears only on acknowledgment (and
-	// only if the learner has not typed since); a refusal keeps the text.
+	// The composer clears only on acknowledgment (and only if the learner hasn't
+	// typed since); a refusal keeps the text.
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean): Promise<boolean> => {
 		if (pendingRef.current || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
@@ -903,6 +762,8 @@ export function Chat({
 			if (beforePost && !beforePost(captured)) return false;
 			draftRef.current = captured;
 			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); };
+			// Branch on busy, not turnInFlight: our own stream clears turnInFlight, which
+			// would swallow Enter during our own turn. A raced settle 409s back to a plain send.
 			if (busyRef.current) return steer(captured, accepted, release);
 			return send({ type: "text", text: captured }, accepted, undefined, release);
 		});
@@ -911,15 +772,15 @@ export function Chat({
 	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
 		let submitted = prompt;
 		openingDraftRef.current = prompt;
-		// Persist uncertainty BEFORE the POST: another mount must restore,
-		// not race the still-arriving request. No storage means no auto-send.
+		// Persist before the POST so another mount restores instead of racing the
+		// still-arriving request. No storage means no auto-send.
 		if (!stashOpeningPrompt(chatId, prompt, true)) {
 			applyText(prompt);
 			setOpeningError(true);
 			return;
 		}
 		setOpeningError(false);
-		draftRef.current = prompt; // The existing 503 flow must restore it too.
+		draftRef.current = prompt; // The 503 refusal flow must restore it too.
 		void prepareText(captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
@@ -936,9 +797,8 @@ export function Chat({
 		});
 	};
 
-	// The opening send is deferred to a microtask after its effect commits:
-	// StrictMode's simulated cleanup retires the first pass's start, so only
-	// the live mount ever sends. A start that has begun is never retried.
+	// Deferred to a microtask: StrictMode's simulated cleanup retires the first
+	// pass, so only the live mount sends. A start that has begun is never retried.
 	const sentInitial = useRef(false);
 	useEffect(() => {
 		if (sentInitial.current) return;
@@ -947,26 +807,26 @@ export function Chat({
 			if (!live || sentInitial.current || !sendMounted.current) return;
 			sentInitial.current = true;
 			const entry = readOpeningPromptEntry(chatId);
-			const prompt = initialPrompt || entry?.text; // Legacy links still work.
+			const prompt = entry?.text;
 			if (!initialPromptOwed(initialMessages, prompt)) {
 				if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 				return;
 			}
 			openingDraftRef.current = prompt!;
 			if (entry?.attempted || initiallyInFlight) {
-				applyText(prompt!); // Interrupted start: the learner explicitly resends.
+				applyText(prompt!); // Interrupted start: the learner resends explicitly.
 				return;
 			}
 			deliverOpeningPrompt(prompt!);
 		});
 		return () => { live = false; };
-	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, deliverOpeningPrompt, applyText]);
+	}, [chatId, initialMessages, initiallyInFlight, deliverOpeningPrompt, applyText]);
 
 	useEffect(() => {
 		if (!hasConfirmedConversation) return;
 		clearOpeningPrompt(chatId);
-		// A later canonical read may confirm a lost acknowledgment. Clear
-		// only the unchanged recovered draft, never the learner's newer work.
+		// A later canonical read may confirm a lost acknowledgment. Clear only the
+		// unchanged recovered draft, never the learner's newer work.
 		const opening = openingDraftRef.current;
 		if (opening !== null && textRef.current === opening) applyText("");
 		if (draftRef.current === opening) draftRef.current = null;
@@ -974,28 +834,18 @@ export function Chat({
 		setOpeningError(false);
 	}, [chatId, hasConfirmedConversation, applyText]);
 
-	// THE BYOK REFUSAL (owner, 2026-09-22): a send that lands the server's
-	// 503 models_not_configured envelope renders as the SETUP FLOW, never
-	// the error banner. The gate refuses BEFORE the write-ahead persist,
-	// so the server record is the truth minus the refused send — the
-	// optimistic message is an orphan that goes HOME: refetch the record,
-	// drop the orphan, put the draft back in the composer, open the
-	// dialog (the prefilled tiers carry their picks, the unpinned ones the
-	// "needed" marks). The draft stays in the composer until the learner
-	// re-sends it (owner ruling 2026-10-09).
+	// A models_not_configured 503 opens setup instead of the error banner. The gate
+	// refuses before the write-ahead persist, so refetch the record (dropping the
+	// orphaned optimistic message), restore the draft, and open the dialog.
 	useEffect(() => {
 		if (!error) return;
 		const missing = parseModelsRefusal(error.message);
-		// The key-refusal twin (zero-keys wave): a pinned model whose
-		// provider key is gone also restores the draft. With another provider
-		// connected, repair belongs to the ordinary current-session picker;
-		// otherwise setup derives its exclusive provider/loading stage.
+		// A missing provider key also restores the draft. With another provider
+		// connected the session's model picker repairs it; otherwise setup does.
 		const keyRefused = parseProviderKeyRefusal(error.message);
 		if (!missing && !keyRefused) return; // a real error keeps the honest banner
-		// ORDER MATTERS: clearError() flips this effect's own dep (`error`)
-		// and would cancel the in-flight work below — so the banner dismiss,
-		// the draft restore, and the dialog open all land TOGETHER after the
-		// record refetch (the honest truth minus the refused send).
+		// clearError() changes this effect's own dep and would cancel the work below,
+		// so the dismiss, draft restore and dialog open all land after the refetch.
 		let cancelled = false;
 		void (async () => {
 			try { await readRecord({ isCurrent: () => !cancelled }); }
@@ -1012,18 +862,10 @@ export function Chat({
 		return () => {
 			cancelled = true;
 		};
-		// (readRecord/clearError are stable per useChat instance — the
-		//  dep pair [error, chatId] is what the flow actually keys on.)
+		// readRecord and clearError are stable; [error, chatId] is what the flow keys on.
 	}, [error, chatId, readRecord]);
-	// Voice dictation (STT wave, 2026-09-17): finals append at the end of
-	// the current text (the page owns the separator, dictate-flush style);
-	// interims ghost in the stats bar's middle slot next to the meter.
-	// TAB CYCLES THE CHAT'S FIELDS (owner, keyboard round 2026-10-06):
-	// reading-thinking → the active dock's field → the composer, in
-	// visual order, forward-only with wrap; Tab from anywhere else
-	// focuses the first live field (navigate IN). Gathered from live
-	// DOM at event time — the docks mount and unmount, refs would go
-	// stale. The quiz dock's rows↔thinking claim never reaches here.
+	// Tab cycles reading-thinking, the active dock's field, then the composer, with
+	// wrap. Gathered from the DOM at event time because the docks mount and unmount.
 	const cycleChatFields = useCallback((): readonly HTMLElement[] => {
 		const pick = (sel: string) => Array.from(document.querySelectorAll<HTMLElement>(sel));
 		return [
@@ -1035,8 +877,7 @@ export function Chat({
 	}, []);
 	useFieldCycle(cycleChatFields);
 	const recording = useDictation({
-		// Ref-first (see textRef): the join is computed from the mirror so a
-		// send resuming after `await finish()` reads the dictated tail.
+		// Joined from the ref so a send resuming after `await finish()` reads the dictated tail.
 		append: (t) => { applyText(joinDictation(textRef.current, t)); },
 	});
 	const dictation: Dictation = { ...recording,
@@ -1045,17 +886,13 @@ export function Chat({
 		error: recording.destinationId === "main" ? recording.error : null,
 		blocked: recording.destinationId !== "main" && recording.active,
 	};
-	/* When a dictation run ends, the bare composer takes focus (owner
-	 * 2026-10-01) — the hands are already on the keyboard from the stop.
-	 * Falling edge of `active` only (idle→idle never focuses), and ONLY the
-	 * composer: with a question pending the Composer is unmounted, the ref
-	 * is null, and the thinking field is left alone by design. */
+	// When dictation ends, the composer takes focus (falling edge of `active` only).
+	// With a question pending the composer is unmounted, so the thinking field is left alone.
 	const dictationWasActiveRef = useRef(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
 
-	// CITE (2026-10-31): selected tutor text → a citation chip in the
-	// composer, then its comment popover. The transcript's scroll element
-	// arrives late (StickToBottom attaches it), so it is reported up.
+	// The transcript's scroll element arrives late (StickToBottom attaches it),
+	// so it is reported up.
 	const [transcriptElement, setTranscriptElement] = useState<HTMLElement | null>(null);
 	const [citationEdit, setCitationEdit] = useState<CitationEditTarget | null>(null);
 	const lastCiteInputRef = useRef<HTMLElement | null>(null);
@@ -1075,8 +912,7 @@ export function Chat({
 		() => createCiteAction({ chatId, composer: citeInput, openEditor: setCitationEdit }),
 		[chatId, citeInput],
 	);
-	// One durable companion per explanation/check, in teaching AND practice.
-	// Main requests append new raw exchanges from every thread; closing only hides the UI.
+	// One durable side thread per explanation or check; closing only hides the UI.
 	const workingRef = useRef("");
 	const sideThread = useSideThread(chatId, nativeMessages, () => workingRef.current);
 	const sideNavigation = useRef(0);
@@ -1154,8 +990,7 @@ export function Chat({
 					navigate: (href) => router.push(href),
 				});
 			};
-			// A passage on another page of this lesson: open that page first,
-			// then reveal once it has rendered.
+			// A passage on another page: open that page first, then reveal once it has rendered.
 			if (citation.chatId === chatId && openPageForSource(citation.messageId)) window.setTimeout(reveal, 80);
 			else reveal();
 		},
@@ -1165,43 +1000,25 @@ export function Chat({
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			// Do not steal focus from a helper or a newer interaction owner.
+			// Don't steal focus from a helper or a newer interaction owner.
 			if (!document.activeElement?.closest('[data-testid="side-thread"]') && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
 	}, [dictation.active, controller]);
 
-	// Jobs never gate the composer (contracts.ts "THE ASYNC PROTOCOL" §4): job
-	// tools resolve with an ack mid-turn, so the learner can interject while
-	// sub-agents run — a feature, not a race: the wake pipeline queues steers
-	// until the current turn ends. Only a QUESTION pending or a turn in
-	// flight (client or server-side wake turn) gates sending.
-	// A LIVE dictation also makes the composer sendable (owner 2026-10-01):
-	// the spoken text is deferred in the run's buffer — Enter must be able
-	// to trigger the finish-first send (see onSend), not be gated out by an
-	// empty textarea. If nothing was said, the send is a harmless no-op.
-	// Steering (2026-10-03): a turn in flight no longer gates the composer —
-	// Enter while a turn runs STEERS it (the quiet queue above the composer);
-	// a pending question still owns the interaction (the dock replaces the
-	// composer, and there is no live turn to steer anyway — questions end
-	// turns).
-	// Compaction (owner round 14): the RUNNING state — compaction-changed
-	// flips it; the send paths, canSend, and the docks gate on it (the
-	// server's registry mutex is the structural gate; this is the
-	// affordance).
+	// Jobs never gate the composer: the wake pipeline queues steers until the turn
+	// ends. Enter during a turn steers it. A live dictation keeps the composer
+	// sendable so Enter can trigger the finish-first send even with an empty field.
+	// The server's registry mutex is the real compaction gate; this is the affordance.
 	const [compacting, setCompacting] = useState(initiallyCompacting);
 	sendLive.current.ready = !compacting && reconciliation === "ready";
-	// A failed model response (issue #110): Retry keeps the saved input
-	// and completed work, without another learner message. Offered from
-	// "error" too: a dropped stream leaves the model there, and send()
-	// recovers from it. Later compaction requires new input instead.
+	// Retry keeps the saved input and completed work. Offered from "error" too: a
+	// dropped stream leaves the model there and send() recovers from it.
 	const retryable = (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const sendAllowed = reconciliation === "ready" && !pending && !activeProblem && !compacting && !sending;
 
-	/* THE PRACTICE PAUSE (owner round 16): between problems — practice
-	 * kind, nothing active, nothing in flight, and at least one problem
-	 * has ever been posed (the fresh session's opening turn is owed, not
-	 * the move-on). Enter-on-empty and the Next chip both key on it. */
+	// Between practice problems: nothing active or in flight, and at least one problem
+	// has been posed (a fresh session's opening turn is owed, not a move-on).
 	const nextReady =
 		kind === "practice" &&
 		!pending &&
@@ -1218,14 +1035,8 @@ export function Chat({
 		void send({ type: "next" });
 	}, [nextReady, send]);
 
-	/* ENTER FROM ANYWHERE (owner round 16 refinement, 2026-10-06 —
-	 * keyboard-first): the move-on must not require composer focus. The
-	 * window-level Enter (typing surfaces and buttons excluded — a
-	 * focused composer/button keeps its own lane, so no double fire)
-	 * fires the signal from body focus, a scroll, anywhere. sendNext
-	 * self-guards on nextReady, so the listener is inert outside the
-	 * pause — the dock-mounted listeners are gone by then (docks unmount
-	 * when nothing is active; the two never overlap). */
+	// Enter from anywhere moves on, not only from the composer. Typing surfaces and
+	// buttons keep their own Enter; sendNext self-guards on nextReady.
 	useEnterSubmits(sendNext, sessionFindScopeRef);
 
 	const syncFromServer = useCallback(async () => {
@@ -1233,63 +1044,42 @@ export function Chat({
 		if (!record) return;
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
-		// The continuation seam (contracts.ts protocol §4): a job result
-		// landing in the record leaves the agent owing a continuation — the
-		// record ENDS on un-consumed results, the dock owns no question, and
-		// nothing runs. The native fold (needsContinuation) is the old SDK
-		// lastAssistantMessageIsCompleteWithToolCalls check.
-		// Current model truth also guards retained/live failures: canonical
-		// sync must never automatically replace a reply that failed to save.
+		// A job result landing in the record can leave the agent owing a continuation.
+		// Canonical sync must never automatically replace a reply that failed to save.
 		continueIfOwed(record.messages);
 	}, [readRecord, continueIfOwed]);
 
-	// The settled terminal's other half (stream-reattach wave): the
-	// transport resolved turn-settled — no turn running, the record is
-	// current. Drop the fallback busy state and adopt the record (its
-	// continuation check fires the owed next turn, exactly as the poll's
-	// settle branch always did).
+	// The reattached stream settled: no turn is running and the record is current.
+	// Adopting it also fires any owed continuation.
 	reattachSettledRef.current = () => {
 		setTurnInFlight(false);
 		void syncFromServer();
 	};
 
-	// ── Append-only record adoption (owner ground rules, 2026-09-15) ──
-	// Content delivered into the record server-side — sub-agent
-	// artifacts, abort notes — must become visible the
-	// moment it persists, mid-turn included: it sits between messages, and
-	// nothing about a running turn should hide it. The full snapshot sync
-	// mid-stream is forbidden (it breaks the SDK's in-place continuation
-	// merge — the stale-snapshot lesson), so adoption here is APPEND-ONLY
-	// (the session hook's adoptRecord): insert the record's new ids in their canonical
-	// order, never rewrite a local one, keep the in-flight tail last. The
-	// full syncFromServer stays the net at idle (reorder, plan blocks, turns).
+	// Content persisted server-side mid-turn (sub-agent artifacts, abort notes) must
+	// show at once. A full snapshot sync mid-stream breaks the in-place continuation
+	// merge, so this adoption is append-only: new ids go in canonical order, local
+	// ones are never rewritten, and the in-flight tail stays last. syncFromServer
+	// stays the full sync at idle.
 	const adoptAppendOnly = useCallback(async () => {
 		try {
 			await readRecord({ adoption: "append" });
 		} catch {
-			/* transient — the idle full sync is the net */
+			/* transient; the idle full sync catches up */
 		}
 	}, [readRecord]);
 
-	// Turn-start window: the server inserts claimed steers right after our
-	// outgoing message, BEFORE the stream produces anything — so a bounded,
-	// self-terminating window of three record fetches (400ms/1s/2s) catches
-	// the insert and shows the marker during the turn, then stops. No
-	// standing poll — the window exists only for these seconds. (The dock
-	// nudges that lived here died at S5: dispatch writes announce jobs-changed
-	// from the store, extraction announces activity-changed at setPhase.)
+	// The server inserts claimed steers right after our outgoing message, before the
+	// stream produces anything, so three bounded record fetches (400ms/1s/2s) catch it.
 	const turnStartStatusRef = useRef(status);
-	// The window must survive the submitted→streaming flip (the stream starts
-	// in well under 400ms), so the timers are guarded by this ref — dropped at
-	// unmount, left alone otherwise: the window self-terminates after 2s.
+	// The window must survive the submitted→streaming flip, so the timers are
+	// guarded by this ref and only dropped at unmount.
 	const adoptionWindowOpenRef = useRef(false);
 	const turnStartTimerRefs = useRef<ReturnType<typeof setTimeout>[]>([]);
 	useEffect(() => {
 		const was = turnStartStatusRef.current;
 		turnStartStatusRef.current = status;
 		if (was === "submitted" || status !== "submitted") return;
-		// A turn just started (status flipped ready → submitted): open the
-		// bounded adoption window.
 		adoptionWindowOpenRef.current = true;
 		const timers = [400, 1000, 2000].map((ms) =>
 			setTimeout(() => {
@@ -1298,8 +1088,8 @@ export function Chat({
 				}
 			}, ms),
 		);
-		// Deliberately no cleanup here: this effect re-runs on every status
-		// flip, which would cancel the window at submitted→streaming.
+		// No cleanup here: this effect re-runs on every status flip, which would
+		// cancel the window at submitted→streaming.
 		timers.forEach((t) => {
 			turnStartTimerRefs.current.push(t);
 		});
@@ -1313,27 +1103,17 @@ export function Chat({
 		};
 	}, []);
 
-	// The live plan popup (wave 4): opened by any transcript plan block, the
-	// top-bar plan chip, and the dock band's marginalia.
 	const [planOpen, setPlanOpen] = useState(false);
-	// The mermaid focus (chrome-melt wave, 2026-09-19): md-blocks' expand
-	// button registers the chart source here; the overlay (and the plan
-	// popup) mount INSIDE the session-area div — both are session-scoped, so
-	// the drag bar stays sharp and draggable while a focus owns the area.
+	// The overlay mounts inside the session area so the drag bar stays usable
+	// while a focus owns it.
 	const [mermaidFocus, setMermaidFocus] = useState<string | null>(null);
-	// Figure focus (2026-10-07): the figure card's fullscreen button — same
-	// overlay shell as mermaid, but carrying the raw svg + the card's invert
-	// state so the fullscreen view stays faithful to the toggled card.
+	// Carries the card's invert state so the fullscreen view matches the toggled card.
 	const [figureFocus, setFigureFocus] = useState<{ svg: string; inverted: boolean } | { image: SessionImage } | null>(null);
 
-	// Overlay mirrors for the layered-Esc gate (owner 2026-10-04): the
-	// lh:kbd-abort-turn handler reads these at EVENT time — declared here
-	// beside their states, consumed below wherever the states live.
+	// Mirrors read by the Esc handler at event time.
 	const mermaidFocusRef = useRef(mermaidFocus);
 	mermaidFocusRef.current = mermaidFocus;
-	// The figure focus rides the mermaid layer in the Esc gate — the same
-	// overlay class (session-scoped diagram focus, Esc claimed at the
-	// document level by the overlay itself); the window chain must stay out.
+	// The figure overlay claims Esc itself, like mermaid's, so the window chain stays out.
 	const figureFocusRef = useRef(figureFocus);
 	figureFocusRef.current = figureFocus;
 	const planOpenRef = useRef(planOpen);
@@ -1341,22 +1121,12 @@ export function Chat({
 	const setupOpenRef = useRef(setupOpen);
 	setupOpenRef.current = setupOpen;
 
-	// ── Session usage (wave-4 stats bar) ──
-	// The money channel: the record's turns log and read-time server Pi
-	// pricing projection. Seeded once on mount (the page doesn't carry turns),
-	// refreshed when the local stream settles (each turn appends to the log
-	// server-side), and kept fresh by syncFromServer whenever it already
-	// fetches the record. No turns yet → the bar renders "—" everywhere.
+	// Seeded once on mount (the page doesn't carry turns), refreshed when the local
+	// stream settles, and kept fresh by syncFromServer.
 	const [turns, setTurns] = useState<TurnUsage[]>([]);
 	const [pricing, setPricing] = useState<SessionPricing | undefined>();
-	// The per-chat model control state (model-picker writes via PUT; the
-	// record is the source of truth, lifted here so the stats bar re-renders).
-	// The dock's reserved tail height (DockOverlay reports it; the spacer at
-	// the end of the transcript renders it). Lives here because the spacer is
-	// inside the scroller while the dock overlays OUTSIDE it — two parents.
-	// 208 ≈ gradient(96) + composer block(~112): the SSR/pre-hydration
-	// guess so the static paint has a sane tail. The first layout effect
-	// replaces it with the measured truth before paint.
+	// The spacer inside the scroller renders the tail the dock (outside it) reports.
+	// 208 ≈ gradient(96) + composer(~112), a pre-hydration guess replaced before paint.
 	const [dockReserve, setDockReserve] = useState(208);
 	const statsRequest = useRef<AbortController | null>(null);
 	const syncTurns = useCallback(async () => {
@@ -1369,7 +1139,7 @@ export function Chat({
 			if (Array.isArray(stats.turns)) setTurns(stats.turns);
 			setPricing(stats.pricing);
 		} catch {
-			// transient blip: stats stay on the last known figures
+			// transient: stats stay on the last known figures
 		} finally {
 			if (statsRequest.current === request) statsRequest.current = null;
 		}
@@ -1378,55 +1148,27 @@ export function Chat({
 		void syncTurns();
 		return () => statsRequest.current?.abort();
 	}, [syncTurns]);
-	// After the learner's own turn ends the log has a fresh entry — and the
-	// Post-turn settle (the SLIMMED watch — push-architecture S3,
-	// 2026-10-02): our own stream just ended. Two instant LOCAL actions
-	// only — the turns-only refetch lands the log entry while the server's
-	// persist/endTurn lags by milliseconds, and the coverage ring re-reads
-	// (this turn's messages just joined the uncovered mass). The ADOPTION
-	// LOOP and the HANDOFF WATCH that lived here are RETIRED: a
-	// server-initiated turn (the probe→teach handoff, a job wake, another
-	// tab) is now ANNOUNCED on the events channel — the turn-started
-	// subscription (below the jobs poll) attaches to it live. No polling
-	// window can expire; the freeze class is gone.
+	// Our own stream just ended: refetch turns (the server's persist lags by ms).
+	// Server-initiated turns are announced on the events channel instead.
 	const prevStatusRef = useRef(status);
 	useEffect(() => {
 		const transitioned = prevStatusRef.current !== "ready" && status === "ready";
-		// Every path (the old early-return skipped this on the transition
-		// branch — the re-fire-on-dep-churn wart, fixed S3).
 		prevStatusRef.current = status;
 		if (!transitioned) return;
-		// immediate: turns-only refetch — the stats bar updates even while
-		// the server's persist/endTurn lags the client by milliseconds
 		void syncTurns();
-		// The coverage ring re-reads at turn settle too (extraction-UX
-		// redesign, 2026-09-24); the ring's own running-poll handles runs.
-		// CANONIZATION (fix B, the duplicate-previous-message bug, 2026-10-02):
-		// turn-settled for OUR OWN turn arrives while the stream is still open
-		// (endTurn emits from onFinish before the response terminates, so the
-		// SSE frame reliably beats [DONE]) — the handler below cannot sync
-		// there, it flags instead, and THIS flip consumes the flag: the record
-		// reflects durable truth (a failed settlement retains its notice,
-		// not its unsaved reply), so replacing the view absorbs the tail's
-		// streamed c_-id copies into base under their server ids. Without
-		// this the tail kept those copies forever and the next send's
-		// steer-adoption window rendered them a second time. The wake handoff
-		// cannot be missed by this sync: the wake fires only after the idle
-		// gates + grace (≥750ms past this flip), so its turn-started event
-		// lands at an idle, already-canonical view and attaches normally.
+		// Turn-settled for our own turn arrives while the stream is still open, so the
+		// handler flags it and this flip consumes the flag: replacing the view swaps the
+		// streamed c_-id copies for server ids, or the next steer-adoption window would
+		// render them twice. A wake fires only ≥750ms past this flip, so it isn't missed.
 		if (settleAnnouncedRef.current) {
 			settleAnnouncedRef.current = false;
 			void syncFromServer();
 		}
-		// (The extraction-discovery nudges that lived here died at S5: the
-		// pipeline announces every phase on the events channel.)
 	}, [status, syncTurns, syncFromServer]);
 
-	// A stream that died MID-FLIGHT (network): the runner decoupled the turn
-	// from its view, so the server turn runs ON behind the error banner —
-	// re-enter the in-flight watch (the 1500ms fallback poll adopts at
-	// settle) instead of leaving the session blind until the next send's
-	// 409 merge-retry heals it. One record check per error transition.
+	// A stream that died mid-flight: the server turn runs on behind the error banner,
+	// so re-enter the in-flight watch instead of leaving the session blind. One
+	// record check per error transition.
 	const prevErrorStatusRef = useRef(status);
 	useEffect(() => {
 		const was = prevErrorStatusRef.current;
@@ -1440,7 +1182,7 @@ export function Chat({
 				if (record.turnInFlight === true) setTurnInFlight(true);
 				else void syncFromServer();
 			} catch {
-				/* transient — the banner stands; the next send's merge-retry heals */
+				/* transient: the banner stands; the next send's merge-retry heals */
 			}
 		})();
 		return () => {
@@ -1448,39 +1190,23 @@ export function Chat({
 		};
 	}, [status, readRecord, syncFromServer]);
 
-	// ── Central job observability (contracts.ts "THE ASYNC PROTOCOL" §4) ──
-	// ONE fetch of /api/jobs drives every job surface (transcript dispatch
-	// cards, the sub-agents panel) and re-syncs the transcript exactly once
-	// when a job settles. PUSH (architecture S4, 2026-10-02): the store
-	// announces every job write on the events channel; the interval poll and
-	// its pollMs/jobPartCount gating are RETIRED. The view fetches once on
-	// mount, once per jobs-changed announcement (trailing-debounced — a
-	// sub-agent run writes activity-line bursts; 250ms coalesces them at or
-	// below the old 1s poll cadence), and once on channel resync.
+	// One fetch of /api/jobs drives every job surface and re-syncs the transcript once
+	// when a job settles. Fetched on mount, per jobs-changed (debounced 250ms to
+	// coalesce sub-agent bursts), and on channel resync.
 	//
-	// A settle no longer implies the record is complete: CONTINUATION
-	// COALESCING flips the job done at claim time — while the learner's own
-	// answer turn is still streaming (and a settle can race a second job's
-	// wake turn). Syncing mid-turn would swap in a stale snapshot
-	// mid-stream, which breaks the SDK's in-place continuation merge
-	// (duplicate message ids). So: a settle during a busy turn defers the
-	// sync; the next idle fetch adopts the finished record.
+	// A settle can arrive while the learner's own turn is still streaming. Syncing
+	// then would swap in a stale snapshot and break the in-place continuation merge
+	// (duplicate message ids), so a settle during a busy turn defers the sync.
 	const [jobs, setJobs] = useState<JobRecord[]>([]);
 	const localStreamRef = useRef(false);
 	localStreamRef.current = localStream;
 	const jobStatusRef = useRef<Map<string, string>>(new Map());
-	// A settle seen during a busy turn — the sync is owed, not dropped.
+	// A settle seen during a busy turn: the sync is owed, not dropped.
 	const pendingSyncRef = useRef(false);
-	// (The dispatch nudge effect that lived here — refreshActivity per new
-	// dispatch tool part — died at S5: the store announces jobs-changed at
-	// the dispatch write; the dock subscribes.)
-	// First-fetch guard (the old first-tick guard): the initial read adopts
-	// existing history (jobs recorded before mount) without nudging — a
-	// nudge is only owed for a running job the feed hasn't seen THIS session.
+	// The first read adopts existing history without nudging; a nudge is only owed
+	// for a running job not yet seen this session.
 	const firstFetchRef = useRef(true);
-	// The trailing debounce for jobs-changed announcements (one timer), and
-	// the ref the timer fires through (a stale closure must never fetch an
-	// old chatId).
+	// Fired through a ref so a stale closure never fetches an old chatId.
 	const fetchDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const fetchJobsRef = useRef<() => void>(() => {});
 	const fetchJobs = useCallback(async () => {
@@ -1492,14 +1218,9 @@ export function Chat({
 			for (const j of list) {
 				const prev = jobStatusRef.current.get(j.id);
 				if (prev === "running" && j.status !== "running") {
-					// A settle — the blob leaves the dock via the store's jobs-changed
-					// announce at this very write (S5); this handler owns the RECORD.
-					// The record is only guaranteed complete when no turn is in
-					// flight — locally or server-side (a coalesced settle fires
-					// mid-turn by design), so the FULL sync waits for idle.
-					// Ground rule (2026-09-15): delivered content shows
-					// immediately anyway — adopt append-only NOW; the idle
-					// sync still settles the record properly.
+					// The record is only complete when no turn is in flight locally or
+					// server-side, so the full sync waits for idle; delivered content
+					// still shows at once via the append-only adoption.
 					if (localStreamRef.current || data.turnInFlight === true) {
 						pendingSyncRef.current = true;
 						void adoptAppendOnly();
@@ -1519,19 +1240,13 @@ export function Chat({
 				void syncFromServer();
 			}
 			setJobs(list);
-			// (Wake-turn adoption that lived here — the turnInFlight attach
-			// line — died at S3: turn-started on the events channel owns
-			// discovery now. turnInFlight is STILL READ above: the settle
-			// logic's idle check needs it.)
 		} catch {
-			/* transient fetch failure — the next jobs-changed announcement re-fetches */
+				/* transient; the next jobs-changed announcement re-fetches */
 		}
 	}, [chatId, syncFromServer, adoptAppendOnly]);
 	fetchJobsRef.current = () => void fetchJobs();
-	// Mount + chat switch: the IMMEDIATE (non-debounced) initial read. The
-	// firstFetch guard resets with the old rule — true only when this
-	// session has never seen a job (a chat switch keeps the map: job ids
-	// are unique per chat, and a newly-seen running job may still nudge).
+	// The immediate (non-debounced) read on mount and chat switch. A switch keeps the
+	// status map: job ids are unique per chat, and a newly seen running job may still nudge.
 	useEffect(() => {
 		firstFetchRef.current = jobStatusRef.current.size === 0;
 		void fetchJobs();
@@ -1553,49 +1268,33 @@ export function Chat({
 		[],
 	);
 
-	// ── Server-initiated turn discovery (push-architecture S3, 2026-10-02) ──
-	// Every turn THIS chat runs is announced on the events channel — the
-	// probe→teach handoff, a job wake, another tab's send, the
-	// missed-on-mount case. This replaces the retired watch loop and the
-	// 1500ms fallback record poll: discovery is no longer a polling window
-	// that can expire. Handlers read REFS, not closure state — events fire
-	// between renders, and a ref holds the live value at event time.
+	// Every turn this chat runs is announced on the events channel (handoff, job
+	// wake, another tab). Handlers read refs because events fire between renders.
 	const statusRef = useRef(status);
 	statusRef.current = status;
-	/** Fix B (2026-10-02): turn-settled arrived for OUR OWN turn — the
-	 * record is durable (endTurn fires only after persistTurn); the ready
-	 * flip consumes this flag to canonize the view onto the record. See the
-	 * settle effect and the turn-settled handler below. */
+	// Turn-settled arrived for our own turn; the ready flip consumes this flag to
+	// canonize the view onto the now-durable record.
 	const settleAnnouncedRef = useRef(false);
 	useServerEvent("turn-started", (p) => {
-		// Known non-issue: beginTurn emits before registerTurn in the same
-		// synchronous request flow; a GET /stream inside that sub-ms window
-		// gets a settled response — unwinnable by a network round-trip,
-		// self-healing via the eventual turn-settled. Do not engineer around.
+		// beginTurn emits before registerTurn, so a GET /stream in that sub-ms window
+		// gets a settled response; the later turn-settled heals it. Don't engineer around it.
 		if (p.chatId !== chatId) return;
-		if (localStreamRef.current) return; // our OWN turn — the 409-race guard
+		if (localStreamRef.current) return; // our own turn (avoids the 409 race)
 		if (turnInFlightRef.current) return; // already attached
 		attachToRunningTurn();
 	});
 	useServerEvent("turn-settled", (p) => {
 		if (p.chatId !== chatId) return;
 		if (localStreamRef.current) {
-			// Our own [DONE] path owns the BUSY settle — but not a no-op (fix B,
-			// 2026-10-02): the event is the record-durable guarantee (endTurn
-			// fires only after persistTurn), and it reliably beats [DONE] here
-			// (endTurn emits from onFinish before the response terminates). Flag
-			// it; the ready flip consumes the flag and canonizes the view onto
-			// the record. (If [DONE] somehow won this race instead, this branch
-			// didn't run and the fully-idle branch below already synced.)
+			// Our [DONE] path owns the busy settle, but this event (which reliably
+			// beats [DONE]) guarantees the record is durable. Flag it; the ready flip
+			// canonizes the view. If [DONE] won instead, the idle branch below synced.
 			settleAnnouncedRef.current = true;
 			return;
 		}
 		if (turnInFlightRef.current) {
-			// The attached stream's terminal frame owns the normal settle —
-			// syncing HERE would swap a stale snapshot mid-stream (the
-			// continuation-coalescing law, see the jobs poll above). Only
-			// the error case heals: the attached stream died, and the settle
-			// says persistTurn has made the record durable truth.
+			// The attached stream's terminal frame owns the normal settle; syncing here
+			// would swap a stale snapshot mid-stream. Only the error case heals here.
 			if (statusRef.current === "error") {
 				setTurnInFlight(false);
 				clearError();
@@ -1603,24 +1302,18 @@ export function Chat({
 			}
 			return;
 		}
-		// Fully idle — a turn we never saw (every window missed): adopt now.
+		// Fully idle: a turn we never saw. Adopt now.
 		void syncFromServer();
 	});
 	useServerEvent("compaction-changed", (p) => {
-		// The settle-kick's background summary: while it runs, sends gate
-		// (the next turn's server-side ensureCompacted awaits it anyway —
-		// this only keeps the affordance honest). On finish, record-changed
-		// (emitted by the compaction write itself) carries the marker in.
+		// Sends gate while the background summary runs (the server awaits it anyway;
+		// this keeps the affordance honest). record-changed carries the marker in.
 		if (p.chatId !== chatId) return;
 		setCompacting(p.running);
 	});
 	useServerEvent("record-changed", (p) => {
-		// The silent dismissal write (A2, 2026-10-03): no turn ever ran, so
-		// only the record moved. Other tabs and post-error windows adopt;
-		// our OWN dismissal already rendered its optimistic append — syncing
-		// here too is harmless (the adoption law swaps local ids for the
-		// server's). Busy states ignore it: a running turn owns the view,
-		// and the write is 409-guarded against exactly that anyway.
+		// A silent dismissal moves only the record. Busy states ignore it: a running
+		// turn owns the view, and the write is 409-guarded against exactly that.
 		if (p.chatId !== chatId) return;
 		if (localStreamRef.current || turnInFlightRef.current) return;
 		void syncFromServer();
@@ -1634,48 +1327,23 @@ export function Chat({
 		void prepareText();
 	};
 
-	/* STEER VS SEND (owner arc 2026-10-03): a send while a turn runs steers
-	 * it — the quiet queue + the live agent's steering rail; the turn's own
-	 * stream lands the card when pi drains it. The branch is BUSY, not
-	 * turnInFlight: the own-stream case CLEARS turnInFlight (the local
-	 * dedup, chat.tsx ~370), so branching there swallowed Enter entirely
-	 * during our own turn (owner live report, fixed same day). busy covers
-	 * own stream AND foreign/wake turns — both have a live agent by the
-	 * time the send's POST resolved, so the steer lands. Idle takes the
-	 * plain send; a raced settle 409s and falls back to exactly that. */
-
 	const railDocked = paged && sessionWidth >= RAIL_MIN_WIDTH && !sideThread.state;
 	railDockedRef.current = railDocked;
 	const railShown = railDocked && outlineOpen;
 
-	/** One transcript row: message `mi`, only its parts [from, to) (a lesson
-	 *  page shows the slice of a message on its side of a cut). */
+	// One transcript row: message `mi`, only its parts [from, to) (a lesson page
+	// shows the slice of a message on its side of a cut).
 	const renderRow = (m: (typeof messages)[number], mi: number, from = 0, to = m.parts.length) =>
 		m.role === "user" && isSubagentSteer(m) ? (
-			// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
-			// artifact card sits in the transcript column directly, full width
-			// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
-			// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
-			// can still hold empty ids — the index keeps keys unique for them.
+			// No bubble: the artifact card sits in the column directly. The index key
+			// covers older transcripts that can hold empty ids.
 			<SubagentSteerCard key={m.id || `m-${mi}`} message={m} />
 		) : m.role === "user" && m.parts.some((p) => p.type === "data-probe-handoff") ? (
-		// The probe→teach handoff wake (custom-message scheme): the
-		// PLANNING DIVIDER IS the seam (owner ruling 2026-09-26 — it
-		// replaced the "Preparing your plan…" system line; the marker
-		// renders in the right spot by record construction, so the old
-		// fold-based divider — which floated to the transcript top once
-		// Wave D grouping merged the whole probe into one giant
-		// assistant group — is gone). Never a user bubble: the wake is
-		// scaffolding; the model-facing instruction lives in the adapter.
+		// The handoff wake is scaffolding, never a user bubble; the divider is the seam.
 		paged ? null : <PhaseDivider key={m.id || `m-${mi}`} phase="plan" />
 			) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
-		// Marker cards (custom messages, 2026-10-04): user-side
-		// scaffolding — the graph-context pick, the practice
-		// thinking trace — render as cards in the transcript
-		// column directly, NO chat bubble (the subagent-steer
-		// precedent). The user branch below renders text only;
-		// without this hoist a data-only message read as an
-		// EMPTY bubble (owner report, 2026-10-04).
+		// Data-only user messages render as cards, not bubbles; the user branch below
+		// renders text only and would show an empty bubble.
 		<Fragment key={m.id || `m-${mi}`}>
 			{m.parts.map((part, pi) => {
 				switch (part.type) {
@@ -1688,8 +1356,6 @@ export function Chat({
 					case "data-practice-thinking":
 						return <ThinkingCard key={pi} data={part.data as PracticeThinkingData} />;
 					case "data-practice-next":
-						// The learner's move-on signal (owner round 16): a compact
-						// centered mono-caps line — chrome, the dismissal register.
 						return (
 							<div
 								key={pi}
@@ -1707,24 +1373,10 @@ export function Chat({
 		</Fragment>
 			) : (
 			<Fragment key={m.id || `m-${mi}`}>
-			{/* THE INFERRED TEACH SEAM (owner ruling 2026-09-26, the verdict
-			death): teaching begins where the FIRST nodeId-tagged quiz is
-			posed — the fold (phaseTimeline, the same derivation the phase chip
-			reads) flips to teach exactly AT this assistant group. STEP-LEVEL
-			since owner round 8 (2026-10-05 — the stacked-dividers bug): the
-			plan presentation often lives in the SAME message, an earlier
-			provider step than the quiz call, and the old message-level seam
-			drew this divider before the plan too (Planning and Teaching
-			stacked back-to-back, nothing between). teachStepIndex finds the
-			step boundary governing the flip call: -1 = the message's first
-			step → prepend before the whole block (this branch); a later
-			index → the divider renders AT that part boundary in the loop
-			below (replacing the plain step hairline — a labeled phase rule
-			supersedes it). The boundary check (this index flips, the
-			previous didn't) still guarantees exactly ONE divider per session.
-			PREPENDED, never a replacement branch: the teach group is a real
-			message with content — a replacement ternary swallowed the entire
-			first lesson block (the Lacan session, 2026-09-27). */}
+			{/* Teaching begins at the first nodeId-tagged quiz. If the flip is at the
+			message's first step the divider goes before the whole block; a later step
+			gets it at that boundary in the loop below. Prepended, never a replacement
+			branch, since the teach group is a real message with content. */}
 			{!paged &&
 			m.role === "assistant" &&
 			mi > 0 &&
@@ -1734,30 +1386,13 @@ export function Chat({
 				<PhaseDivider key={`teach-${m.id || `m-${mi}`}`} phase="teach" />
 			) : null}
 			{m.role === "user" ? (
-				/* THE DOCUMENT ROW (owner round, 2026-10-05): no right-aligned
-				    bubble — the transcript reads as a document. User text is a
-				    full-width quote block: muted "You" label, muted rail,
-				    FULL-opacity text (learner words are content, not whisper).
-				    Distinguished from user thinking at a glance: thinking is
-				    collapsed + 50% italic; this is upright and present.
-				    User text renders plain — the model's LaTeX pipeline is not
-				    applied to learner-authored text ($ stays $, no surprises).
-				    Rendered WITHOUT the Message wrapper — that is the bubble. */
+				/* User text renders plain: the model's LaTeX pipeline isn't applied to
+				    learner-authored text. */
 					<div
 				data-testid="user-message"
 				data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}
-				/* THE DOCUMENT, ALL-IN (owner rounds two+three, 2026-10-07):
-				    no chat side — the user message is a full-width card-color
-				    BAND, the IDENTICAL geometry as the thinking rows: 5px band
-				    padding, the left gap matches it, the rail fills the 3ch
-				    inset (the band is the authorship mark against the agent's
-				    transparent prose). The "You" label stays — one register
-				    with the thinking labels. */
 				className="my-2 w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs"
 			>
-						{/* The rail GROUPS (owner round 4, 2026-10-05): the YOU heading
-						    sits INSIDE the rail, same mono-xs register and same 1ch
-						    rail as the thinking rows — one quote geometry. */}
 						<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
 						<div className="lh-prose whitespace-pre-wrap text-foreground">
 							<PathText text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} />
@@ -1771,8 +1406,7 @@ export function Chat({
 						// A page shows only its slice of a message split at a cut.
 						if (pi < from || pi >= to) return null;
 						const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
-						// The step boundary where teaching begins (round 8): when
-						// the teach flip happens in a LATER step, its PhaseDivider
+						// When the teach flip happens in a later step, its PhaseDivider
 						// replaces this boundary's plain hairline.
 						const teachBoundary =
 							!paged &&
@@ -1781,13 +1415,8 @@ export function Chat({
 							phases[mi] === "teach" &&
 							phases[mi - 1] !== "teach" &&
 							teachStepIndex(m.parts) === pi;
-						// A tool call that errored BACK TO THE AGENT (validation
-						// failure, malformed args) is invisible work — the agent
-						// reads the error and retries. Owner ruling 2026-09-26:
-						// surface the retry loop as one quiet line, any tool,
-						// instead of silence (question tools used to render null,
-						// so a flailing quiz loop read as a stall). Aborts are
-						// terminal — nothing retries — so they stay silent.
+						// A tool call that errored back to the agent is invisible retry work;
+						// show one quiet line instead of silence. Aborts are terminal, so they stay silent.
 						if (
 							part.state === "output-error" &&
 							part.type.startsWith("tool-") &&
@@ -1817,15 +1446,14 @@ export function Chat({
 									</Reasoning>
 								);
 							case "step-start":
-								// At a page's first step the side-question entry
-								// belongs to the page before (it closes that block).
+								// At a page's first step the side-question entry belongs to the
+								// page before (it closes that block).
 								return <Fragment key={`step-${pi}`}>
 									{(pi > from || from === 0) && renderSideEntry(sideEntries.get(m.id)?.get(pi))}
 									{teachBoundary ? <PhaseDivider phase="teach" /> : pi > from ? <Separator className="my-3" /> : null}
 								</Fragment>;
 							case "data-plan-block":
-								// The plan in the chat (wave 4): a frozen snapshot
-								// block — rendered as carried, never re-derived.
+								// A frozen snapshot, rendered as carried, never re-derived.
 								return (
 									<PlanBlock
 										key={pi}
@@ -1845,8 +1473,7 @@ export function Chat({
 										draftRef.current = null;
 										void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 									}} />;
-								// Pending/streaming questions live in the dock, not the
-								// transcript; answered ones render as graded records.
+								// Pending questions live in the dock; answered ones render here.
 								if (part.state === "output-available") {
 									return (
 										<AnsweredCard key={pi} answer={part.output as QuestionAnswerData} input={part.input} toolCallId={part.toolCallId}
@@ -1886,36 +1513,20 @@ export function Chat({
 		>
 		<JobsContext.Provider value={jobs}>
 		<CitationActionsContext.Provider value={citationActions}>
-		{/* The session surface: the transcript column (header + scroller) and
-		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
-		    bottom exactly like the left sidebar, and the header (name + phase
-		    chip) spans from the left sidebar's edge to the panel's edge. The
-		    dock overlays the column bottom (outside the scroller); a spacer in
-		    the transcript reserves its height. data-session-surface scopes the
-		    session's reading rules (no-wrap inline code/math, globals.css). */}
+		{/* The plan panel is a full-height sibling of the transcript column. The
+		    dock overlays the column bottom; a spacer in the transcript reserves its
+		    height. data-session-surface scopes reading rules in globals.css. */}
 		<div data-session-surface="" className="flex h-dvh">
 			<div ref={sessionColumnRef} className="flex min-w-0 flex-1 flex-col">
-				{/* The top bar is its own block (owner, top-fade round 4): in flow
-				    above the scroller on the plain page background — no gradient. Its
-				    bottom outline (border-b border-border) matches the one that
-				    separates the left sidebar — same width, same color (owner, r5).
-				    h-15 (60px), not py-2: the toggle (a size-9 icon button) renders
-				    only while the sidebar is CLOSED — an auto-height row would
-				    collapse when it disappears and slide the title + chip up.
-				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
-				    LH wordmark band, so the header's border-b continues that
-				    band's bottom edge as one line across the app (owner, round 6). */}
+				{/* Fixed h-15, not auto: the sidebar toggle renders only while the
+				    sidebar is closed, and an auto-height row would collapse. 60px also
+				    matches the sidebar's wordmark band so the border-b continues it. */}
 				<TopBar
-					// While renaming the bar is NOT a drag surface: app-region:drag
-					// would eat the mousedown, so click-to-escape (below) could
-					// never fire. Rename mode is interactive mode (owner ask) —
-					// TopBar's one escape hatch.
+					// Not a drag surface while renaming: app-region:drag would eat the
+					// mousedown, so click-to-escape could never fire.
 					drag={!renaming}
 					onMouseDown={(e) => {
-						// Escape hitbox: any mousedown outside the input itself blurs
-						// it, running the existing onBlur commit path. The input is
-						// shrink-to-fit (field-sizing), so the rest of the bar is
-						// this spacer + inert chips — all click-to-exit (owner ask).
+						// Any mousedown outside the input blurs it, running the onBlur commit.
 						if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
 					}}
 				>
@@ -1928,10 +1539,9 @@ export function Chat({
 								onKeyDown={(e) => {
 									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 									if (e.key === "Enter") void commitRename(titleDraft);
-									// stopPropagation claims the Esc (keyboard wave A):
-									// closing rename must not also abort a turn.
+									// Closing rename must not also abort a turn.
 									else if (e.key === "Escape") {
-										controller?.claimEscape(e);
+										controller.claimEscape(e);
 										e.stopPropagation();
 										setRenaming(false);
 									}
@@ -1942,15 +1552,13 @@ export function Chat({
 								title="Rename this session"
 								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-ui text-sm font-medium text-foreground caret-current outline-none [field-sizing:content]"
 							/>
-							{/* flex-1 spacer during rename too, so the chips stay at
-							    the right edge; clicks here commit via the header
-							    mousedown handler. */}
+							{/* Spacer keeps the chips at the right edge; clicks here commit
+							    via the header mousedown handler. */}
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 						</>
 					) : (
 					<>
 						<Hint
-							// F2 renames (registry) — surfaced on the hover.
 							label="Rename session"
 							action="rename-session"
 							side="bottom"
@@ -1966,8 +1574,7 @@ export function Chat({
 							{titleText}
 							</button>
 						</Hint>
-							{/* flex-1 spacer: keeps the chips at the right edge AND stays a
-							    drag surface (no carve-out) — the freed bar is grippable. */}
+							{/* Spacer keeps the chips at the right edge and stays a drag surface. */}
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
@@ -2001,8 +1608,8 @@ export function Chat({
 							{!paged
 								? messages.map((m, mi) => renderRow(m, mi))
 								: findOpen
-									// Find: every page, one after another, so it searches the
-									// whole lesson; closing it opens the page of the match.
+									// Find shows every page so it searches the whole lesson;
+									// closing it opens the page of the match.
 									? lessonPartList.map((part, index) => (
 										<section key={part.key} data-lesson-part={index} className="flex flex-col gap-4">
 											<PartHeading label={partLabel(part, planStepList.length)} title={partTitle(part, titleText, planStepList.length)} />
@@ -2042,27 +1649,11 @@ export function Chat({
 										);
 									})()}
 
-							{/* THE placeholder, ACTION-gated (owner, optimistic round
-							    3, 2026-10-02): spinner + shimmered Thinking… from the
-							    instant of any action that produces tokens — send,
-							    answer, session start, reattach (status flips to
-							    submitted SYNCHRONOUSLY with the action) — until the
-							    turn's first APPLIED event, where the stream takes over
-							    with the same look: an arrived-but-empty message renders
-							    the thinking ROW (view.ts projects one empty reasoning
-							    part), so submitted ⟺ placeholder and streaming ⟺ a
-							    rendered row, mutually exclusive by construction.
-							    Protocol events (agent_start) apply nothing and release
-							    nothing — the placeholder covers the whole
-							    provider-connect gap.
-							    turnInFlight: the same state
-							    entered by external discovery (wake) / the poll
-							    fallback. Never collapsible itself. */}
-							{/* Compaction (owner round 15): the same register as the
-						    thinking placeholder — a visible session-wide state while
-						    the summarizer holds the model gate. Mutually exclusive with
-						    the THINKING placeholder by construction (the gate sits
-						    BEFORE beginTurn; the settle kick runs after endTurn). */}
+							{/* Shows from the instant of any token-producing action until the
+							    turn's first applied event. An arrived-but-empty message renders
+							    the thinking row, so the two never overlap. */}
+							{/* Never overlaps the thinking placeholder: the compaction gate sits
+							    before beginTurn and the settle kick runs after endTurn. */}
 							{compacting && (
 								<span className="flex items-center gap-2 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									<BrailleSpinner label="Compacting context" />
@@ -2085,19 +1676,10 @@ export function Chat({
 							)}
 						</div>
 
-						{/* The dock's reserved tail (DockOverlay reports its height):
-						    keeps at-rest transcript content scrolling fully clear of
-						    the overlay — the flow-space replacement for the old
-						    sticky dock. Zero only pre-measurement (the first layout
-						    effect reports before paint). */}
+						{/* Keeps at-rest transcript content scrolling clear of the overlay. */}
 						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
-				{/* The dock: an overlay sibling of the scroller (the
-				    use-stick-to-bottom pattern). The scroll-down button lives
-				    INSIDE the overlay now (owner refinement round, 2026-09-24):
-				    anchored to the dock block's top edge, so it rides every
-				    height morph (typing, a question growing the band, the
-				    fold) and NEVER overlaps the composer. */}
+				{/* An overlay sibling of the scroller (the use-stick-to-bottom pattern). */}
 				<DockOverlay
 					pending={pending}
 					onPrepareBuiltin={prepareBuiltin}
@@ -2143,10 +1725,8 @@ export function Chat({
 					}
 					composer={
 						<ChatSessionComposer
-							// Stop aborts ANY in-flight turn (stream-reattach wave): the
-							// square renders while a reattached/wake turn runs too — the
-							// abort channel kills it server-side; stop() alone would
-							// only detach our view.
+							// Stop aborts any in-flight turn server-side, including reattached
+							// and wake turns; stop() alone would only detach our view.
 							busy={busy}
 							value={textRef.current}
 							revision={composerDraftRevision}
@@ -2157,9 +1737,7 @@ export function Chat({
 							sendAllowed={sendAllowed}
 							dictationActive={dictation.active}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							// The pause affordance (owner round 16): the placeholder
-							// IS the hint — empty state, exactly where Enter-on-empty
-							// applies.
+							// The placeholder is the hint for Enter-on-empty.
 							nextProblem={nextReady}
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one" : composerPlaceholder(busy)}
@@ -2168,14 +1746,8 @@ export function Chat({
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
 						showLivePart();
-						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
-						// 2026-09-26): one input event, one turn — the hook appends
-						// the optimistic graded result (the AnsweredCard shows at
-						// once) and the server's write-ahead persists it before the
-						// turn; the teacher's reaction streams below it. Dismissals
-						// ride the same callback (QuestionAnswerData.dismissed). The
-						// reading-thinking draft rides along (owner 2026-10-03) — the
-						// check answer is its only carrier.
+						// The hook appends the optimistic graded result and the server persists
+						// it before the turn. Dismissals ride this callback too.
 						saveQuestionDraft(pending.key, { readingThinking: readingThinkingRef.current });
 						const reading = readingThinkingRef.current.trim() || undefined;
 						// The pending-id effect clears this only when the question
@@ -2217,10 +1789,8 @@ export function Chat({
 					</SideThreadPanel>
 				)}
 
-				{/* The session-scoped focuses (chrome-melt wave, 2026-09-19): mounted
-				    INSIDE the session area — absolute inset-0 siblings of the scroller,
-				    so they own the area below the drag bar, right of the sidebar, and
-				    the top bar stays sharp + draggable while a focus is open. */}
+				{/* Mounted inside the session area so the top bar stays draggable while
+				    a focus is open. */}
 				{mermaidFocus !== null && (
 					<MermaidOverlay chart={mermaidFocus} onClose={() => setMermaidFocus(null)} />
 				)}
@@ -2248,8 +1818,6 @@ export function Chat({
 				)}
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
-				{/* The status bar: background work on the left; model, effort,
-				    context and cost on the right. */}
 				<StatsBar
 					turns={turns}
 					contextTokens={contextTokens}
@@ -2265,73 +1833,28 @@ export function Chat({
 		</CitationActionsContext.Provider>
 		</JobsContext.Provider>
 		</SessionMermaidContext.Provider>
-		{/* The BYOK setup flow (owner, 2026-09-22): one mount serves the
-		    persistent CTA, the refused-send interception, and the job cards'
-		    deep-link. Save keeps the draft in the composer — it never sends
-		    (owner ruling 2026-10-09); Esc also keeps it (the dialog is
-		    closable by design — the gate is the server, not this modal). */}
+		{/* One mount serves the setup CTA, the refused-send interception, and job
+		    cards. Save and Esc both keep the draft in the composer; the server is the gate. */}
 		<SetupDialog
 			open={setupOpen}
 			onClose={() => setSetupOpen(false)}
 			onDone={() => {
 				setSetupOpen(false);
-				// Save only saves (owner ruling 2026-10-09): the draft went
-				// home into the composer at refusal time and STAYS there —
-				// the learner sends it themselves.
+				// Save only saves; the learner sends the restored draft themselves.
 			}}
 		/>
 		</ChatActionsContext.Provider>
 	);
 }
 
-/**
- * The floating blob: ONE persistent shell, OVERLAID at the bottom of the
- * column (absolute — a sibling of the scroller, the use-stick-to-bottom
- * pattern; it replaced the old in-flow sticky dock, which died of the
- * fold-latency problem below). Contents swap between the chat composer and
- * the question dock; shell height morphs between variants (WAAPI, quick). A
- * spacer at the end of the transcript (rendered by ChatView from onReserve
- * reports) holds the dock's flow-space, so at-rest content scrolls fully
- * clear of the overlay.
- *
- * Why an overlay (owner, scroll round 1): an in-flow dock IS scroll geometry
- * — folding it shrinks the scroll content, so the fold had to wait until the
- * learner was a full dock-height past the bottom (any closer and the browser
- * clamp pinned them back, re-expanding the box: the oscillation). Decoupled
- * from the flow, the fold is VISUAL ONLY: it fires as soon as the learner
- * leaves the bottom, and the reserved tail only ever GROWS while a question
- * is open (a shrinking tail would reintroduce the clamp).
- *
- * Collapse: scroll up past COLLAPSE_DIST and the dock folds into a slim bar;
- * click it (or scroll back to the bottom) to re-expand. The question form
- * stays MOUNTED while collapsed (hidden, not unmounted) so a half-made
- * selection survives.
- */
-/**
- * How a teach-phase question arrives (owner ruling, 2026-09-25): collapsed
- * behind the reveal button when it follows the composer — the learner
- * reads the teaching first — but OPEN when it follows another question
- * (a queued parallel check): the reading already happened, so there is
- * nothing left to wait for and the scroll height it already had is the
- * honest height.
- */
-/** The layered-Esc ruling (owner, 2026-10-04): an open overlay claims Esc —
- *  closing itself — before the abort chain may open its confirm. A mermaid
- *  focus, the plan popup, or the setup dialog over a pending question must
- *  close the OVERLAY, never dismiss the question underneath. Priority is
- *  stacking order: the abort confirm (topmost, claims via its own dialog),
- *  then the session overlays (mermaid paints above plan — later in DOM),
- *  then setup (self-closing — the gate only must not fire), then the
- *  2026-10-02 abort chain proper (question before turn). */
+/** An open overlay claims Esc (closing itself) before the abort chain may open
+ *  its confirm, so it never dismisses a pending question underneath. Priority
+ *  follows stacking order. */
 export type EscAbortTarget = "side-thread" | "mermaid" | "plan" | "setup" | "question" | "problem" | "turn" | null;
-	/**
- * Does the opening topic still owe its first send? The topic is the
- * server's ?prompt= or the sessionStorage stash. The gate is "no real
- * conversation yet" (no user/assistant message) — NOT emptiness: a
- * session started with map picks carries a graph-context MARKER as
- * message[0], and that scaffolding must never swallow the first send
- * (owner report, 2026-10-04: the turn went dead behind it — the old
- * `length === 0` check saw the marker and refused to fire).
+/**
+ * The gate is "no real conversation yet", not emptiness: a session started with
+ * map picks carries a graph-context marker as message[0], which must not
+ * swallow the first send.
  */
 export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined): boolean {
 	if (!prompt) return false;
@@ -2340,22 +1863,15 @@ export function initialPromptOwed(messages: readonly { role: string }[], prompt:
 
 export function escAbortTarget(s: {
 	abortAsk: boolean;
-	/** An open side thread (#16, F11): Esc closes (and commits) it before
-	 *  anything else on the ladder. */
 	sideThread?: boolean;
 	mermaidFocus: boolean;
 	planOpen: boolean;
 	setupOpen: boolean;
 	pending: boolean;
-	/** An active practice problem (practice sessions, 2026-10-04): Esc
-	 *  opens the discard confirm — below a pending question (the two
-	 *  never coexist, but the layering stays strict), above the turn
-	 *  abort (a live turn can be running BEHIND an idle problem only in
-	 *  teaching sessions — practice problems end their pose turns). */
 	problem: boolean;
 	busy: boolean;
 }): EscAbortTarget {
-	if (s.abortAsk) return null; // the popup's own Esc — claimed by the dialog
+	if (s.abortAsk) return null; // the popup's own Esc, claimed by the dialog
 	if (s.sideThread) return "side-thread";
 	if (s.mermaidFocus) return "mermaid";
 	if (s.planOpen) return "plan";
@@ -2366,39 +1882,30 @@ export function escAbortTarget(s: {
 	return null;
 }
 
+// A teach-phase question arrives collapsed after the composer (the learner reads
+// first) but open after another question, since the reading already happened.
 export function revealArrival(wasQuestion: boolean): { expanded: boolean; revealed: boolean } {
 	return wasQuestion ? { expanded: true, revealed: true } : { expanded: false, revealed: false };
 }
 
 /**
- * A PROBE question's arrival state (flicker round, 2026-09-26): open iff
- * the learner is at the bottom following along; scrolled up in history →
- * arrive as the collapsed bar (owner ruling: "it should just remain
- * closed"). Decided DURING RENDER like the teach seam above — the old
- * after-paint effect painted one stale-open frame first (the box "opened
- * and immediately closed" when scrolled up). Pure for tests.
+ * Open only if the learner is at the bottom following along. Decided during
+ * render: an after-paint effect paints one stale-open frame first.
  */
 export function probeArrivalExpanded(isAtBottom: boolean): boolean {
 	return isAtBottom;
 }
 
 /**
- * The geometry-mute's growth rule (flicker round, 2026-09-26): a reserve
- * GROWTH while a question is pending is the dock stretching (the dictation
- * flush landing many lines at once) — the spacer lands in that commit, the
- * smooth catch-up lags by exactly the growth, and that lag is our own
- * motion, not the learner leaving, so the fold machine ignores scroll
- * events for the mute window after (reproduced d≈152 > COLLAPSE_DIST).
- * Shrinks never stamp — that path self-muted the at-bottom re-expand and
- * left the box stuck collapsed (resize round, verified live). Pure for
- * tests.
+ * A reserve growth while a question is pending is our own dock stretching, not
+ * the learner leaving, so the fold machine ignores scroll for a beat. Shrinks
+ * never stamp: that would mute the at-bottom re-expand and leave the dock stuck collapsed.
  */
 export function shouldStampGeometryMute(nextH: number, prevH: number, pending: boolean): boolean {
 	return pending && nextH > prevH + 1;
 }
 
-/** Reports the transcript's scroll element once StickToBottom attaches it
- *  (its ref lands after first render, like SessionMessageNavigation's). */
+/** Its ref lands after first render, so poll until StickToBottom attaches it. */
 function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLElement | null) => void }) {
 	const { scrollRef } = useStickToBottomContext();
 	useEffect(() => {
@@ -2413,7 +1920,12 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 	return null;
 }
 
-/** Host-only composition/test seam. */
+/**
+ * Overlaid at the bottom of the column rather than in flow: an in-flow dock is
+ * scroll geometry, so folding it shrinks the content and the browser's clamp
+ * re-expands it. As an overlay the fold is visual only. The question form stays
+ * mounted while collapsed so a half-made selection survives.
+ */
 export function DockOverlay({
 	pending,
 	onPrepareBuiltin, onPrepareThinking, preparing, preparationStatus,
@@ -2449,54 +1961,38 @@ export function DockOverlay({
 	onSaveQuestionDraft: (draft: QuestionFormDraft) => void;
 	/** The dock's current unsubmitted working, for the side thread. */
 	workingRef?: { current: string };
-	/** Compaction running for this chat (round 14) — the docks' submit
-	 *  affordance gate (the server's registry is the real one). */
+	/** Affordance only; the server's registry is the real gate. */
 	compactionRunning: boolean;
-	/** The ACTIVE practice problem (practice sessions, 2026-10-04):
-	 *  {toolCallId, input} — dock ownership exactly like a pending
-	 *  question (the composer is replaced); null in teaching sessions. */
+	/** Replaces the composer like a pending question; null in teaching sessions. */
 	practice: { toolCallId: string; input: unknown } | null;
-	/** (commit, text) — the practice dock's two submit lanes. */
 	onSubmitThinking: (text: string) => void;
-	/** Teach-phase pending question: arrives collapsed behind the reveal button (W5). */
 	requiresReveal: boolean;
-	/** The reading-thinking draft (owner 2026-10-03) — owned by ChatView so
-	 *  the submit + dismissal seams (outside this overlay) can merge it. */
+	/** Owned by the parent so the submit and dismissal paths outside this overlay can merge it. */
 	readingThinking: string;
 	readingThinkingRevision: number;
 	onReadingThinking: (v: string) => void;
-	/** Session phase at the pending question — scales the thinking field. */
+	/** Session phase at the pending question; scales the thinking field. */
 	phase: Phase3;
 	composer: React.ReactNode;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
 	chatId: string;
-	/** Reports the dock's settled height (block + gradient) — ChatView's
-	 *  dockReserve state feeds the transcript's spacer from it. */
+	/** Settled height (block + gradient), fed to the transcript's spacer. */
 	onReserve: (h: number) => void;
-	/** Esc in a pending question's field stops dictation (the strip is the
-	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
+	/** Esc in a pending question's field stops dictation. */
 	dictationCancel?: () => void;
-	/** The queued-steer indicator's lines (composer steering, 2026-10-03):
-	 *  already filtered by visibleQueuedSteers — only undrained steers. */
+	/** Already filtered to undrained steers. */
 	queuedSteers: QueuedSteerLine[];
-	/** The persistent setup CTA (BYOK, owner 2026-09-22): the same pill
-	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
 }) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
-	// Render-fresh bottom state (flicker round): the arrival block below reads
-	// it DURING RENDER — the same value the after-paint effect used to read a
-	// frame too late. Assigned per render like the other refs below.
+	// Read during render by the arrival block below; an effect would be a frame late.
 	const atBottomRef = useRef(isAtBottom);
 	atBottomRef.current = isAtBottom;
-	// Teach-phase mount (session reload with a pending check): the dock starts
-	// as the collapsed invitation too — the check must not pop open on reload.
+	// A pending check on reload starts collapsed too; it must not pop open.
 	const [expanded, setExpanded] = useState(!requiresReveal);
-	// Reveal state (W5): false until the learner clicks the invitation. While
-	// false, the scroll machine must NOT auto-expand at the bottom — the
-	// learner reads the teaching first and opens the check when ready. Once
-	// revealed, the normal collapse machine rules apply untouched.
+	// Until the learner opens the invitation, the scroll machine must not
+	// auto-expand at the bottom.
 	const [revealed, setRevealed] = useState(false);
 	const revealPending = requiresReveal && !revealed;
 
@@ -2505,15 +2001,9 @@ export function DockOverlay({
 	const ownsDock = !!pending || !!practice;
 	const initialPendingRef = useRef(pendingId);
 
-	// Teach-question ARRIVAL state, applied during render — BEFORE the
-	// first paint (owner, scroll-honesty round 2026-09-25). Until now the
-	// stale expanded=true left by the previous question painted one frame
-	// of the OPEN question: the dock measured itself tall, permanently
-	// reserved that height, and the collapse after the paint could never
-	// give it back (fold immunity) — so a collapsed teach question scrolled
-	// the transcript as if it had opened. Resetting here means the paint
-	// measures the bar, the reserve keeps the composer's height, and the
-	// only motion is the teaching text itself.
+	// Arrival state is applied during render, before the first paint. Otherwise the
+	// previous question's expanded=true paints one open frame, the dock reserves that
+	// height permanently, and a collapsed question scrolls as if it had opened.
 	const prevPendingIdRef = useRef(pendingId);
 	if (pendingId !== prevPendingIdRef.current) {
 		const wasQuestion = prevPendingIdRef.current !== null;
@@ -2523,35 +2013,25 @@ export function DockOverlay({
 			setExpanded(arrival.expanded);
 			setRevealed(arrival.revealed);
 		} else if (pendingId) {
-			// Probe arrival (flicker round): open iff following at the bottom.
-			// Painted in THIS render — no stale-open frame, no after-paint flip.
+			// Open only if following at the bottom, painted in this render.
 			setExpanded(probeArrivalExpanded(atBottomRef.current));
 		}
 	}
 
-	// New question MID-SESSION (flicker round): the open/closed state itself
-	// is decided DURING RENDER above; this effect only owns the reveal
-	// scroll for the at-bottom arrival — and now under the SAME fold
-	// suppression the teach reveal uses (the arrival's growth used to
-	// out-run the scroll catch-up, the position machine read the lag as the
-	// learner leaving, and the dock flashed open → bar → open; reproduced
-	// frame-by-frame 2026-09-26, d peaked ~405px). On session mount the dock
-	// starts in its initial state — no scroll, no morph.
+	// Open/closed is decided during render above; this only owns the scroll for an
+	// at-bottom arrival, under the fold suppression (the arrival's growth outruns the
+	// scroll catch-up and would read as the learner leaving). No scroll on session mount.
 	useEffect(() => {
 		if (!pendingId || pendingId === initialPendingRef.current) return;
 		if (!requiresReveal && atBottomRef.current) void suppressFoldDuringReveal();
-		// fire only when a NEW question lands
+		// fire only when a new question lands
 	}, [pendingId]);
 
-	// ── Fold machine (position, not velocity — owner, scroll round 1) ──
-	// The dock is an overlay: folding is visual-only and scroll geometry never
-	// moves, so the thresholds can hug the bottom. Leave it → fold; reach it
-	// again → re-open. The dead band keeps trackpad drift from chattering.
+	// Position, not velocity: the overlay never moves scroll geometry, so the
+	// thresholds can hug the bottom. The dead band keeps trackpad drift from chattering.
 	const expandedRef = useRef(expanded);
 	expandedRef.current = expanded;
-	// Dock ownership (the fold machine, the reserve immunity, the arrival
-	// states): a pending question OR an active practice problem — either
-	// replaces the composer and owns the band.
+	// A pending question or an active practice problem owns the dock.
 	const pendingRef = useRef(ownsDock);
 	pendingRef.current = ownsDock;
 	const requiresRevealRef = useRef(requiresReveal);
@@ -2570,28 +2050,16 @@ export function DockOverlay({
 			? `practice:${practice.toolCallId}`
 			: "chat";
 
-	// The plan marginalia's flank width (owner, plan-placement round): from
-	// the DOCK container's right edge to the block's right edge — the bare
-	// diagram's canvas. Tracked LIVE by a ResizeObserver on the block
-	// (owner, resize round): every geometry change — window resize, sidebar
-	// toggle, scrollbar appearance, the box's own rewrap — reports the real
-	// width instantly, so the fade floor never lags behind reality (the old
-	// render-time measurement went stale during drag-resizes and the mount
-	// decision popped late).
+	// Width from the dock container's right edge to the block's, tracked live by a
+	// ResizeObserver so it never lags during drag-resizes.
 	const [blockW, setBlockW] = useState(0);
-	// The root font size: the dock's rem geometry in px.
+	// px per rem for the dock's geometry.
 	const [rem, setRem] = useState(16);
 	const blockWRef = useRef(0);
-	// Part A of the same round (the resize mute): any block size change
-	// stamps this — the fold machine ignores scroll events for a beat after,
-	// because a resize/rewrap re-clamps scrollTop and emits PHANTOM scroll
-	// events mid-transient (the box flickered to the bar and back).
-	// Width changes stamp HERE (column resizes); height growth stamps at
-	// the OFFER (see offer below) — the spacer growing is the phantom-scroll
-	// source, not the field stretching. SHRINKS never stamp anywhere: the
-	// fold's own morph shrinks the block and gives back the reserve, and
-	// stamping that self-mutes the at-bottom re-expand — the box got stuck
-	// collapsed (resize round).
+	// A resize or rewrap re-clamps scrollTop and emits phantom scroll events, so the
+	// fold machine ignores scroll for a beat after. Width changes stamp here; height
+	// growth stamps in offer. Shrinks never stamp: the fold's own morph shrinks the
+	// block, and stamping it would mute the at-bottom re-expand.
 	const geometryAtRef = useRef(0);
 	useIsoLayoutEffect(() => {
 		const block = blockRef.current;
@@ -2611,16 +2079,12 @@ export function DockOverlay({
 		return () => ro.disconnect();
 	}, []);
 
-	// ADAPT QUESTION LAYOUT (Appearance; owner-approved plan): while a NATIVE
-	// question is expanded, the whole bottom region takes the width the
-	// question card solved for (components/question-layout.ts), capped at the
-	// transcript width. Folded bars, reveal invitations, practice and the
-	// composer keep the default 46rem. The request carries
-	// only geometry/font inputs — never typing state (#674).
+	// While a native question is expanded, the whole bottom region takes the width
+	// the question card solved for, capped at the transcript width. Everything else
+	// keeps the default 46rem. The request carries only geometry and font inputs, never typing state.
 	const { appearance } = useAppearance();
 	const adaptive = appearance.adaptiveQuestions && !!pending;
-	// Full: the card's shell may line up with the transcript's text column
-	// (dockContainerMax: block - 1rem); a set width caps it there.
+	// The card's shell may line up with the transcript's text column; a set width caps it.
 	const containerMax = dockContainerMax(blockW, rem, appearance.transcriptMaxWidth);
 	const fontKey = layoutFontKey(appearance);
 	const geometry = questionCardGeometry(rem);
@@ -2635,7 +2099,6 @@ export function DockOverlay({
 	const adaptedW = adaptive && expanded && !revealPending && questionLayout && questionLayout.width + geometry.chrome > DOCK_W
 		? questionLayout.width + geometry.chrome
 		: null;
-	const dockW = Math.min(adaptedW ?? DOCK_W, blockW || Infinity);
 	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
@@ -2655,22 +2118,15 @@ export function DockOverlay({
 		onReserve(next);
 	}, [onReserve]);
 
-	// The overlay must not paint over the scroller's scrollbar (owner, scroll
-	// round 2): the scroller reserves symmetric gutters (scrollbar-gutter:
-	// stable both-edges), so inset the overlay's right edge by the gutter —
-	// zero on macOS overlay scrollbars, the real width on classic platforms.
-	// Budget the whole solid dock, leaving only its question area flexible.
-	// The hook measures natural, visible content before the morph/reserve
-	// effect below. Short windows scroll the reading/question/answer body;
-	// the stats/model toolbar remains outside that overflow viewport.
+	// The scroller reserves symmetric scrollbar gutters, so inset the overlay's right
+	// edge by the gutter to keep it off the scrollbar (zero with overlay scrollbars).
 	const [sbInset, setSbInset] = useState(0);
 	const stateKey = dockStateKey(mode, ownsDock, expanded);
 	const heightMorphRef = useRef<ReturnType<typeof createDockMorph> | null>(null);
 	if (!heightMorphRef.current) heightMorphRef.current = createDockMorph();
 	const retargetOpening = useCallback(() => heightMorphRef.current?.retarget(stateKey), [stateKey]);
 	useIsoLayoutEffect(() => () => heightMorphRef.current?.dispose(), []);
-	// Mid-width-morph block heights are not settled; the morph's finish
-	// offers the natural height instead (measureBlock below).
+	// Mid-width-morph heights aren't settled; the morph's finish offers the natural height.
 	const offerSettled = useCallback((blockH: number) => {
 		if (!widthMorphRef.current?.animating()) offer(blockH);
 	}, [offer]);
@@ -2682,14 +2138,9 @@ export function DockOverlay({
 		onLayout: retargetOpening,
 	});
 
-	// GROWTH MUTE (owner round, 2026-10-05 — the generation churn): during a
-	// live turn the transcript content grows and stick-to-bottom chases it;
-	// the transient distance-from-bottom used to read as the learner
-	// leaving, folding the dock open↔bar ("disappear and appear again").
-	// A ResizeObserver on the scroller's content stamps the SAME mute the
-	// dock's own resizes use — growth frames can never fold. Shrinks stamp
-	// nothing (the fold's own morph shrinks the reserve; muting that would
-	// self-mute the at-bottom re-expand).
+	// During a live turn the transcript grows and stick-to-bottom chases it; the
+	// transient distance would read as the learner leaving. Content growth stamps a
+	// mute so growth frames never fold. Shrinks stamp nothing.
 	const growthAtRef = useRef(0);
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -2705,13 +2156,8 @@ export function DockOverlay({
 		return () => ro.disconnect();
 	}, [scrollRef]);
 
-	// Wheel over the dock must still scroll the transcript (owner, scroll
-	// round 2): the overlay is a SIBLING of the scroller, so the browser's
-	// native scroll chaining stops at the overlay (the old in-flow dock
-	// chained for free). Internal scrollers — the question area, textarea
-	// overflow, the model menus — keep native scrolling, including their
-	// own edge chaining; only when nothing under the cursor can take the
-	// delta do we forward it to the transcript.
+	// The overlay is a sibling of the scroller, so native scroll chaining stops at it.
+	// Inner scrollers keep native scrolling; only an unclaimed delta goes to the transcript.
 	useEffect(() => {
 		const root = blockRef.current;
 		const el = scrollRef.current;
@@ -2721,15 +2167,9 @@ export function DockOverlay({
 		return () => root.removeEventListener("wheel", onWheel);
 	}, [scrollRef]);
 
-	// Explicit expand (bar click): the smooth scroll to the bottom takes
-	// hundreds of ms, during which the position is still legitimately inside
-	// the collapse zone — the machine would instantly re-collapse the dock
-	// (open → snap shut → reopen at the bottom, the flicker). Suppress the
-	// collapse branch until the reveal scroll settles or is interrupted.
-	// (Flicker round, 2026-09-26: extracted — the probe arrival at the
-	// bottom is the SAME motion class and needs the same cover; the owner's
-	// phrasing: the arrival's open and its scroll-to-bottom "should be the
-	// same kind of motion".)
+	// The smooth scroll to the bottom takes hundreds of ms inside the collapse zone,
+	// so the machine would re-collapse the dock mid-reveal. Suppress the fold until
+	// the scroll settles or is interrupted.
 	const expandIntentRef = useRef(false);
 	const intentTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const suppressFoldDuringReveal = () => {
@@ -2744,21 +2184,14 @@ export function DockOverlay({
 		});
 	};
 	const expandAndReveal = () => {
-		setRevealed(true); // the teach-check invitation was accepted (W5)
+		setRevealed(true); // the teach-check invitation was accepted
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
-	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
-	// while a question waits with the dock CLOSED — behind its reveal
-	// invitation or collapsed by scroll — Enter is never dead. Any live
-	// dictation FINISHES FIRST (the flush lands in the reading-thinking
-	// field, its live claim — the nothing-gets-lost law), then the check
-	// opens. A typing surface or a focused button owns its own Enter (the
-	// reading-thinking field opens from INSIDE when the check is closed;
-	// a focused button activates natively) — this listener claims only
-	// the dead case: plain focus with Enter doing nothing.
+	// While a question waits with the dock closed, Enter opens it (dictation finishes
+	// first so nothing is lost). Typing surfaces and focused buttons keep their own Enter.
 	useEffect(() => {
 		if (!pending || expanded) return;
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -2787,24 +2220,17 @@ export function DockOverlay({
 		if (!el) return;
 		const onScroll = () => {
 			if (!pendingRef.current) return;
-			// Resize mute (owner, resize round): a geometry change re-clamps
-			// scrollTop and the browser emits the clamp as a scroll event —
-			// reading the transient position folded the box to the bar for a
-			// flicker. Real scrolling resumes after the brief mute window.
+			// A geometry change re-clamps scrollTop and the browser emits it as a scroll.
 			if (Date.now() - geometryAtRef.current < 400) return;
-			// Growth mute (owner round, 2026-10-05): the transcript growing
-			// under a live turn is not the learner leaving.
+			// The transcript growing under a live turn is not the learner leaving.
 			if (Date.now() - growthAtRef.current < 400) return;
 			const d = el.scrollHeight - el.clientHeight - el.scrollTop;
 			if (expandedRef.current) {
-				// INTENT-GATED FOLD (owner ruling, 2026-10-05): distance alone
-				// folded on stick-to-bottom's catch-up transients; a real fold
-				// needs the distance AND stick-to-bottom agreeing the learner
-				// left the bottom.
+				// Distance alone folds on stick-to-bottom's catch-up transients; a real
+				// fold also needs stick-to-bottom to agree the learner left.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
 			} else if (d < EXPAND_DIST) {
-				// Teach checks stay collapsed until the learner opens them (W5): the
-				// at-bottom auto-expand would pop the form over the teaching.
+				// Teach checks stay collapsed until opened; auto-expand would pop the form over the teaching.
 				if (requiresRevealRef.current && !revealedRef.current) return;
 				setExpanded(true);
 				void scrollToBottom();
@@ -2814,24 +2240,16 @@ export function DockOverlay({
 		return () => el.removeEventListener("scroll", onScroll);
 	}, [scrollRef, scrollToBottom]);
 
-	// The settled block height (gradient excluded), offered to the spacer.
-	// Only ever called with NATURAL heights — never the animated mid-morph
-	// value (the iso effect's getAnimations guard wraps every call).
+	// Only ever called with natural heights, never a mid-morph value.
 	const measureBlock = () => {
 		const b = blockRef.current;
 		if (b) offer(b.getBoundingClientRect().height);
 	};
 
-	// The opening variant of a session appears instantly — the fade/rise is
-	// reserved for mid-session transitions.
+	// The opening variant appears instantly; the fade is for mid-session transitions.
 	const initialModeRef = useRef(mode);
 
-	// Height morph: animate the shell from its previous height to its new one
-	// whenever the variant (chat ↔ question ↔ collapsed bar) changes. Typing
-	// growth keeps the same stateKey and is NOT animated.
-	// The fold's CONTENT fade (owner round, 2026-10-05): the shell height
-	// morphs, but the bar↔form content used to hard-swap. A WAAPI fade/rise
-	// on the toggle — no remount, so the question form's state survives.
+	// A fade on the fold toggle without a remount, so the question form's state survives.
 	const prevExpandedForFadeRef = useRef(expanded);
 	useIsoLayoutEffect(() => {
 		if (prevExpandedForFadeRef.current === expanded) return;
@@ -2841,20 +2259,14 @@ export function DockOverlay({
 			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
 	}, [expanded]);
-	// The height-morph key (components/dock-state-key.ts): the expanded
-	// term (the fold) belongs to EVERY docked variant — question AND
-	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
-	// never animates; the fold/unfold morphs like teaching always has.
+	// The expanded term belongs to every docked variant. Typing growth keeps the
+	// key and never animates.
 	useIsoLayoutEffect(() => {
 		const el = shellRef.current;
 		if (!el) return;
-		// The private controller owns only this shell's height animation. Late
-		// child layout can retarget an opening over its remaining original time;
-		// closing and ordinary typing retain their existing behavior.
 		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock);
 	});
-	// The width morph (adaptive question layout): AFTER the height morph has
-	// measured its natural target at the final width; same duration/easing.
+	// After the height morph has measured its natural target at the final width.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
 		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
@@ -2869,15 +2281,10 @@ export function DockOverlay({
 					<div ref={bodyRef}>
 					{setupCta}
 					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-md border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
-					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
-					    one-liners above the shell - right-aligned to where its corner
-					    rounding starts, truncated, no background, no container. A
-					    line dies when its card lands (visibleQueuedSteers). */}
+					{/* A line disappears when its card lands. */}
 					<QueuedSteersBody steers={queuedSteers} />
-					{/* The reading-thinking field (owner 2026-10-03): mounted while a
-					    teach-phase check waits — the same cue that collapses it. It
-					    claims dictated speech until the learner reveals the check
-					    (the dock reclaims then). Rides the check answer on submit. */}
+					{/* Mounted while a teach-phase check waits; it claims dictation until
+					    the check is revealed, then rides the check answer. */}
 					{pending && requiresReveal && (
 						<ReadingThinkingField
 							inputRef={readingInputRef}
@@ -2949,17 +2356,8 @@ export function DockOverlay({
 					</div>
 					</div>
 					</div>
-					{/* The scroll-down disc (moved here from the Conversation,
-					    owner refinement round 2026-09-24): anchored to the BLOCK's
-					    top edge — above the composer shell AND the stats row, in
-					    the gradient's transparent band — so it never overlaps
-					    any dock element. Because the anchor is the block itself
-					    (not the scroller's bottom), it rides every height change
-					    LIVE: typing growth, a pending question expanding the
-					    band, the 180ms fold morph. pointer-events-auto: the
-					    overlay is none by default. The isAtBottom/scrollToBottom
-					    context still reaches it — DockOverlay is a Conversation
-					    child. */}
+					{/* Anchored to the block's top edge so it rides every height change
+					    and never overlaps a dock element. */}
 					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
 				</div>
 			</div>

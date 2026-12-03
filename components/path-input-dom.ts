@@ -80,7 +80,7 @@ export function pathInputPoint(root: HTMLElement, offset: number): DOMPoint {
 	return { node: root, offset: root.childNodes.length };
 }
 
-/** Works without Range: useful in DOM test environments as well as real Selection. */
+/** Works without Range, as well as with a real Selection. */
 export function pathInputOffset(root: HTMLElement, node: Node, offset: number): number | null {
 	if (node !== root && !root.contains(node)) return null;
 	let total = 0;

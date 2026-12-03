@@ -3,54 +3,33 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { documentToMarkdown, type PdfPage } from "./pdf-markdown.ts";
 
-/**
- * PDF plumbing for the pdf-reader sub-agent — sources v0 (2026-09): Node
- * ports of the four pdf-reader skill scripts (pdf_info / pdf_extract /
- * pdf_search / pdf_render), on the user-chosen hybrid stack:
- *
- * - TEXT (info / extract / search): pdfjs-dist — pure JS, no native deps.
- *   extract and search read pdf-markdown's Markdown, so words and lines
- *   survive (the raw text items glued "lecture" + "Plants").
- * - RENDER: subagents/headless.ts uses the same pdfjs engine with
- *   @napi-rs/canvas (Skia), in-process — no browser needed.
- *
- * Doctrine (the skill's reading strategy, mirrored in the sub-agent's system
- * prompt): triage with pdf_info FIRST, then size-based strategy — short PDFs
- * render all pages, medium render flagged (math/image-heavy) pages, long
- * ones search for targeted lookups before reading anything at length.
- *
- * These are pure library functions — no model in sight. The pdf-reader
- * agent (pdf-reader.ts) drives them through its own tool loop.
- */
+// Text tools read pdf-markdown's Markdown, not raw pdfjs text items, so words and lines survive
+// (raw items glue neighbouring words together).
 
 export interface PdfPageInfo {
 	page: number;
 	text_length: number;
 	image_count: number;
-	/** Fraction of math-flavored chars — the render-this-page signal (port
-	 *  of the skill's unicode-range density heuristic). */
+	/** Fraction of math-flavored chars, 0–1; a high value means the page should be rendered. */
 	math_density: number;
 }
 
 export interface PdfInfo {
 	path: string;
 	page_count: number;
-	/** Mean chars/page — the size class the strategy branches on. */
+	/** Mean chars per page; the reader picks its strategy by it. */
 	mean_text_length: number;
 	pages: PdfPageInfo[];
 }
 
-/** Load the legacy pdfjs build (runs headless in plain node, no worker). */
+// The legacy build runs in plain Node without a worker.
 async function loadPdfjs() {
 	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
 	return pdfjs;
 }
 
-/** Standard-font data dir (live-smoke finding 2026-09-19: without it pdfjs
- *  warns and falls back on non-embedded standard fonts — Helvetica, Times…).
- *  The node side takes a plain filesystem path, shared by text and rendering.
- *  pdfjs checks endsWith("/") even on Windows: use a literal trailing slash,
- *  NOT path.sep ("\\" on Windows). Node fs accepts this path on every OS. */
+/** Without it pdfjs falls back on non-embedded standard fonts. pdfjs checks endsWith("/") even
+ *  on Windows, so the trailing slash is a literal "/", not path.sep. */
 export function standardFontsDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "standard_fonts") + "/";
 }
@@ -60,33 +39,28 @@ async function openDocument(filePath: string) {
 }
 
 type PdfLoadingTask = Pick<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentLoadingTask, "promise" | "destroy">;
-type PdfTaskLoader = (data: Uint8Array, signal?: AbortSignal) => PdfLoadingTask | Promise<PdfLoadingTask>;
 
 async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoadingTask> {
 	signal?.throwIfAborted();
 	const pdfjs = await loadPdfjs();
 	signal?.throwIfAborted();
-	// The legacy build in plain node runs on a main-thread fake worker (no
-	// workerSrc needed); teardown is the loading task's destroy().
-	// verbosity 0 = errors only — scanned PDFs (JBIG2 XObjects) otherwise
-	// flood the log with per-page warnings (live-smoke finding 2026-09-19).
+	// No workerSrc needed: the legacy build uses a main-thread fake worker. verbosity 0 = errors
+	// only, because scanned PDFs (JBIG2) otherwise flood the log with per-page warnings.
 	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
 }
 
 /** Open caller-owned bytes (pdfjs may transfer them). The caller owns task destruction. */
-export async function openPdfBytes(data: Uint8Array, signal?: AbortSignal, loadTask: PdfTaskLoader = loadBytes) {
+export async function openPdfBytes(data: Uint8Array, signal?: AbortSignal) {
 	signal?.throwIfAborted();
-	const loadingTask = await loadTask(data, signal);
+	const loadingTask = await loadBytes(data, signal);
 	let destruction: Promise<void> | undefined;
 	const destroy = () => destruction ??= Promise.resolve().then(() => loadingTask.destroy()).finally(() => {
 		signal?.removeEventListener("abort", onAbort);
 	});
 	const onAbort = () => { void destroy().catch(() => {}); };
 	try {
-		// Opening bytes is a cooperative checkpoint. pdfjs's Node fake worker
-		// can leave the loading promise pending and reject internally without
-		// a handler if destroyed between setup and readiness. Let it settle
-		// before destroying, and never expose the opened doc after cancellation.
+		// pdfjs's Node fake worker can leave the loading promise pending and reject unhandled if
+		// destroyed before it is ready, so let it settle first, and never expose the doc after cancellation.
 		const doc = await loadingTask.promise;
 		signal?.throwIfAborted();
 		signal?.addEventListener("abort", onAbort, { once: true });
@@ -100,7 +74,6 @@ export async function openPdfBytes(data: Uint8Array, signal?: AbortSignal, loadT
 	}
 }
 
-/** Concatenate a page's text items into a body string. */
 function itemsToText(items: unknown[]): string {
 	let out = "";
 	for (const it of items) {
@@ -112,7 +85,7 @@ function itemsToText(items: unknown[]): string {
 	return out;
 }
 
-/** Math-flavored char fraction — the skill's heuristic, verbatim ranges. */
+// Ranges ported from the PDF-reading skill's heuristic.
 function mathDensity(text: string): number {
 	let mathChars = 0;
 	for (const c of text) {
@@ -134,15 +107,13 @@ function mathDensity(text: string): number {
 	return mathChars / Math.max(text.length, 1);
 }
 
-/** Cheap validity probe: getDocument resolves only for parseable PDFs —
- *  no page walk, no text extraction (unlike pdfInfo). The reader's upfront
- *  unreadable-source gate; garbage files throw pdfjs's precise error. */
+/** Resolves only for parseable PDFs, without walking pages; garbage files throw pdfjs's precise
+ *  error. */
 export async function pdfProbe(filePath: string): Promise<void> {
 	const { task } = await openDocument(filePath);
 	await task.destroy();
 }
 
-/** pdf_info: page count + per-page triage signals. ALWAYS run first. */
 export async function pdfInfo(filePath: string): Promise<PdfInfo> {
 	const pdfjs = await loadPdfjs(); // OPS constant for the operator-list scan
 	const { doc } = await openDocument(filePath);
@@ -152,7 +123,6 @@ export async function pdfInfo(filePath: string): Promise<PdfInfo> {
 		const page = await doc.getPage(i);
 		const content = await page.getTextContent();
 		const text = itemsToText(content.items as unknown[]);
-		// count page images: paintImageXObject ops in the operator list
 		const ops = await page.getOperatorList();
 		let imageCount = 0;
 		for (const fn of ops.fnArray) {
@@ -205,45 +175,34 @@ function isAbortError(error: unknown): boolean {
 	return error instanceof Error && error.name === "AbortError";
 }
 
-/** Server-internal loading-task seam for lifecycle tests.
- * Both injected and default loaders use the same conversion and cleanup path. */
-export function createPdfConverter(loadTask: PdfTaskLoader = loadBytes) {
-	return async (data: Uint8Array, maxPages: number, options?: { signal?: AbortSignal }): Promise<PdfConversion> => {
-		const signal = options?.signal;
-		let opened: Awaited<ReturnType<typeof openPdfBytes>> | undefined;
-		let result: PdfConversion | undefined;
-		let failure: unknown;
-		try {
-			opened = await openPdfBytes(data, signal, loadTask);
-			signal?.throwIfAborted();
-			result = opened.doc.numPages > maxPages
-				? { kind: "too-long", pageCount: opened.doc.numPages }
-				: { kind: "converted", pages: await documentToMarkdown(opened.doc, undefined, signal) };
-		} catch (error) {
-			failure = error;
-		} finally {
-			try {
-				await opened?.task.destroy();
-			} catch (error) {
-				if (!signal?.aborted && !isAbortError(failure)) throw error;
-			}
-		}
-		// Also observe aborts arriving during final teardown. Never disguise
-		// cancellation as a corrupt PDF, even when destroy rejects on abort.
-		signal?.throwIfAborted();
-		if (isAbortError(failure)) throw failure;
-		return result ?? { kind: "unreadable" };
-	};
-}
-
-const defaultPdfConverter = createPdfConverter();
-
-/** An uploaded PDF's pages as Markdown (the notes import's door). The page
- * cap is checked before any page is read. Cancellation is cooperative: pdfjs's
- * Node fake worker cannot interrupt synchronous parsing/formatting. The promise
- * waits for opening/conversion and best-effort destruction, not a hard deadline. */
+/** The page cap is checked before any page is read. Cancellation is cooperative: pdfjs's Node
+ *  fake worker cannot interrupt synchronous parsing, so the promise waits for conversion and
+ *  best-effort destruction rather than a hard deadline. */
 export async function convertPdf(data: Uint8Array, maxPages: number, options?: { signal?: AbortSignal }): Promise<PdfConversion> {
-	return defaultPdfConverter(data, maxPages, options);
+	const signal = options?.signal;
+	let opened: Awaited<ReturnType<typeof openPdfBytes>> | undefined;
+	let result: PdfConversion | undefined;
+	let failure: unknown;
+	try {
+		opened = await openPdfBytes(data, signal);
+		signal?.throwIfAborted();
+		result = opened.doc.numPages > maxPages
+			? { kind: "too-long", pageCount: opened.doc.numPages }
+			: { kind: "converted", pages: await documentToMarkdown(opened.doc, undefined, signal) };
+	} catch (error) {
+		failure = error;
+	} finally {
+		try {
+			await opened?.task.destroy();
+		} catch (error) {
+			if (!signal?.aborted && !isAbortError(failure)) throw error;
+		}
+	}
+	// Also observe aborts arriving during final teardown. Never disguise
+	// cancellation as a corrupt PDF, even when destroy rejects on abort.
+	signal?.throwIfAborted();
+	if (isAbortError(failure)) throw failure;
+	return result ?? { kind: "unreadable" };
 }
 
 /** A page's Markdown, or "" for a page with no text (the agent renders those). */
@@ -267,9 +226,7 @@ export interface PdfSearchHit {
 	context: string;
 }
 
-/** pdf_search: keyword/regex across all pages with context lines.
- *  pageTexts rides along so the agent can extract a hit's full page without
- *  a second pass (the skill pipelines `search → extract` the same way). */
+/** pageTexts lets the agent extract a hit's full page without a second pass. */
 export async function pdfSearch(
 	filePath: string,
 	query: string,
@@ -310,16 +267,4 @@ export async function pdfSearch(
 
 function escapeRegex(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Where rendered pages land (mirrors the skill's /tmp convention). */
-export function renderDir(filePath: string): string {
-	// FNV-1a short hash of the absolute path — stable per file, no deps.
-	const abs = path.resolve(filePath);
-	let h = 0x811c9dc5;
-	for (let i = 0; i < abs.length; i++) {
-		h ^= abs.charCodeAt(i);
-		h = Math.imul(h, 0x01000193) >>> 0;
-	}
-	return path.join("/tmp", `lh-pdf-${h.toString(16).padStart(8, "0")}`);
 }

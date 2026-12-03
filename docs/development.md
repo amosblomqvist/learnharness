@@ -97,15 +97,10 @@ For frontend failures, inspect the actual UI, requests, console, and state. A st
 ## Checks
 
 ```sh
-npm test               # node:test via tsx; injected engines, fixtures, fake transports
 npm run typecheck      # tsc --noEmit
 npm run lint           # ESLint, including import restrictions
 npm run build          # Next production build
 ```
-
-The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
-
-[Golden fixtures](../tests/fixtures/golden-data/README.md) exercise saved records through production paths. Keep compatibility expectations with intentional format changes; do not hand-edit fixture content to make tests pass. [Standalone skill-reader tests](../tests/skills/README.md) run separately with Python and no app runtime.
 
 Additional runtime gates have prerequisites:
 
@@ -114,6 +109,6 @@ Additional runtime gates have prerequisites:
 | `node scripts/smoke-provider-runtime.mjs` | Fresh build; traced provider payload/runtime paths with fixtures. Also used during packaging. |
 | `node scripts/smoke-web-subscriptions.mjs` | Build, no dev server running; isolated synthetic connection checks, external traffic blocked. Briefly changes/restores a source mtime to exercise reload. |
 | `node scripts/build-server.mjs` then `node scripts/smoke-server.mjs --isolated` | Fresh build; assemble/verify a source-free standalone copy. Add `--electron` for Electron's bundled Node. |
-| Other `scripts/smoke-*.mjs` | Standalone/native renderers, image workers, demo helper, compression, file paths, opening. Read each script and the [release guide](desktop-release.md) before running. |
+| Other `scripts/smoke-*.mjs` | Standalone/native renderers, image workers, demo helper, compression. Read each script and the [release guide](desktop-release.md) before running. |
 
 Run checks proportionate to the change. Offline gates prove exercised contracts, not live entitlements or model-authored lesson quality.

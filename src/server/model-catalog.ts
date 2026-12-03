@@ -1,21 +1,5 @@
-/**
- * The model catalog's server surface (model-control wave, 2026-09-12;
- * federated since the model-slots wave, 2026-09-20): pi-ai's catalog for
- * every KEYED provider, projected to client-safe DTOs for the picker (GET
- * /api/models), plus the validation gate for settings writes (PUT
- * /api/settings/* — the per-chat settings PUT is retired from the UI;
- * legacy records' per-chat overrides still resolve server-side).
- *
- * pi-ai owns ALL the data: the catalog (id/name/cost/context/modality/
- * thinkingLevelMap) and the per-model thinking truth
- * (getSupportedThinkingLevels / clampThinkingLevel). This module only
- * projects and validates — no second registry to drift out of sync.
- *
- * Federation: `getModels()` is called per keyed provider (federated, the
- * model-slots wave), so a provider appears in the picker exactly when its
- * key is present — piModels() in src/agent/models.ts owns the provider
- * set; nothing here changes.
- */
+// pi-ai owns all catalog and thinking-level data; this module only projects and validates,
+// so there is no second registry to drift. A provider appears exactly when its key is present.
 
 import { clampThinkingLevel, getSupportedThinkingLevels, type Api, type Model } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
@@ -38,7 +22,6 @@ function connectionModel(provider: string, id: string): Model<Api> | undefined {
 	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
 }
 function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
-import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { keyValue } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
@@ -63,21 +46,10 @@ import {
 	type ModelsSettings,
 } from "../core/settings.ts";
 
-/** The picker's client-safe model entry (contract: core/contracts/models.ts). */
 export type ModelDto = ModelCatalogEntry;
 
-/**
- * The conversation agents' resolved default (pure form — the strong slot
- * in, CatalogDefaults out; `catalogDefaults()` below is the fs wrapper).
- * PER-SESSION MODELS (owner, 2026-09-28): every session owns its model +
- * thinking level from birth, stamped verbatim from the strong slot — the
- * STRONG SLOT IS THE NEW-SESSION DEFAULT, and the resolve-time fallback
- * for legacy settings-less records. BYOK (owner, 2026-09-22): there is no
- * factory floor — when the strong slot names no model, the default is
- * NULL and the turn gate refuses with the 503 models_not_configured
- * envelope. An unset thinkingLevel resolves from DEFAULT_THINKING_ORDER at
- * engine build (reported as absent here).
- */
+// The strong slot is the new-session default and the fallback for records without settings.
+// Null when it names no model; there is no built-in default.
 export function catalogDefaultsFor(
 	strong: EffectiveSlot | null,
 ): CatalogDefaults | null {
@@ -90,16 +62,10 @@ export function catalogDefaultsFor(
 	};
 }
 
-/** The conversation agents' resolved default — what a settings-less chat
- *  runs: the strong slot, i.e. the birth-default for new sessions. */
 export function catalogDefaults(): CatalogDefaults | null {
 	return catalogDefaultsFor(effectiveSettings().models.strong);
 }
 
-/** Project the resolved per-role specs to the client DTO (pure — the
- *  settings UI's "Default: <actual pinned model>" caption reads this).
- *  BYOK (owner, 2026-09-22): an empty chain projects to NULL — the caption
- *  honestly shows "not configured", never a phantom default. */
 export function rolePinsFor(
 	models: Record<BackgroundModelRole, EffectiveModelSpec | undefined>,
 ): RolePins {
@@ -116,18 +82,11 @@ export function rolePinsFor(
 	return pins;
 }
 
-/** The background roles' RESOLVED pins: the user's agent-models
- *  override → tier slot → nothing — the same resolution the agent wiring
- *  uses (src/server/stores.ts effectiveSettings), so the caption can
- *  never drift from what actually runs. */
+// Same resolution the agent wiring uses, so the settings captions match what actually runs.
 export function catalogRolePins(): RolePins {
 	return rolePinsFor(effectiveSettings().agent.models);
 }
 
-/** The three slot tiers' RESOLVED pins — effectiveSettings().models
- *  verbatim: the same resolution the engine wiring uses, so the Models
- *  settings page's captions cannot drift from what actually runs. NULL
- *  per tier that holds no model. */
 export function catalogSlots(): SlotPins {
 	const slots = effectiveSettings().models;
 	const pins = {} as SlotPins;
@@ -144,10 +103,6 @@ export function catalogSlots(): SlotPins {
 	return pins;
 }
 
-/** The providers surface (model slots wave, 2026-09-20): one row per
- *  plain-key model provider (core/auth-keys.ts's pi-ai-derived table),
- *  with keyPresent read env-wins through the keys seam, fresh per call —
- *  saving a key immediately federates the provider into the picker. */
 export function catalogProviders(): CatalogProvider[] {
 	piModels();
 	return AUTH_PROVIDER_KEYS.map((p) => ({
@@ -158,22 +113,17 @@ export function catalogProviders(): CatalogProvider[] {
 		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
 		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
 		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
-		// The custom endpoint: a row only when usable (base URL set). keyPresent
-		// reflects usability, not key presence (keyless local servers are allowed).
+		// keyPresent means usable here: keyless local servers are allowed.
 		...(customProviderUsable(effectiveSettings().customProvider)
 			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
 			: []),
 	]).sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** The providers whose key is present — the picker federates exactly
- *  these (a keyless provider's models are unreachable by design; the
- *  Keys page is the discovery surface, same discipline as search). */
 function keyedProviderIds(): Set<string> {
 	return new Set(catalogProviders().filter((p) => p.keyPresent).map((p) => p.id));
 }
 
-/** Project one catalog model to the client DTO. */
 export function toModelDto(model: Model<Api>): ModelDto {
 	return {
 		id: model.id,
@@ -193,14 +143,8 @@ export function toModelDto(model: Model<Api>): ModelDto {
 	};
 }
 
-/** The live-limits index (context-meter amendment, owner 2026-09-23):
- *  provider:id → contextWindow from pi's catalog, over the SAME keyed
- *  providers the picker federates. Native CLI aliases are excluded:
- *  only a session-specific CLI report can provide their denominator.
- *  For other models the stats-bar join holds /api/models' copy,
- *  and the activity feed (observability.ts) resolves job limits
- *  server-side through this. No hardcoded fallback exists anywhere:
- *  a model missing here reads limit-null (usage-only, honest render). */
+// provider:id → contextWindow. CLI aliases are excluded: only a session's own CLI report knows
+// their window. There is no fallback; a missing model has no known limit.
 export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
@@ -214,10 +158,6 @@ export function catalogContextLimits(): Map<string, number> {
 	return index;
 }
 
-/** The full picker payload: every model of every configured provider
- *  (sorted by provider then id — stable, diff-friendly) + the config
- *  defaults a settings-less chat runs + the background roles' resolved
- *  pins (the settings UI's per-role default captions). */
 export function modelCatalog(): ModelCatalogResponse {
 	const keyed = keyedProviderIds();
 	const models = piModels()
@@ -236,17 +176,10 @@ export function modelCatalog(): ModelCatalogResponse {
 	};
 }
 
-/** One validated outcome for a settings write. */
 export type SettingsValidation =
 	| { ok: true }
 	| { ok: false; error: string; supported?: ThinkingLevel[] };
 
-/** Validate a picker write against the catalog (the settings route's gate).
- *  `settings` is replace-whole: absent fields mean "config default".
- *  - model: provider must be configured, id must exist in its catalog.
- *  - thinkingLevel: must be in the resolved model's supported list —
- *    the model the picker writes against (settings.model, else config's
- *    prober/teacher pin; one controller, so the two specs share it). */
 export function validateChatSettings(settings: ChatSettings): SettingsValidation {
 	const providers = connectionProviderIds();
 	if (settings.model) {
@@ -258,20 +191,12 @@ export function validateChatSettings(settings: ChatSettings): SettingsValidation
 			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
 		}
 	}
-	// BYOK interlude (owner, 2026-09-22): thinking levels NEVER reject a
-	// write — a model swap with a pinned level JUST WORKS. The WRITE clamps
-	// the pin to the new model's nearest supported level (clampChatLevel
-	// below, applied by the routes) and stores the clamped result; a bare
-	// level with no model anywhere rides unchecked and clamps against
-	// whatever the chain later holds at engine build.
+	// Thinking levels never reject a write; the routes clamp them (clampChatLevel).
 	return { ok: true };
 }
 
-/** Validate introduced/replaced model selections, not unchanged saved pins.
- * A disconnected subscription loses its available catalog, but its stored
- * selections must not prevent repairing another slot or editing thinking.
- * Only the SAME slot's provider+id can pass through; runtime admission stays
- * separate. Callers without a stored section retain strict catalog checking. */
+// Unchanged saved pins skip the catalog check: a disconnected subscription loses its catalog,
+// but its stored selection must not block editing other slots.
 export function validateModelsSettings(settings: ModelsSettings, stored?: ModelsSettings): SettingsValidation {
 	for (const name of MODEL_SLOTS) {
 		const slot = settings[name];
@@ -295,31 +220,19 @@ function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: strin
 			return { ok: false, error: `No model "${id}" in the ${provider} catalog` };
 		}
 	}
-	// BYOK interlude (owner, 2026-09-22): the supported-level verdict is
-	// DEAD — a slot write with a pinned level never rejects; the WRITE
-	// clamps the level to the model's nearest supported (clampModelsLevels
-	// below, applied by the route) and stores the clamped result.
+	// Levels never reject; the route clamps them (clampModelsLevels).
 	return { ok: true };
 }
 
-// ─── clamp-on-write (owner ruling, interlude 2026-09-22) ─────────────────────
-// A model swap with a pinned thinking level must JUST WORK: the pin
-// translates to the new model's nearest supported level — pi's
-// clampThinkingLevel, the SAME translation piEngineForSpec applies at
-// runtime — and the clamped value is what lands in the record. The
-// server is the truth: the record shows the clamped level after write.
+// A model swap keeps a pinned thinking level by clamping it to the new model's nearest supported
+// level, the same clamp the engine applies at runtime, and saving the clamped value.
 
-/** Clamp one level against one model. Preserve the preference when metadata
- *  is unavailable for an unchanged saved pin; runtime clamps after reconnect. */
+// Without model metadata the level is kept; runtime clamps after reconnect.
 function clampLevelFor(provider: string, id: string, level: ThinkingLevel): ThinkingLevel {
 	const model = connectionModel(provider, id);
 	return model ? clampThinkingLevel(model, level) : level;
 }
 
-/** The models-section write's level translation: every slot's pinned
- *  thinkingLevel clamps against THE SLOT'S OWN model (the parser requires
- *  a model on every slot write — owner, 2026-09-22). Pure: catalog in,
- *  clamped section out; the route applies it after validation. */
 export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const name of MODEL_SLOTS) {
@@ -336,11 +249,7 @@ export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
 	return out;
 }
 
-/** The chat-section write's level translation: a pinned thinkingLevel
- *  clamps against the body's own model, else the record's resolved strong
- *  slot (the conversation chain's fallback — what a settings-less chat
- *  would run). No model anywhere → rides unchecked (runtime clamps at
- *  engine build; the turn gate refuses the model-less chat anyway). */
+// Clamps against the body's model, else the strong slot; with neither, the runtime clamps later.
 export function clampChatLevel(settings: ChatSettings, strong: EffectiveSlot | null): ChatSettings {
 	if (settings.thinkingLevel === undefined) return settings;
 	const provider = settings.model?.provider ?? strong?.provider;

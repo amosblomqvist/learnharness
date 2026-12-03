@@ -3,10 +3,6 @@ import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
 import { buildEnv, type Download, managedPython, moveIntoPlace, output, PYTHON_DIR, shortDigest } from "./common.ts";
 
-/** Voice cloning, in two pieces: the ZONOS3-Mini env from python/zonos-requirements.lock (with
- *  ZONOS3-Mini's own packages from python/wheels; mlx-whisper times the words), and the three
- *  GGUFs embedding mode needs, downloaded at a pinned commit into runtime/zonos/. */
-
 export type ZonosModelPin = { revision: string; files: readonly Download[] };
 export type ZonosPin = { python: string; envBytes: number; model: ZonosModelPin };
 
@@ -28,7 +24,7 @@ export function zonosEnvPiece(pin: ZonosPin): Piece {
 			moveIntoPlace(target, ctx.paths.zonosEnv);
 		},
 		async verify(p) {
-			// What narration uses: the MLX engine and scheduler, the speaker plan, and Whisper for word times.
+			// What narration imports.
 			return (await output(p.zonosPython, ["-I", "-c", "import zonos3_mlx.engine, zonos3_mlx.scheduler, zonos3.tts.plan, mlx_whisper"], p)) !== null;
 		},
 	};

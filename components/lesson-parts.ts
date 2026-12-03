@@ -1,26 +1,12 @@
 import { derivePlanStatuses, phaseTimeline, teachStepIndex, type PlanTree } from "@/src/core";
 import { planSteps, type PlanStep } from "@/components/plan-steps";
 
-/**
- * A lesson cut into parts, so it reads as pages instead of one long scroll:
- * Getting started (the probing), the Plan, then one part per plan step.
- *
- * The cuts follow the same events the phase fold and the plan statuses read
- * (src/core/phases.ts, contracts/plan.ts), so the pages always agree with the
- * progress bar:
- * - Plan starts at the probe-handoff marker (the old "Planning" divider), or
- *   right after the message whose probe_done ended the probing.
- * - A step starts where the teacher asks the first question tagged with that
- *   step (its prediction question). Consecutive questions on the same step
- *   stay on one page; nodeIds missing from the latest plan move nothing.
- * - A cut inside an assistant message falls on the provider step that made
- *   the call (the teachStepIndex rule), so the text the teacher wrote just
- *   before the question moves to the new page with it.
- * - A cut at the start of a teacher reply takes the learner's message just
- *   before it along: what you said and the reply to it stay on one page.
- *
- * Pure: no React, no DOM.
- */
+// Cuts follow the same events the phase fold and plan statuses read, so pages agree with the progress bar:
+// - Plan starts at the probe-handoff marker, or right after the message whose probe_done ended probing.
+// - A step starts at the first question tagged with it; nodeIds missing from the latest plan move nothing.
+// - A cut inside an assistant message falls on the provider step that made the call, so the text written
+//   just before the question moves with it.
+// - A cut at the start of a teacher reply takes the learner's message just before it along.
 
 export type PartKind = "start" | "plan" | "teach" | "step";
 

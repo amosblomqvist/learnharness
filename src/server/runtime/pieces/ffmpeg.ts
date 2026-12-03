@@ -3,8 +3,6 @@ import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
 import { type Download, moveIntoPlace, output } from "./common.ts";
 
-/** ffmpeg and ffprobe: static arm64 builds with libass, for captions and joins. */
-
 export type FfmpegPin = { version: string; ffmpeg: Download; ffprobe: Download };
 
 export function ffmpegPiece(pin: FfmpegPin): Piece {

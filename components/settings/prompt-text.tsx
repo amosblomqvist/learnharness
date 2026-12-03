@@ -24,7 +24,6 @@ export function PromptText({ text, preview, fieldRef, onChange, busy }: {
 		if (!field || preview) return;
 		const sync = () => syncGutter(field);
 		sync();
-		if (typeof ResizeObserver === "undefined") return;
 		// Observe the content box so the mirror follows scrollbar width too.
 		const observer = new ResizeObserver(sync);
 		observer.observe(field);

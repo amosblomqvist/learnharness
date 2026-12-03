@@ -1,5 +1,5 @@
 /**
- * Import the demo dependency graph from ONLY a standalone payload. With --browser,
+ * Import the demo dependency graph from only a standalone payload. With --browser,
  * also drive the packaged app's own --browser-service (never system Chrome).
  * No server, model, keys, installed app UI, or production diagnostic route needed.
  *
@@ -178,7 +178,7 @@ async function browserProbe(puppeteer) {
 		page.on("pageerror", (err) => failures.push(String(err)));
 		page.on("requestfailed", (req) => failures.push(`failed request: ${req.url()}`));
 		// Import the actual production functions, not an independently implemented
-		// isolation recipe. Payload-only import tracing was checked separately.
+		// isolation recipe.
 		const { tsImport } = await import("tsx/esm/api");
 		const { loadIsolatedPage, runDemoOnPage } = await tsImport("../src/agent/subagents/headless.ts", import.meta.url);
 		const cleanup = await loadIsolatedPage(page, '<!doctype html><meta charset="utf-8"><button id="increment">Increment</button><output id="count">0</output><script>document.querySelector("#increment").onclick = () => { document.querySelector("#count").textContent = "1"; };</script>');

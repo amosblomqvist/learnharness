@@ -1,98 +1,48 @@
-/**
- * THE VIEW MODEL (Wave D, owner-approved 2026-09-26): the client's transcript
- * view — native record messages (+ the live turn's working messages) grouped
- * into today's exact render shape. The golden master is the pre-Wave-D UI
- * (owner fork 1): everything the agent produces is ONE continuous document
- * per run — step separators between the loop's steps, artifact and answered
- * cards inline, the teacher's reaction continuing below an answered quiz.
- *
- * This is the grouping canon of the deleted server-side projection
- * (core/projection.ts, Wave B), moved client-side, app-owned, with zero AI-SDK
- * types — plus the LIVE-TURN layer the projection never had: mid-turn tool
- * execution states (input-streaming → input-available/output-error/output),
- * so the dock mounts only after a call clears the validation boundary
- * (tool_execution_end) and the shimmer names the running activity.
- *
- * GROUPING RULE: one assistant view message per GROUP — consecutive assistant
- * + toolResult messages, bounded by user/marker messages; toolResults attach
- * to the tool part of their call (searching backward — an answered quiz's
- * result lands on the part that asked it, even turns later); a group's id is
- * its FIRST assistant message's id.
- *
- * Plan blocks: a plan-block marker has no message of its own — its data part
- * splices into the preceding assistant group, IN FLOW right after the last
- * successful plan_init call (the presentation moment).
- *
- * Question tools on the wire (owner fork 2): the agent's closing
- * tool_execution_end carries the in-memory "Question posed" placeholder —
- * projectView IGNORES clean question executions (the part stays
- * input-available; the learner's answer arrives as a real toolResult). The
- * placeholder never persists, so settled records never see it.
- *
- * Pure and deterministic: client-safe (no node deps), same input → same view.
- */
+// Client-safe: no node deps.
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { isOldPluginJobMarker, modelSolutionForConclude, oldPluginHistory, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
+import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText } from "./native-messages.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 
-/** One projected transcript part consumed by host renderers and phase/input
- * scanners. type selects the part vocabulary; common fields are optional
- * because text, tools and data parts carry different payloads. Additional
- * fields remain unknown through the index signature and require narrowing. */
 export interface LhViewPart extends Record<string, unknown> {
 	type: string;
 	id?: string;
 	text?: string;
 	state?: string;
 	toolCallId?: string;
-	/** Native location, retained across display grouping (client-only). */
+	// Location in the native record, kept across display grouping.
 	sourceMessageId?: string;
 	sourceContentIndex?: number;
 	input?: unknown;
 	output?: unknown;
 	rawInput?: unknown;
 	errorText?: string;
-	/** Native result retained for readable fallbacks. */
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 	data?: unknown;
 }
 
-/** A view message: user (bubble) or assistant (one continuous run). */
 export interface LhViewMessage {
 	id: string;
 	role: "user" | "assistant";
 	parts: LhViewPart[];
-	/** The subagentResult meta the steer cards read (marker details). */
 	metadata?: unknown;
 }
 
-/** A tool call's live execution outcome (from tool_execution_end). */
 export interface LiveExecution {
 	isError: boolean;
-	/** The clean result's details payload (the card's output). */
 	output?: unknown;
-	/** The failure text (output-error parts). */
 	errorText?: string;
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 }
 
-/** The live turn's execution layer, maintained by the session hook. */
 export interface LiveTurnState {
-	/** toolCallId → its execution outcome seen so far. */
 	executions: ReadonlyMap<string, LiveExecution>;
-	/** True while the turn runs — calls with no execution yet render
-	 *  input-streaming (the shimmer); settled dangling calls render
-	 *  input-available (the dock mounts from the record). */
 	inFlight: boolean;
-	/** Ids of the messages THIS consume is streaming (optimistic round 3,
-	 *  2026-10-02): an arrived-but-empty streaming message projects one
-	 *  empty reasoning part — the thinking row — so the placeholder's
-	 *  handoff is seamless; settled empty messages stay hidden. */
+	// Messages being streamed this turn; only these may render live.
 	streamingIds: ReadonlySet<string>;
 }
 
@@ -100,7 +50,6 @@ function textPart(text: string): LhViewPart {
 	return { type: "text", text, state: "done" };
 }
 
-/** The result a tool part should show, from a native toolResult. */
 function applyResult(part: LhViewPart, result: ToolResultMessage): void {
 	part.result = { content: result.content, details: result.details, isError: result.isError };
 	if (result.isError) {
@@ -114,7 +63,6 @@ function applyResult(part: LhViewPart, result: ToolResultMessage): void {
 	}
 }
 
-/** Does this assistant group carry a successful plan_init (the splice target)? */
 function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 	let idx = -1;
 	parts.forEach((p, i) => {
@@ -125,8 +73,10 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 	return idx;
 }
 
-/** Project the native record (+ live turn working list) into the client's
- *  view messages. Pure: the same input always projects to the same list. */
+/**
+ * Consecutive assistant and toolResult messages form one assistant view message (id of its first message);
+ * user and marker messages split groups.
+ */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
 	const out: LhViewMessage[] = [];
 	// Output calls become text rather than tool parts, so read settled
@@ -138,22 +88,14 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 	}
 
-	// Old plugin calls and their results are not shown (never bound to a
-	// part either, not even a reused id's).
-	const oldPlugin = oldPluginHistory(messages);
-
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
 		return last && last.role === "assistant" ? last : undefined;
 	};
 	const findToolPart = (result: LhMessage & ToolResultMessage): LhViewPart | undefined => {
 		for (let i = out.length - 1; i >= 0; i--) {
-			// NEWEST-FIRST part scan within a group (the Lacan heal, 2026-10-04):
-			// a result pairs with the most RECENT call carrying its id. Unique
-			// ids (the uniquifier guarantees them for new turns) make scan order
-		// irrelevant; for legacy duplicate-id records (DeepSeek's per-response
-		// `call_0`) this routes each answer to its own call instead of letting
-		// a later result overwrite an earlier question's card.
+			// Newest first: legacy records can reuse a call id (DeepSeek's per-response `call_0`),
+			// and each result must pair with the most recent call carrying it.
 			const parts = out[i]!.parts;
 			for (let p = parts.length - 1; p >= 0; p--) {
 				const part = parts[p]!;
@@ -164,11 +106,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		return undefined;
 	};
 
-	// The active compaction (owner round 14): the fold emits the CUT
-	// DIVIDER — the longer, at-the-seam marker — immediately BEFORE the
-	// first kept message, so the transcript shows exactly where history
-	// was summarized away. Everything before it stays visible to the
-	// user (full history is never hidden); only the MODEL's context jumps.
+	// The cut divider goes right before the first kept message; earlier history stays visible to the user.
 	const compaction = activeCompactionOf(messages);
 
 	for (const m of messages) {
@@ -205,31 +143,18 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 		}
 
 		if (role === "toolResult") {
-			if (oldPlugin.results.has(m)) continue;
 			applyResultTo(findToolPart(m as LhMessage & ToolResultMessage), m as ToolResultMessage);
 			continue;
 		}
 
 		if (role === "assistant") {
 			const assistant = m as AssistantMessage;
-			// OWNER RULING (2026-09-26): reasoning ALWAYS renders above the
-			// message it belongs to. Providers emit trailing reasoning tokens
-			// (GLM fires a final reasoning burst after the answer), which
-			// lands the thinking block AFTER the text in the persisted
-			// content — presenting arrival order verbatim put the reasoning
-			// UNDER the message. The view canon owns presentation order:
-			// stable-partition each assistant message, reasoning parts first
-			// (their own order kept), then everything else.
+			// Reasoning always renders first: some providers (GLM) emit reasoning after the answer.
 			const rest: LhViewPart[] = [];
 			const reasoning: LhViewPart[] = [];
 			let textN = 0;
 			let reasoningN = 0;
-			// LIVE IS POSITIVE EVIDENCE (owner, 2026-10-05): a call renders
-			// live ONLY when its own message is streaming THIS turn — session
-			// busyness alone can never resurrect a settled call (the practice
-			// bug: a thinking submission flipped the POSE turn's problem call
-			// back to a spinner mid-transcript; live cards belong at the
-			// bottom, and this gate is what puts them there by construction).
+			// A call renders live only if its own message is streaming; session busyness must not revive settled calls.
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
 			for (const [contentIndex, block] of assistant.content.entries()) {
 				if (block.type === "text") {
@@ -237,15 +162,13 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				} else if (block.type === "thinking") {
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {
-					if (oldPlugin.calls.has(`${m.id}:${contentIndex}`)) continue;
 					const part = toolPartOf(block, live, streamingMessage);
 					if ((QUESTION_TOOLS as readonly string[]).includes(block.name)) {
 						part.sourceMessageId = m.id;
 						part.sourceContentIndex = contentIndex;
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
-						// Failed/aborted generations never execute their calls;
-						// the provider error/abort UI already owns that outcome.
+						// Failed/aborted generations never execute their calls; the error/abort UI covers them.
 						if (assistant.stopReason === "error" || assistant.stopReason === "aborted") continue;
 						const error = outputErrors.get(block.id);
 						if (error) applyResult(part, error);
@@ -257,13 +180,10 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
 							}
 						}
-						// No live tool card or acknowledgement: this channel is
-						// ordinary prose, including while its arguments stream.
+						// Rendered as prose, never as a tool card, even while its arguments stream.
 						continue;
 					}
-					// The conclusion's reveal join (owner round, 2026-10-05): the
-					// hero of a conclude card is the modelSolution committed at POSE
-					// time — a record fold, enriched here so the card renders pure.
+					// The conclude card shows the model solution committed when the problem was posed.
 					if (block.name === PRACTICE_CONCLUDE_TOOL) {
 						part.reveal = modelSolutionForConclude(messages, block.id);
 						part.problemInput = problemInputForConclude(messages, block.id);
@@ -273,14 +193,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			}
 			const parts: LhViewPart[] = [...reasoning, ...rest];
 			if (parts.length === 0) {
-				// An arrived-but-silent STREAMING message (owner, optimistic
-				// round 3, 2026-10-02): the turn's first applied event can
-				// carry empty content — project ONE empty reasoning part so
-				// the message's ARRIVAL renders the thinking row (chat.tsx's
-				// Reasoning isStreamings the last part: the same spinner +
-				// shimmer as the placeholder it replaces — the handoff is
-				// seamless and the two can never double). Settled empty
-				// messages stay hidden (presentation-only).
+				// An empty streaming message shows one empty reasoning part, so the thinking row
+				// takes over from the placeholder seamlessly. Settled empty messages stay hidden.
 				if (live?.streamingIds.has(m.id)) {
 					parts.push({ type: "reasoning", id: `${m.id}-r0`, text: "", state: "done" });
 				} else {
@@ -289,7 +203,6 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			}
 			const group = lastAssistant();
 			if (group) {
-				// Same group: the step separator renders between the steps.
 				group.parts.push({ type: "step-start", sourceMessageId: m.id }, ...parts);
 			} else {
 				out.push({ id: m.id, role: "assistant", parts: [{ type: "step-start", sourceMessageId: m.id }, ...parts] });
@@ -301,23 +214,11 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	return out;
 }
 
-/** The dock-owned tools: question tools (client-owned results — the dock
- *  mounts on the dangling call) and the practice pose (its ack is FINAL —
- *  details: null, never replaced — and the card + dock read the call's
- *  input; the placeholder must never flip the part to output-available).
- *  PRACTICE (2026-10-04): problem joins the placeholder fork; conclude is
- *  a NORMAL tool part (its result acks with no payload, details null —
- *  but the ConcludeCard reads the call's input, and output-available with
- *  output undefined renders fine). */
+// Tools whose clean result is a details-null placeholder; their cards read the call's input instead.
 function isPlaceholderResultTool(name: string): boolean {
 	return (QUESTION_TOOLS as readonly string[]).includes(name) || name === "problem";
 }
 
-/** A tool call block → its view part, with the live execution layer.
- * `streamingMessage` — POSITIVE EVIDENCE (owner, 2026-10-05): this call's
- * own message is streaming THIS turn. The input-streaming shimmer keys on
- * it, never on session busyness: a call from a settled message can never
- * render live, whatever else is running. */
 function toolPartOf(
 	block: { id: string; name: string; arguments?: unknown },
 	live: LiveTurnState | undefined,
@@ -333,26 +234,18 @@ function toolPartOf(
 	if (exec) {
 		if (exec.result) part.result = exec.result;
 		if (exec.isError) {
-			// An invalid call NEVER becomes input-available — the dock's mount
-			// gate keys on the clean execution end (the live modal-realism
-			// crash: a malformed quiz must never mount).
+			// An invalid call must never become input-available, or the dock mounts a malformed quiz.
 			part.state = "output-error";
 			part.rawInput = block.arguments;
 			part.errorText = exec.errorText ?? "The tool call failed.";
 		} else if (isQuestion) {
-			// Fork 2: the clean "Question posed" placeholder is IGNORED —
-			// question tools are client-owned; the dock mounts on the clean
-			// end, the answer arrives as a real toolResult.
+			// Ignore the "Question posed" placeholder; the real answer arrives later as a toolResult.
 			part.state = "input-available";
 		} else {
 			part.state = "output-available";
 			part.output = exec.output;
 		}
 	} else {
-		// No execution yet: live ONLY on positive evidence — the call's own
-		// message is streaming this turn (its arguments may literally be
-		// mid-write). Anything else is a dangling call from a settled
-		// message — the dock's pending state, never a shimmer.
 		part.state = streamingMessage ? "input-streaming" : "input-available";
 	}
 	return part;
@@ -360,38 +253,21 @@ function toolPartOf(
 
 function applyResultTo(part: LhViewPart | undefined, result: ToolResultMessage): void {
 	if (part) {
-		// Fork 2 (owner, Wave D): the clean "Question posed" placeholder
-		// (details: null — tool-execute questionResult) is client-owned
-		// question territory. The dock mounts on the dangling call; the
-		// AnsweredCard renders only the learner's REAL answer (details set).
-		// Flipping the part to output-available on the placeholder would hand
-		// AnsweredCard a null and crash the render (the live crash, 2026-09-26).
 		const tool = part.type.startsWith("tool-") ? part.type.slice("tool-".length) : part.type;
 		const isQuestion = isPlaceholderResultTool(tool);
 		if (!result.isError && isQuestion && result.details == null) {
-			// The placeholder fork (fork 2) stands: the clean pose/ask ack carries
-			// no card data — NEVER output-available. But the call IS settled
-			// (the practice bug, 2026-10-05: this early-return left the part on
-			// whatever toolPartOf guessed, which mid-turn resurrected a settled
-			// problem as a live spinner). input-available is the settled truth:
-			// the ProblemCard reads the call's input, the dock keys on the
-			// native fold — neither wants the ack's (null) payload.
+			// Must not become output-available (cards would get a null payload and crash), but the call is
+			// settled, so set input-available explicitly rather than leaving a live state.
 			part.state = "input-available";
 			return;
 		}
 		applyResult(part, result);
 	}
-	// A result with no visible part (e.g. a call whose assistant message
-	// rendered nothing) is dropped from the view — the record keeps it.
 }
 
-/** A marker's projected message (handoff/steers) or splice (plan block). */
 function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 	switch (marker.customType) {
 		case "graph-context": {
-			// The session's map context (owner, 2026-10-04): user-side —
-			// a minimal collapsible card ABOVE the first user message;
-			// never a text bubble (scaffolding, like the thinking card).
 			out.push({
 				id: marker.id,
 				role: "user",
@@ -408,7 +284,6 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "subagent-steer": {
-			if (isOldPluginJobMarker(marker as LhMessage)) return; // old plugin worker results are not shown
 			const meta = marker.details as SubagentResultMeta;
 			const artifact = marker.details as {
 				kind: SubagentArtifactData["kind"];
@@ -431,7 +306,6 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "subagent-abort": {
-			if (isOldPluginJobMarker(marker as LhMessage)) return; // old plugin worker results are not shown
 			const meta = marker.details as SubagentResultMeta & { aborted: true };
 			out.push({
 				id: marker.id,
@@ -442,10 +316,6 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "practice-thinking": {
-			// The learner's working trace / committed answer (practice
-			// sessions): a user-side card keyed on the structured details
-			// (problemCallId, commit, text) — the register lives in the card,
-			// not re-parsed from content.
 			out.push({
 				id: marker.id,
 				role: "user",
@@ -454,10 +324,7 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "practice-next": {
-			// The learner's explicit move-on signal (owner round 16): a compact
-			// centered system line — the mono-caps chrome register, not prose.
-			// The model reads the marker's content; the transcript never shows
-			// it (the label is chrome, single-sourced in the renderer).
+			// The marker's content is for the model; the renderer supplies the visible label.
 			out.push({
 				id: marker.id,
 				role: "user",
@@ -467,20 +334,13 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 		}
 		case "side-question":
 		case "side-question-told":
-			// Raw context entries do not split the teaching segment or render
-			// loud transcript pills. Its quiet speech-bubble reopens the saved
-			// conversation in the floating/docked companion.
+			// Context-only; these must not split the assistant group.
 			return;
 		case "problem-dismissed":
-			// UI-only (the ask-style dismissal): the synthesized conclude
-			// pair — which rides the NEXT input — carries the record's face.
+			// The synthesized conclude pair sent with the next input is what renders.
 			return;
 		case "compaction": {
-			// THE MOMENT DIVIDER (owner round 14): minimal centered small
-			// text at the compaction moment — where the user currently is
-			// (the marker appends at the record's tail). Clicking opens the
-			// full summary. The cut divider is emitted by the fold loop at
-			// the kept boundary (see projectView).
+			// Marks when compaction happened; the cut divider at the kept boundary comes from projectView.
 			out.push({
 				id: marker.id,
 				role: "user",
@@ -495,8 +355,7 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return;
 		}
 		case "plan-block": {
-			// No message of its own: splice into the preceding assistant
-			// group, IN FLOW after the last successful plan_init call.
+			// No message of its own: splice into the preceding assistant group after the last successful plan_init.
 			const group = out[out.length - 1];
 			if (!group || group.role !== "assistant") return;
 			const idx = lastSuccessfulPlanInit(group.parts);

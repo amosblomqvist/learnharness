@@ -7,7 +7,6 @@ const isFile = (f: unknown): f is PracticeFile => !!f && typeof f === "object" &
 	&& typeof (f as PracticeFile).name === "string" && ["pdf", "image", "text"].includes((f as PracticeFile).kind)
 	&& Number.isInteger((f as PracticeFile).pages) && typeof (f as PracticeFile).bytes === "number";
 
-/** Hand in uploaded work (staged files) and grade it. */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
 	let body: { files?: unknown } = {};
 	try { body = await request.json(); } catch { /* empty */ }

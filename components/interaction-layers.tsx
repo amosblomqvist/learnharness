@@ -66,8 +66,8 @@ export function isInteractionElementVisible(element: HTMLElement | null): elemen
 	if (!element?.isConnected) return false;
 	for (let node: HTMLElement | null = element; node; node = node.parentElement) {
 		if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false;
-		const style = node.ownerDocument.defaultView?.getComputedStyle?.(node);
-		if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") return false;
+		const style = getComputedStyle(node);
+		if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
 	}
 	return !element.matches(":disabled, [disabled], [aria-disabled='true'], input[type='hidden']");
 }
@@ -426,13 +426,9 @@ export function InteractionLayersProvider({ children }: { children: ReactNode })
 	return <LayersContext.Provider value={controller}>{children}</LayersContext.Provider>;
 }
 
-export function useOptionalInteractionLayers(): InteractionLayersController | null {
-	return useContext(LayersContext);
-}
-
 export function useInteractionLayers(): InteractionLayersController {
-	const controller = useOptionalInteractionLayers();
-	if (!controller) throw new Error("Interaction layers require InteractionLayersProvider in AppShell (or the test fixture)");
+	const controller = useContext(LayersContext);
+	if (!controller) throw new Error("Interaction layers require InteractionLayersProvider in AppShell");
 	return controller;
 }
 

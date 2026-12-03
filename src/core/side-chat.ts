@@ -1,24 +1,8 @@
 /**
- * SIDE QUESTIONS: #487's durable threads and quoted visible-lesson model
- * context, combined with #451's shared floating companion and selection.
- *
- * One explanation and its associated question share a tool-less helper
- * conversation. UI history lives in `ChatRecord.sideChats`; main requests
- * append every thread's newly observed exchanges to native history. Published
- * text never changes; later replies and continuations arrive as new entries.
- *
- * This module is the pure half: input validation, thread lookup, and the
- * side model's view of the lesson. The lesson is handed over as a QUOTED
- * DOCUMENT inside the first user turn, never as the model's own history —
- * a forked transcript reads the teacher's words as its own and gets
- * role-confused (the 2026-09-27 side-chat ideation finding).
- *
- * SPOILER RULE (owner, 2026-11-02): the open check (an answerable question
- * call with no result) and the active practice problem appear WITHOUT their
- * hidden half — no answer key, explanation, committed answer or model
- * solution. Answered checks and concluded problems appear in full.
- *
- * Browser-safe: pure logic + types, no node builtins.
+ * The lesson reaches the side model as a quoted document in the first user turn,
+ * never as its own history: a forked transcript reads the teacher's words as its
+ * own and gets role-confused. Spoiler rule: the open check and the active practice
+ * problem appear without their hidden half (key, explanation, committed answer, solution).
  */
 
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -31,10 +15,7 @@ import {
 	newMessageId,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
-	oldPluginHistory,
 	questionCallsOf,
-	SEND_TO_USER_TOOL,
-	sendToUserText,
 	userFacingTextOf,
 } from "./native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
@@ -45,11 +26,8 @@ import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData 
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 
-// ─── shared segment identity and main-agent history ──────────────────────────
-
-/** One explanation and its check share a thread. Native assistant steps and
- * tool traffic do not create new segments; a real learner input does. Side
- * conversation markers are neutral and never split their own source segment. */
+/** A real learner input starts a new segment; assistant steps, tool traffic and
+ * side-conversation markers do not. */
 function scanSideSegments(messages: readonly LhMessage[]) {
 	let segment: string | null = null;
 	const byMessage = new Map<string, string | null>();
@@ -70,9 +48,8 @@ export function sideSegmentId(messages: readonly LhMessage[], sourceMessageId?: 
 	return sourceMessageId ? segments.byMessage.get(sourceMessageId) ?? null : segments.current;
 }
 
-/** Native answer results do not break the continuous assistant view group.
- * Put one quiet entry at each segment boundary within that group, not merely
- * one at the group's end. The final entry is keyed by parts.length. */
+/** Native answer results don't break the assistant view group, so place an entry at
+ * each segment boundary inside it. The final entry is keyed by parts.length. */
 export function sideEntryPoints(messages: readonly LhMessage[], view: readonly LhViewMessage[]): ReadonlyMap<string, ReadonlyMap<number, string>> {
 	const { byMessage } = scanSideSegments(messages);
 	const forParts = (parts: readonly LhViewPart[]) => {
@@ -100,18 +77,16 @@ function replyState(message: SideChatMessage): string {
 	return message.pending ? "pending" : message.stopped ? "stopped" : message.error !== undefined ? "failed" : "complete";
 }
 
-/** Delivery watermarks live IN immutable native entries, not in a mutable
- * UI-thread cutoff. Recording text and its watermark is therefore one atomic
- * write. Full native history survives compaction, so these stay recoverable.
- * Legacy one-shot markers seed the same ledger without rewriting them. */
+/** Watermarks live in immutable native entries, so recording text and its watermark
+ * is one atomic write, and they survive compaction. */
 function sideDeliveryLedger(messages: readonly LhMessage[]) {
 	const delivered = new Map<string, Map<string, SideChatMessage>>();
 	const revisions = new Map<string, number>();
 	for (const message of messages) {
 		if (message.role !== "custom" || message.customType !== "side-question" || !message.details || typeof message.details !== "object") continue;
-		const details = message.details as { threadId?: unknown; updates?: unknown; snapshot?: unknown };
+		const details = message.details as { threadId?: unknown; updates?: unknown };
 		if (typeof details.threadId !== "string") continue;
-		const updates = details.updates ?? details.snapshot;
+		const updates = details.updates;
 		if (!Array.isArray(updates)) continue;
 		const thread = delivered.get(details.threadId) ?? new Map<string, SideChatMessage>();
 		for (const update of updates) {
@@ -125,10 +100,8 @@ function sideDeliveryLedger(messages: readonly LhMessage[]) {
 	return { delivered, revisions };
 }
 
-/** Capture only new raw text/status from ALL side conversations. The caller
- * supplies current helper snapshots, including in-flight text, at a main
- * model-request or dismissal boundary. No helper completion waits and no changes to prior entries.
- * `after` includes newly appended tool results, keeping their adjacency. */
+/** Captures only new text/status from all side conversations, never changing prior
+ * entries. `after` includes newly appended tool results, keeping their adjacency. */
 export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "sideChats">, after: readonly LhMessage[] = record.messages): LhMarkerMessage[] {
 	const { delivered, revisions } = sideDeliveryLedger(after);
 	const present = new Set(after.map((message) => message.id));
@@ -140,8 +113,8 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 			const old = previous?.get(message.id);
 			if (!old || old.text !== message.text || replyState(old) !== replyState(message)) changes.push({ threadId: thread.id, message, previous: old });
 		}
-		// An already-published partial may outlive its ephemeral run after a
-		// restart/save failure. Mark it incomplete once; never silently drop it.
+		// A published partial may outlive its run after a restart or save failure:
+		// mark it incomplete once, never drop it.
 		for (const old of previous?.values() ?? []) {
 			if (old.pending && !current.has(old.id)) changes.push({ threadId: thread.id, previous: old,
 				message: { ...old, pending: false, error: "Reply interrupted before completion", at: new Date().toISOString() } });
@@ -165,29 +138,21 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 		return {
 			id, role: "custom", customType: "side-question",
 			content: `Recorded learner–helper conversation update\nConversation: ${threadId}\n\n${quoted ? `${quoted}\n\n` : ""}${label}${kind}:\n${text}${status}\n\nEnd of recorded learner–helper conversation update.`,
-			// Store only the new suffix in the ledger too, not a growing full
-			// reply copy on every request. Old snapshot entries still decode.
+			// Store only the new suffix, not a growing full copy on every request.
 			details: { threadId, updates: [{ ...message, text, append: extendsPrevious === true }] }, display: false, timestamp: Date.parse(message.at) || 0,
 		};
 	});
 }
 
-// ─── limits ──────────────────────────────────────────────────────────────────
-
-/** The longest question the route accepts (characters). */
+/** Characters. */
 export const SIDE_QUESTION_MAX_CHARS = 8_000;
-/** At most this many attached quotes per question. */
 export const SIDE_QUOTES_MAX = 5;
-/** Each attached quote / anchor block is clipped to this many characters. */
+/** Characters, per quote or anchor block. */
 export const SIDE_QUOTE_MAX_CHARS = 4_000;
-
-// ─── input ───────────────────────────────────────────────────────────────────
 
 export class SideChatInputError extends Error {}
 
-/** One ask: a follow-up in an existing thread (threadId) OR the first
- *  question of a new thread (anchor) — or a RETRY of a thread's failed
- *  last answer (threadId + retry, no text). */
+/** A follow-up (threadId), a new thread (anchor), or a retry of a failed last answer (threadId + retry, no text). */
 export interface SideAskInput {
 	threadId?: string;
 	anchor?: SideChatAnchor;
@@ -197,7 +162,7 @@ export interface SideAskInput {
 	retry?: boolean;
 	/** Stable across an uncertain POST retry: never generate twice for one ask. */
 	requestId?: string;
-	/** Current unsubmitted working; reference context, not a submitted answer. */
+	/** Unsubmitted working: reference context, not a submitted answer. */
 	working?: string;
 }
 
@@ -207,8 +172,7 @@ function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-/** Validate the anchor shape; the server separately checks it points at
- *  real teacher prose in the record. */
+// The server separately checks the anchor points at real teacher prose.
 export function parseSideAnchor(raw: unknown): SideChatAnchor {
 	if (!raw || typeof raw !== "object") throw new SideChatInputError("anchor must be an object");
 	const a = raw as Record<string, unknown>;
@@ -226,7 +190,6 @@ export function parseSideAnchor(raw: unknown): SideChatAnchor {
 	};
 }
 
-/** Parse the ask route's body. Throws SideChatInputError on bad shapes. */
 export function parseSideAskInput(raw: unknown): SideAskInput {
 	if (!raw || typeof raw !== "object") throw new SideChatInputError("body must be an object");
 	const body = raw as Record<string, unknown>;
@@ -264,17 +227,10 @@ export function parseSideAskInput(raw: unknown): SideAskInput {
 	return { anchor: parseSideAnchor(body.anchor), text, quotes: quotes.map((q) => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...references };
 }
 
-/** Parse the window-state body ({open: boolean}). */
 export function parseSideOpenInput(raw: unknown): boolean {
 	const open = (raw as { open?: unknown } | null)?.open;
 	if (typeof open !== "boolean") throw new SideChatInputError("open must be a boolean");
 	return open;
-}
-
-// ─── threads ─────────────────────────────────────────────────────────────────
-
-export function newSideThreadId(): string {
-	return `side_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`;
 }
 
 export function newSideThread(anchor: SideChatAnchor, at = new Date().toISOString()): SideChatThread {
@@ -285,36 +241,6 @@ export function newSideQuestion(text: string, quotes: readonly string[], at = ne
 	return { id: newMessageId(), role: "user", text, ...(quotes.length > 0 ? { quotes: [...quotes] } : {}), at };
 }
 
-/** Is `partId` real, settled teacher prose in this record? The anchor's
- *  message must be a non-failed assistant message with that text part. */
-export function anchorPointsAtProse(messages: readonly LhMessage[], anchor: SideChatAnchor): boolean {
-	const message = messages.find((m) => m.id === anchor.messageId);
-	if (!message || message.role !== "assistant") return false;
-	const assistant = message as AssistantMessage;
-	if (assistant.stopReason === "pending") return false;
-	const suffix = anchor.partId.slice(`${anchor.messageId}-t`.length);
-	if (!/^\d+$/.test(suffix)) return false;
-	return Number(suffix) < textPartCount(assistant, failedOutputCallIds(messages));
-}
-
-/** How many `-t<n>` text parts projectView mints for this message: every
- *  text block (empty ones too), plus delivered send_to_user prose — the
- *  exact numbering rule of view.ts, so anchors agree with the rendering. */
-function textPartCount(assistant: AssistantMessage, failedOutputs: ReadonlySet<string>): number {
-	const failedGeneration = assistant.stopReason === "error" || assistant.stopReason === "aborted";
-	let n = 0;
-	for (const block of assistant.content) {
-		if (block.type === "text") n++;
-		else if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) {
-			if (failedGeneration || failedOutputs.has(block.id)) continue;
-			if (sendToUserText(block) !== undefined) n++;
-		}
-	}
-	return n;
-}
-
-// ─── the lesson document (the side model's view of the session) ─────────────
-
 function quizHeading(answer: QuestionAnswerData, tool: string): string {
 	if (tool === "probe") return "Probe";
 	if (tool === "recall") return "Recall question";
@@ -323,8 +249,6 @@ function quizHeading(answer: QuestionAnswerData, tool: string): string {
 	return answer.questionType === "predict" ? "Prediction question" : "Check question";
 }
 
-/** An ANSWERED question in full: options with the key, the learner's
- *  answer, the verdict and the explanation/committed answer. */
 function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<string, unknown> | undefined): string | null {
 	const answer = result.details as QuestionAnswerData | undefined;
 	if (!answer || typeof answer !== "object" || typeof answer.questionText !== "string") return null;
@@ -343,7 +267,7 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 	const correct = new Set(answer.correctIndices ?? []);
 	const isQuiz = answer.kind === "quiz";
 	if (answer.options && answer.options.length > 0) {
-		const letters = answeredOptionLetters(answer, input);
+		const letters = answeredOptionLetters(answer);
 		lines.push(
 			answer.options
 				.map((o) => {
@@ -361,14 +285,13 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 		lines.push(`Verdict: ${answer.correct ? "correct" : "incorrect"}.`);
 	}
 	if (typeof answer.confidence === "number") lines.push(`The learner's stated confidence: ${answer.confidence}%.`);
-	const thinking = answer.thinking ?? answer.note;
-	if (typeof thinking === "string" && thinking.trim()) lines.push(`*The learner's thinking:* ${thinking.trim()}`);
+	if (typeof answer.thinking === "string" && answer.thinking.trim()) lines.push(`*The learner's thinking:* ${answer.thinking.trim()}`);
 	if (answer.explanation) lines.push(`**Explanation shown to the learner:** ${answer.explanation}`);
 	if (answer.committed) lines.push(`**The teacher's committed answer, shown to the learner:** ${answer.committed}`);
 	return lines.join("\n\n");
 }
 
-/** An OPEN question: the learner-visible half only — never the key. */
+// The learner-visible half only, never the key.
 function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string): string | null {
 	if (!input || typeof input !== "object") return null;
 	const args = input as Record<string, unknown>;
@@ -378,8 +301,7 @@ function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string):
 	const details = typeof args.details === "string" ? args.details.trim() : "";
 	if (details) lines.push(details);
 	if (tool !== "explain" && tool !== "recall") {
-		// Saved calls can contain encoded fields (e.g. multiSelect: "true").
-		// Interpret the options and selection mode exactly as the dock does.
+		// Saved calls can contain encoded fields (multiSelect: "true"); parse exactly as the dock does.
 		const parsed = parseQuestionInput(tool, input);
 		if (parsed && "options" in parsed) {
 			const { options, optionOrder } = questionDisplayOptions(parsed.options, toolQuestionKind(tool), parsed.multiSelect === true, toolCallId);
@@ -392,7 +314,6 @@ function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string):
 	return lines.join("\n\n");
 }
 
-/** The practice pose: statement only. Open ⇔ it is the active problem. */
 function problemMarkdown(args: { statement?: unknown } | undefined, open: boolean): string | null {
 	const statement = typeof args?.statement === "string" ? args.statement.trim() : "";
 	if (!statement) return null;
@@ -401,13 +322,8 @@ function problemMarkdown(args: { statement?: unknown } | undefined, open: boolea
 		: `### Problem\n\n${statement}`;
 }
 
-/**
- * The lesson as one markdown document for the side model. Honors the
- * active compaction cut (retained tail, never its private summary).
- * An open assessment is preserved even before the cut. Teacher prose, learner text, practice
- * thinking, answered/open questions and practice problems render; other
- * tool traffic and scaffolding markers do not.
- */
+/** Honors the compaction cut (retained tail, never the private summary), but an
+ *  open assessment is kept even before the cut. */
 export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	const blocks: string[] = [];
 	let start = 0;
@@ -428,9 +344,8 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments as Record<string, unknown> | undefined });
 			}
 		} else if (m.role === "toolResult" && !m.isError && (QUESTION_TOOLS as readonly string[]).includes(m.toolName)) {
-			// Like the transcript, pair the answer with the preceding call,
-			// not the last reuse of its ID in the whole session. The call can
-			// predate the compaction cut even when the answer is retained.
+			// Pair the answer with the preceding call, not the last reuse of its ID;
+			// the call can predate the compaction cut.
 			const call = calls.get(m.toolCallId);
 			if (call?.name === m.toolName && call.args) answeredInputs.set(m, call.args);
 		}
@@ -438,10 +353,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
 	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
 	const failedOutputs = failedOutputCallIds(messages);
-	// Old plugin results (e.g. a conclude of an old plugin problem) are left out.
-	const oldPluginResults = oldPluginHistory(messages).results;
-	// An assessment can outlive the retained tail: keep its visible question
-	// or statement without recovering the private summary or answer key.
+	// Keep an open assessment's visible half from before the cut, without its summary or key.
 	for (const m of messages.slice(0, start)) {
 		if (m.role === "assistant") for (const block of m.content) {
 			if (block.type === "toolCall" && openQuestions.has(block.id)) {
@@ -469,7 +381,7 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			}
 		} else if (m.role === "toolResult") {
 			const result = m as ToolResultMessage;
-			if (result.isError || oldPluginResults.has(m)) continue;
+			if (result.isError) continue;
 			if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
 				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
 				if (md) blocks.push(md);
@@ -477,7 +389,6 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 				const md = problemMarkdown(calls.get(result.toolCallId)?.args, result.toolCallId === activeProblem);
 				if (md) blocks.push(md);
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
-				// Concluded: the shared engine reveals the committed solution.
 				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
 				if (md) blocks.push(md);
 			}
@@ -492,10 +403,6 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 	return citationsToReadableText(blocks.join("\n\n"));
 }
 
-// ─── the model turns ─────────────────────────────────────────────────────────
-
-/** One text turn for the side model (the agent layer maps these onto
- *  native user/assistant messages). */
 export interface SideModelTurn {
 	role: "user" | "assistant";
 	text: string;
@@ -505,12 +412,8 @@ function quoteBlocks(quotes: readonly string[] | undefined): string {
 	return (quotes ?? []).map((q) => `<quote>\n${q}\n</quote>`).join("\n\n");
 }
 
-/**
- * The full turn list for answering the thread's LAST (unanswered) user
- * message. The lesson document and the anchor passage ride the first
- * user turn; earlier answers replay as assistant turns (a failed or
- * stopped answer keeps its partial text plus a note, so roles alternate).
- */
+/** For the thread's last (unanswered) user message. A failed or stopped earlier
+ *  answer keeps its partial text plus a note, so roles alternate. */
 export function sideChatModelTurns(thread: SideChatThread, lessonDocument: string): SideModelTurn[] {
 	const turns: SideModelTurn[] = [];
 	thread.messages.forEach((message, i) => {
@@ -537,7 +440,6 @@ export function sideChatModelTurns(thread: SideChatThread, lessonDocument: strin
 	return turns;
 }
 
-/** Does the thread end in a question still waiting for an answer? */
 export function sideThreadAwaitsAnswer(thread: SideChatThread): boolean {
 	return thread.messages.at(-1)?.role === "user";
 }

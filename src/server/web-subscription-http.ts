@@ -2,8 +2,7 @@ import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { subscriptionRequestOrigin } from "./desktop-access.ts";
 import { webSubscriptionOwner, webSubscriptionsEnabled, webSubscriptionStatus } from "./web-subscriptions.ts";
 
-// Lives in desktop-access.ts so proxy.ts can share it without loading the
-// subscription runtime; re-exported for existing callers.
+// Lives in desktop-access.ts so proxy.ts can use it without loading the subscription runtime.
 export { subscriptionRequestOrigin };
 
 const HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
@@ -47,8 +46,7 @@ export async function subscriptionControlsResponse(request: Request): Promise<Re
 		return error("The subscription connection could not be changed. Retry or reconnect in Providers.", 400);
 	}
 }
-/** One-use same-origin navigation. Full provider authorization URLs go only to
- * a top-level browser redirect, never status JSON, the SSE bus or application JS. */
+// Provider authorization URLs go only to a top-level redirect, never JSON, the event bus or app JS.
 export async function subscriptionBrowserResponse(request: Request): Promise<Response> {
 	if (!webSubscriptionsEnabled()) return error("Unavailable.", 404);
 	const origin = subscriptionRequestOrigin(request);

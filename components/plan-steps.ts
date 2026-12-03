@@ -4,7 +4,7 @@ export type PlanStep = {
 	id: string;
 	title: string;
 	status: "visited" | "current" | "upcoming";
-	/** 1-based position in the list. */
+	/** 1-based. */
 	index: number;
 };
 

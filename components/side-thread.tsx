@@ -9,10 +9,9 @@ import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
-import { fitResizableSideThreadFrame, placeSideThread, resizeSideThread, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
 import type { SelectionAction } from "./selection-toolbar";
-import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import type { SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 
 /** Ask always opens the selected teaching segment's ONE conversation. Cite
@@ -68,12 +67,10 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 	</span>;
 }
 
-/** #451's companion body, rendering the durable raw messages supplied by
- * #487's service. There is no sharing toggle, generated note, or deletion. */
 export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart }: {
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
 } & SideThreadHandlers) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
 	const draftRef = useRef(question);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
@@ -174,110 +171,6 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function anchorRect(anchor: SideThreadAnchor, composer: () => HTMLElement | null) {
-	if (anchor.kind === "range") {
-		const lines = Array.from(anchor.range.getClientRects()).filter((rect) => rect.width || rect.height);
-		if (lines.length) return lines.at(-1)!;
-	}
-	const element = anchor.kind === "element" ? anchor.element : composer()?.closest('[data-testid="composer"]')?.parentElement ?? composer();
-	return element?.isConnected ? element.getBoundingClientRect() : new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0);
-}
-
-function sideThreadViewport(): SideThreadViewport {
-	const viewport: SideThreadViewport = { width: window.innerWidth, height: window.innerHeight };
-	const root = document.documentElement;
-	if (root.classList.contains("lh-electron") && root.dataset.lhPlatform === "darwin") {
-		const css = getComputedStyle(root);
-		const zoom = Number.parseFloat(css.getPropertyValue("--lh-zoom")) || 1;
-		const width = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-width")) / zoom;
-		const height = Number.parseFloat(css.getPropertyValue("--lh-traffic-lights-height")) / zoom;
-		if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) viewport.trafficLights = { width, height };
-	}
-	return viewport;
-}
-
-const RESIZE_HANDLES: { edge: SideThreadResizeEdge; className: string }[] = [
-	{ edge: "n", className: "inset-x-3 top-0 h-2 cursor-ns-resize" },
-	{ edge: "s", className: "inset-x-3 bottom-0 h-2 cursor-ns-resize" },
-	{ edge: "w", className: "inset-y-3 left-0 w-2 cursor-ew-resize" },
-	{ edge: "e", className: "inset-y-3 right-0 w-2 cursor-ew-resize" },
-	{ edge: "nw", className: "left-0 top-0 size-3 cursor-nwse-resize" },
-	{ edge: "ne", className: "right-0 top-0 size-3 cursor-nesw-resize" },
-	{ edge: "sw", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
-	{ edge: "se", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
-];
-
-/** Retains #451's anchored placement and draggable header; all eight
- * borders/corners resize the floating window without changing the dock.
- * Render as native session content, not a body portal: whole-session surfaces
- * must cover/inactivate this companion without closing it or losing its draft. */
-export function SideThreadPopover({ state, chatId, composer, ...handlers }: { state: SideThreadState; chatId: string; composer: () => HTMLElement | null } & SideThreadHandlers) {
-	const controller = useOptionalInteractionLayers();
-	const boxRef = useRef<HTMLDivElement>(null);
-	const [placement, setPlacement] = useState<SideThreadPlacement | null>(null);
-	const [frame, setFrame] = useState<SideThreadFrame | null>(null);
-	const frameRef = useRef(frame); frameRef.current = frame;
-	const stateRef = useRef(state); stateRef.current = state;
-	useLayoutEffect(() => {
-		let raf = 0;
-		const place = () => {
-			const box = boxRef.current;
-			if (!box) return;
-			const viewport = sideThreadViewport();
-			const frame = frameRef.current;
-			if (frame) {
-				const next = fitResizableSideThreadFrame(frame, viewport);
-				if (next.x !== frame.x || next.y !== frame.y || next.width !== frame.width || next.height !== frame.height) setFrame(next);
-				return;
-			}
-			const current = stateRef.current;
-			const rect = anchorRect(current.anchor, composer);
-			const content = box.firstElementChild as HTMLElement | null;
-			const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
-			const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-			setPlacement(placeSideThread({ kind: current.anchor.kind === "composer" ? "composer" : "rect", rect,
-				viewport, contentHeight: natural + 26 }));
-		};
-		const rePlace = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(place); };
-		place();
-		const observer = new MutationObserver(rePlace);
-		if (boxRef.current) observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true });
-		const chromeObserver = new MutationObserver(rePlace);
-		chromeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-lh-platform"] });
-		window.addEventListener("scroll", rePlace, true); window.addEventListener("resize", rePlace);
-		return () => { cancelAnimationFrame(raf); observer.disconnect(); chromeObserver.disconnect(); window.removeEventListener("scroll", rePlace, true); window.removeEventListener("resize", rePlace); };
-	}, [composer]);
-	const placed = placement !== null;
-	useEffect(() => {
-		if (placed && isInteractionScopeEligible(boxRef.current, controller)) boxRef.current?.querySelector<HTMLElement>('[data-testid="side-thread-input"]')?.focus({ preventScroll: true });
-	}, [placed, controller]);
-	const track = (event: React.PointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void) => {
-		const handle = event.currentTarget; handle.setPointerCapture(event.pointerId);
-		const end = () => { handle.removeEventListener("pointermove", onMove); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); };
-		handle.addEventListener("pointermove", onMove); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
-	};
-	const currentFrame = (): SideThreadFrame => { const rect = boxRef.current!.getBoundingClientRect(); return frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }; };
-	const startDrag = (event: React.PointerEvent<HTMLElement>) => {
-		if (event.button !== 0 || (event.target as Element).closest("button") || !boxRef.current) return;
-		event.preventDefault(); const start = currentFrame();
-		const dx = event.clientX - start.x; const dy = event.clientY - start.y; setFrame(start);
-		track(event, (move) => setFrame(fitResizableSideThreadFrame({ ...start, x: move.clientX - dx, y: move.clientY - dy }, sideThreadViewport())));
-	};
-	const startResize = (event: React.PointerEvent<HTMLElement>, edge: SideThreadResizeEdge) => {
-		if (event.button !== 0 || !boxRef.current) return;
-		event.preventDefault(); const start = currentFrame(); const origin = { x: event.clientX, y: event.clientY }; setFrame(start);
-		track(event, (move) => setFrame(resizeSideThread(start, edge, { x: move.clientX - origin.x, y: move.clientY - origin.y }, sideThreadViewport())));
-	};
-	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
-		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
-	return <div ref={boxRef} role="dialog" aria-label="Side question" data-testid="side-thread-popover"
-		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
-		<SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />
-		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-side-resize={edge}
-			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none ${className}`}
-			onPointerDown={(event) => startResize(event, edge)} />)}
-	</div>;
-}
 export function SideThreadPanel({ children }: { children: ReactNode }) {
 	return <aside aria-label="Side question" data-testid="side-thread-panel" className="jlt-slide-in flex w-[min(22rem,45vw)] shrink-0 flex-col border-l border-border bg-background p-3">{children}</aside>;
 }

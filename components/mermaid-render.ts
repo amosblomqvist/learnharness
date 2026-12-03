@@ -1,45 +1,13 @@
-/**
- * The app's ONE chat-diagram renderer: renders `mermaid` fences synchronously
- * into SVG via `pele` for both the inline block (components/md-blocks.tsx) and
- * the session-scoped focus overlay (components/session-overlay.tsx).
- *
- * Usage: `renderMermaid(chart, fontFamily?, idPrefix?)` returns
- * `{ svg, error: null }` or `{ svg: null, error }`. Colors and fonts bind to
- * `--pele-*` CSS custom properties (app/globals.css), so token changes apply
- * without re-rendering. TeX math in `$$...$$` labels compiles synchronously to
- * MathML Core via `temml` (the only file that imports it; styled under
- * `.pele-math` in app/globals.css).
- *
- * Limits:
- * - Remote images, diagram links, and untrusted TeX commands (`\includegraphics`,
- *   `\style`, `\class`, `\id`, `\data`) are disabled (`images: false`,
- *   `links: false`, `trust: false`); upstream `%%{init}%%` theme directives
- *   are ignored in favor of house tokens.
- * - TeX math compiles with `displayMode: false` (inline-compact; display-only
- *   AMS environments, `\tag`, and `\label` stay disabled) and `maxSize: [25, 300]`
- *   (caps `\rule` dimensions). Pele matches `/\$\$(.+?)\$\$/g`, so paired `$$`
- *   in plain labels (e.g. currency) is treated as TeX.
- * - TeX math renders inside SVG `<foreignObject>` using OS OpenType MATH fonts
- *   (not portable to standalone SVG rasterizers such as resvg).
- * - SSR and the initial pre-mount pass (`fontFamily === undefined`) use a fixed
- *   pure text measurer and structural MathML estimator so server HTML and first
- *   client hydration match byte-for-byte; post-mount calls measure with browser
- *   Canvas and a temporary hidden DOM probe removed in `finally` (zero global
- *   mutable state).
- * - Invalid or untrusted TeX falls back cleanly to literal `$$...$$` text.
- */
+// Model output must not load remote images, follow links, or run untrusted TeX (images/links/trust are off).
+// Paired `$$` in a plain label (e.g. currency) is read as TeX.
+// TeX renders in <foreignObject> with OS math fonts, so standalone SVG rasterizers (resvg) can't draw it.
 
 import { render, type MathMarkup, type TextMeasurer } from "pele";
 import temml from "temml";
 
-/** The chart's base font size (px) — pele sizes text relative to this, so
- *  the em display-width cap (md-blocks.tsx) divides by it to match the
- *  session's reading size at any scale. */
+/** px; pele sizes text relative to this, and md-blocks divides its em width cap by it. */
 export const MERMAID_FONT_SIZE = 16;
 
-/** Fixed render options pinned by the host: falls back to `sans-serif` before
- *  mount (callers pass the live prose stack after mount), uses the 16px prose
- *  baseline size, and disables external images and clickable diagram links. */
 export const PELE_RENDER_OPTIONS = {
 	fontFamily: "sans-serif",
 	fontSize: MERMAID_FONT_SIZE,
@@ -56,8 +24,7 @@ const TEMML_OPTIONS = {
 	maxSize: [25, 300] as [number, number],
 } as const;
 
-/** Fixed pure measurer used when `fontFamily` is undefined (SSR and initial
- *  client render before mount) so Node and browser emit identical SVG bytes. */
+// Used before mount (fontFamily undefined) so server and client emit identical SVG.
 const SSR_MEASURER: TextMeasurer = {
 	width: (text: string, size: number) => Array.from(text).length * size * 0.55,
 };
@@ -112,11 +79,8 @@ function sanitizeIdPrefix(prefix?: string): string | undefined {
 	return clean || undefined;
 }
 
-/** Resolve the computed CSS prose font stack in the browser so Pele measures
- *  the same font CSS draws (`var(--font-prose)`), preventing box overflow on
- *  non-default or monospace reading fonts. Pass the chart's own container element
- *  so unrelated `.lh-prose` elements elsewhere in the page cannot skew it.
- *  Returns undefined during SSR. */
+/** Pele must measure the font CSS actually draws, or boxes overflow on non-default fonts.
+ *  Pass the chart's own container so other `.lh-prose` elements can't skew it. Undefined during SSR. */
 export function resolvedChartFont(el?: Element | null): string | undefined {
 	if (typeof document === "undefined" || typeof getComputedStyle !== "function") return undefined;
 	const target = el ?? document.querySelector(".lh-prose");
@@ -130,7 +94,6 @@ export function resolvedChartFont(el?: Element | null): string | undefined {
 	return family;
 }
 
-/** Synchronously render one Mermaid-syntax chart source to an SVG string. */
 export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
 	let probe: HTMLDivElement | null = null;
 	try {

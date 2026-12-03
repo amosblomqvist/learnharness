@@ -1,5 +1,4 @@
-/** PR #62's connect/manual-model/offline-pin workflow, with host request,
- * credential-binding and optimistic-write boundaries. No secret reaches GET. */
+// No secret ever reaches GET.
 import { createHmac, randomBytes } from "node:crypto";
 import { normalizeBaseUrl, parseModelIds, sanitizeCustomModelOverrides, type CustomProviderSettings } from "../core/settings.ts";
 import { readSettings, writeSettings } from "../store/settings.ts";
@@ -21,12 +20,10 @@ const stale = () => failure("Custom configuration or credentials changed. Reload
 function snapshot(inspectKey = false) {
 	const record = readSettings() ?? { version: 1 };
 	const cp = record.customProvider;
-	// Keyless never looks up a key for authentication or revision generation.
-	// An explicit API-key inspection is used only after the user selects that mode.
+	// A key is looked up only after the user selects API-key mode.
 	const auth = customAuthState(inspectKey);
 	const key = auth.key;
-	// Public revisions contain configuration only, never credential material.
-	// Effective credentials are compared privately across the awaited probe.
+	// The public etag holds configuration only, never credential material.
 	const etag = `"${createHmac("sha256", secret).update(JSON.stringify([cp ?? null, auth.binding ?? null, auth.readable])).digest("base64url")}"`;
 	return { record, cp, auth, key, etag };
 }
@@ -53,17 +50,15 @@ function authorized(request: Request): boolean {
 	const origin = request.headers.get("origin");
 	if (!origin || origin === "null") return false;
 	try {
-		// Next's standalone Request URL can use its internal hostname. Match
-		// the actual addressed Host through the app's existing origin seam;
-		// never trust forwarded-origin headers.
+		// Next's standalone Request URL can use its internal hostname, so match the addressed Host.
+		// Never trust forwarded-origin headers.
 		return origin === subscriptionRequestOrigin(request)
 			&& (!request.headers.has("sec-fetch-site") || request.headers.get("sec-fetch-site") === "same-origin");
 	} catch { return false; }
 }
 
-/** Auth pair FIRST, matching config nonce SECOND. Any interrupted/failed
- * cross-file publication is durably unusable, including with a real env key.
- * Best-effort rollback restores the entire old pair, never just its secret. */
+// Auth first, then the matching config nonce, so an interrupted write leaves the endpoint unusable
+// rather than paired with the wrong key. Rollback restores the whole old pair.
 function commit(cp: CustomProviderSettings | undefined, binding?: CustomAuthBinding, fileKey?: string): void {
 	const latest = readSettings() ?? { version: 1 };
 	const oldAuth = binding ? readCustomAuth() : undefined;
@@ -85,8 +80,7 @@ export async function customProviderMutation(request: Request): Promise<Response
 	if (!authorized(request)) return failure("Custom configuration requires a trusted same-origin request.", 403);
 	if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") return failure("JSON content-type is required.", 415);
 	try {
-		// Next can represent an empty DELETE as a zero-byte stream rather
-		// than null. Bound it either way; only DELETE permits an empty body.
+		// Next may give an empty DELETE a zero-byte stream rather than null.
 		const body = await readBoundedJson(request, 64 * 1024, request.method === "DELETE");
 		if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Invalid JSON body");
 		const raw = body as Record<string, unknown>;
@@ -115,8 +109,7 @@ export async function customProviderMutation(request: Request): Promise<Response
 		if (authMode === "apiKey" && supplied === "") return failure("Choose Keyless to clear authentication.");
 		const envOwned = before.auth.source === "env";
 		if (envOwned && supplied) return failure("Environment owns the effective key. Change the environment or explicitly reuse that key.");
-		// A shadowed file key is not the key that will run. Require consent for
-		// the actual environment key when authorizing a different endpoint.
+		// A shadowed file key is not the key that will run; the env key needs consent for a new endpoint.
 		const hasNewEffectiveKey = Boolean(supplied) && !envOwned;
 		const changedTarget = before.cp?.baseUrl !== base;
 		if (authMode === "apiKey" && (changedTarget || !customKeyAuthorized(before.cp, before.auth)) && !hasNewEffectiveKey && raw.reuseKey !== true) {
@@ -129,8 +122,7 @@ export async function customProviderMutation(request: Request): Promise<Response
 		const found = await discoverModels(base, effectiveKey);
 		if (!found.ok && (found.fatal || found.status === 401 || found.status === 403)) return failure(found.error, 502);
 		if (!found.ok && !manualModels.length) return failure(`${found.error}. If this endpoint has no /models list, add model IDs manually.`, 502);
-		// Discovery yields; both the custom record and the credential must still
-		// match. Unrelated settings edits are preserved by commit's fresh merge.
+		// Discovery awaited, so both the record and the credential must still match.
 		const now = snapshot(authMode === "apiKey");
 		if (before.etag !== now.etag || JSON.stringify(before.auth) !== JSON.stringify(now.auth)) return stale();
 		const discovered = found.ok ? found.models : !changedTarget ? before.cp?.models ?? [] : [];

@@ -16,7 +16,7 @@ Check existing issues and PRs for related work, and coordinate before starting a
 
 ## Pull requests
 
-**Keep each PR focused on one coherent problem.** Include the tests and documentation needed for that change, but leave unrelated fixes, refactors, dependency updates, and formatting changes for separate PRs. Follow the existing architecture and conventions.
+**Keep each PR focused on one coherent problem.** Include the documentation needed for that change, but leave unrelated fixes, refactors, dependency updates, and formatting changes for separate PRs. Follow the existing architecture and conventions.
 
 Use **clear, precise, concise language**. Explain:
 
@@ -30,7 +30,7 @@ We judge contributions by their results, not the tools used to produce them. AI-
 
 ### Verification
 
-Run relevant checks and add regression coverage where useful. Briefly describe what you actually tested and any important limitations—for example, whether you used a real provider or mocked responses.
+Run relevant checks. Briefly describe what you actually tested and any important limitations—for example, whether you used a real provider or mocked responses.
 
 See the [development guide](docs/development.md) for setup and check commands, and the [architecture reference](docs/architecture.md) for runtime boundaries.
 

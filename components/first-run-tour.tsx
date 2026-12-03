@@ -4,9 +4,7 @@ import { useEffect, useRef } from "react";
 import { driver, type DriveStep } from "driver.js";
 import { bindingForAction, formatBinding } from "@/src/core";
 
-/** The welcome tour (driver.js): once, on home, right after the models are
- *  set up. Finishing, skipping or Esc all count as seen; ⌘K → "Show the
- *  tour" replays it (home with ?tour=1). */
+// Finishing, skipping or Esc all count as seen.
 
 export const TOUR_QUERY = "tour";
 
@@ -17,9 +15,7 @@ const keyFor = (action: Parameters<typeof bindingForAction>[0], fallback: string
 	return b ? formatBinding(b) : fallback;
 };
 
-/** The steps, aimed at whatever is on screen now: the sidebar or its
- *  open button, the graph preview or the graph door. A step with no
- *  target shows as a centered card. Exported for tests. */
+// Steps aim at whatever is on screen now; a step with no target shows as a centered card.
 export function tourSteps(doc: Document = document): DriveStep[] {
 	const palette = keyFor("command-palette", "⌘K");
 	const sidebarKey = keyFor("toggle-sidebar", "⌘\\");
@@ -78,13 +74,12 @@ export function startTour(onDone?: () => void) {
 	return tour;
 }
 
-/** Mounted on home. `ready`: models are set up and no setup dialog is open. */
+// `ready`: models are set up and no setup dialog is open.
 export function FirstRunTour({ ready }: { ready: boolean }) {
 	const started = useRef(false);
 	useEffect(() => {
 		if (!ready || started.current) return;
-		const location = window.location as Location | undefined; // absent in some test windows
-		if (!location) return;
+		const location = window.location;
 		const replay = new URLSearchParams(location.search).has(TOUR_QUERY);
 		let timer: number | undefined;
 		let cancelled = false;

@@ -4,7 +4,6 @@ import { type VideoRecord } from "@/src/core";
 import { makingSteps } from "./video-view-model";
 import { fileUrl, videoActions, type VideoResponse } from "./video-api";
 
-/** Making: the steps with their times, the layout-check frames, Stop / Try again. */
 export function MakingView({ data, onChange }: { data: VideoResponse; onChange: (next: { video: VideoRecord }) => void }) {
 	const v = data.video;
 	const steps = makingSteps(v);

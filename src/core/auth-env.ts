@@ -14,14 +14,13 @@ export function authEnvRecord(): AuthBoot {
 }
 
 /** External CLIs own their authentication. Never pass LearnHarness-only injections. */
-export function externalCliEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-	const result = { ...env };
+export function externalCliEnv(): NodeJS.ProcessEnv {
+	const result = { ...process.env };
 	const { realEnv, fillGap } = authEnvRecord();
 	for (const name of fillGap) {
 		if (!realEnv.has(name)) delete result[name];
 	}
-	// The per-launch desktop API capability is for the trusted window only
-	// (same rule as the browser-service helper's spawn env).
+	// The per-launch desktop API capability is for the trusted window only.
 	delete result.LH_DESKTOP_API_SECRET;
 	delete result.LH_DESKTOP_SERVER;
 	return result;

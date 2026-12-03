@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "./ui/button";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 import { captureSelection, type CapturedSelection } from "./selection-text";
 import {
@@ -12,7 +12,6 @@ import {
 	type RectLike, type SelectionActionPoint,
 } from "./selection-actions";
 
-/** One button on the toolbar. Cite is the first; side questions adds more. */
 export interface SelectionAction {
 	id: string;
 	label: string;
@@ -61,7 +60,6 @@ export function SelectionToolbarButtons({ capture, actions, onDone }: {
 	);
 }
 
-/** Clip rects of every scrolling ancestor between a node and the viewport. */
 function clipsFor(node: Node, viewport: HTMLElement): RectLike[] {
 	const clips: RectLike[] = [viewport.getBoundingClientRect()];
 	for (let element = node.parentElement; element && element !== viewport; element = element.parentElement) {
@@ -100,9 +98,8 @@ function selectionVisible(range: Range, viewport: HTMLElement): boolean {
 	return false;
 }
 
-/** The floating toolbar over a tutor-text selection inside `viewport`. */
 export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement | null; actions: readonly SelectionAction[] }) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const [state, setState] = useState<{ capture: CapturedSelection; position: SelectionActionPoint } | null>(null);
 	const toolbarRef = useRef<HTMLDivElement>(null);
 	const observerRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
@@ -122,7 +119,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		if (!viewport) return;
 		const clear = () => setState(null);
 		const eligible = () => isInteractionScopeEligible(viewport, controller);
-		const unsubscribe = controller?.subscribe(() => { if (!eligible()) clear(); });
+		const unsubscribe = controller.subscribe(() => { if (!eligible()) clear(); });
 		const update = (pointer: SelectionActionPoint | null) => {
 			if (!eligible()) { clear(); return; }
 			const capture = captureSelection(viewport, window.getSelection());
@@ -164,7 +161,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		document.addEventListener("keydown", focusToolbar, true);
 		document.addEventListener("selectionchange", observer.selectionChanged);
 		return () => {
-			unsubscribe?.();
+			unsubscribe();
 			document.removeEventListener("keydown", focusToolbar, true);
 			document.removeEventListener("selectionchange", observer.selectionChanged);
 			observer.dispose();

@@ -2,17 +2,12 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { ROOT } from "../../../config.ts";
 
-/** Where the app keeps every tool it downloads for itself (TeX, uv, Python,
- *  ffmpeg, the Whisper model). One folder, so nothing is written elsewhere. */
-
-/** Automatic setup exists only for Apple silicon Macs. */
-export function runtimeSupported(platform = process.platform, arch = process.arch): boolean {
-	return platform === "darwin" && arch === "arm64";
+export function runtimeSupported(): boolean {
+	return process.platform === "darwin" && process.arch === "arm64";
 }
 
-/** A git worktree's `.git` is a file pointing into the main checkout (an absolute
- *  path, or one relative to the worktree with `worktree.useRelativePaths`); the
- *  runtime folder is shared, so it lives in the main checkout. No git process. */
+// Worktrees share the main checkout's runtime folder. A worktree's `.git` is a file pointing there
+// (absolute, or relative with `worktree.useRelativePaths`).
 export function mainCheckoutRoot(repoRoot: string): string {
 	try {
 		const text = fs.readFileSync(path.join(/* turbopackIgnore: true */ repoRoot, ".git"), "utf8");
@@ -25,11 +20,9 @@ export function mainCheckoutRoot(repoRoot: string): string {
 	return repoRoot;
 }
 
-/** `LH_RUNTIME_DIR` when set; otherwise `<main checkout>/runtime`, never inside
- *  the data folder. */
-export function runtimeRoot(env: NodeJS.ProcessEnv = process.env, repoRoot = ROOT): string {
-	if (env.LH_RUNTIME_DIR) return env.LH_RUNTIME_DIR;
-	return path.join(mainCheckoutRoot(repoRoot), "runtime");
+export function runtimeRoot(): string {
+	if (process.env.LH_RUNTIME_DIR) return process.env.LH_RUNTIME_DIR;
+	return path.join(/* turbopackIgnore: true */ mainCheckoutRoot(ROOT), "runtime");
 }
 
 export type RuntimePaths = {
@@ -47,10 +40,9 @@ export type RuntimePaths = {
 	whisperPython: string;
 	zonosEnv: string;
 	zonosPython: string;
-	/** The voice clone model: a folder with backbone-ptq.gguf, spk-encoder.gguf and zac-keep2.gguf. */
+	// A folder with backbone-ptq.gguf, spk-encoder.gguf and zac-keep2.gguf.
 	zonosModel: string;
 	hfHome: string;
-	/** XDG_CACHE_HOME for the tools (dvisvgm's font cache and the like). */
 	cache: string;
 	uvCache: string;
 	uv: string;
@@ -89,7 +81,6 @@ export function runtimePaths(root = runtimeRoot()): RuntimePaths {
 	};
 }
 
-/** The environment for every child process that uses the runtime's tools. */
 export function runtimeEnv(base: NodeJS.ProcessEnv, p = runtimePaths()): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {
 		...base,

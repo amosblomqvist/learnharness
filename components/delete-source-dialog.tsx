@@ -7,7 +7,7 @@ import type { SourceEntry, SourceFolder } from "@/src/core";
 export function DeleteSourceBody({ sources, folders, deleteSessions, onDeleteSessions, busy, failure, onClose, onRun, renderFrame }: {
 	sources: SourceEntry[]; folders: SourceFolder[]; deleteSessions: boolean; onDeleteSessions: (checked: boolean) => void;
 	busy: boolean; failure: string; onClose: () => void; onRun: () => void;
-	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
+	renderFrame: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
 	const chats = sources.filter((s) => s.kind === "chat");
 	const names = [...sources.map((s) => s.label ?? s.id), ...folders.map((f) => f.name)];
@@ -32,7 +32,7 @@ export function DeleteSourceBody({ sources, folders, deleteSessions, onDeleteSes
 			<button type="button" data-testid="source-delete-confirm" disabled={busy} onClick={onRun} className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40">{busy ? "Deleting…" : failure ? "Try again" : "Delete"}</button>
 		</div>
 	</div>;
-	return renderFrame ? renderFrame(frame) : frame;
+	return renderFrame(frame);
 }
 
 export function DeleteSourceDialog({ open, sources, folders, onDelete, onClose }: {

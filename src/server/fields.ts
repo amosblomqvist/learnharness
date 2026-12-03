@@ -3,9 +3,7 @@ import { flattenFields, hasFieldPath, parseOutlineText, type FieldTaxonomy } fro
 import { readFieldListOverride, readFieldTags, writeFieldListOverride, writeFieldTags } from "../store/field-tags.ts";
 import { stores } from "./stores.ts";
 
-/** Field tags for claims (Just Learn Things, plan 4). Tags are a sidecar
- *  keyed by proposition id; every write here is synchronous, so a
- *  read-modify-write never interleaves with another one. */
+// Every write here is synchronous, so read-modify-writes never interleave.
 
 export const DEFAULT_TAXONOMY = disciplines as FieldTaxonomy;
 
@@ -22,7 +20,6 @@ export interface FieldsView {
 	tree: FieldTaxonomy["tree"];
 	groupingLayers: string[];
 	attribution: { text: string; source: string; license: string; revision: number | null; edited: boolean };
-	/** Live claims with no tag yet (the backfill's queue). */
 	untagged: number;
 }
 
@@ -45,9 +42,7 @@ export function fieldsView(): FieldsView {
 	};
 }
 
-/** Tag claims. Without `overwrite`, a claim that already has a tag keeps
- *  it (the first tag wins). Paths not in the current list are ignored,
- *  and tags for deleted claims are pruned on the way through. */
+// Without `overwrite` the first tag wins.
 export function tagClaims(entries: Readonly<Record<string, readonly string[]>>, options: { overwrite?: boolean } = {}): number {
 	const taxonomy = currentTaxonomy();
 	const live = liveNodeIds();
@@ -63,15 +58,13 @@ export function tagClaims(entries: Readonly<Record<string, readonly string[]>>, 
 	return written;
 }
 
-/** Resolve a list number (as the model sees it) to a path. */
 export function fieldPathForId(id: string | number | undefined, tree = currentTaxonomy().tree): string[] | null {
 	const n = typeof id === "number" ? id : Number(String(id ?? "").trim());
 	if (!Number.isInteger(n) || n < 1) return null;
 	return flattenFields(tree).find((e) => e.id === n)?.path ?? null;
 }
 
-/** Drop tags whose path is no longer an entry; those claims are
- *  re-tagged by the next backfill. Returns how many were dropped. */
+// Those claims are re-tagged by the next backfill.
 function pruneTagsTo(taxonomy: FieldTaxonomy): number {
 	const tags = readFieldTags();
 	let dropped = 0;

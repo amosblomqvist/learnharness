@@ -3,14 +3,13 @@ import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { claudeCodeEnabled } from "./claude-code-config.ts";
 
-/** The Settings status seam: initialize provenance before any child env is copied. */
+// Initialize key provenance before any child env is copied.
 export async function claudeCodeInstallationStatus() {
 	initAuthEnv();
 	return inspectClaudeInstallation();
 }
 
-/** Same-origin browser intent, not user authentication. No CORS grants.
- * A public/shared server still requires its own access-control boundary. */
+// Same-origin check, not authentication. No CORS grants; a shared server needs its own access gate.
 export async function claudeCodeInstallationResponse(
 	request: Request,
 	inspect = claudeCodeInstallationStatus,

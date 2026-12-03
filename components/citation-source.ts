@@ -2,11 +2,7 @@ import { messageAnchorId, type TutorCitation } from "@/src/core";
 import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
 import { resolveCitationRange, sourceElements } from "./selection-text";
 
-/**
- * Where a citation's words live in the transcript, shown with the CSS Custom
- * Highlight API (the same mechanism session find uses) so the transcript's
- * React-owned markup is never touched.
- */
+// Uses the CSS Custom Highlight API so the transcript's React-owned markup is never touched.
 
 type HighlightRegistry = { set(name: string, highlight: unknown): void; delete(name: string): boolean };
 
@@ -15,9 +11,7 @@ function registry(): HighlightRegistry | null {
 	return css?.highlights && typeof (globalThis as { Highlight?: unknown }).Highlight === "function" ? css.highlights : null;
 }
 
-/** ::highlight() rules ship in an injected <style>, never globals.css —
- *  the PostCSS/Tailwind pipeline rejects the pseudo-element (session find's
- *  precedent). */
+/** ::highlight() rules ship in an injected <style>: the PostCSS/Tailwind pipeline rejects the pseudo-element. */
 const STYLE_ID = "lh-citation-style";
 function injectStyles(): void {
 	if (document.getElementById(STYLE_ID)) return;
@@ -39,9 +33,6 @@ export function highlightRange(name: "lh-citation" | "lh-citation-comment", rang
 	highlights.set(name, new HighlightCtor(range));
 	return () => { highlights.delete(name); };
 }
-
-// ─── Go to source ────────────────────────────────────────────────────────────
-
 
 export type RevealPlan = "navigate" | "highlight" | "message" | "missing";
 
@@ -92,7 +83,7 @@ export function revealCitationSource({ transcript, scroll, citation, currentChat
 	if (plan === "navigate") navigate(citationSourceHref(citation));
 	else if (plan === "highlight" && transcript) {
 		scrollSessionTarget(range!, transcript, scroll);
-		pulse(range!, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+		pulse(range!, window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 	} else if (plan === "message" && transcript && message instanceof HTMLElement) {
 		scrollSessionTarget(message, transcript, scroll);
 		message.classList.add("lh-source-highlight");

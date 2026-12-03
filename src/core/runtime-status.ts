@@ -1,6 +1,3 @@
-/** What the runtime setup reports to the UI (src/server/runtime owns the behavior; the shell reads these types
- *  through the core barrel, never from the server layer). */
-
 export type PieceId = "tex" | "uv" | "python" | "video-env" | "kokoro" | "ffmpeg" | "whisper-env" | "whisper-model" | "zonos-env" | "zonos-model";
 
 export type PieceStatus = {
@@ -22,7 +19,7 @@ export type FeatureStage = "ready" | "setting-up" | "needs-choice" | "failed" | 
 
 export type RuntimeStatus = {
 	supported: boolean;
-	/** Setup never runs here (CI, tests): the UI shows nothing. */
+	/** Setup never runs here (CI): the UI shows nothing. */
 	skipped: boolean;
 	/** False until every wanted piece's state is known; the UI shows nothing before then. */
 	checked: boolean;

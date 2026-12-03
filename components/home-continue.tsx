@@ -9,8 +9,6 @@ import { usePracticeSummaries } from "@/components/practice/sidebar-practice";
 import { shortAgo } from "@/components/session-time";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 
-/** Home's "Continue": the most recent sessions, newest first. Renders
- *  nothing at all when there are none. */
 export function ContinueList({ limit = 6, initial }: { limit?: number; initial?: ChatListItem[] }) {
 	const [chats, setChats] = useState<ChatListItem[] | null>(initial ?? null);
 	const inFlight = useRef(false);

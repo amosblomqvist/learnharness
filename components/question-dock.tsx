@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { finishDictation, isDictationActive, joinDictation, useDictationTarget } from "@/components/dictation";
 import { useEnterSubmits } from "@/components/enter-submits";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
@@ -15,8 +15,6 @@ import { cn } from "@/lib/utils";
 import {
 	buildAnswer,
 	normalizeQuizType,
-	CONFIDENCE_STOPS,
-	DEFAULT_CONFIDENCE_INDEX,
 	emptyDockSelection,
 	displayedOptionLetter,
 	questionDisplayOptions,
@@ -64,9 +62,7 @@ export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
-// ─── The question card's static geometry ────────────────────────────────────
-// Shared by the card's JSX and by questionCardStandIn below (answered cards
-// measure a stand-in of the question card, so both solve the same layout).
+// Shared with questionCardStandIn, so answered cards solve the same layout as this card.
 const QC_QUESTION = "mb-3 font-prose text-[18px] leading-[1.55] text-foreground";
 const QC_CONTEXT = "mb-3 font-prose text-[15px] text-jlt-body";
 const QC_OPTION_LIST = "flex flex-col gap-1.5 pb-2";
@@ -74,18 +70,10 @@ const QC_OPTION_ROW = "flex items-center gap-3 rounded-md border border-border b
 const QC_OPTION_MARK = "flex size-[22px] shrink-0 items-center justify-center rounded-sm border font-mono text-xs transition-[color,background-color,border-color,transform] duration-150";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
-// The confidence row has no separator: its padding (CONFIDENCE_ROW_PAD,
-// question-layout.ts) centers the slider between the last option (whose
-// list ends in 8px) and whatever follows — 8+6 above, 14 below (owner).
 const QC_MULTI_HINT = "-mt-1.5 mb-3 font-ui text-xs text-jlt-mute";
 const QC_CONFIDENCE_GROUP = "inline-flex rounded-sm border border-border bg-jlt-sunk p-0.5";
 const QC_CONFIDENCE_BUTTON = "rounded-[2px] px-2.5 py-1 font-ui text-xs";
-// Balanced gaps (owner): the rail is inset 8px in its track on both ends,
-// so label→rail is the 12px flex gap + 8px. The slot fits "100%" exactly,
-// so rail→"100%" is that same 12px + 8px; shorter values sit CENTERED in
-// it, splitting their spare width across both sides.
 
-/** The question card's label: the tool's own name for probe-phase calls. */
 export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
 	if (tool === "probe") return "Probe";
 	if (tool === "recall") return "Recall";
@@ -94,26 +82,20 @@ export function questionCardLabel(tool: string | undefined, kind: string, questi
 	return "Question";
 }
 
-/** What an answered card knows of the question it answered. Rendered
- *  content (question, context, option labels) is the card's own LIVE
- *  markdown, cloned — never rendered twice. */
+// Rendered content is the answered card's own live markdown, cloned, never rendered twice.
 export interface QuestionCardContent {
 	label: string;
 	kind: "quiz" | "ask";
 	multiSelect: boolean;
-	/** Containers whose children are the rendered markdown. */
+	// Containers whose children are the rendered markdown.
 	question: HTMLElement;
 	context: HTMLElement | null;
 	options: HTMLElement[];
 	optionLetters?: readonly (string | undefined)[];
 }
 
-/**
- * A detached stand-in of the pending question card's question part, option
- * list and confidence row, built from the same classes as its JSX, for the
- * layout probe: the answered card's layout is then exactly the one the
- * question card had (owner: "exactly when the question card would").
- */
+// Built from the same classes as the card's JSX, so the answered card's layout is
+// exactly the one the question card had.
 export function questionCardStandIn(doc: Document, c: QuestionCardContent): { question: HTMLElement; options: HTMLElement; confidence: HTMLElement | null } {
 	const el = (tag: string, className: string, ...children: (Node | string)[]) => {
 		const node = doc.createElement(tag);
@@ -146,71 +128,37 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	return { question, options, confidence };
 }
 
-/**
- * The question dock — a pending quiz/ask REPLACES the chat composer: the
- * persistent bottom blob morphs into the question. Two voices meet here:
- * the teacher's (question, options, explanation) and the learner's —
- * "Your thinking", a labeled composer-twin field for dumping reasoning,
- * with Submit docked inside it exactly like the chat composer's send.
- *
- * The thinking field is the transfer channel of the whole product (wave-2):
- * never called "optional", Enter makes a NEWLINE (it is for dumping — soon
- * dictated, not typed), submission is the button only, and its size scales
- * with the phase (probing stays quick; teaching invites depth). The
- * "Other…" option is an editable option ROW — circle + inline input,
- * styled like its siblings — so picking Other never displaces thinking.
- *
- * Collapse behavior (scroll-up → slim bar) is owned by the DockOverlay in the
- * chat view, which also owns the persistent shell and its height morph. This
- * component is content only. The expanded form stays MOUNTED while collapsed
- * (hidden, not unmounted) so a half-made selection survives scrolling.
- */
-
 export interface QuestionDockProps {
 	toolName: "quiz" | "probe" | "ask_user_question" | "explain" | "recall";
 	toolCallId: string;
 	input: QuizToolInput | AskToolInput | ExplainToolInput;
-	/** Collapse state, owned by the DockOverlay (it drives the shell's height morph). */
+	// Owned by the DockOverlay, which drives the shell's height morph.
 	expanded: boolean;
-	/**
-	 * Teach-phase check awaiting its reveal (vision §2, W5): while collapsed,
-	 * the bar is the "Check your understanding" invitation instead of the
-	 * scroll-collapse strip. Owned by the DockOverlay; false once the learner
-	 * has revealed (afterwards the normal collapse machine rules apply).
-	 */
+	// A teach-phase check awaiting its reveal: while collapsed, the bar is the
+	// "Check your understanding" invitation instead of the scroll-collapse strip.
 	reveal?: boolean;
 	onExpand: () => void;
 	onSubmit: (output: QuestionAnswerData) => void;
 	onPrepareSubmission?: PrepareBuiltinSubmission;
 	preparing?: boolean;
-	/** Restore only this call's unconfirmed submission after recovery. */
+	// Restore only this call's unconfirmed submission after recovery.
 	initialDraft?: QuestionFormDraft;
 	onSaveDraft?: (draft: QuestionFormDraft) => void;
-	/** Escape in a question field stops dictation (STT wave) — threaded
-	 *  from the page that owns the dictation hook. */
+	// Escape in a question field stops dictation.
 	onEscape?: () => void;
-	/** The learner's current unsubmitted working (thinking, or the typed
-	 *  answer in text mode), kept current for the side thread's nudges. */
+	// The current unsubmitted working, kept current for the side thread's nudges.
 	workingRef?: { current: string };
-	/** The keyboard machine (wave B) is armed only while the dock is
-	 *  expanded — the collapsed bar keeps its native Enter-to-expand. */
+	// Armed only while expanded; the collapsed bar keeps its native Enter-to-expand.
 	active?: boolean;
-	/** Session phase at the question — scales the thinking field: probing
-	 *  stays quick (one row), teaching invites dumping (three rows). */
 	phase?: Phase3;
-	/** Dictation claim (owner 2026-10-03): false while a teach-phase check
-	 *  sits UNREVEALED — the reading-thinking field owns dictated speech
-	 *  during the reading; the dock reclaims on reveal. Default true (probe
-	 *  questions, predictions, old callers). */
+	// False while a teach-phase check sits unrevealed: the reading-thinking field
+	// owns dictated speech until the reveal.
 	dictationClaim?: boolean;
-	/** Compaction is running for this chat (owner round 14): the answer
-	 *  POST would block on the server's compaction gate — disable submit
-	 *  and say so in the hint row. The server registry is the real gate;
-	 *  this is the affordance. */
+	// Disables submit: the answer POST would block on the server's compaction gate.
 	compactionRunning?: boolean;
-	/** Adaptive layout (Appearance → Adapt question layout); null/absent = off. */
+	// null/absent = off.
 	layoutRequest?: QuestionLayoutRequest | null;
-	/** Reports the solved layout (null when off or unmounted). */
+	// null when off or unmounted.
 	onLayout?: (layout: QuestionLayout | null) => void;
 }
 
@@ -234,27 +182,19 @@ export function QuestionDock({
 	layoutRequest,
 	onLayout,
 }: QuestionDockProps) {
-	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
-	// teach twins for every dock concern — parse dispatch, labels, kinds:
-	// the probe quiz ("probe") is quiz-shaped, the probe free-recall
-	// ("recall") is explain-shaped. Old records keep the teach names.
+	// The probe-phase names map onto their teach twins: "probe" is quiz-shaped,
+	// "recall" is explain-shaped.
 	const canonical =
 		toolName === "probe" ? "quiz" : toolName === "recall" ? "explain" : toolName;
-	// The chip's display name carries the tool's OWN name (owner
-	// 2026-10-09): probe-phase questions label Probe/Recall in the
-	// composer; teach tools keep the standing labels.
 	const toolLabel = toolName === "probe" ? "Probe" : toolName === "recall" ? "Recall" : undefined;
-	// Parse, don't cast (src/core/tool-parts.ts): the model authored this
-	// input, and only the schema the tool declared vouches for its shape.
-	// The dock mounts on input-available parts (already validated at the
-	// bridge), so this is pure defense in depth — but it is STRUCTURAL now:
-	// anything that slips through renders the quiet fallback, never a
-	// crash on `.map` over model-authored bytes.
+	// The model authored this input: parse it, so anything malformed renders the
+	// quiet fallback instead of crashing.
 	const parsed = useMemo(() =>
 		canonical === "quiz" ? parseQuizInput(input) : canonical === "explain" ? parseExplainInput(input) : parseAskInput(input), [canonical, input]);
 	if (!parsed) {
 		return <MalformedQuestion />;
 	}
+	// The form stays mounted (hidden) while collapsed so a half-made selection survives scrolling.
 	return (
 		<>
 			{!expanded && (
@@ -296,10 +236,7 @@ export function QuestionDock({
 	);
 }
 
-/** The collapsed strip. Two species (W5): "collapsed" is the scroll minimization
- *  (kind chip + one-liner + Answer ↓); "reveal" is the teach-check invitation —
- *  a distinct, more inviting affordance, because it asks the learner to start
- *  something, not to resume something. */
+/** "collapsed" is the scroll minimization; "reveal" is the teach-check invitation. */
 export function QuestionDockBar({
 	toolName,
 	question,
@@ -312,12 +249,8 @@ export function QuestionDockBar({
 	question: string;
 	onExpand: () => void;
 	variant?: "collapsed" | "reveal";
-	/** The kind chip's text (owner 2026-10-03): "Prediction" when a
-	 *  predict-type quiz minimizes by scroll — predictions never use the
-	 *  reveal variant, but the scroll-collapse strip can still hide them. */
+	// "Prediction" for a predict-type quiz collapsed by scroll.
 	label?: string;
-	/** The chip's TOOL display name (owner 2026-10-09): probe-phase calls
-	 *  label Probe/Recall — the phase boundary visible in the composer. */
 	toolLabel?: string;
 }) {
 	if (variant === "reveal") {
@@ -365,7 +298,6 @@ export function QuestionDockBar({
 	);
 }
 
-/** The expanded question: label, question, options, and the unified bottom row. */
 function QuestionDockForm({
 	toolName,
 	toolCallId,
@@ -385,16 +317,14 @@ function QuestionDockForm({
 	onLayout,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
 	const kind = toolQuestionKind(toolName);
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
 	const questionPartRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
 	const confidenceRef = useRef<HTMLDivElement>(null);
 
-	// Canonical QuestionData, built once per question. Quiz options are
-	// deterministically shuffled (seeded by toolCallId) so position never leaks
-	// correctness AND server/client render the same order (hydration-safe);
-	// the display order is snapshotted into the answer record at submit time.
+	// Options are shuffled, seeded by toolCallId: position never leaks correctness
+	// and server and client render the same order.
 	const qd = useMemo<QuestionData>(() => {
 		const quizInput = kind === "quiz" ? (input as QuizToolInput) : null;
 		const askInput = kind === "ask" ? (input as AskToolInput) : null;
@@ -414,8 +344,7 @@ function QuestionDockForm({
 		const q: QuestionData = {
 			id: toolCallId,
 			kind,
-			// The role (owner 2026-10-03): predict questions gate by it in the
-			// view (never collapsed) and the answered card tucks the explanation.
+			// Predict questions are never collapsed, and the answered card tucks the explanation.
 			questionType: kind === "quiz" ? normalizeQuizType((input as { type?: unknown }).type) : undefined,
 			question: input.question,
 			context: input.details,
@@ -431,39 +360,28 @@ function QuestionDockForm({
 			q.explanation = quizInput.explanation;
 		}
 		if (explainInput) {
-			// The commitment rides the question data (never sent to the
-			// client before answering) and snapshots into the answer at submit.
-			// One field, reasoning included — no separate explanation
-			// (owner ruling 2026-09-27).
+			// Never sent to the client before answering; snapshots into the answer at submit.
 			q.committedAnswer = explainInput.correctAnswer;
 		}
 		return q;
 	}, [toolCallId, kind, input]);
 
-	// The selection state machine lives in question-core (pure, tested):
-	// single-select displaces, multi-select coexists — picking the ask
-	// "Other…" row in a multi-select must never clear already-picked
-	// options, and picking an option must never clear a typed custom answer.
+	// Picking Other in a multi-select must never clear picked options, and picking
+	// an option must never clear a typed custom answer.
 	const [sel, setSel] = useState<DockSelection>(() => initialDraft?.selection ?? emptyDockSelection());
-	// The learner's transfer channel — thinking, never "a note".
 	const [thinking, setThinking] = useState(initialDraft?.thinking ?? "");
 	const [other, setOther] = useState(initialDraft?.other ?? "");
 	const [text, setText] = useState(initialDraft?.text ?? "");
-	// Mirrors the working out for the side thread (nudges respond to it).
+	// The side thread's nudges respond to the working.
 	useEffect(() => {
 		if (workingRef) workingRef.current = (qd.mode === "text" ? text : thinking).trim();
 	}, [workingRef, qd.mode, text, thinking]);
 	useEffect(() => () => { if (workingRef) workingRef.current = ""; }, [workingRef]);
-	/* Refs MIRROR the two dictation-target fields ("nothing gets lost"
-	 * round, owner 2026-10-01): the run's flush lands via setState, which
-	 * a closure waiting through `await finishDictation()` cannot observe
-	 * in time — submit reads these, kept current at every write site. */
+	// Dictation flushes land via setState, which a closure awaiting finishDictation()
+	// can't observe in time; submit reads these, kept current at every write.
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
-	// Confidence (owner, 2026-10-01): an index into CONFIDENCE_STOPS,
-	// resting at 50 — a real coin flip by definition, untouched or
-	// deliberate (the same number, the same meaning). The dock unmounts
-	// between questions, so each question starts fresh at 50.
+	// The dock unmounts between questions, so each question starts fresh.
 	const [confIdx, setConfIdx] = useState<number>(() => {
 		const stored = initialDraft?.confidenceIndex;
 		return stored !== undefined && stored >= 0 && stored < CONFIDENCE_CHOICES.length ? stored : CONFIDENCE_CHOICES.indexOf(DEFAULT_CONFIDENCE_CHOICE);
@@ -471,17 +389,12 @@ function QuestionDockForm({
 	const confidencePercent = (idx: number) => confidenceValue(CONFIDENCE_CHOICES[idx]!, qd.options.length);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
-	// The PRIMARY dictation input (owner, STT round 1): while a question
-	// waits, dictated finals land HERE, never in the hidden composer — text
-	// mode owns "Your answer", select modes own "Your thinking". The claim
-	// is effect-scoped, so the question unmounting releases it and
-	// dictation falls back to the composer automatically.
+	// While a question waits, dictation lands here, never in the hidden composer.
+	// The claim is effect-scoped, so unmounting falls back to the composer.
 	useDictationTarget(
 		useCallback(
 			(t: string) => {
-				// Ref-first (see the refs block above): the join is computed from
-				// the mirror, then both mirrors agree with state — a submit
-				// resuming post-finish reads the tail, never a stale closure.
+					// Ref-first, so a submit resuming after finishDictation reads the tail.
 				if (qd.mode === "text") {
 					const v = joinDictation(answerTextRef.current, t);
 					answerTextRef.current = v;
@@ -494,8 +407,7 @@ function QuestionDockForm({
 			},
 			[qd.mode],
 		),
-		// Released while a teach check sits unrevealed (owner 2026-10-03):
-		// the reading-thinking field owns dictated speech during the reading.
+		// The reading-thinking field owns dictation while a teach check is unrevealed.
 		dictationClaim,
 	);
 
@@ -516,12 +428,7 @@ function QuestionDockForm({
 			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
 			return;
 		}
-		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
-		 * a run is live with reasoning still in Deepgram's hands. Stop the
-		 * run, let the last finals land in the target field, and only then
-		 * build the answer — the spoken reasoning is never lost to a
-		 * forgotten stop. The field values below come from the REF mirrors
-		 * because the flush lands via setState after an await. */
+		// Finish dictation first so the last finals land before the answer is built.
 		if (!isDictationActive()) {
 			doSubmit();
 			return;
@@ -536,12 +443,12 @@ function QuestionDockForm({
 			other: sel.otherSelected ? other : undefined,
 			text: qd.mode === "text" ? answerTextRef.current : undefined,
 			thinking: qd.mode !== "text" ? thinkingTextRef.current.trim() || undefined : undefined,
-			// Always sent on quiz answers (owner: 50 must mean 50, never
-			// "untouched"); buildAnswer drops it on "I don't know".
+			// Always sent on quiz answers so 50 means 50, not "untouched";
+			// buildAnswer drops it on "I don't know".
 			confidence: kind === "quiz" ? confidencePercent(confIdx) : undefined,
 		};
-		// Snapshot before optimistic submission unmounts the form. Ref values
-		// include the dictation finals that just landed, unlike stale closures.
+		// Snapshot before optimistic submission unmounts the form. Refs include
+		// the dictation finals that just landed.
 		onSaveDraft?.({
 			selection: { ...sel, selected: new Set(sel.selected) },
 			thinking: thinkingTextRef.current,
@@ -556,36 +463,18 @@ function QuestionDockForm({
 		onSubmit(buildAnswer(qd, captureRequest(), toolName));
 	};
 
-	/* ENTER SUBMITS FROM ANYWHERE (owner round 6, 2026-10-05): the same
-	 * law as the practice dock — dictated answers rarely focus the field.
-	 * Rides submit() so the dictation-flush law is shared, not forked. */
+	// Enter submits from anywhere: dictated answers rarely focus the field.
 	useEnterSubmits(submit, rootRef);
 
-	// Selecting Other never clears the thinking field — two channels, the
-	// answer and the reasoning behind it, side by side.
 	const selectOther = () => setSel(toggleOther(selectMode, sel));
 
-	/* ── The keyboard machine (shortcut wave B, owner rounds 2026-09-17) ──
-	   ↑/↓ walk EVERY answerable row in order — options first, then the
-	   quiz's "I don't know" or the ask's "Other…" (whichever exists) —
-	   CLAMPED at the ends, no wrap (owner: faster to navigate when the
-	   walk stops at the last row). Space acts on the walked row exactly
-	   like a click (multi toggles, single displaces; Other also focuses
-	   its input for typing), Enter submits once an answer exists.
-	   Tab toggles FOCUS between the thinking field and the answer rows
-	   (owner round 3) — nothing else; Shift+Tab is NOT ours (the global
-	   thinking-level cycle owns it). Two guards keep native behavior
-	   intact: keys from a TYPING SURFACE keep their meaning (arrows move
-	   the caret, space types), and modifier combos are never ours
-	   (Alt+arrows cycle sessions — they must not ALSO walk the rows).
-	   The listener is document-level and lives only while the dock is
-	   expanded — collapsed, the bar's native Enter expands it. */
+	// ↑/↓ walk every answerable row, clamped (no wrap); Space acts like a click;
+	// Tab toggles focus between the thinking field and the rows. Shift+Tab belongs
+	// to the global thinking-level cycle and Alt+arrows cycle sessions.
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const otherInputRef = useRef<HTMLDivElement>(null);
 	const thinkingRef = useRef<HTMLDivElement>(null);
-	// One row past the options is the trailing row: quiz → don't-know,
-	// ask → Other (a question never has both). Text mode (ask/explain)
-	// has no rows — the composer IS the answer surface.
+	// The trailing row is quiz → "I don't know", ask → Other (never both).
 	const optionCount = qd.mode === "text" ? 0 : qd.options.length;
 	const rowCount = qd.mode === "text" ? 0 : optionCount + 1;
 
@@ -594,14 +483,8 @@ function QuestionDockForm({
 		else if (kind === "quiz")
 			setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }));
 		else {
-			// Space on the ask's Other row (owner refinement round,
-			// 2026-09-24): SELECTING it focuses the input for typing, but
-			// the Space that DESELECTS an already-selected Other must never
-			// drop the user back into the typing field — the core's
-			// toggleOther has no single-select off-path (it displaces), so
-			// the off-path lives here: clear the pick, keep the typed text,
-			// focus stays where it is. Re-selecting is the way back into
-			// the field.
+				// Deselect without focusing the input: toggleOther has no single-select
+				// off-path (it displaces). The typed text is kept.
 			if (sel.otherSelected) setSel((prev) => ({ ...prev, otherSelected: false, dontKnow: false }));
 			else {
 				otherInputRef.current?.focus();
@@ -610,8 +493,7 @@ function QuestionDockForm({
 		}
 	};
 
-	// Focus the walked row's focusable element — the Other row is a div,
-	// so its inline input is the focus target there.
+	// The Other row is a div, so its inline input is the focus target.
 	const focusRow = (idx: number) => {
 		const row = rootRef.current?.querySelector(`[data-kbdrow="${idx}"]`) as HTMLElement | null;
 		if (!row) return;
@@ -622,27 +504,19 @@ function QuestionDockForm({
 	useEffect(() => {
 		if (!active || rowCount === 0) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			// Tab is already default-prevented by provider capture; do not
-			// treat that as a claim. Eligibility, not focus alone, owns rows.
+			// Tab is already default-prevented by provider capture; don't treat
+			// that as a claim.
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
 			const t = e.target as HTMLElement | null;
-			// A TYPING field is where keys mean text (owner round 4): the
-			// thinking/answer fields, search boxes, renames — never a range
-			// input, whose focus after a click or drag must not kill the
-			// arrow cycling. Everywhere else the arrows act.
+			// A range input is not a typing field: focus after a click or drag
+			// must not kill the arrow cycling.
 			const typing =
 				!!t &&
 				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
 					t.tagName === "TEXTAREA" ||
 					t.isContentEditable);
-			// Alt/Cmd/Ctrl combos are never ours (Alt+arrows cycle sessions
-			// globally — they must not ALSO walk the question rows).
 			const modded = e.altKey || e.metaKey || e.ctrlKey;
-			// Plain Tab toggles focus: rows → thinking. The confidence
-			// slider takes NO focus at all (owner, UI round 2026-10-01) —
-			// global ←/→ own its keyboard, so it never joins the chain.
-			// Shift+Tab falls through (the global thinking-level cycle owns
-			// it), so the shift check matters.
+			// Shift+Tab falls through to the global thinking-level cycle.
 			if (e.key === "Tab" && !e.shiftKey && !modded) {
 				e.preventDefault();
 				e.stopPropagation();
@@ -654,15 +528,12 @@ function QuestionDockForm({
 				}
 				return;
 			}
-			// Keys from a typing surface keep their meaning (arrows move
-			// the caret, space types).
 			if (typing || modded) return;
 			if (e.key === "ArrowDown") {
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);
 				setKbdIdx(next);
-				// Focus follows the walk while the user is IN the rows (Tab
-				// put them there) so focused and walked never diverge.
+				// Focus follows the walk while the user is in the rows, so the two never diverge.
 				if (t?.closest?.("[data-kbdrow]")) focusRow(next);
 			} else if (e.key === "ArrowUp") {
 				e.preventDefault();
@@ -670,10 +541,7 @@ function QuestionDockForm({
 				setKbdIdx(next);
 				if (t?.closest?.("[data-kbdrow]")) focusRow(next);
 			} else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-				// Global confidence cycling (owner, UI round 2026-10-01): the
-				// SAME pattern as ↑/↓ over the rows — works wherever focus
-				// sits, no click-in, no focus ring. Dead on "I don't know"
-				// (the slider grays out and nothing is sent).
+				// Confidence cycles globally, wherever focus sits; dead on "I don't know".
 				if (kind !== "quiz" || sel.dontKnow) return;
 				e.preventDefault();
 				setConfIdx((i) =>
@@ -682,16 +550,14 @@ function QuestionDockForm({
 						Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)),
 					),
 				);
-				// Confidence scrolls with the options: keep it in view.
 				confidenceRef.current?.scrollIntoView({ block: "nearest" });
 			} else if (/^[1-9]$/.test(e.key) && Number(e.key) <= optionCount) {
-				// Number keys pick answer n (never while typing — guarded above).
 				e.preventDefault();
 				const idx = Number(e.key) - 1;
 				setKbdIdx(idx);
 				toggle(idx);
 			} else if (e.key === " ") {
-				if (kbdIdx === null) return; // plain Space keeps scrolling the page
+				if (kbdIdx === null) return; // Plain Space keeps scrolling the page.
 				e.preventDefault();
 				kbdAct(kbdIdx);
 			} else if (e.key === "Enter") {
@@ -704,7 +570,7 @@ function QuestionDockForm({
 		return () => document.removeEventListener("keydown", onKeyDown);
 	});
 
-	// Keep the walked row visible (the question area scrolls internally).
+	// The question area scrolls internally.
 	useEffect(() => {
 		if (kbdIdx === null) return;
 		rootRef.current
@@ -724,10 +590,7 @@ function QuestionDockForm({
 		});
 	}, [trackPosition, qd.id]);
 
-	// ADAPTIVE LAYOUT (Appearance → Adapt question layout): solved by the
-	// shared hook (components/use-question-layout.ts) — the answered card
-	// in the transcript uses the same one. The thinking field is never an
-	// input, so typing cannot trigger a re-measure.
+	// The thinking field is never an input to the layout, so typing never re-measures.
 	const layout = useQuestionLayout({
 		cacheId: qd.id,
 		request: layoutRequest ?? null,
@@ -753,9 +616,8 @@ function QuestionDockForm({
 	});
 	const columns = layout?.kind === "columns" ? layout : null;
 
-	// Across a switch the same nodes stay (focus, caret, drags), but the
-	// scrolling element changes. Transfer the reading anchor, then give
-	// focus priority only if the control was visible before switching.
+	// Across a switch the same nodes stay but the scrolling element changes:
+	// transfer the reading anchor, and give focus priority only if it was visible.
 	const arrangement = columns ? "columns" : "stacked";
 	useIsoLayoutEffect(() => {
 		const root = rootRef.current;
@@ -771,22 +633,6 @@ function QuestionDockForm({
 		}, { onStop: () => { holdingPosition.current = false; } });
 	}, [arrangement, qd.id]);
 
-	/* Confidence (owner, 2026-10-01; UI rounds same day): a snapped
-		slider below the options and above "Your thinking" — the
-		learner's stated probability that his selected answer is
-		correct. The thumb's POSITION is the raw fraction; the painted
-		RAIL overlays exactly the thumb-center range (inset half a disc
-		per side), so 0 and 100 rest flush against the rail's very
-		ends. Fill + handle wear the stop's ramp color; SOLID stop
-		ticks are background layers behind the fill (empty side only,
-		never over the color; 0/100 need no tick — the flush ends say
-		them). Keyboard: GLOBAL ←/→ (the ↑/↓ pattern; the ring is gone
-		app-wide). Clicking and dragging are native. "I don't know"
-		GRAYS it out — the layout holds, no value is sent, the IDK
-		signal stands alone. No box of its own (owner, session-appearance-
-		layout): right under the options, scrolling with them and sharing
-		their padding — in the stacked question area, or in the answer
-		column's scroller (owner: the same in both arrangements). */
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
 				<div
@@ -815,8 +661,6 @@ function QuestionDockForm({
 			</div>
 	) : null;
 
-	// The question part (label, question, context) and the answer list are
-	// shared by both arrangements; the refs feed the layout probe.
 	const questionPart = (
 		<div ref={questionPartRef} data-question-part="">
 			<div className={QC_QUESTION}>
@@ -863,13 +707,8 @@ function QuestionDockForm({
 							<span>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
-									// Option subtext renders in Source Sans 3 (owner's mockup);
-									// the "I don't know" copy stays JetBrains Mono. QUIZ options render
-									// NO description (owner ruling 2026-09-26): the model used them to
-									// telegraph correctness — the schema dropped the field and old
-									// records must not leak either. Same MessageResponse path as the
-									// label (owner, 2026-10-12): descriptions are full markdown —
-									// LaTeX included — not plain text.
+									// Quiz options never show descriptions: the model used them to
+									// telegraph correctness, and old records still have them.
 									<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
 										{opt.description}
 									</ToolContentResponse>
@@ -888,7 +727,6 @@ function QuestionDockForm({
 						data-kbdrow={optionCount}
 						aria-pressed={sel.dontKnow}
 						className={cn(
-							// The deliberate non-answer: dashed, unnumbered.
 							QC_OPTION_ROW, "border-dashed font-ui text-sm",
 							sel.dontKnow ? "border-foreground text-foreground" : "text-jlt-mute hover:bg-jlt-hover",
 							kbdIdx === optionCount && !sel.dontKnow && "bg-jlt-hover",
@@ -931,32 +769,19 @@ function QuestionDockForm({
 							value={other}
 							onValueChange={(value) => {
 								setOther(value);
-								// Typing selects the row — displacing in
-								// single-select, alongside the siblings in multi.
 								setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
 							}}
 							onKeyDown={(e) => {
 								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc escapes the typing (owner refinement round,
-								// 2026-09-24): focus leaves the input, the row STAYS
-								// selected — deselection is the next Space's job, acting
-								// on the row — and the arrow walk resumes from this
-								// row (kbdIdx pins it). stopPropagation keeps the
-								// window chain from reading this Esc as abort-turn.
+								// Esc leaves the input but keeps the row selected, and the arrow
+								// walk resumes from it. stopPropagation stops abort-turn.
 								if (e.key === "Escape") {
-									controller?.claimEscape(e);
+									controller.claimEscape(e);
 									e.preventDefault();
 									e.stopPropagation();
 									e.currentTarget.blur();
 									setKbdIdx(optionCount);
 								}
-									// Enter submits directly (owner, keyboard round 2026-10-06):
-									// the custom answer is a single-line input — no newline
-									// to protect, and typing has already selected the row, so
-									// the payload is ready. Every Enter (shift or not — nothing
-									// else could ever happen in a one-line field) rides the
-									// same submit seam as the button, dictation finish-first
-									// included.
 									if (e.key === "Enter") {
 										e.preventDefault();
 										submit();
@@ -974,19 +799,9 @@ function QuestionDockForm({
 
 	return (
 		<div ref={rootRef} data-testid="question-dock" data-question-layout={columns ? "columns" : "stacked"} className="relative">
-			{/* ONE subtree for both arrangements (identity is what keeps focus,
-			    the Other caret, scroll positions and an active drag across a
-			    layout switch): only classes and attributes change.
-			    STACKED: the outer box is the question area — scrolls internally
-			    if very tall, capped by the measured column (--dock-max-h; the old
-			    fixed 55dvh cut long questions short — owner round, 2026-10-05);
-			    the inner wrappers are display: contents.
-			    TWO COLUMNS (Adapt question layout): the question left, the
-			    options + confidence right, "Your thinking" full width below. The
-			    row caps at --dock-max-h; each column scrolls on its own. No
-			    divider: a shorter answer column centers its content vertically.
-			    The question track is the flexible one, so while the dock's width
-			    morphs the answer column is never clipped. */}
+			{/* One subtree for both arrangements keeps focus, the Other caret, scroll
+			    and drags across a switch. The question track is the flexible one, so
+			    the answer column never clips while the dock's width morphs. */}
 			<div
 				data-dock-height-region={columns ? "" : undefined}
 				data-dock-scroll-area={columns ? undefined : ""}
@@ -1012,11 +827,6 @@ function QuestionDockForm({
 				</div>
 			</div>
 
-			{/* The learner's half of the dock — a composer TWIN: a labeled, bordered
-			    field with Submit docked inside, exactly like the chat composer's
-			    send. Select modes get "Your thinking" (Enter makes a newline — it
-			    is for dumping, soon dictated; the button submits); text mode
-			    keeps "Your answer" with Enter-to-submit. */}
 			<form
 				className="flex items-end gap-2 border-t border-border px-3 py-2.5"
 				onSubmit={(e) => {
@@ -1037,18 +847,14 @@ function QuestionDockForm({
 							}}
 							onKeyDown={(e) => {
 								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc ends dictation (the dictate decisions: click-again
-								// or Esc) — stopPropagation claims it (keyboard wave
-								// A) so the window chain doesn't also abort a turn.
+								// stopPropagation keeps the window chain from also aborting a turn.
 								if (e.key === "Escape" && onEscape) {
 									e.preventDefault();
 									e.stopPropagation();
-									controller?.claimEscape(e);
+									controller.claimEscape(e);
 									onEscape();
 									return;
 								}
-								// Chat convention: Enter submits, Shift+Enter is a newline;
-								// ⌘/Ctrl+Enter also submits (universal across the app).
 								if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
 									e.preventDefault();
 									submit();
@@ -1067,19 +873,14 @@ function QuestionDockForm({
 							}}
 							onKeyDown={(e) => {
 								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc ends dictation (the dictate decisions: click-again
-								// or Esc) — stopPropagation claims it (keyboard wave
-								// A) so the window chain doesn't also abort a turn.
+								// stopPropagation keeps the window chain from also aborting a turn.
 								if (e.key === "Escape" && onEscape) {
 									e.preventDefault();
 									e.stopPropagation();
-									controller?.claimEscape(e);
+									controller.claimEscape(e);
 									onEscape();
 									return;
 								}
-								// THE STANDARD CHORD (owner round 5, 2026-10-05): Enter
-								// submits, Shift+Enter is a newline, ⌘/Ctrl+Enter works
-								// too — identical to the practice dock and the composer.
 								if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
 									e.preventDefault();
 									submit();

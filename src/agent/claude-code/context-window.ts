@@ -2,10 +2,8 @@ import { randomUUID } from "node:crypto";
 
 const INITIALIZE_TIMEOUT_MS = 5_000;
 
-/** A best-effort, local-only CLI control query. Wire contract matches the
- * official SDK0.3.259 source; this does not import or execute the SDK.
- * Summary deliberately avoids the default full mode's token-count requests.
- * CLI maxTokens is an effective/auto-compaction budget, not a nominal model max. */
+/** Best-effort CLI control query, without the SDK. Summary mode avoids the full mode's token-count
+ * requests. The CLI's maxTokens is the auto-compaction budget, not the model's nominal max. */
 export class ContextWindowProbe {
 	private readonly initializeId = randomUUID();
 	private summaryId: string | undefined;

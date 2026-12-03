@@ -1,17 +1,5 @@
-/**
- * Side questions (inline clarification threads, owner design 2026-11-02).
- *
- * GET  → { threads, answering }: the session's side threads plus, for each
- *        thread whose answer is still running, the text streamed so far.
- * POST → ask: { threadId, text, quotes? } (follow-up), { anchor, text,
- *        quotes? } (first question at a teacher-prose block), or
- *        { threadId, retry: true } (re-answer a failed last answer).
- *        Streams NDJSON (src/server/side-chat.ts documents the wire);
- *        refusals are ordinary JSON errors (400/404/409/503).
- *
- * Thin wrapper over the server barrel (the import law); tests drive
- * createSideChatService directly.
- */
+// POST streams NDJSON (format in src/server/side-chat.ts); refusals are
+// plain JSON errors.
 import { parseSideAskInput, SideChatInputError } from "@/src/core";
 import { sideChats } from "@/src/server";
 

@@ -1,15 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
-/** Browser-only mode: `next dev` / `next start` without the desktop shell's
- * per-launch secret. */
 export function browserOnlyMode(env: Record<string, string | undefined> = process.env): boolean {
 	return env.LH_DESKTOP_SERVER !== "1" && !env.LH_DESKTOP_API_SECRET;
 }
 
-/** Per-launch desktop HTTP capability. This is not an OS-user malware
- * boundary and is not an OAuth credential. Browser-only mode is checked by
- * browserAPIRefusal instead. */
+// Not a defense against malware running as the same OS user, and not an OAuth credential.
 export function desktopAPIAuthorized(
 	headers: Headers,
 	env: Record<string, string | undefined> = process.env,
@@ -24,9 +20,8 @@ export function desktopAPIAuthorized(
 	return actual.length === wanted.length && timingSafeEqual(actual, wanted);
 }
 
-/** Same-origin browser controls, not user authentication. Web/dev deliberately
- * retains the existing shared-server/API-key trust model. Never trust forwarded
- * origins or add CORS grants here. A public deployment needs its own access gate. */
+// Same-origin checks, not authentication. Never trust forwarded origins or add CORS grants here.
+// A public deployment needs its own access gate.
 export function subscriptionRequestOrigin(request: Request): string | undefined {
 	try {
 		const url = new URL(request.url);
@@ -37,9 +32,8 @@ export function subscriptionRequestOrigin(request: Request): string | undefined 
 	} catch { return; }
 }
 
-/** DNS rebinding needs an attacker-owned DNS name, so localhost names and IP
- * literals are always safe. Any other name must be listed in LH_ALLOWED_HOSTS
- * (comma-separated, case-insensitive, port ignored). */
+// DNS rebinding needs an attacker-owned name, so localhost and IP literals are always safe.
+// Other names must be in LH_ALLOWED_HOSTS (comma-separated, case-insensitive, port ignored).
 export function browserHostAllowed(host: string | null, env: Record<string, string | undefined> = process.env): boolean {
 	if (!host) return false;
 	let hostname: string;
@@ -54,8 +48,7 @@ export function browserHostAllowed(host: string | null, env: Record<string, stri
 	return allowed.includes(hostname);
 }
 
-/** Shared by Proxy and the streamed document route that deliberately bypasses
- * Proxy's truncated body clone. Check before any route-specific work. */
+// Also used by the streamed document route, which bypasses Proxy's truncated body clone.
 export function apiRequestRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
 	if (browserOnlyMode(env)) return browserAPIRefusal(request, env);
 	if (!desktopAPIAuthorized(request.headers, env)) return "Desktop API access requires the trusted LearnHarness window.";
@@ -63,9 +56,7 @@ export function apiRequestRefusal(request: Request, env: Record<string, string |
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** Browser-only API gate: a Host check against DNS rebinding and a
- * cross-site check on writes. Writes without Origin or Sec-Fetch-Site come
- * from non-browser clients and are allowed. Returns the refusal, if any. */
+// Writes without Origin or Sec-Fetch-Site come from non-browser clients and are allowed.
 export function browserAPIRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
 	if (!browserHostAllowed(request.headers.get("host") ?? new URL(request.url).host, env)) {
 		return "This host name is not allowed. Use localhost or an IP address, or add the name to LH_ALLOWED_HOSTS.";

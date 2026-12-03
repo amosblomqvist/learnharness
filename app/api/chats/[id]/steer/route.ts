@@ -1,15 +1,5 @@
-// POST /api/chats/[id]/steer — the composer's mid-turn steering rail
-// (owner arc 2026-10-03). The learner's message for a RUNNING turn rides
-// pi's steering queue: drained at the next response boundary INSIDE the
-// same run (agent.steer + steeringMode "all"), forwarded verbatim on the
-// live stream (the client upserts the card by the client-minted id), and
-// persisted by the turn's own settlement.
-//
-// This is steering, NOT follow-ups: the route never starts a turn and
-// never extends an ended one. No live turn → 409 and the client falls
-// back to a plain text send (the settle race). Stranding safety: the
-// registry copy survives a question termination or abort and rides the
-// chat's next run.
+// Adds a message to a running turn; it never starts or extends a turn. With no
+// live turn this is a 409 and the client sends a plain message instead.
 import { ChatInputError, parseUserSteerInput } from "@/src/core";
 import { getChat, prepareAndSteerChat } from "@/src/server";
 

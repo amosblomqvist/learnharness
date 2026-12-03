@@ -12,20 +12,9 @@ import { SvgImage } from "@/components/artifacts/svg-image";
 import { embedLearnerImage, type ArtifactPartProps, type VisualResult } from "@/src/core";
 import { useImageSnapshot } from "./use-image-snapshot";
 
-/**
- * Visual artifact card (W6 → ack protocol): the tool part's output is the
- * dispatch ack, so the tool-call box is the DispatchCard (live status via
- * the chat view's jobs feed). The SVG itself renders from the steer message
- * (sub-agent result delivery) via VisualOutputCard.
- *
- * Both display modes use an SVG image document: generated markup and its
- * styles never join the app's DOM. Downloads still contain the original SVG.
- */
+// Generated SVG renders as an image document so its markup and styles never join the app's DOM.
 
-/** The svg root's DECLARED width in px, when there is one — the natural
- *  size the card displays at instead of stretching to full width (owner,
- *  2026-10-07). %, em, "auto", or a missing attribute → null (the caller
- *  falls back to full-width). Pure. */
+// The svg root's declared px width; null for %, em, auto or none.
 export function svgNaturalWidth(svg: string): number | null {
 	const m = /<svg\b[^>]*?\bwidth\s*=\s*["']([^"']+)["'][^>]*>/i.exec(svg);
 	if (!m) return null;
@@ -41,7 +30,6 @@ export function VisualCard({ part }: ArtifactPartProps) {
 	return <DispatchCard toolCallId={part.toolCallId} kind="visual" />;
 }
 
-/** The figure itself — exported: the steer card renders the delivered artifact. */
 export function VisualOutputCard({
 	output,
 	messageId,
@@ -56,11 +44,7 @@ export function VisualOutputCard({
 	const svg = result?.image && snapshot.image ? embedLearnerImage(result.svg, snapshot.image) : result?.svg ?? "";
 	const overlay = useSessionMermaid();
 	const actions = useContext(ChatActionsContext);
-	// Brightness inversion (owner, 2026-10-07): the switch state PERSISTS on
-	// the steer record (details.ui.inverted) — seeded here, written through
-	// the silent artifact-ui route on toggle; without a chat page (tests,
-	// previews) it stays local-only. The toggled state also feeds the
-	// fullscreen overlay (openFigure).
+	// Persisted on the steer record; local-only without a chat page.
 	const [inverted, setInverted] = useState(initialInverted);
 	const toggleInverted = (next: boolean) => {
 		setInverted(next);
@@ -80,8 +64,7 @@ export function VisualOutputCard({
 		);
 	}
 	const failed = result.svg.length === 0;
-	// An annotated learner image (issue #363) is a photo: inverting it
-	// shows a negative, so it never inverts and shows no switch.
+	// An annotated learner photo would invert to a negative.
 	const invertible = result.image === undefined;
 	const shownInverted = invertible && inverted;
 	if (failed) {
@@ -97,11 +80,6 @@ export function VisualOutputCard({
 	}
 	if (result.image && !snapshot.image) return <div className="my-4 text-sm text-muted-foreground" role="status">{snapshot.failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
 	return (
-		/* NO CARD CHROME (owner round, 2026-10-07): the figure is document
-		   material — no border, no padding box. Image first, then the CAPTION
-		   ROW below: "Figure" left, the controls right, both edges following
-		   the IMAGE's own width (the wrapper carries the natural-sizing law,
-		   so the row hugs a centered narrow figure, not the column). */
 		<div
 			className={
 				!invertible || natural !== null
@@ -110,12 +88,6 @@ export function VisualOutputCard({
 			}
 			data-testid="visual-card"
 		>
-			{/* Ordinary figures keep their natural-width/full-width sizing law.
-			   Learner-image annotations use intrinsic auto sizing with a 60vh cap;
-			   width and height shrink together, with no cropping or enlargement.
-			   The invert filter rides the bg-white holder, so the backing flips
-			   white→black together with the strokes; transparent areas ARE the
-			   backing. */}
 			<div
 				className={
 					!invertible || natural !== null
@@ -142,8 +114,6 @@ export function VisualOutputCard({
 			}>
 				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Figure</div>
 				<div className={!invertible ? "ml-auto flex items-center gap-1.5" : "flex items-center gap-1.5"}>
-					{/* The invert affordance (owner round, 2026-10-07): the disc IS
-					    the half-filled contrast circle; the tooltip names it. */}
 					{invertible && (
 						<Toggle
 							checked={inverted}

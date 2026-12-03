@@ -1,8 +1,4 @@
-/** Claude by default (Just Learn Things): the setup prefills every unset
- *  model slot with a Claude model, and model/provider menus list Claude
- *  first. Claude Code (your Claude plan, through the CLI) wins over the
- *  Anthropic API (pay per token) when both are available. Saved choices
- *  always win over these defaults. */
+// Saved choices always win over these defaults. Claude Code (your plan) wins over the Anthropic API when both exist.
 import { CLAUDE_CODE_PROVIDER, type ModelCatalogEntry, type ModelSlotName } from "@/src/core";
 
 export const CLAUDE_PROVIDERS: readonly string[] = [CLAUDE_CODE_PROVIDER, "anthropic"];

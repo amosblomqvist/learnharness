@@ -3,32 +3,25 @@ import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
 import { type Download, moveIntoPlace, output, shortDigest } from "./common.ts";
 
-/** TeX: a pinned TinyTeX release, extracted by hand (its install script would
- *  write to ~/Library), plus the packages practice, Manim and the captions use,
- *  installed by its own tlmgr from CTAN. */
+// TinyTeX is extracted by hand because its install script would write to ~/Library.
 
 export type TexPin = Download & {
-	/** The TinyTeX release, e.g. "2026.11". */
 	version: string;
-	/** The TeX Live year that release is built on. */
 	year: number;
-	/** Expected bytes of the packages tlmgr downloads, for progress. */
 	packageBytes: number;
 };
 
 const CTAN = "https://mirror.ctan.org/systems/texlive/tlnet";
 const HISTORIC = "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive";
 
-/** tlmgr refuses a repository from another TeX Live year, so once CTAN has
- *  moved on, the pinned year's frozen archive serves the packages. `tlpdbHead`
- *  is the start of CTAN's `tlpkg/texlive.tlpdb`. */
+// tlmgr refuses a repository from another TeX Live year, so once CTAN moves on, the pinned year's
+// archive serves the packages.
 export function texRepository(tlpdbHead: string, year: number): string {
 	const release = /^depend release\/(\d{4})$/m.exec(tlpdbHead)?.[1];
 	if (!release) throw new Error("Could not read the TeX Live release on CTAN");
 	return Number(release) === year ? CTAN : `${HISTORIC}/${year}/tlnet-final`;
 }
 
-/** The first few KB of CTAN's package database, enough to name its release. */
 async function ctanHead(signal: AbortSignal): Promise<string> {
 	const res = await fetch(`${CTAN}/tlpkg/texlive.tlpdb`, { headers: { Range: "bytes=0-4095" }, signal });
 	if (!res.ok || !res.body) throw new Error(`CTAN answered HTTP ${res.status}`);

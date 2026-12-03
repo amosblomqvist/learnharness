@@ -3,8 +3,6 @@ import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
 import { moveIntoPlace, output } from "./common.ts";
 
-/** Python: a uv-managed CPython (uv checks the download against its own pins). */
-
 export type PythonPin = { version: string; bytes: number };
 
 export function pythonPiece(pin: PythonPin): Piece {
@@ -29,8 +27,7 @@ export function pythonPiece(pin: PythonPin): Piece {
 	};
 }
 
-/** uv links `cpython-3.12-…` to the patch release by absolute path; make every
- *  link inside `dir` relative so the folder still works after it moves. */
+// uv links `cpython-3.12-…` by absolute path; relative links keep the folder working after a move.
 function relativeLinks(dir: string, root = dir): void {
 	for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
 		const p = path.join(dir, e.name);

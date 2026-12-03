@@ -2,7 +2,6 @@ import { PracticeInputError, practiceCost, submitPracticeAnswers } from "@/src/s
 
 export const dynamic = "force-dynamic";
 
-/** Hand in answers typed in the app and grade them. */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
 	let body: { answers?: unknown } = {};
 	try { body = await request.json(); } catch { /* empty */ }

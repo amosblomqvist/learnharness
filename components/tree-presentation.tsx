@@ -1,6 +1,6 @@
 "use client";
 
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, InputHTMLAttributes } from "react";
 import { ChevronRightIcon } from "lucide-react";
 
 /** Private presentation only. Callers retain hierarchy, identity and behavior. */
@@ -16,24 +16,6 @@ export function treeRowLayout({ depth = 0, variant = "branch", className, style 
 		className: classes("flex", variant === "detail" ? "items-start gap-2 py-1" : variant === "compact" ? "items-center gap-1 py-1" : "items-center gap-1", variant === "branch" ? classes(padding, "py-1.5") : padding, className),
 		style: depth > 2 ? { paddingLeft: 12 + depth * 36, ...style } : style,
 	};
-}
-
-/** Existing native drag rows use the layout helper directly, without wrappers. */
-export function TreeRow({ depth = 0, variant, selectionColumn, selection, disclosure, children, trailing, className, style, ...props }: HTMLAttributes<HTMLDivElement> & {
-	depth?: number; variant?: RowVariant; selectionColumn: boolean;
-	selection?: ReactNode; disclosure?: ReactNode; trailing?: ReactNode;
-}) {
-	// Indent inside the flex content box, not its padding: percentage cells must
-	// resolve against the same width as the header at every depth. The spacer's
-	// following gap completes the indentation, even when no controls are present.
-	const gap = variant === "detail" ? 8 : 4;
-	return <div {...props} {...treeRowLayout({ depth: 0, variant, className, style })}>
-		{depth > 0 && <span aria-hidden="true" className="shrink-0" style={{ width: depth * 36 - gap }} />}
-		{selectionColumn && (selection ?? <TreeSelectionSpacer />)}
-		{disclosure}
-		<div className="min-w-0 flex-1">{children}</div>
-		{trailing}
-	</div>;
 }
 
 export function treeBranchLayout({ depth = 0, className, style }: {

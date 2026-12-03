@@ -1,13 +1,3 @@
-/**
- * POST /api/graph/coverage/extract — the manual extraction affordance
- * (vision-extraction-coverage.md): run the pipeline over ONE session's
- * uncovered content, whatever its size — the user's answer to an aborted
- * run, a pipeline error, or teaching no passed plan check has claimed yet.
- * The pipeline batches (EXTRACTION_BATCH_TOKENS) and checkpoints coverage
- * per merged batch, so this is the lesson-end run, just user-initiated. 409 while a run is already in
- * flight (the dock is the source of truth for that); failures are logged
- * by the pipeline and leave coverage untouched — the button stays honest.
- */
 import { extraction, extractionStatuses } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -26,8 +16,6 @@ export async function POST(request: Request) {
 	if (extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId)) {
 		return Response.json({ error: "An extraction run is already in flight for this session" }, { status: 409 });
 	}
-	// Fire-and-forget, like the trigger: the dock + the coverage panel's
-	// running flags track progress; the promise never blocks the response.
 	void extraction.runExtraction(chatId).catch((err: unknown) => {
 		console.error(`[chat ${chatId}] manual extraction failed:`, err);
 	});

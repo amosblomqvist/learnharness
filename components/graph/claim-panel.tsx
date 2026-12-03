@@ -8,7 +8,6 @@ import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { texHtml } from "./inline-tex";
 import type { GraphModel } from "./graph-model";
 
-/** Inline TeX text (claim statements, names). */
 export function Tex({ text, className }: { text: string; className?: string }) {
 	const html = useMemo(() => texHtml(text), [text]);
 	return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
@@ -16,8 +15,6 @@ export function Tex({ text, className }: { text: string; className?: string }) {
 
 const sectionLabel = "mt-5 mb-1.5 font-ui text-xs text-jlt-mute";
 
-/** The right-hand claim panel: where the claim sits, what it follows
- *  from, what it leads to, where it came from, and what to do with it. */
 export function ClaimPanel({
 	model,
 	id,
@@ -33,7 +30,6 @@ export function ClaimPanel({
 	onClose: () => void;
 	onDeleted: (ids: string[], graphRevision: number) => void;
 	onPractice: (claimIds: string[]) => void;
-	/** Make a video on this claim. */
 	onVideo?: (claimIds: string[]) => void;
 }) {
 	const claim = model.byId.get(id);

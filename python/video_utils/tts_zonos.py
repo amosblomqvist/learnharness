@@ -36,13 +36,11 @@ MATCH = 0.8           # a take this close to the script (difflib ratio over norm
 TRIES = 3
 SHORT_GAP_MS, SHORT_SCENE_GAP_MS = 250, 400   # Kokoro's short pacing (tts.py)
 LOUDNESS = -18.0      # ZONOS3's loudness condition (LUFS): takes come out far closer in level (12 LU -> ~3 apart)
-# speaking_rate -> words a minute of speech, measured on a cloned voice (12/2026): 8 -> 113, 10 -> 138,
+# speaking_rate -> words a minute of speech, measured on a cloned voice: 8 -> 113, 10 -> 138,
 # 12 -> 162 (unset: ~200). A straight line; pace.py stretches what a voice still misses by over 8 %.
 RATE_SLOPE, RATE_AT_0 = 12.25, 15.0
 RATE_RANGE = (6.0, 16.0)
 
-
-# ─── The model and the ear ───────────────────────────────────────────────
 
 def _load(model_dir, embedding, whisper_model, conditions: dict | None = None):
     """ZONOS3's engine, loaded once per run, speaking with `embedding` (and `conditions`, e.g. loudness and
@@ -78,8 +76,6 @@ def _load(model_dir, embedding, whisper_model, conditions: dict | None = None):
 
     return synth, hear, scheduler.stop
 
-
-# ─── Matching a take to the script ───────────────────────────────────────
 
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
          "sixteen seventeen eighteen nineteen").split()
@@ -172,8 +168,6 @@ def _align(words: list[str], heard: list[dict], duration: float, said: list[str]
     return matcher.ratio(), timed
 
 
-# ─── Audio ───────────────────────────────────────────────────────────────
-
 def _write_wav(pcm: np.ndarray, path) -> None:
     with wave.open(str(path), "wb") as f:
         f.setnchannels(1)
@@ -197,8 +191,6 @@ def _onset(pcm: np.ndarray) -> float:
 def _silence(ms: int) -> np.ndarray:
     return np.zeros(int(SR * ms / 1000), dtype=np.float32)
 
-
-# ─── Narration ───────────────────────────────────────────────────────────
 
 def _sentence(text: str, tmp_wav: Path, synth, hear, respell: dict) -> tuple[np.ndarray, list[dict]]:
     """The first take that matches the script, else the closest of TRIES; lead trimmed as Kokoro's.
@@ -347,8 +339,6 @@ def generate_and_save(scenes: dict, audio_dir, short: bool = False, *, model_dir
         json.dump(all_timing, f, indent=2)
     return all_timing
 
-
-# ─── Self-test ───────────────────────────────────────────────────────────
 
 def _self_test() -> None:
     import tempfile

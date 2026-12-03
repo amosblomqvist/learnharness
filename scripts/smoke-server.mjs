@@ -1,29 +1,8 @@
-/**
- * smoke-server.mjs — boot the packaged standalone server and prove it serves.
- *
- * The payload gate that pays for itself (2026-10-08): `next build` success
- * and a completed electron-builder run say NOTHING about whether the
- * packaged server actually starts. On its first day this smoke caught two
- * real defects nothing else saw: (1) a trace-exclude regression that
- * stripped the pi engine packages to bare package.jsons — the server
- * answered 500 on every route with ERR_MODULE_NOT_FOUND; (2) before that,
- * the dev auth.json (BYOK keys) shipping inside the bundle. It runs
- * between build-server.mjs and electron-builder so a broken payload fails
- * in seconds, not after a full packaging pass.
- *
- * What it does: spawns .next/standalone/server.js exactly the way the
- * Electron shell does (electron/main.cjs) — with --electron it uses
- * Electron's bundled Node via ELECTRON_RUN_AS_NODE, otherwise host Node —
- * 127.0.0.1 on a kernel-assigned
- * free port, NODE_ENV=production, a THROWAWAY LH_DATA_DIR and an EMPTY
- * LH_AUTH_FILE under os.tmpdir() (no real keys or data ever touch it) —
- * polls GET / until 200, then probes the GET-only API surface (graph /
- * models / settings — no side effects). Any non-200, an early server
- * exit, or a 30s boot timeout fails the gate and prints the server's own
- * log tail for diagnosis. The child is ALWAYS killed before exit — a
- * leaked server holds its port against the next run (learned the hard
- * way, same day).
- */
+// A successful build says nothing about whether the packaged server starts.
+// This boots it the way electron/main.cjs does, with throwaway data and keys,
+// and probes GET-only routes. It runs before electron-builder so a broken
+// payload fails fast. The child is always killed: a leaked server holds its
+// port against the next run.
 import { spawn } from "node:child_process";
 import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
@@ -44,7 +23,6 @@ const RUNTIME = ELECTRON_MODE ? createRequire(import.meta.url)("electron") : pro
 
 const POLL_MS = 500;
 const BOOT_TIMEOUT_MS = 30_000;
-/** GET-only probes — the routes that exercised today's failure class. */
 const PROBES = ["/api/graph", "/api/models", "/api/settings"];
 
 if (!fs.existsSync(path.join(SOURCE_STANDALONE, "server.js"))) {
@@ -52,7 +30,6 @@ if (!fs.existsSync(path.join(SOURCE_STANDALONE, "server.js"))) {
 	process.exit(1);
 }
 
-/** A free TCP port (listen(0) → the kernel assigns one) — mirrors main.cjs. */
 function freePort() {
 	return new Promise((resolve, reject) => {
 		const srv = net.createServer();
@@ -64,7 +41,7 @@ function freePort() {
 	});
 }
 
-/** One GET; resolves the status code (0 = connection refused/failed). */
+// Resolves 0 when the connection fails.
 function get(url) {
 	return new Promise((resolve) => {
 		const req = http.get(url, (res) => {
@@ -80,12 +57,12 @@ function get(url) {
 }
 
 async function main() {
-	// Optional source-free proof: run a copy outside the checkout, so missing
-	// dependencies cannot resolve upward into development node_modules.
+	// Run a copy outside the checkout so missing dependencies can't resolve
+	// upward into the development node_modules.
 	if (ISOLATED_MODE) {
 		isolatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lh-isolated-server-"));
-		// Preserve Next's relative external-package links. cpSync otherwise
-		// rewrites them to absolute links back into the original checkout.
+		// cpSync would otherwise rewrite Next's relative links to absolute ones into
+		// the checkout.
 		fs.cpSync(SOURCE_STANDALONE, path.join(isolatedRoot, "standalone"), { recursive: true, verbatimSymlinks: true });
 	}
 	const standalone = isolatedRoot ? path.join(isolatedRoot, "standalone") : SOURCE_STANDALONE;
@@ -113,7 +90,7 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		imports.push("--import", guard);
 	}
 
-	const tail = []; // rolling log tail for failure diagnosis
+	const tail = [];
 	let tailBytes = 0;
 	const keep = (buf) => {
 		for (const line of buf.toString().split("\n")) {
@@ -173,7 +150,6 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 
 	let failed = null;
 	try {
-		// 1) Boot: poll GET / until 200 (or timeout / early exit).
 		let boot = 0;
 		const deadline = Date.now() + BOOT_TIMEOUT_MS;
 		while (Date.now() < deadline) {
@@ -185,7 +161,6 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 		if (boot !== 200) throw new Error(`server never answered 200 on ${url} (last status: ${boot})`);
 		console.log(`[smoke-server] boot ok: GET / → 200 (${url})`);
 
-		// 2) API surface: every probe must be 200.
 		for (const route of PROBES) {
 			const status = await get(url + route);
 			if (status !== 200) throw new Error(`GET ${route} → ${status} (expected 200)`);

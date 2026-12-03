@@ -1,7 +1,4 @@
-/** Read-time API-dollar estimates. Pi owns both rates and arithmetic.
- * Catalog resolution is key-independent; no provider dispatch/auth is needed.
- * Never mutate saved native messages: calculateCost mutates its usage.cost.
- */
+// calculateCost mutates usage.cost, so never pass it saved messages.
 import { calculateCost, type Usage } from "@earendil-works/pi-ai";
 import { piModels } from "../agent/models.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
@@ -11,8 +8,7 @@ import { isSubscriptionModel, sessionCost as foldSessionCost, turnCost as foldTu
 
 function catalogModel(id: string) {
 	const colon = id.indexOf(":");
-	// Native CLI routing determines billing. Adapter zero-rate placeholders
-	// must never become an apparent $0 estimate or subscription classification.
+	// Zero-rate placeholders for CLI and custom models must never read as a $0 estimate.
 	if (colon < 0 || isSubscriptionModel(id) || [CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER.id].includes(id.slice(0, colon))) return undefined;
 	return piModels().getModel(id.slice(0, colon), id.slice(colon + 1));
 }
@@ -26,8 +22,7 @@ export function callCost(call: Partial<CallUsage>, modelId: string): number | nu
 	const cacheWrite = call.cacheWriteTokens ?? 0;
 	const cacheWrite1h = call.cacheWrite1hTokens ?? 0;
 	if ([input, output, cacheRead, cacheWrite, cacheWrite1h].some((v) => !Number.isFinite(v) || v < 0) || cacheWrite1h > cacheWrite) return null;
-	// Old records discarded this split. Only price them if it cannot affect
-	// the result; do not invent short-retention precision from a missing field.
+	// Older records lack the 1h split; price them only when it cannot change the result.
 	if (cacheWrite > 0 && call.cacheWrite1hTokens === undefined &&
 		[model.cost, ...(model.cost.tiers ?? [])].some((rate) => rate.cacheWrite !== 2 * rate.input)) return null;
 	const usage: Usage = {

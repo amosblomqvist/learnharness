@@ -1,41 +1,18 @@
 @import "tailwindcss";
 @import "driver.js/dist/driver.css";
-/* The bare .container utility is unused. Its viewport breakpoints still
-   trigger document-wide style/layout work on long transcripts. */
+/* .container is unused; its breakpoints still cost layout work on long transcripts. */
 @source not inline("container");
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * THE SKIN — wave 5. Design tokens, the single place to restyle the app.
- *
- * Mathematical soundness, per the owner's brief:
- *   - Tailwind's built-in 0.25rem (4px) spacing scale IS the rhythm — every
- *     padding/margin/gap in the app uses whole units of a 4px base.
- *   - The type scale below is a declared modular ladder (each --text-* token
- *     carries its own line-height); components never invent pixel sizes.
- *   - Radii ladder is 4 / 8 / 12 / 16px multiples of the 4px base.
- *   - Emphasis colors live in tokens (--lh-ink-strong / --lh-ink-italic) so a
- *     future settings UI reassigns them (configurable per the owner).
- */
-
-/* The no-ring law (owner, UI round 2026-10-01): the browser's default
-   focus/focus-visible outline appears NOWHERE in the app. Pointer focus
-   never showed it; any keypress while a clicked element still held focus
-   DID (:focus-visible re-evaluates on key input — a clicked sidebar
-   session lit up when the quiz's ←/→ were pressed). Surfaces carry their
-   own hover/active/selected affordances; the dock's keyboard walk uses
-   its own ring utilities, unaffected by an outline reset. */
+/* No default focus outline anywhere: :focus-visible re-evaluates on key input,
+   so a clicked element would light up on the next keypress. */
 *:focus,
 *:focus-visible {
 	outline: none;
 }
 
-/* Palette (Just Learn Things, Warp-derived): canvas #2b2622, raised #383330,
-   hairline #3f3a36, ink #f7f5f0. Interface = Inter; numbers = DM Mono;
-   reading text and titles = CMU Concrete; math = KaTeX.
-   Dark is the only variant: :root, and the fixed `dark` class app/layout.tsx
-   puts on <html>. tests/design-tokens.test.ts pins these literals. */
+/* Dark is the only variant: app/layout.tsx puts a fixed `dark` class on <html>. */
 :root,
 .dark {
 	color-scheme: dark;
@@ -58,22 +35,15 @@
 	--border: #3f3a36;
 	--input: #3f3a36;
 	--ring: #aea69c;
-	/* The highlight accent (rings, toggles). The shadcn --accent above is
-	   the HOVER surface, not this. */
+	/* Highlight accent; the shadcn --accent above is the hover surface. */
 	--lh-accent: #aea69c;
-	/* The strong line ink: plan-map outlines, callout borders, the LH mark. */
 	--lh-line-strong: #f7f5f0;
-	/* Emphasis inks are the REGULAR TEXT COLOR (owner ruling, appearance
-	   wave 2026-09-26). */
 	--lh-ink-strong: #f7f5f0;
 	--lh-ink-italic: #f7f5f0;
 	--lh-ink-code: #f7f5f0;
-	/* Status inks (text-error, bg-success/15, border-warning/40, …). */
 	--lh-error: #e2816f;
 	--lh-success: #8cbf7a;
 	--lh-warning: #d9b26a;
-	/* Just Learn Things interaction shades (warm steps between the Warp
-	   surfaces) and secondary text levels. */
 	--jlt-sunk: #24201d;
 	--jlt-hover: #322d29;
 	--jlt-active: #423c37;
@@ -83,19 +53,11 @@
 	--jlt-body: #c9c0ad;
 	--jlt-mute: #aea69c;
 	--jlt-ease: cubic-bezier(0.32, 0.72, 0, 1);
-	/* A strong ease-out for things that enter (animation audit, 2026-11-29). */
 	--jlt-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-	/* THE READING SIZE = the ladder's 16px rung (--text-lg). Can't be
-	   var()-linked: @theme inline inlines literals into utilities without
-	   emitting runtime vars — so this is the one documented duplication:
-	   change one, change both. (owner, typography round 4: snapped from
-	   the reskin's hand-tuned 16.5 to the ladder's 16.) */
 	--lh-prose-size: 18px;
 	--lh-prose-leading: 1.6;
-	/* Markdown heading weight (appearance settings; 900 = the Black cut). */
 	--lh-heading-weight: 900;
-	/* Chat diagrams (Pele): bind to house tokens so the palette cascades
-	   into SVGs without re-rendering. */
+	/* Diagram SVGs read these, so palette changes apply without re-rendering. */
 	--pele-bg: var(--background);
 	--pele-fg: var(--foreground);
 	--pele-muted: var(--muted-foreground);
@@ -109,8 +71,6 @@
 	--pele-radius: var(--radius);
 }
 
-/* CMU Concrete (Knuth's Concrete Roman, Computer Modern family; OFL) —
-   the reading and title face. Bundled locally, no CDN dependency. */
 @font-face {
 	font-family: "CMU Concrete";
 	src: url("/fonts/cmu-concrete-500-roman.woff2") format("woff2");
@@ -141,23 +101,9 @@
 }
 
 @theme inline {
-	/* Chrome/code = JetBrains Mono; sans surfaces follow the reading font
-	   (Source Sans 3 by default). The loading-face variables attach in
-	   app/layout.tsx. Keep the sans alias pointed at the RUNTIME prose token,
-	   not the loading face, so font-sans also honors Appearance changes. */
 	--font-ui: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 	--font-mono: var(--font-dmmono), ui-monospace, SFMono-Regular, monospace;
 	--font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-	/* The modular type ladder — each size carries its own line-height.
-	   Component sizes must pull from this ladder. (owner, typography
-	   round 4: the 10px rung is merged into 11 — one pixel apart was a
-	   distinction with no visible difference, and 10px sits at the mono
-	   legibility floor; quiet labels get their quiet from color +
-	   tracking, not a notch of size. Reading prose = the 16px rung via
-	   --lh-prose-size.) */
-	/* --font-prose and --font-title live in the NON-inline @theme below:
-	   their utilities must read the runtime variables, not bake in the
-	   defaults and bypass the Appearance reading-font/serif overrides. */
 	--text-xs: 11px;
 	--text-xs--line-height: 1.4;
 	--text-sm: 12.5px;
@@ -172,7 +118,6 @@
 	--text-2xl--line-height: 1.3;
 	--text-3xl: 32px;
 	--text-3xl--line-height: 1.25;
-	/* Radii ladder (Warp): 3px controls, 4px cards, 6px windows/popovers. */
 	--radius-sm: 3px;
 	--radius-md: 4px;
 	--radius-lg: 6px;
@@ -222,17 +167,15 @@ body {
 	font-family: var(--font-ui);
 }
 
-/* Search boxes draw their own clear button (components/ui/search-field.tsx):
-   no native one, no native magnifier. */
+/* Search fields draw their own clear button. */
 input[type="search"]::-webkit-search-cancel-button,
 input[type="search"]::-webkit-search-decoration {
 	-webkit-appearance: none;
 	appearance: none;
 }
 
-/* Anything you can click shows the hand (owner, 2026-12-02; Tailwind v4's
-   reset leaves buttons on the arrow). In the base layer, so a control's own
-   cursor-* class (grab, not-allowed, default) still wins. */
+/* Tailwind v4's reset leaves buttons on the arrow. In the base layer so a
+   control's own cursor-* class still wins. */
 @layer base {
 	button:not(:disabled):not([aria-disabled="true"]),
 	[role="button"]:not([aria-disabled="true"]),
@@ -252,32 +195,16 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Teaching prose (the markdown renderer's container gets .lh-prose):
-   Source Sans 3 with the size/leading tokens; emphasis color bound to
-   the settings-ready tokens. */
 .lh-prose {
 	font-family: var(--font-prose);
 	font-size: var(--lh-prose-size);
 	line-height: var(--lh-prose-leading);
 }
 
-/* Transcript width (Appearance → Transcript width; session pages). The
-   setting X (rem, on <html> as --lh-transcript-max) is a DOCK-container
-   width: at X the transcript's text column lines up with the edges of a
-   bottom-region card X wide (its px-4 + borders), so the column box is
-   X - 2rem of content plus its own px-6 (3rem). Unset = Full: the calc is
-   invalid at computed-value time and max-width falls back to none. */
 .lh-transcript-column {
-	/* Just Learn Things: a ~700px reading column by default (44rem dock). */
 	max-width: calc(var(--lh-transcript-max, 44rem) + 1rem);
 }
 
-/* Session-name weight (owner, fix wave round 3): with the serif toggle
-   OFF, --font-title resolves to the prose font — Source Sans 3 is loaded
-   as a VARIABLE font, and without an explicit weight the titles render at
-   400, a whisper next to CMU's bold-only face. Request 900: the variable
-   font takes it, and CMU (a single 700 face) snaps to its nearest
-   available weight — the same rendering it already had. */
 .font-title {
 	font-weight: 400;
 }
@@ -291,46 +218,29 @@ input[type="search"]::-webkit-search-decoration {
 	color: var(--lh-ink-italic);
 }
 
-/* Markdown lists indent from the prose edge (owner ask, 2026-09-24):
-   streamdown ships list-inside with no container padding (top-level
-   markers sit ON the text edge — nested lists get their pl-6 only via
-   [li_&]). 24px — the same measure as that nested-case pl-6 — pulls
-   the whole list right as a block. Unlayered CSS beats the utility
-   layer; :where keeps specificity zero. */
+/* Streamdown's top-level list markers sit on the text edge. Unlayered CSS
+   beats the utility layer; :where keeps specificity zero. */
 .lh-prose :where(ul, ol) {
 	padding-left: 1.5rem;
 }
 
-/* Markdown headings render at the font's BLACK weight (owner ask,
-   2026-09-19) — 900, not streamdown's font-semibold 600. The variable
-   Source Sans 3 axis spans 200–900 (next/font loads the full range), so
-   900 draws the real Black cut. Unlayered CSS beats the utility layer;
-   :where keeps specificity zero. Chrome titles (CMU Serif) don't live
-   under .lh-prose and stay untouched. */
 .lh-prose :where(h1, h2, h3, h4, h5, h6) {
 	font-weight: var(--lh-heading-weight, 900);
 }
 
-/* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
-   makes typing carets tower over the glyphs — the caret fills the line
-   box (24px at 16px text, ~2× the glyph height). Inputs are not
-   paragraphs: a tighter 1.25 leading brings the caret to the font-metric
-   floor (~20px, as close to the glyphs as Chromium will draw it) while
-   wrapped lines in growing textareas still read fine. Rendered prose keeps
-   1.5 — the two share family and size, they differ only in leading. */
+/* Tighter leading than prose: the caret fills the line box and would tower
+   over the glyphs. */
 .lh-input {
 	font-family: var(--font-prose);
 	font-size: var(--lh-prose-size);
 	line-height: 1.25;
 }
-/* Interface inputs (the message box, the Why field) type in Inter. */
 .lh-input.jlt-ui-input {
 	font-family: var(--font-ui);
 	font-size: 15px;
 	line-height: 1.45;
 }
 
-/* Thin dark native scrollbar (app-wide): dark thumb, transparent track. */
 * {
 	scrollbar-width: thin;
 	scrollbar-color: var(--color-border) transparent;
@@ -354,9 +264,7 @@ input[type="search"]::-webkit-search-decoration {
 	background: var(--color-muted-foreground);
 }
 
-/* Dock variant swap — quick fade/rise on content change; the shell's HEIGHT
-   morph is separate (WAAPI in DockOverlay). Re-applied via class toggling, no
-   remount, so collapsed-question state survives. */
+/* Re-applied by class toggling, not remount, so collapsed-question state survives. */
 @keyframes dock-variant-in {
 	from {
 		opacity: 0;
@@ -373,26 +281,15 @@ input[type="search"]::-webkit-search-decoration {
 	animation: dock-variant-in 120ms var(--jlt-ease-out);
 }
 
-/* ============================================================
- * W3 — presentation fixes (appended 2026-08-22)
- * ============================================================ */
-
-/* Streamdown's internal UI chrome (code blocks, tables, mermaid containers,
-   copy/download buttons) is styled with Tailwind utilities living in its dist
- * bundle. Tailwind v4 never scans node_modules, so without this line those
- * classes are dead — code blocks and mermaid containers rendered unstyled.
- * (Streamdown README, "Tailwind CSS setup".) */
+/* Tailwind v4 never scans node_modules; Streamdown's chrome uses utilities from its bundle. */
 @source "../node_modules/streamdown/dist/*.js";
 
-/* Token the streamdown utilities reference (code-block/mermaid chrome uses
- * bg-sidebar / border-sidebar): map it onto the app's card surface. */
+/* Streamdown's chrome uses bg-sidebar / border-sidebar. */
 @theme inline {
 	--color-sidebar: var(--card);
 }
 
-/* Chat diagrams (Pele): fill the em-capped holder so Reading sizes above 16px
- * scale diagrams proportionally while narrow columns still shrink via max-width.
- * Re-declare --pele-font locally so nested .lh-prose scopes cascade accurately. */
+/* Re-declared locally so nested .lh-prose scopes cascade the right font. */
 [data-streamdown="mermaid"],
 [data-lh-overlay-chart] {
 	--pele-font: var(--font-prose);
@@ -405,9 +302,7 @@ input[type="search"]::-webkit-search-decoration {
 	width: 100% !important;
 }
 
-/* TeX math inside Pele diagrams (Temml MathML Core): scoped strictly under
- * .pele-math so nothing leaks to global <math> elements. Uses OS OpenType
- * MATH fonts and inherits --pele-fg via currentColor. */
+/* Scoped under .pele-math so nothing leaks to global <math> elements. */
 .pele-math math {
 	font-family: "Cambria Math", "STIXTwoMath-Regular", "STIX Two Math", "NotoSansMath-Regular", math;
 	font-style: normal;
@@ -469,8 +364,8 @@ input[type="search"]::-webkit-search-decoration {
 	.pele-math .wbk-lrg-acc { transform: translate(0.21em, 0.431em); }
 	.pele-math .wbk-lrg-vec { transform: scale(0.75) translate(0.21em, 0); }
 }
-/* Chromium-only Temml fallbacks (MathML Core dropped <menclose> and accent sizing;
- * gating avoids double-drawn borders/lines in Safari and Firefox). */
+/* Chromium only: MathML Core dropped <menclose> and accent sizing; the gate
+   avoids double-drawn lines in Safari and Firefox. */
 @supports (not (-webkit-backdrop-filter: blur(1px))) and (not (-moz-appearance: none)) {
 	.pele-math .chr-sml { transform: translate(0.07em, 0); }
 	.pele-math .chr-sml-vec { transform: scale(0.75) translate(0.07em, 0); }
@@ -506,24 +401,14 @@ input[type="search"]::-webkit-search-decoration {
 	.pele-math .tml-left { text-align: -webkit-left; }
 }
 
-/* Display math: long equations scroll instead of overflowing the column. */
 .katex-display {
 	overflow-x: auto;
 	overflow-y: hidden;
 }
 
-/* Inline code and inline math never wrap on the session page (owner,
- * session-appearance-layout): a split box or formula reads badly. A span
- * moves to the next line whole; one wider than its column scrolls sideways
- * as the last resort (the adaptive question layout widens the card first).
- * inline-block + baseline-source:first keeps the text on the line's
- * baseline; a scroller's baseline would otherwise drop to its bottom edge.
- * (KaTeX's glyph room: below.) */
-/* (Just Learn Things) The scrolling spans below need baseline-source to
- * sit on the line: an inline-block that scrolls otherwise takes its bottom
- * edge as its baseline, and math rises by its depth (Safari). Where the
- * property is missing, spans stay plain inline: a too-wide formula
- * overflows instead of scrolling, but every line reads right. */
+/* Inline code and math never wrap; too-wide spans scroll. A scrolling
+   inline-block takes its bottom edge as baseline, so this needs
+   baseline-source; without it spans stay inline and overflow. */
 @supports (baseline-source: first) {
 [data-session-surface] [data-streamdown="inline-code"],
 [data-session-surface] :not(.katex-display) > .katex {
@@ -537,11 +422,7 @@ input[type="search"]::-webkit-search-decoration {
 }
 
 
-/* Punctuation touching a span stays on its line (components/md-nobreak.ts):
- * a line may otherwise break between an inline-block and a comma. The glued
- * GROUP is then the unit that moves and, when wider than its column,
- * scrolls — the punctuation included, never clipped outside it. Inside a
- * group the spans themselves neither scroll nor cap their width. */
+/* A span glued to its punctuation scrolls as one group; spans inside it don't. */
 [data-session-surface] .lh-nobreak {
 	display: inline-block;
 	max-width: 100%;
@@ -556,59 +437,38 @@ input[type="search"]::-webkit-search-decoration {
 	max-width: none;
 	overflow: visible;
 }
-/* KaTeX glyphs overhang their boxes: the padding (cancelled by the negative
- * margin, so lines keep their height) keeps the clip and the scroller off
- * them — on the formula's own scroller, or on its group's. */
+/* KaTeX glyphs overhang their boxes: padding keeps the clip off them, and the
+   negative margin keeps line heights. */
 [data-session-surface] :not(.katex-display) > .katex,
 [data-session-surface] .lh-nobreak:has(.katex) {
 	padding: 0.5em 0.2em;
 	margin: -0.5em -0.2em;
-	/* The side margins shrink a shrink-to-fit parent (an option label) by
-	   0.4em; the cap gives that back so a formula never scrolls in its own
-	   label. The margin box still never exceeds the column. */
+	/* Gives back the 0.4em the side margins take from a shrink-to-fit parent. */
 	max-width: calc(100% + 0.4em);
 }
-/* (Display math is a block, never glued: every formula in a group is inline.) */
 [data-session-surface] .lh-nobreak .katex {
 	padding: 0;
 	margin: 0;
 }
 }
-/* A table's wrapper scrolls sideways only. Inline formulas' glyph room
- * (the padding above) may reach past the last row by a fraction of a pixel,
- * which would otherwise make the wrapper scroll vertically. */
+/* Formula glyph padding can poke past the last row and cause a vertical scroll. */
 [data-session-surface] [data-testid="md-table"] > .overflow-x-auto {
 	overflow-y: hidden;
 }
 
-/* Concrete and KaTeX's Computer Modern are one family: math at the text's
- * own size (KaTeX's 1.21em suits sans-serif text, not this). */
+/* KaTeX's 1.21em suits sans text; Concrete and Computer Modern match at 1em. */
 [data-session-surface] .katex,
 .jlt-math-text .katex {
 	font-size: 1em;
 }
 
-/* ============================================================
- * Chrome melt (owner wave, 2026-09-19) — tables and code blocks stop
- * being boxes: blocks read as part of the message. These rules override
- * streamdown's Tailwind utilities (utilities live in a cascade LAYER;
- * unlayered author CSS wins regardless of order).
- * ============================================================ */
+/* Unlayered CSS beats Streamdown's layered Tailwind utilities regardless of order. */
 
-/* Code blocks: no header bar — one quiet rounded tint so code reads as a
-   unit. The tint is DARKER than the page (muted #1c1c1c was LIGHTER than the
-   background #141414 and read as raised — owner note, chrome-melt tweaks
-   2026-09-19) plus a subtle hairline outline. (md-blocks renders its own
-   hover copy corner.) */
-/* Shared code-only policy. font-variant-ligatures survives Tailwind's
-   code/pre font-feature-settings reset; prose and rendered diagrams do not
-   consume this token. The fallback also disables code ligatures before the
-   Appearance provider loads an existing profile. */
+/* font-variant-ligatures survives Tailwind's code/pre font-feature-settings reset. */
 [data-streamdown="inline-code"],
 [data-streamdown="code-block"] :is(pre, code) {
 	font-variant-ligatures: var(--lh-code-ligatures, none);
 }
-/* Inline code shares only the block surface, keeping its inline geometry. */
 [data-streamdown="inline-code"],
 [data-streamdown="code-block"] {
 	border: 1px solid var(--border);
@@ -627,35 +487,16 @@ input[type="search"]::-webkit-search-decoration {
 	padding: 0.75rem 1rem;
 }
 
-/* Tables: hairline row rules + header underline, and a full outer border
-   — actual RECTANGLES outlined on all four sides (owner note, chrome-melt
-   tweaks 2026-09-19: the melt left the shape missing its left/right/top
-   edges). border-collapse merges the outer border with the row rules, so
-   no edge doubles. (md-blocks supplies the wrapper + the copy corner.) */
 [data-streamdown="table"] {
 	border: 1px solid var(--border);
-	/* Tables HUG their contents (owner, callout round 2026-10-07): no more
-	   full-width stretch with dead space. fit-content = min(max-content,
-	   max(min-content, column)): a narrow table hugs its cells exactly as
-	   max-content did, a wide one wraps its body text to the column instead
-	   of being clipped at the edge (macOS hides the scrollbar, so clipped
-	   read as cut off). Only a table whose min-content still exceeds the
-	   column (long unbreakable code/URLs) falls to the md-blocks overflow-x
-	   scroller. No max-width cap — that would squish columns below their
-	   min-content. */
+	/* A wide table wraps to the column instead of clipping. No max-width: it
+	   would squish columns below their min-content. */
 	width: fit-content;
-	/* Tables run at the SESSION prose size (owner note, 2026-09-19: they
-	   visibly lagged the 16px chat text at streamdown's 12.5px text-sm).
-	   Unlayered CSS beats the cells' own utility-layer text-sm, and the
-	   :where keeps specificity zero — the override wins on layering alone. */
 	font-size: var(--lh-prose-size);
 }
 [data-streamdown="table"] :where(th, td) {
 	font-size: inherit;
 }
-/* Column separators: a hairline left rule on every cell but the first in
-   its row (owner ask, 2026-09-19) — border-collapse merges it with the row
-   rules and the outer border, no doubled lines anywhere. */
 [data-streamdown="table"] :where(th, td):not(:first-child) {
 	border-left: 1px solid var(--border);
 }
@@ -667,39 +508,21 @@ input[type="search"]::-webkit-search-decoration {
 	border-bottom: 1px solid var(--border);
 }
 
-/* The mermaid focus overlay's chart wrapper: the svg fills the wrapper
-   (which is sized to the chart's viewBox — pan-zoom.ts math centers on it),
-   overriding mermaid's inline max-width cap. Later + same-specificity
-   than the column rule above, so the !important tie breaks our way; the
-   overlay's svg never sits under [data-streamdown="mermaid"] anyway. */
+/* The wrapper is sized to the viewBox (pan-zoom math centers on it);
+   !important overrides mermaid's inline max-width. */
 [data-lh-overlay-chart] svg {
 	max-width: none !important;
 	width: 100% !important;
 	height: auto !important;
 }
 
-/* Keep glyph advances (including fallback emoji) consistent between the
-   scaled plan and its unscaled label probe. Leave the HTML line breaker
-   and other SVGs alone. */
+/* Keeps glyph advances equal between the scaled plan and its unscaled label probe. */
 :is(svg[aria-label="Plan diagram"], svg[data-plan-probe]) text {
 	text-rendering: geometricPrecision;
 }
 
-/* ============================================================
- * Session status — the braille spinner (the one working indicator)
- * ============================================================ */
-
-/* (owner, minimal-color round) Phase color-coding is RETIRED: phases only
-   advance (every session ends in Teaching), so phase-as-signal was
-   decoration; the --phase-* tokens and every phase-dot state are gone.
-   What state deserved — "a turn is in flight" — is carried by MOTION
-   alone: the terminal braille spinner (components/braille-spinner.tsx),
-   monochrome, existing only while true. */
-
-/* One keyframes, all ten frames: each frame <g> holds opacity 1 for its
-   10% slice of the 800ms cycle and 0 elsewhere; frames stagger via
-   positive animation-delay (frame k starts at k×80ms). Static contexts
-   (SSR, reduced motion) show frame 0 — see the base rules below. */
+/* Each of the ten frames is visible for its 10% of the cycle; frames stagger
+   by animation-delay (frame k at k×80ms). */
 @keyframes braille-frame {
 	0%,
 	10% {
@@ -717,7 +540,7 @@ input[type="search"]::-webkit-search-decoration {
 	opacity: 0;
 }
 
-/* Static fallback: frame 0 (⠋) is the glyph a non-animated context shows. */
+/* Static contexts (SSR, reduced motion) show frame 0. */
 .braille-frame[data-frame="0"] {
 	opacity: 1;
 }
@@ -728,9 +551,6 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Settings dialog pop (settings-app wave, 2026-09-20): a short fade +
-   2% settle-scale — understated by design, the app's motion taste
-   (200ms sidebar, 150ms here); honors reduced-motion by appearing. */
 @keyframes settings-pop {
 	from {
 		opacity: 0;
@@ -752,11 +572,6 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Graph chrome fade-in (empty-graph chrome wave, owner 2026-09-25): the
-   search + settings controls appear ONCE, as the first nodes land —
-   Import Notes always renders (the empty graph's entry point), the other
-   two mount only when the snapshot has nodes. Same understated register
-   as settings-pop (a plain fade); reduced-motion appears instantly. */
 @keyframes chrome-fade-in {
 	from {
 		opacity: 0;
@@ -776,51 +591,22 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* ─────────────────────────────────────────────────────────────────────────
-   Electron merged chrome (owner, 2026-09-17). The system title bar is
-   hidden (macOS hiddenInset; Windows/Linux hidden + native controls
-   overlay in electron/main.cjs); the app's 60px bands are the drag surface.
-   Everything here is inert in the plain browser — it keys off <html class="lh-electron">, which
-   SidebarProvider sets after mount when it detects the Electron shell.
-
-   - .lh-drag        window-drag region — on a dedicated mask div in
-                       home.tsx placed FIRST in the page DOM (the mask
-                       resolves by DOM order, not z-index: no-drag subtracts
-                       only regions added earlier in the tree)
-   - .lh-no-drag     carve-out for interactive elements inside a drag band
-                       (native interactive elements carve out AUTOMATICALLY —
-                       see the auto carve-out rule below; manual use is for
-                       clickable non-natives only)
-   - .lh-lights-gutter  the sidebar LH band's traffic-light gutter: lights
-                       end at x≈68, the wordmark starts at 80px (5rem)
-   - .lh-closed-toggle  same gutter for the sidebar toggle when the sidebar
-                       is closed — the lights are static, the toggle moves
-   ───────────────────────────────────────────────────────────────────────── */
+/* Electron only (<html class="lh-electron">). Drag regions resolve by DOM
+   order, not z-index: no-drag subtracts only regions added earlier, so the
+   .lh-drag mask must come first in the page DOM. */
 .lh-electron .lh-drag {
 	-webkit-app-region: drag;
 }
 .lh-electron .lh-no-drag {
 	-webkit-app-region: no-drag;
 }
-/* THE AUTO CARVE-OUT (owner standardization ruling, 2026-09-29 night):
-   inside a drag band, every NATIVE interactive element is automatically
-   a no-drag island — "draggable anywhere that is not a clickable
-   element" becomes structural, not per-child discipline. TopBar
-   contents can differ arbitrarily; buttons/inputs/links always stay
-   clickable with zero opt-out bookkeeping. Manual .lh-no-drag remains
-   only for clickable NON-native elements (spans/divs with onClick —
-   e.g. the graph chrome's control column). */
+/* Native controls in a drag band stay clickable; .lh-no-drag is only for
+   clickable non-native elements. */
 .lh-electron .lh-drag :is(button, input, textarea, select, a, summary, [contenteditable]) {
 	-webkit-app-region: no-drag;
 }
-/* 92px = measured lights' right edge (~75pt) + the lights' own 16px
-   inset from the window edge — comfortable, symmetric air (owner).
-   PHYSICAL-CONSTANT under zoom (owner round 7, 2026-10-05): ⌘±/⌘0 scale
-   every CSS px by the zoomFactor while the native lights never move —
-   so these lengths DIVIDE by --lh-zoom (published by the renderer from
-   the lh:zoom IPC) to render at the same physical size at every zoom.
-   The graph button stays glued next to the lights zoomed in; nothing
-   slides under them zoomed out. Default 1 until the first push lands. */
+/* Zoom scales CSS px but not the native traffic lights, so gutters divide by
+   --lh-zoom (pushed over the lh:zoom IPC) to stay the same physical size. */
 .lh-electron {
 	--lh-zoom: 1;
 }
@@ -835,19 +621,14 @@ input[type="search"]::-webkit-search-decoration {
 .lh-electron[data-lh-platform="darwin"] .lh-closed-toggle {
 	margin-left: calc(var(--lh-traffic-lights-width) / var(--lh-zoom));
 }
-/* Picker headers have no sidebar-reopen control. Clear only the portion of
-   the physical traffic-light gutter that actually overlaps their pane;
-   an open sidebar already moves the main pane beyond the native buttons. */
+/* Clears only the part of the traffic-light gutter that overlaps this pane. */
 .lh-electron[data-lh-platform="darwin"] .lh-native-window-clearance {
 	padding-left: calc(0.75rem + max(0px, calc(92px / var(--lh-zoom) - var(--lh-header-left, 0px))));
 }
 
-/* Windows/Linux Window Controls Overlay: Chromium publishes the usable
-   titlebar rectangle in CSS coordinates (including resize/zoom changes).
-   Reserve the native buttons' actual right-side extent, no fixed width
-   and no second zoom division. The env fallbacks make fullscreen/absent
-   overlay a zero gutter. Keep this independent of .lh-drag: rename mode
-   still needs to clear the native buttons when dragging is disabled. */
+/* Window Controls Overlay env() values are already in zoomed CSS px, so no
+   zoom division. Independent of .lh-drag: rename mode disables dragging but
+   must still clear the buttons. */
 .lh-electron:is([data-lh-platform="win32"], [data-lh-platform="linux"]) {
 	--lh-wco-right: max(0px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
@@ -859,8 +640,7 @@ input[type="search"]::-webkit-search-decoration {
 	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px)));
 }
 
-/* Overlay scroller (components/overlay-scroll.tsx): the native bar is hidden
-   so rows, rules and highlights run to the edge; a thin bar draws on top. */
+/* components/overlay-scroll.tsx draws its own bar on top. */
 .lh-overlay-scroll {
 	scrollbar-width: none;
 }
@@ -868,19 +648,12 @@ input[type="search"]::-webkit-search-decoration {
 	display: none;
 }
 
-/* Runtime font contracts: Appearance overrides the reading family and,
-   independently, whether titles use serif or the reading family. Non-inline
-   utilities read these vars; Source Sans 3 remains the default/loading face. */
+/* Non-inline @theme so utilities read the runtime vars that Appearance overrides. */
 @theme {
 	--font-prose: "CMU Concrete", KaTeX_Main, Georgia, serif;
 	--font-title: "CMU Concrete", KaTeX_Main, Georgia, serif;
 }
 
-/* Card enter (owner round, 2026-10-05): the transcript cards' one-shot
-   mount — a subtle fade + 4px rise, the app's motion register (150ms,
-   dock-variant/settings-pop taste). Nothing on update, nothing on
-   unmount. Applied by the unified ThinkingBlock and the practice
-   cards; honors reduced-motion by appearing. */
 @keyframes lh-card-enter {
 	from {
 		opacity: 0;
@@ -902,14 +675,13 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Preview estimate: Chromium remembers the measured height once a row is
-   shown. Don't contain the newest turn or the question dock. */
+/* Chromium remembers the measured height once a row is shown. Don't apply to
+   the newest turn or the question dock. */
 [data-older-transcript-row] {
 	content-visibility: auto;
 	contain-intrinsic-block-size: auto 800px;
 }
 
-/* Source-message arrival: a brief, static spotlight on the hover surface. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;
 }
@@ -919,7 +691,6 @@ input[type="search"]::-webkit-search-decoration {
 	border-radius: 0.25rem;
 }
 
-/* Popovers and menus (Just Learn Things): scale in from their anchor. */
 @keyframes jlt-pop {
 	from {
 		opacity: 0;
@@ -933,7 +704,6 @@ input[type="search"]::-webkit-search-decoration {
 .lh-pop {
 	animation: jlt-pop 160ms var(--jlt-ease);
 }
-/* Popovers that open ABOVE their trigger rise out of it (2px up, not down). */
 @keyframes jlt-pop-up {
 	from {
 		opacity: 0;
@@ -947,8 +717,6 @@ input[type="search"]::-webkit-search-decoration {
 .lh-pop-up {
 	animation: jlt-pop-up 160ms var(--jlt-ease);
 }
-/* Menus (components/menu-shell.tsx) say where they opened: grow from that
-   side and edge of the trigger, and rise when they open upward. */
 [data-lh-menu][data-side="up"].lh-pop {
 	animation-name: jlt-pop-up;
 }
@@ -961,13 +729,11 @@ input[type="search"]::-webkit-search-decoration {
 	.lh-pop-up {
 		animation: none;
 	}
-	/* The sidebar's width slide (components/sidebar.tsx). */
 	.sidebar-motion {
 		transition: none !important;
 	}
 }
 
-/* Side panels slide in from the right edge. */
 @keyframes jlt-slide-in {
 	from {
 		opacity: 0;
@@ -987,7 +753,6 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Knowledge graph label layer: HTML over the canvas, constant screen size. */
 .jlt-graph-label,
 .jlt-graph-group {
 	position: absolute;
@@ -1035,7 +800,6 @@ input[type="search"]::-webkit-search-decoration {
 	color: #fff;
 }
 
-/* Left panels slide in from the left edge. */
 @keyframes jlt-slide-in-left {
 	from {
 		opacity: 0;
@@ -1055,10 +819,7 @@ input[type="search"]::-webkit-search-decoration {
 	}
 }
 
-/* Practice (project 2). The paper is a printed page: ink on
-   off-white, no shadow (a hairline edge instead). Text is set in KaTeX's own
-   Computer Modern so words and math are one family, like the PDF (Latin
-   Modern). Concrete next to Computer Modern math read as two fonts. */
+/* Set in KaTeX's Computer Modern so words and math are one family, like the PDF. */
 .jlt-paper {
 	background: #f7f5f0;
 	color: #1f1b18;
@@ -1078,8 +839,6 @@ input[type="search"]::-webkit-search-decoration {
 }
 .jlt-work-scan .katex { color: #2a2f45; }
 
-/* The welcome tour (driver.js), in the app's own card language: flat,
-   hairline border, small radius, no shadow. */
 .driver-popover.jlt-tour {
 	background: var(--card);
 	color: var(--foreground);
@@ -1136,7 +895,6 @@ input[type="search"]::-webkit-search-decoration {
 .driver-popover.jlt-tour .driver-popover-arrow-side-top.driver-popover-arrow { border-top-color: var(--card); }
 .driver-popover.jlt-tour .driver-popover-arrow-side-bottom.driver-popover-arrow { border-bottom-color: var(--card); }
 
-/* A teacher message arriving while you watch eases in (components/reveal-text.tsx). */
 @keyframes jlt-reveal-in {
 	from { opacity: 0; transform: translateY(4px); }
 	to { opacity: 1; transform: none; }
@@ -1146,9 +904,6 @@ input[type="search"]::-webkit-search-decoration {
 	.jlt-reveal-in { animation: none; }
 }
 
-/* ── Lesson pages (components/lesson-outline.tsx, chat.tsx) ──────────────
-   A page turn slides a few pixels in the reading direction and fades;
-   going back slides the other way. The heading settles in just after. */
 @keyframes jlt-page-forward {
 	from { opacity: 0; transform: translateX(14px); }
 	to { opacity: 1; transform: none; }
@@ -1165,21 +920,16 @@ input[type="search"]::-webkit-search-decoration {
 }
 .jlt-page[data-turn] .jlt-part-heading { animation: jlt-heading-in 320ms 60ms var(--jlt-ease) both; }
 
-/* The outline rail slides in from the right like the side panels; its
-   current-part marker is a 2px off-white rule that glides between rows. */
 .jlt-outline-marker {
 	transition: transform 260ms var(--jlt-ease), height 260ms var(--jlt-ease), opacity 160ms ease;
 }
-/* A step finished while you watch: its check mark draws in. */
 @keyframes jlt-check-draw {
 	from { stroke-dashoffset: 24; opacity: 0.4; }
 	to { stroke-dashoffset: 0; opacity: 1; }
 }
 .jlt-check-new path { stroke-dasharray: 24; animation: jlt-check-draw 420ms 120ms var(--jlt-ease-out) both; }
-/* The top bar's segments fill as steps are passed. */
 .jlt-progress-segment { transition: background-color 400ms var(--jlt-ease-out); }
 
-/* Picking an answer: its number badge gives a small pop. */
 @keyframes jlt-mark-pop {
 	0% { transform: scale(1); }
 	40% { transform: scale(1.18); }
@@ -1187,9 +937,6 @@ input[type="search"]::-webkit-search-decoration {
 }
 [aria-checked="true"] > [data-option-number] { animation: jlt-mark-pop 220ms var(--jlt-ease-out); }
 
-/* Grading (components/answered-card.tsx, animate): the marks pop in, the
-   options that don't matter fade back, then the verdict and the
-   explanation follow. */
 @keyframes jlt-fade-back {
 	from { opacity: 1; }
 	to { opacity: 0.45; }

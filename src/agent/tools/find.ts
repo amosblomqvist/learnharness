@@ -6,9 +6,7 @@ import { serverExecute } from "../tool-execute.ts";
 import { capOutput, formatSize, MAX_OUTPUT_BYTES, matchGlob, sourceSearchRoots, walkFiles, WALK_TIMEOUT_MS } from "./fs-shared.ts";
 import { resolvePolicy } from "./file-access.ts";
 
-/** Pure-Node pi/fd-style search: no shell, no symlink following, mandatory
- * source denials. Restricted default searches share ONE budget/limit across
- * all allowed roots; explicit paths keep their HOME-relative meaning. */
+// Restricted default searches share one time budget and result limit across all allowed roots.
 const DEFAULT_LIMIT = 1000;
 const findInput = Type.Object({
 	pattern: Type.String({ minLength: 1, description: "Glob pattern, e.g. '*.ts', '**/*.json', or 'src/**/*.spec.ts'; matched relative to each search root" }),

@@ -1,7 +1,5 @@
 import { estimateSeconds, formatClock, type VideoKind, type VideoRecord, type VideoStep, type VideoVoice } from "@/src/core";
 
-/** Pure display rules for the video screens (tested without React). */
-
 export type TextPiece = { kind: "text" | "cue"; value: string };
 
 /** Narration split into prose and {CUE} tags (shown as small mono tags). */
@@ -51,7 +49,6 @@ const span = (s?: { startedAt: string; endedAt?: string }) => {
 
 export type MakingStep = { step: VideoStep; label: string; state: "done" | "now" | "todo" | "failed"; note: string };
 
-/** The Making screen's list: what's finished (with its time), what's running, what's next. */
 export function makingSteps(r: VideoRecord): MakingStep[] {
 	const live = r.status === "making" || r.status === "queued" || r.status === "writing";
 	return LABELS.map(([step, label]) => {

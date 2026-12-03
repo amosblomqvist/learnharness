@@ -1,21 +1,3 @@
-/**
- * The chat-turn services — one named seam per turn
- * responsibility, extracted from the chat-handler so it composes instead of
- * implementing. Each takes its dependencies explicitly (storage ports, the
- * job runner) — no module here imports an adapter.
- *
- *   persistTurn        — the canonical state write (Wave B: native history;
- *                        id stamping, placeholder filtering, plan-block
- *                        emission, abort-partial persistence)
- *   trigger*Extraction — the graph write channel: the extraction pipeline
- *                        (the sole graph writer) follows the lesson plan —
- *                        a passed step check adds that step's prose; the
- *                        lesson's end adds the leftovers.
- *
- * Logs are the minimal-observability baseline: one line per failure, tagged
- * [chat <id>] — structured logging lands behind these seams later.
- */
-
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../core/native-messages.ts";
@@ -27,7 +9,6 @@ import type { ChatStore, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
-/** Distinguish a failed canonical save from later bookkeeping failures. */
 export class TurnPersistenceError extends Error {
 	constructor(cause: unknown) {
 		super("The reply could not be saved.", { cause });
@@ -35,28 +16,8 @@ export class TurnPersistenceError extends Error {
 	}
 }
 
-/**
- * The canonical state write (Wave B, owner-approved 2026-09-26): append the
- * turn's own messages — the agent loop's native history, provider/model/
- * usage/thinkingSignature stamped by pi itself. Persists even when aborted
- * — the partial transcript (including a pending question's unanswered
- * call) is what makes resume work.
- *
- * - Id stamping: pi messages carry no id; the record's identity needs one
- *   per message (client keys, append-only adoption, the continuation
- *   seam). Minted here, at the single canonical write.
- * - Placeholder filtering: a cleanly-posed question's synthetic
- *   "question posed" result is an in-memory loop device (Wave A's
- *   terminate) — NEVER persisted (fork 1: the record ends at the
- *   unanswered call; the learner's answer arrives as the real tool
- *   result). Errored question calls DO persist — the model's retry
- *   context.
- * - Plan blocks: one frozen snapshot per successful plan_init call,
- *   idempotent (persist replays are safe).
- *
- * Returns the stamped new messages (usage provenance reads them). Throws
- * TurnPersistenceError on failure so the runner can report it before DONE.
- */
+// Persists even when aborted: the partial transcript, including an unanswered question call, is what
+// makes resume work. pi messages have no id, so ids are minted here.
 export function persistTurn(
 	chatStore: ChatStore,
 	chatId: string,
@@ -70,7 +31,8 @@ export function persistTurn(
 		const stamped: LhMessage[] = [];
 		for (const m of turnMessages.slice(baseCount)) {
 			const message = m as LhMessage;
-			// The placeholder question result: loop device, never a record fact.
+			// The "question posed" placeholder never persists; the real answer arrives later as the result.
+			// Errored question calls do persist, as the model's retry context.
 			if (
 				(message as { role?: string }).role === "toolResult" &&
 				(QUESTION_TOOLS as readonly string[]).includes((message as ToolResultMessage).toolName) &&
@@ -95,12 +57,8 @@ export function persistTurn(
 
 type ExtractionDeps = { chatStore: ChatStore; graphStore: GraphStore };
 
-/** Per-chat FIFO of plan-triggered runs. runExtraction is single-flight per
- *  chat (a second call while one runs is a no-op), so two steps passed in
- *  quick succession would lose the second — queued, each run starts after
- *  the previous one and reads coverage fresh. globalThis for the same
- *  module-instance reason as the extraction run registries; the cache of
- *  the last chat a learner submitted to rides along. */
+// runExtraction ignores a call while one runs, so two quickly passed steps would lose the second;
+// the queue runs them in turn. globalThis: Next dev gives each route its own module copy.
 interface LhPlanExtractionGlobal {
 	__lhPlanExtraction?: { queues: Map<string, Promise<void>>; lastLearnerChat?: string };
 }
@@ -109,8 +67,7 @@ function planExtraction(): NonNullable<LhPlanExtractionGlobal["__lhPlanExtractio
 	return (g.__lhPlanExtraction ??= { queues: new Map() });
 }
 
-/** Queue one run over the uncovered slots `pick` selects (null = every
- *  uncovered slot), evaluated when the run starts. Practice never adds. */
+// `pick` (null = every uncovered slot) is evaluated when the run starts.
 function enqueueExtraction(
 	deps: ExtractionDeps,
 	extraction: ExtractionPipeline,
@@ -130,10 +87,7 @@ function enqueueExtraction(
 	};
 	const queues = planExtraction().queues;
 	const next = (queues.get(chatId) ?? Promise.resolve()).then(run).catch((err) => {
-		// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
-		// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
-		// coverage ledger keeps the messages uncovered — the lesson's end or
-		// the manual extract button retries); only real failures log.
+		// Without a model or key the messages stay uncovered for a later run.
 		if (err instanceof ModelsNotConfiguredError) {
 			console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
 			return;
@@ -150,25 +104,16 @@ function enqueueExtraction(
 	});
 }
 
-/** A plan step's check was passed: add that step's prose (core/coverage.ts
- *  stepSlots — the attribution rule) to the graph. Fire-and-forget. */
 export function triggerStepExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string, nodeId: string): void {
 	enqueueExtraction(deps, extraction, chatId, (messages) => stepSlots(messages, nodeId));
 }
 
-/** The lesson ended: add every uncovered teacher-prose message — the
- *  teaching no passed check claimed. Fire-and-forget. */
 export function triggerLessonEndExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string): void {
 	enqueueExtraction(deps, extraction, chatId, () => null);
 }
 
-/** After a turn that carried check answers: every passed step adds its
- *  prose (already-covered steps are no-ops — a step passed twice is added
- *  once; sibling answers saved without a turn are caught here too), and
- *  the turn that FIRST reaches the plan's goal ends the lesson — the goal
- *  pass sits at or after `turnStart` (the first message index this turn's
- *  answers can occupy). Later turns, e.g. a wrong answer after the goal,
- *  never re-fire the lesson end. */
+// Only the turn that first passes the goal (at or after `turnStart`) ends the lesson; later
+// turns never re-fire it. Already-covered steps are no-ops.
 export function triggerCheckExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string, turnStart = 0): void {
 	try {
 		const record = deps.chatStore.getChat(chatId);
@@ -182,10 +127,7 @@ export function triggerCheckExtraction(deps: ExtractionDeps, extraction: Extract
 	}
 }
 
-/** A learner submission in `chatId`: when it is not the chat the learner
- *  last submitted to, they started a different lesson or practice — the
- *  previous lesson ends. The previous chat is remembered per process;
- *  after a restart it is the most recently active other session. */
+// After a restart the previous chat is the most recently active other session.
 export function triggerLessonSwitchExtraction(deps: ExtractionDeps, extraction: ExtractionPipeline, chatId: string): void {
 	try {
 		const state = planExtraction();

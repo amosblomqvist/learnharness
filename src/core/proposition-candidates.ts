@@ -62,16 +62,9 @@ function indexText(text: string, alias?: string): TextIndex {
 	return { terms, length: tokens.length, alias };
 }
 
-/** One immutable, in-memory index per audit. Each canonical/alias phrasing is
- * scored separately so a node is not penalized for accumulating many aliases.
- * Document frequency counts NODES, not aliases; repeated phrasings cannot
- * inflate a term's frequency or produce duplicate candidates.
- *
- * BM25 uses the standard k1=1.2, b=0.75. Query words are a union (not an exact
- * phrase or an AND condition). Hints add vocabulary to the actual proposition;
- * they never replace it. There is no network, embedding model, persistent cache,
- * equivalence threshold, or cross-call "already seen" filtering.
- */
+/** BM25 over each canonical/alias phrasing separately, so many aliases don't
+ * penalize a node; document frequency counts nodes, not aliases. Query words are
+ * a union. Hints add vocabulary to the proposition, never replace it. */
 export function createPropositionCandidateSearch(nodes: readonly GraphNode[]) {
 	const indexed = nodes.map((node) => ({
 		node,
@@ -130,7 +123,7 @@ export function propositionCandidateBatch(
 	propositions: readonly CandidateProposition[],
 	requests: readonly CandidateRequest[],
 ): CandidateBatch {
-	// Match mergeFindings: accepted repeated ids refer to their FIRST finding.
+	// Match mergeFindings: accepted repeated ids refer to their first finding.
 	// Searching the last occurrence could return a verdict for another claim.
 	const byId = new Map<string, CandidateProposition>();
 	for (const proposition of propositions) {

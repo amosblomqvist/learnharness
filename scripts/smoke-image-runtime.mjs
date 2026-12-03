@@ -1,5 +1,5 @@
 /**
- * OFFLINE image runtime gate: exercise the shipped Photon/WASM resize core and
+ * Offline image runtime gate: exercise the shipped Photon/WASM resize core and
  * actual worker, with file modules confined to the standalone payload. No app,
  * provider, canvas, or network needed; a tiny synthetic PNG is generated here.
  *
@@ -33,7 +33,7 @@ export function verifyImageRuntime(standalone, runtime = process.execPath) {
 	} finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
 
-// Self-contained so the eval worker can install the SAME guards using only
+// Self-contained so the eval worker can install the same guards using only
 // builtins, before importing any payload module. Module hooks do not otherwise
 // propagate from the dedicated probe process into Worker threads.
 function installGuards(require, standalone) {

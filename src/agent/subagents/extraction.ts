@@ -1,8 +1,7 @@
 import * as crypto from "node:crypto";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { Type, type Static, type TSchema } from "typebox";
-import { toToolResult } from "../tool-execute.ts";
+import { Type, type Static } from "typebox";
 import type { ModelRole } from "../../../config.ts";
 import {
 	ModelsNotConfiguredError,
@@ -12,17 +11,14 @@ import {
 	type ProviderKeyMissing,
 } from "../../core/settings.ts";
 import type { PiEngine } from "../models.ts";
-import { runSubagent } from "./pi-run.ts";
 import type {
 	AuditVerdicts,
 	CallUsage,
-	ChatRecord,
 	ExtractionRunUsage,
 	ExtractionStageUsage,
 	SessionFindings,
 } from "../../core/contracts.ts";
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
-import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
@@ -30,106 +26,14 @@ import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
 
-/**
- * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
- * relinked 2026-09-27) — the sole graph writer. Three stages, one
- * orchestrator (the spine stage came and went, 2026-09-30: serialized
- * digest-aware extraction replaced it — the owner's live test showed
- * the post-hoc assembly pass added complexity without perceptible
- * gain; the extractor itself is the assembler now):
- *
- *   extractor (LLM)  the ONE stage that sees the raw source (a session
- *                    rendered as the teacher's prose — each passage
- *                    labeled with its ACTUAL message id, "TEACHER [id]",
- *                    owner 2026-10-13 — or a notes file verbatim, walked
- *                    in stretches) → submits NEW core ideas + reasoning
- *                    chains (owner redesign, 2026-09-30); a session
- *                    submit additionally carries each proposition's
- *                    messageId — the anchor the merger stamps into the
- *                    node's message-granular provenance (2026-10-13).
- *                    DIGEST-AWARE (2026-09-30 evening):
- *                    when the source already yielded material, the
- *                    prompt carries THE GRAPH SO FAR (that source's
- *                    propositions + chains, ids verbatim) and the
- *                    extractor builds on it — referencing existing ids
- *                    instead of restating, leaning on established
- *                    conclusions as premises. Stretches of one source
- *                    run SERIALLY (each extract reads every earlier
- *                    merge); tree-blind, FULLY TRUSTED — nothing
- *                    downstream re-checks it.
- *   auditor (LLM)    never sees the source. Its job is IDENTITY: for each
- *                    NEW proposition, linkTo an existing graph node or
- *                    create — decided by EXPLORING the graph through
- *                    tools (find / list_sessions / list_propositions),
- *                    not by an injected graph dump (context bloat,
- *                    owner 2026-09-27). Links are its ONLY deliverable
- *                    — it never mints edges (owner 2026-09-28: the
- *                    graph connects across sources solely through
- *                    identified equivalences). Input is PROPOSITIONS
- *                    only — never chains (owner 2026-09-30).
- *   merger (core)    mergeFindings() → deterministic ledger appends +
- *                    chain simplification (2026-09-30 evening: the
- *                    ancestry-cover / prefer-fewest-premises pass that
- *                    strips redundant derivations — core/graph.ts)
- *
- * The events ledger is GONE (2026-09-27): quiz outcomes and understanding
- * observations are no longer formalized in the graph — the graph is purely
- * extracted reasoning chains (nodes + edges).
- *
- * The extractor is a single-tool-call worker (one TypeBox-validated submit
- * call — a pi agent purely so the model can retry a schema-invalid call).
- * The auditor is a small AGENTIC loop: exploration tools plus one submit.
- *
- * Created via createExtractionPipeline(deps) — the composition root
- * (chat-handler) injects the storage ports + models; this module never
- * imports an adapter. runExtraction is single-flight per chat: a second
- * trigger while one run is in flight is a no-op (the next trigger picks up
- * whatever the in-flight run missed). On failure nothing is checkpointed —
- * the next trigger re-runs the whole thing.
- *
- * The FORMAT-AGNOSTIC FRONT DOOR (2026-09-13): importNotes() runs the SAME
- * three stages over raw personal notes (arbitrary format — no chat, no
- * session, no message ids). A notes-mode extractor prompt replaces the
- * session one; the auditor and merger are shared (identity + deterministic
- * appends don't care where text came from). Provenance is the file itself:
- * source ids ("src_" + path hash) play the chatId role in mappings and
- * checkpoints, and the source record (graphStore sources seam) carries
- * the file path + the run's usage.
- *
- * Observability (§5 baseline): every stage logs one line per step, its
- * start, and its duration; the pipeline logs a failure line before
- * rethrowing, so the server log reads start → stage timings → merged
- * stats (or failed) for every run.
- */
+// The extraction pipeline, the only graph writer: extractor → auditor → merger.
+// The extractor is the only stage that sees the source, and nothing downstream re-checks it; the
+// auditor only links new propositions to existing nodes. Stretches of one source run serially so
+// each extract builds on every earlier merge. runExtraction is single-flight per chat, and nothing
+// is checkpointed on failure.
 
-// ─── the source view (what the extractor sees) ──────────────────────────────
-
-/**
- * The extraction view: the session as TEACHER PROSE ONLY (owner ruling,
- * 2026-09-28 — supersedes the 2026-09-27 whole-session markdown view),
- * each passage labeled with its actual message id (2026-10-13). The
- * shared markdown engine (core/session-markdown.ts) keeps the full session
- * format for the future user-facing export; the extractor no longer uses
- * it.
- */
-
-/** The whole-record view (used by callers that render a full session;
- *  the pipeline itself batches). TEACHER PROSE ONLY (owner, 2026-09-28),
- *  passages labeled with their message ids (2026-10-13).
- */
-export function transcriptView(record: ChatRecord): string {
-	return proseView(record.messages, record.title);
-}
-
-/** The extraction view under the teacher-prose ruling (owner, 2026-09-28):
- *  ONLY learner-facing teacher prose (text or send_to_user) — no learner
- *  messages, thinking, other tool calls/results, or quiz blocks — labeled with
- *  its ACTUAL message id (owner, 2026-10-13): the view lines ARE
- *  core/coverage.ts messageViewLines ("TEACHER [id] text"), the exact
- *  lines the coverage fingerprints hash, so the extractor can anchor
- *  every proposition to the passage it came from (the session submit's
- *  required messageId). The shared markdown engine stays reserved for the
- *  future user-facing export. */
+// Teacher prose only, each passage labeled "TEACHER [id]". These are the same lines the coverage
+// fingerprints hash, so the extractor can anchor each proposition to its passage.
 function proseView(
 	messages: ReadonlyArray<LhMessage>,
 	title?: string,
@@ -140,12 +44,7 @@ function proseView(
 	return head + lines.join("\n\n");
 }
 
-// ─── field tagging seams (Just Learn Things, plan 4) ───────────────────────
-//
-// The server installs these (src/server/field-backfill.ts): `list` is the
-// numbered field list appended to the extractor's system prompt (a stable,
-// cacheable suffix), and `tag` receives node id → list number after each
-// merge. Unset (tests, scripts) = no field list and no tagging.
+// Installed by the server. Unset (scripts) means no field list and no tagging.
 export const fieldTagging: {
 	list: () => string | null;
 	tag: (byNode: Record<string, string>) => void;
@@ -160,7 +59,6 @@ function withFieldList(instructions: string): string {
 	return list ? `${instructions}\n\n${FIELD_LIST_RULE}\n\nTHE FIELD LIST\n${list}` : instructions;
 }
 
-/** Tag the merged propositions that carry a field number. */
 function tagResolved(findings: SessionFindings): (mapping: ReadonlyMap<string, string>) => void {
 	return (mapping) => {
 		const byNode: Record<string, string> = {};
@@ -173,8 +71,6 @@ function tagResolved(findings: SessionFindings): (mapping: ReadonlyMap<string, s
 		}
 	};
 }
-
-// ─── the extractor ──────────────────────────────────────────────────────────
 
 const propositionProps = {
 	id: Type.String({ description: 'Local id: "p1", "p2", … — referenced by chains in this call.' }),
@@ -202,10 +98,7 @@ const propositionProps = {
 	),
 };
 
-// The extractor redesign (owner, 2026-09-30): the extractor submits
-// REASONING CHAINS — premises + conclusion — stored AS-IS (chains-primary,
-// same evening: chains.jsonl is the truth; edges are a derived view, and
-// supports edges are retired entirely).
+// Chains are stored as submitted; edges are derived from them on read.
 const endpoint = (role: string) =>
 	Type.String({
 		description:
@@ -222,11 +115,6 @@ const chainSchema = Type.Object({
 	conclusion: endpoint("conclusion is"),
 });
 
-// Weak-model tolerance (owner, 2026-09-25): the old zod `.default([])` /
-// `.default({ quiz: {} })` on required-but-empty fields becomes Type.Optional
-// here + a ??-fill at the submit seam (fillFindings/fillAudit below) — same
-// contract on the wire (omission tolerated, empty never means "invalid"),
-// no zod left in the agent band.
 const propositionsDescription =
 	"Only the NEW core ideas this stretch contributes — ideas the prompt's THE GRAPH SO FAR already " +
 	"holds are referenced by id in chains, never restated here.";
@@ -244,11 +132,8 @@ const findingsSchema = Type.Object({
 	}),
 });
 
-// THE SESSION EXTENSION (owner, 2026-10-13): every session proposition
-// carries a REQUIRED messageId — the anchor of the passage it came from,
-// copied from the view's "TEACHER [id]" label (validated at the submit
-// seam against the CURRENT batch). The NOTES door has no messages: its
-// schema stays the base shape above, prompt and wire unchanged.
+// Session propositions must anchor to a passage of the current batch. Notes have no messages,
+// so their schema has no messageId.
 const sessionPropositionProps = {
 	...propositionProps,
 	messageId: Type.String({
@@ -267,22 +152,12 @@ const sessionFindingsSchema = Type.Object({
 	}),
 });
 
-/** What the extractor SUBMITS (the redesign's wire shape) — propositions
- *  + chains. fillFindings normalizes it; validateFindingsChains checks
- *  the chain laws; asSessionFindings lifts it straight into
- *  SessionFindings — chains are stored AS-IS (chains-primary, owner
- *  2026-09-30: no edge translation at any seam). */
 type FindingsSubmit = Static<typeof findingsSchema>;
 
-/** The SESSION wire — the notes shape plus the REQUIRED messageId anchor
- *  on every proposition (owner, 2026-10-13). */
 type SessionFindingsSubmit = Static<typeof sessionFindingsSchema>;
 
-// VERDICTS-ONLY (owner, 2026-09-28): the auditor never alters the
-// extractor's findings, so it does not restate them — links are its
-// ENTIRE deliverable (owner, 2026-09-28 evening: the edges argument is
-// GONE; the auditor never mints edges. The graph connects across sources
-// solely through identified equivalences — a link, never an inference).
+// The auditor only links. It never restates findings or mints edges: the graph connects across
+// sources solely through identified equivalences.
 const auditSchema = Type.Object({
 	links: Type.Array(
 		Type.Object({
@@ -296,23 +171,11 @@ const auditSchema = Type.Object({
 	),
 });
 
-// The notes front door's wire shape is the session shape MINUS the
-// messageId anchor (owner, 2026-10-13: only the SESSION door demands
-// passage anchors — notes have no messages, so their prompt and schema
-// stay exactly as they were): one base findings type for both doors,
-// the anchor riding as an optional field.
+// Notes reuse the session findings type; messageId is simply absent.
 type NotesFindings = SessionFindings;
-type NotesAuditResult = AuditVerdicts;
 
-// ── the submit seam (owner, 2026-09-28; redesigned 2026-09-30) ──
-//
-// Every top-level field on each submit tool is REQUIRED — a payload
-// missing `chains` (findings) or `links` (review) fails validation
-// instead of silently merging structure-less (the degraded-retry hole:
-// the model's first truncated attempt failed validation, then the retry
-// passed with propositions only — optional fields ??-filled [] — merging
-// a pile of nodes with no structure). Only the per-item aliases stay
-// optional with a ??-fill.
+// Top-level submit fields are required so a truncated retry can't merge propositions with no
+// chains. Only the per-item aliases are filled with [].
 
 function fillFindings<T extends { propositions: Array<{ aliases?: string[] }>; chains: unknown }>(
 	raw: T,
@@ -323,10 +186,8 @@ function fillFindings<T extends { propositions: Array<{ aliases?: string[] }>; c
 	};
 }
 
-/** The notes fill: the shared alias ??-fill PLUS the door's boundary — a
- *  stray messageId (the notes schema has none; extra properties pass
- *  schema validation) is stripped so notes provenance stays chat-level
- *  (the file is the anchor, owner 2026-09-13). */
+// Strips a stray messageId (extra properties pass schema validation) so notes provenance stays
+// at the file level.
 function fillNotesFindings(raw: FindingsSubmit): FindingsSubmit {
 	return fillFindings({
 		...raw,
@@ -338,15 +199,8 @@ function fillNotesFindings(raw: FindingsSubmit): FindingsSubmit {
 	});
 }
 
-/** The chain laws (extractor redesign, 2026-09-30; digest-aware
- *  2026-09-30 evening) — the LOUD channel: runSubmitAgent turns a
- *  problem string into an error tool result and the model re-submits
- *  within its turns. The MIXED NAMESPACE: an
- *  endpoint resolves when it is a submitted proposition id OR an
- *  existing graph node id (the extractor continues a partly-extracted
- *  source and references digest ids verbatim). Identical (premise-set,
- *  conclusion) chains are NOT errors — they dedupe silently at the
- *  merge (chainKey): restating an argument is a no-op. */
+// A returned problem string goes back to the model, which re-submits. Endpoints may be submitted
+// ids or existing graph ids. Duplicate chains are not errors; the merge dedupes them.
 function validateFindingsChains(value: FindingsSubmit, existingIds: ReadonlySet<string>): string | null {
 	const ids = new Set(value.propositions.map((p) => p.id));
 	for (const chain of value.chains) {
@@ -364,14 +218,8 @@ function validateFindingsChains(value: FindingsSubmit, existingIds: ReadonlySet<
 	return null;
 }
 
-/** The SESSION anchor law (owner, 2026-10-13): every proposition names a
- *  passage of the CURRENT batch — nonempty, and a teacher-prose message
- *  id present in the stretch this extractor is reading (the same ids the
- *  view's TEACHER [id] labels carry). Refused anchors ride the existing
- *  error-back channel: no merge, no coverage checkpoint, until a valid
- *  submit lands. The boundary is strict on purpose — an id from a LATER
- *  or already-covered batch, another chat, or a learner/tool message is
- *  refused even when it is a real message id of this chat. */
+// Strict on purpose: an id from another batch, another chat, or a non-prose message is refused
+// even when it is a real message id of this chat.
 function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: ReadonlySet<string>): string | null {
 	for (const p of value.propositions) {
 		if (p.messageId.trim().length === 0) {
@@ -384,12 +232,6 @@ function validateSessionAnchors(value: SessionFindingsSubmit, batchIds: Readonly
 	return null;
 }
 
-/** (chains-primary, owner 2026-09-30) the wire IS the pipeline shape
- *  now: propositions + chains, no translation — the stores keep the
- *  chains and the derived edge view is recomputed on read. The fill
- *  already ran inside runSubmitAgent; this only re-asserts the
- *  aliases-filled type (and preserves the session submit's messageId
- *  anchor, 2026-10-13 — both doors lift through here). */
 const asSessionFindings = (
 	raw: {
 		propositions: Array<{ id: string; name: string; statement: string; aliases?: string[]; messageId?: string }>;
@@ -406,22 +248,6 @@ function fillAudit(raw: Static<typeof auditSchema>): AuditVerdicts {
 	};
 }
 
-// ── the extractor's system prompt (owner redesign, 2026-09-30) ──
-//
-// GOAL-FIRST, NO RULE ARMOR: the old doctrine's defensive lists (DROP
-// lists, merge-your-own-output, name walls, when-in-doubt-omit, the
-// faithfulness paragraph) are ALL CUT — the prompt states the goal and
-// the submission mechanics; the tool's field descriptions carry the
-// details. One shared core + two contextualizations, assembled here —
-// session and notes share the core by construction. (The old opening
-// describing Quiz/Recall-check/Question blocks was stale since the
-// 2026-09-28 teacher-prose ruling and is simply omitted.)
-
-/** The session-only anchor instruction (owner, 2026-10-13, verbatim):
- *  passages arrive labeled "TEACHER [id]" and every proposition must
- *  name the ONE passage it came from — the anchor the merger stamps
- *  into message-granular provenance. Notes have no passages: their
- *  contextualization stays untouched. */
 export const SESSION_MESSAGE_ID_RULE =
 	"For each new proposition, copy the message ID of the passage that most directly states or explains it into messageId.";
 
@@ -435,9 +261,8 @@ export const NOTES_PREAMBLE =
 	"author's personal notes, rendered in reading order — and report what it teaches as findings for the " +
 	"learner's global knowledge graph, building on everything already extracted from this source.";
 
-// Source-agnostic graph/output contracts. Keep these as separate sections so
-// each front door can own its goal and selection criteria without changing the
-// order or wording of either assembled prompt.
+// Separate sections so each front door can own its goal and selection wording without changing
+// either assembled prompt.
 export const EXTRACTION_CORE = {
 	entailment: `Each chain is premises that JOINTLY entail a conclusion. Entailment is the only link that earns a
 chain — where the real connection is historical or narrative (who argued what, how a debate or
@@ -470,8 +295,7 @@ function composeExtractionInstructions(preamble: string, goal: string, selection
 	return `${preamble}\n\n${goal}\n${EXTRACTION_CORE.entailment}\n\n${EXTRACTION_CORE.knowledge}\n\n${selection} ${EXTRACTION_CORE.standalone}\n\n${EXTRACTION_CORE.continuation}\n\n${EXTRACTION_CORE.submission}`;
 }
 
-// Each front door owns its goal and selection wording independently of the
-// shared contracts: notes need not be a complete, argument-driven lesson.
+// Notes get their own goal and selection: they need not be a complete, argument-driven lesson.
 export const EXTRACTOR_INSTRUCTIONS = `${composeExtractionInstructions(
 	SESSION_PREAMBLE,
 	`THE GOAL: uncover the source's CORE IDEAS and show how everything derives from the foundations. The
@@ -496,16 +320,8 @@ rather than constructing an argument for it. Select enough detail to preserve th
 expanding the note into a full treatment of the subject.`,
 );
 
-// ── the same-source digest (owner, 2026-09-30 evening) ──
-//
-// Serialized digest-aware extraction REPLACED the spine stage (owner
-// ruling after the live test: the post-hoc assembly pass added
-// complexity without perceptible gain — the extractor itself is the
-// assembler when it can see what its source has already yielded). Pure
-// string fold over the derived graph; "" when the source owns nothing
-// yet (the first stretch runs bare). Ids ride VERBATIM — that is what
-// the extractor references in its chains (the merger's mixed-namespace
-// resolution passes them through).
+// "" when the source has yielded nothing yet. Ids stay verbatim because the extractor references
+// them in its chains.
 export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
 	const nameOf = new Map(graph.nodes.map((n) => [n.id, n.name]));
 	const ours = graph.nodes.filter((n) => n.provenance.some((pt) => pt.chatId === sourceId));
@@ -524,12 +340,9 @@ export function sourceDigest(graph: DerivedGraph, sourceId: string): string {
 	return lines.join("\n");
 }
 
-/** The extractor over ONE session transcript (the chat front door).
- *  `batchIds` — the CURRENT batch's teacher-prose message ids — is the
- *  anchor boundary: every submitted proposition's messageId must name
- *  one of them (validateSessionAnchors at the submit seam). */
+// `batchIds`: the current batch's teacher-prose ids; every proposition's messageId must name one.
 function runExtractor(
-	engine: PiEngine | undefined,
+	engine: PiEngine,
 	sourceId: string,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
@@ -537,14 +350,8 @@ function runExtractor(
 	signal: AbortSignal | undefined,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 ): Promise<SessionFindings> {
-	// Chains in (the wire), chains out (the store) — no translation seam
-	// since chains-primary. Validation runs at the submit seam (error-back)
-	// over the MIXED namespace: local ids + existing graph ids, plus the
-	// session anchor law (messageId ∈ the current batch, 2026-10-13).
 	return runSubmitAgent<SessionFindingsSubmit>({
 		role: "extractor",
-		// Debug recorder key: the source id (the run's ledger key — the
-		// chat's chatId for chat runs, the src id for notes).
 		chatId: sourceId,
 		toolName: "submit_findings",
 		toolDescription: "Submit the session findings.",
@@ -561,12 +368,8 @@ function runExtractor(
 	}).then(asSessionFindings);
 }
 
-/** The extractor over ONE source of raw personal notes (the format-agnostic
- *  front door): same single-submit shape, notes-mode prompt + schema —
- *  the BASE wire (no messageId: notes have no passages, and a stray one
- *  is stripped at the fill seam). */
 function runNotesExtractor(
-	engine: PiEngine | undefined,
+	engine: PiEngine,
 	sourceId: string,
 	prompt: string,
 	existingIds: ReadonlySet<string>,
@@ -591,9 +394,6 @@ function runNotesExtractor(
 		prepareArguments: healStringifiedArrays,
 	}).then(asSessionFindings);
 }
-
-// ─── the auditor ───────────────────────────────────────────────────────────
-
 
 const AUDITOR_INSTRUCTIONS = `You reconcile newly extracted knowledge with existing graph records. The extractor has
 already read the source and supplied its findings. Your task is to identify useful matches, not verify the source.
@@ -620,11 +420,8 @@ Include only useful matches to existing records you have seen. Omitted findings 
 when none match. Do not restate findings, invent relations, or justify verdicts in the output. The merger retains the
 existing record's name and statement and adds the incoming wording as an alias with its provenance.`;
 
-/** The auditor — one shape for both front doors now (the notes schema was
- *  identical once attribution died). An agentic loop: graph-exploration
- *  tools plus the one submit call. */
 function runAuditor(
-	engine: PiEngine | undefined,
+	engine: PiEngine,
 	sourceId: string,
 	prompt: string,
 	signal: AbortSignal | undefined,
@@ -633,7 +430,6 @@ function runAuditor(
 ): Promise<AuditVerdicts> {
 	return runSubmitAgent({
 		role: "auditor",
-		// Debug recorder key: same source id as the extractor run.
 		chatId: sourceId,
 		toolName: "submit_review",
 		toolDescription: "Submit the identity verdicts ONLY (links) — never the propositions themselves.",
@@ -650,97 +446,57 @@ function runAuditor(
 	});
 }
 
-// ─── the pipeline status registry ─────────────────────────────────────────────
-
-/** The pipeline phases, in order — what the home status endpoint shows.
- *  The post-batch embedding tail was its own phase (accuracy wave,
- *  2026-09-19) until wave 7 killed the embedder seam wholesale (this
- *  interlude) — birth-session clusters need no post-merge pass. The
- *  phases tell the truth about what the job is actually waiting on.
- *  Worker-request admission happens inside the model stream; the old
- *  extraction-wide "queued" phase is retained only for type compatibility.
- *  "waiting" (owner 2026-09-28): the serialized-audit gate — the job's
- *  audit+merge critical section is queued behind another job's; the
- *  extractor is done but the auditor may not start until the graph is
- *  stable. */
+// "waiting": queued behind another job's audit+merge. "queued" is kept only for type
+// compatibility (worker-request admission happens inside the model stream).
 export type ExtractionPhase = "queued" | "extracting" | "waiting" | "auditing" | "merging";
 
-/** One in-flight pipeline run. Module-level: one process, one registry.
- *  Exported for the status payload's consumer typing (the dock). */
 export interface RunningExtraction {
-	/** The SOURCE id (chat id / notes src id) — the payload's identity and
-	 *  the abort key. The registry KEY adds "#i" for chunk jobs (a
-	 *  multi-chunk source owns several entries); this field stays the
-	 *  source id so the feed's reveal logic and abort stay source-scoped. */
+	/** The source id, and the abort key. The registry key adds "#i" for chunk jobs, so this stays
+	 *  source-scoped. */
 	chatId: string;
-	/** PER-CHUNK JOBS (owner, 2026-09-28): which chunk of how many this
-	 *  job is — present only when the source fanned out (n > 1). Drives
-	 *  the feed row's "· i/N" suffix. */
+	/** Present only when the source fanned out (n > 1). */
 	part?: { i: number; n: number };
-	/** Which front door the run came through — label + usage-persistence
-	 *  depend on it (chats bill their chat record; notes bill the source
-	 *  record). */
+	/** Chats bill their chat record; notes bill the source record. */
 	kind: "chat" | "notes";
-	/** Display label (the file path for notes imports); the status route
-	 *  falls back to the chat store for chat runs. */
+	/** The file path for notes imports; chat runs fall back to the chat store. */
 	label?: string;
 	phase: ExtractionPhase;
 	startedAt: number;
-	/** Live per-stage usage, accumulated as steps bill (the dock's cost /
-	 *  context-window blobs read this through /api/graph/status). */
 	usage: {
 		extractor?: ExtractionStageUsage;
 		auditor?: ExtractionStageUsage;
 	};
-	/** True-cancellation handle (the dock's abort button): one controller per
-	 *  run, shared across phases; abort() cancels the in-flight model call. */
+	/** One per run, shared across phases. */
 	controller: AbortController;
 }
 
 interface LhExtractionGlobal {
 	__lhExtractionRuns?: {
-		/** In-flight pipeline runs, keyed chatId (chat) / src id (notes). */
 		running: Map<string, RunningExtraction>;
-		/** The single-flight guard, shared by every pipeline instance. */
 		inFlight: Set<string>;
-		/** Last minted startedAt — kept monotonic so two runs starting in the
-		 *  same millisecond never collide on the usage idempotency key. */
+		/** Kept monotonic so two runs starting in the same millisecond never collide on the usage
+		 *  idempotency key. */
 		lastStartedAt: number;
 	};
-	/** The serialized-audit mutex (owner 2026-09-28): a FIFO promise
-	 *  chain — the audit+merge critical section runs one job at a time,
-	 *  process-wide. globalThis for the same module-instance reason as
-	 *  the run registries. */
+	/** FIFO promise chain: audit+merge runs one job at a time, process-wide. */
 	__lhAuditLock?: { tail: Promise<void> };
 }
 
-/** THE RUN REGISTRIES live on globalThis, not module level — the
- *  turn-liveness lesson: Next dev compiles each route entry as its own
- *  module instance, so a module-level Map is a different object in the
- *  /api/activity route than in the pipeline's chat-handler instance —
- *  the status routes would read an always-empty registry. One process,
- *  one truth — the same idiom as the turn, wake, and abort registries
- *  (moved 2026-09-19, the observability-accuracy wave; also makes the
- *  single-flight guard cross route instances). */
+// On globalThis because Next dev compiles each route entry as its own module instance; a
+// module-level Map would be a different, empty object in the status routes.
 function runs(): NonNullable<LhExtractionGlobal["__lhExtractionRuns"]> {
 	const g = globalThis as typeof globalThis & LhExtractionGlobal;
 	return (g.__lhExtractionRuns ??= { running: new Map(), inFlight: new Set(), lastStartedAt: 0 });
 }
 
-/** In-flight pipeline runs (oldest first) — the /api/graph/status payload. */
 export function extractionStatuses(): RunningExtraction[] {
 	return [...runs().running.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
 
-/** True cancellation of the in-flight run for a chat (the dock's abort
- *  button): the pending model call receives the signal — the provider
- *  cancels the request, spend stops — and the run ends like a failure:
- *  nothing merged, nothing checkpointed, partial usage still persisted.
- *  Returns false when no run is in flight (idempotent no-op). */
+/** Ends the run like a failure: nothing merged or checkpointed, partial usage still persisted.
+ *  Returns false when no run is in flight. */
 export function abortExtraction(chatId: string): boolean {
-	// PER-CHUNK JOBS (owner, 2026-09-28): a source may own several registry
-	// entries (one per chunk/batch) — aborting the source aborts EVERY
-	// job of its fan-out.
+	// A source may own several jobs (one per chunk); abort them all.
 	let found = false;
 	for (const run of runs().running.values()) {
 		if (run.chatId !== chatId) continue;
@@ -749,53 +505,30 @@ export function abortExtraction(chatId: string): boolean {
 	}
 	return found;
 }
-// ─── the pipeline ───────────────────────────────────────────────────────────
 
 export interface ExtractionModels {
-	/** Test seam: a scripted engine per stage — checked FIRST, ahead of the
-	 *  engineFor chain (production wires no direct values). */
-	extractor?: PiEngine;
-	auditor?: PiEngine;
-	/** Settings-resolved engine per role — the same slot treatment the
-	 *  job runner got, read FRESH per stage call (a settings PUT between
-	 *  stages lands). BYOK (owner, 2026-09-22): the chain (role override →
-	 *  slot → NOTHING) may end EMPTY → undefined; the front doors refuse
-	 *  with ModelsNotConfiguredError before any stage runs. */
-	engineFor?: (role: ModelRole) => PiEngine | undefined;
-	/** Key-presence gate (provider-key interlude, 2026-09-25): given a
-	 *  stage engine's provider + the role's slot tier, the injected check
-	 *  returns the refusal envelope when the provider's key is missing
-	 *  (null = run). Same injection discipline as the job runner's seam
-	 *  (the agent layer may not read the key store); absent in tests that
-	 *  inject engines directly (test engines never owe a key). A keyless
-	 *  stage refuses with ProviderKeyMissingError BEFORE any batch runs. */
+	/** Read fresh per stage call, so a settings change between stages applies. undefined when no
+	 *  model is configured; the front doors refuse before any stage runs. */
+	engineFor: (role: ModelRole) => PiEngine | undefined;
+	/** Returns the refusal when the provider's key is missing (null = run). Injected because the
+	 *  agent layer may not read the key store. */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
 }
 
-/** The batch budget: the transcript-token share of the extractor's
- *  context — batches fill to it. It was the graph.extractionChunkTokens
- *  setting's factory value (4096, owner 2026-10-13); the setting died
- *  when the graph started following the lesson plan (2026-11-30), the
- *  batch budget stays. */
+/** The transcript-token share of the extractor's context that each batch fills to. */
 export const EXTRACTION_BATCH_TOKENS = 4096;
 
-export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
-	/** Test seam: overrides EXTRACTION_BATCH_TOKENS. */
-	getChunkTokens?: () => number;
-}
+export type ExtractionPipelineDeps = GraphDeps & ExtractionModels;
 
-/** Narrows one chat run to some of its messages (a plan step's prose —
- *  the lesson-plan triggers, server/turn-service.ts). Already-covered
- *  messages are skipped either way. Absent = every uncovered message. */
+/** Narrows one chat run to some of its messages (a plan step's prose). Already-covered
+ *  messages are skipped either way; absent = every uncovered message. */
 export interface ExtractionScope {
 	messageIds?: ReadonlySet<string>;
 }
 
 export interface NotesImportInput {
-	/** The source's file path — its identity (deterministic src id) AND its
-	 *  provenance label in the detail card. */
+	/** Also the source's identity (deterministic src id) and its provenance label. */
 	filePath: string;
-	/** The file's raw content, VERBATIM — any format. */
 	text: string;
 }
 
@@ -814,20 +547,13 @@ export class NotesImportError extends Error {
 }
 
 export interface ExtractionPipeline {
-	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
-	 *  the merger's append stats (or throws — no checkpoint on failure). */
+	/** Single-flight per chat. Throws on failure, with nothing checkpointed. */
 	runExtraction(chatId: string, scope?: ExtractionScope): Promise<EmissionStats>;
-	/** The format-agnostic front door (2026-09-13): run the same pipeline
-	 *  over ONE raw notes file. The source id is deterministic per file
-	 *  path, so re-importing the same file re-runs extraction against the
-	 *  same source identity (mappings dedupe by it). */
+	/** The source id is deterministic per file path, so re-importing a file re-runs against the
+	 *  same source identity. */
 	importNotes(input: NotesImportInput): Promise<EmissionStats>;
 }
 
-/** pi's per-step usage, flattened to the persisted CallUsage fields
- *  (the money channel's capture shape, contracts/chat.ts). Exported for
- *  the cluster namer — the same capture shape (2026-09 graph cost
- *  metrics wave). Module scope: no closure deps, pure projection. */
 export function callUsage(usage: Usage): CallUsage {
 	return {
 		inputTokens: usage.input,
@@ -835,29 +561,23 @@ export function callUsage(usage: Usage): CallUsage {
 		cacheReadTokens: usage.cacheRead,
 		cacheWriteTokens: usage.cacheWrite,
 		cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
-		// Optional in pi's Usage (providers that never emit reasoning
-		// tokens leave it unset) — persisted as 0, never dropped.
+		// Optional in pi's Usage; persisted as 0.
 		reasoningTokens: usage.reasoning ?? 0,
 	};
 }
 
 export function createExtractionPipeline(deps: ExtractionPipelineDeps): ExtractionPipeline {
 	const { chatStore, graphStore } = deps;
-	// Stage-engine resolution: a direct test value wins; otherwise the
-	// engineFor chain (role override → slot → nothing, resolved FRESH per
-	// stage call server-side) — the job runner's exact treatment. undefined
-	// = the BYOK chain came up empty; the front-door guards turn that into
-	// an honest refusal.
-	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
-		override ?? deps.engineFor?.(role);
-	/** The per-need refusal guard: which slot tiers the pipeline's stages
-	 *  found unset (test values count as configured — they ARE engines),
-	 *  and whether a configured stage's provider key is gone (provider-key
-	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
+	const stageEngine = (role: ModelRole): PiEngine | undefined => deps.engineFor(role);
+	const requireStageEngine = (role: ModelRole): PiEngine => {
+		const engine = stageEngine(role);
+		if (!engine) throw new Error(`no configured model for role "${role}" — set your model slots (settings → models)`);
+		return engine;
+	};
 	function refuseIfStagesUnready(): void {
 		const stages: readonly [ModelRole, PiEngine | undefined][] = [
-			["extractor", stageEngine("extractor", deps.extractor)],
-			["auditor", stageEngine("auditor", deps.auditor)],
+			["extractor", stageEngine("extractor")],
+			["auditor", stageEngine("auditor")],
 		];
 		const missing = new Set<ModelSlotName>();
 		for (const [role, engine] of stages) if (!engine) missing.add(ROLE_SLOT[role]);
@@ -865,9 +585,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			console.info(`[extraction] refused — no model configured for: ${[...missing].join(", ")}`);
 			throw new ModelsNotConfiguredError([...missing]);
 		}
-		// Key-presence parity: first offender surfaces (extractor before
-		// auditor); fixing that key re-gates and the next run surfaces the
-		// next offender, if any.
+		// Surfaces the first offender only (extractor before auditor).
 		for (const [role, engine] of stages) {
 			const refusal = deps.providerKeyMissing?.(engine!.model.provider, ROLE_SLOT[role]);
 			if (refusal) {
@@ -876,9 +594,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			}
 		}
 	}
-	// THE SHARED REGISTRIES (runs() above — globalThis): every pipeline
-	// instance (route entries in dev, tests) sees the same runs, the same
-	// single-flight guard. No module-level state left in this factory.
 	const runningExtractions = runs().running;
 	const inFlight = runs().inFlight;
 
@@ -894,46 +609,33 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		if (!prev) R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
 		runningExtractions.set(jobKey, {
 			chatId: prev?.chatId ?? jobKey.split("#")[0]!,
-			part: prev?.part ?? part, // phase changes never lose the part
+			part: prev?.part ?? part,
 			kind,
-			label: prev?.label ?? label, // phase changes never lose the label
+			label: prev?.label ?? label,
 			phase,
 			startedAt: prev?.startedAt ?? R.lastStartedAt,
-			usage: prev?.usage ?? {}, // phase changes never lose usage
+			usage: prev?.usage ?? {},
 			controller: prev?.controller ?? new AbortController(),
 		});
-		// Every phase transition announces the dock (push S5, 2026-10-02):
-		// notify-after-write — the registry is the feed's truth.
 		emit("activity-changed", {});
 	}
 
-	/** Run over (done, failed, aborted — every exit is a finally): the row
-	 *  leaves the feed. ONE seam for all delete sites so no exit path can
-	 *  miss the announce (push S5, 2026-10-02). */
+	// Every exit path deletes through here so none can miss the announce.
 	function finishExtraction(jobKey: string): void {
 		runningExtractions.delete(jobKey);
 		emit("activity-changed", {});
 	}
 
-	/** Accumulate one billed step into the run's registry entry (live). */
 	function recordStep(jobKey: string, stage: "extractor" | "auditor", usage: CallUsage, model: string): void {
 		const run = runningExtractions.get(jobKey);
-		if (!run) return; // not running (tests driving stages directly)
+		if (!run) return;
 		run.usage[stage] ??= { model, steps: [] };
 		run.usage[stage]!.steps.push(usage);
 	}
 
-	/** SERIALIZED AUDIT (owner 2026-09-28): the auditor explores the LIVE
-	 *  graph through its tools and stamps identity verdicts against what
-	 *  it finds — so the audit+merge section is a process-wide critical
-	 *  section. Two concurrent audits would each link into a graph the
-	 *  other is about to change: the structural mint of duplicate nodes.
-	 *  The extractor stays parallel (source-local, graph-blind). The
-	 *  check runs BEFORE any LLM is invoked or the graph read; the lock
-	 *  is FIFO, held through the merge, reacquired per batch, and
-	 *  abort-aware on both sides of the queue (a waiter that aborts
-	 *  leaves without auditing — its chain link still resolves, so
-	 *  successors never hang). */
+	// The auditor reads the live graph, so two concurrent audits could each mint the same duplicate
+	// node: audit+merge runs one job at a time, process-wide, FIFO. A waiter that aborts still
+	// resolves its link, so successors never hang.
 	async function withAuditLock<T>(jobKey: string, kind: "chat" | "notes", label: string | undefined, critical: () => Promise<T>): Promise<T> {
 		setPhase(jobKey, "waiting", kind, label);
 		const g = globalThis as typeof globalThis & LhExtractionGlobal;
@@ -973,12 +675,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	): Promise<SessionFindings> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
-		// THE DIGEST (owner, 2026-09-30 evening): the extractor continues a
-		// partly-extracted source — it sees everything this source has
-		// already yielded (propositions + chains, ids verbatim) and builds
-		// on it. Serialized batches make this read the post-merge graph of
-		// every earlier batch (cross-source runs stay parallel — the
-		// digest is source-scoped, so only SAME-source order matters).
+		// Same-source batches run serially, so the digest reflects every earlier batch's merge.
 		const graph = getGraph(graphStore);
 		const digest = sourceDigest(graph, sourceId);
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
@@ -989,7 +686,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const t0 = performance.now();
 
 		const findings = await runExtractor(
-			stageEngine("extractor", deps.extractor),
+			requireStageEngine("extractor"),
 			sourceId,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
@@ -1014,15 +711,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		);
 		const t0 = performance.now();
 
-		// The auditor NEVER sees the source (owner 2026-09-27): findings
-		// JSON + an initial ranked candidate batch, not a global graph dump.
-		// Further graph reads remain optional. The proposition
-		// projection omits messageId (2026-10-13): the auditor is
-		// IDENTITY-only and never sees the passages, so anchors are useless
-		// to it — they add cognitive load, not signal.
+		// The auditor never sees the source or the passages, so messageId is left out.
 		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
 		const auditResult = await runAuditor(
-			stageEngine("auditor", deps.auditor),
+			requireStageEngine("auditor"),
 			sourceId,
 			`Review these proposed findings against the supplied existing records. matches points from finding ids to candidateIds; candidates contains those records:\n\n` +
 				`${JSON.stringify(
@@ -1053,20 +745,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return auditResult;
 	}
 
-		/** Append the run's usage record to the chat's extractions log — success
-	 *  or failure: a failed run still spent money, and its partial usage is
-	 *  exactly what the record should show (stats absent = never merged).
-	 *  Idempotent per startedAt (the store dedupes). */
+	// Runs on success and failure: a failed run still spent money. Idempotent per startedAt (the
+	// store dedupes).
 	function persistRunUsage(jobKey: string, durationMs: number, stats: EmissionStats | undefined): void {
 		const run = runningExtractions.get(jobKey);
-		if (!run) return; // not running (tests driving stages directly)
-		// PER-CHUNK JOBS (owner, 2026-09-28): the registry KEY may carry a
-		// "#i" suffix — the usage LEDGERS key by SOURCE (run.chatId): one
-		// job's record per chunk, all appended to the source's log.
-		// SESSION-DELETION GUARD (wave 6): a chat deleted mid-run has no
-		// usage log to append to — the record's death is the user's choice
-		// and its partial spend logs with it (appendSourceUsage below
-		// already no-ops for a vanished source; the chat path guards here).
+		if (!run) return;
+		// Usage ledgers key by source (run.chatId), not the job key. A chat deleted mid-run has no log
+		// to append to.
 		if (run.kind === "chat" && !chatStore.getChat(run.chatId)) return;
 		const entry: ExtractionRunUsage = {
 			startedAt: run.startedAt,
@@ -1082,12 +767,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		else chatStore.appendExtractionUsage(run.chatId, entry);
 	}
 
-	/** One chunk/batch JOB (per-chunk jobs, owner 2026-09-28): the registry
-	 *  entry's lifecycle — minted with its part, usage persisted per job
-	 *  (the ledger shows each chunk's cost), removed on any exit. The body
-	 *  runs the full queued → extract → audit-locked merge lifecycle;
-	 *  failure isolation lives at the fan-out site (one bad chunk never
-	 *  kills its siblings). */
 	async function runJob(
 		source: { id: string; kind: "chat" | "notes"; label?: string; part?: { i: number; n: number } },
 		body: (jobKey: string) => Promise<EmissionStats>,
@@ -1106,11 +785,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		}
 	}
 
-	/** The fan-out aggregation (per-chunk jobs, owner 2026-09-28): successes
-	 *  count (earlier chunks keep their merges — checkpoints make aborts
-	 *  cheap), aborts log and pass as partial stats, isolated failures log
-	 *  per job and never throw — the source's run returns what actually
-	 *  merged. */
+	// Aborts and isolated failures log and never throw; earlier merges stand. Returns what actually
+	// merged.
 	function aggregateJobs(sourceId: string, settled: PromiseSettledResult<EmissionStats>[]): EmissionStats {
 		const stats: EmissionStats = { nodes: 0, chains: 0 };
 		let aborted = false;
@@ -1119,8 +795,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (result.status === "fulfilled") {
 				stats.nodes += result.value.nodes;
 				stats.chains! += result.value.chains ?? 0;
-				// Simplification maintenance, summed like appends — but ABSENT
-				// when nothing dropped (deep-equal pins read cleaner).
+				// Absent when nothing dropped.
 				if (result.value.droppedChains)
 					stats.droppedChains = (stats.droppedChains ?? 0) + result.value.droppedChains;
 				continue;
@@ -1145,20 +820,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
 		inFlight.add(chatId);
 		const t0 = performance.now();
-		// COVERAGE (vision-extraction-coverage.md, 2026-09-15): extract ONLY
-		// what the per-chat coverage ledger doesn't already hold — never the
-		// whole session. Batches are token-budgeted runs of the oldest
-		// uncovered messages; each merged batch checkpoints its messages'
-		// coverage ATOMICALLY (inside the merger's step 4), so an abort or
-		// error below loses at most the in-flight batch — every earlier
-		// batch stays covered, the rest stays visibly uncovered.
+		// Extract only uncovered messages. Each merged batch checkpoints its coverage atomically, so an
+		// abort loses at most the in-flight batch.
 		try {
 			const record = chatStore.getChat(chatId);
 			if (!record) throw new Error(`Chat not found: ${chatId}`);
-			// BYOK per-need gate (owner, 2026-09-22) + key presence
-			// (2026-09-25): the write channel needs extractor + auditor
-			// engines AND their providers' keys; a refusal lands BEFORE any
-			// stage runs (typed — the trigger skips, routes surface 503).
 			refuseIfStagesUnready();
 			const covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
 			const failedOutputCalls = failedOutputCallIds(record.messages);
@@ -1168,24 +834,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				console.info(`[extraction ${chatId}] nothing uncovered — no-op`);
 				return { nodes: 0, chains: 0 };
 			}
-			const chunkTokens = deps.getChunkTokens?.() ?? EXTRACTION_BATCH_TOKENS;
-			// The batcher's one rule (owner, Wave D): a tool-call message and
-			// its result message(s) are INSEPARABLE — one chunk, covered
-			// together, read together (core/coverage.ts batchRuns).
+			const chunkTokens = EXTRACTION_BATCH_TOKENS;
+			// A tool-call message and its results stay in one batch.
 			const batches = batchRuns(covered.slots, uncovered, chunkTokens);
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${uncovered.length} uncovered messages` +
 					`${scoped ? " (scoped)" : ""}, ${batches.length} batch(es) of ≤${chunkTokens} tok`,
 			);
-			// PER-CHUNK JOBS (owner, 2026-09-28), SERIALIZED PER SOURCE (owner,
-			// 2026-09-30 evening): every batch is its own job — registry row,
-			// because each batch's extractor continues the source's digest
-			// (everything the earlier batches merged). Cross-source runs stay
-			// parallel; individual worker requests share process-wide admission.
-			// Audits serialize through the separate consistency gate ("waiting").
-			// A batch that fails is ISOLATED
-			// (its messages stay uncovered — honestly re-runnable); its
-			// siblings keep merging.
+			// Batches run serially within a source because each continues the source's digest. A failed
+			// batch is isolated: its messages stay uncovered and the others keep merging.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [batchIndex, batch] of batches.entries()) {
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
@@ -1193,45 +850,27 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					settled.push({
 						status: "fulfilled",
 						value: await runJob({ id: chatId, kind: "chat", part }, async (jobKey) => {
-							// The batch's source view: TEACHER PROSE ONLY (owner,
-							// 2026-09-28), each passage labeled with its ACTUAL message
-							// id (2026-10-13) — the view lines ARE the coverage
-							// fingerprints' messageViewLines ("TEACHER [id] text"), one
-							// shared seam.
 							const messages = batch.map((slot) => slot.message);
 							const view = proseView(messages, record.title, failedOutputCalls);
-							// The batch's teacher-prose ids — the ONLY anchors this
-							// job's submit may name (validateSessionAnchors at the
-							// submit seam refuses anything else: ids from other
-							// batches — even real ones of this chat — other chats,
-							// and non-prose messages).
+							// The only anchors this batch's submit may name.
 							const batchIds = new Set(
 								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
 							);
 							setPhase(jobKey, "extracting", "chat", undefined, part);
 							const findings = await extract(jobKey, chatId, view, batchIds);
-							// SERIALIZED AUDIT (owner, 2026-09-28): audit + merge are the
-							// graph-mutating critical section — one job at a time,
-							// process-wide, so the auditor explores the graph as it
-							// stands AFTER every earlier job's merge.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
 								const auditResult = await audit(jobKey, chatId, findings);
 								setPhase(jobKey, "merging", "chat", undefined, part);
-								// SESSION-DELETION GUARD (wave 6): a chat deleted mid-run must never
-								// merge. The deletion route aborts this run first and runs its purge
-								// as one sync block; this closes the last window — a run that slipped
-								// past the wind-down finds the chat gone HERE and rides the existing
-								// abort path (info, not error): nothing merged, nothing checkpointed.
+								// A chat deleted mid-run must never merge. The deletion route aborts first; this closes the
+								// last window for a run that slipped past it.
 								if (!chatStore.getChat(chatId)) {
 									const gone = new Error(`chat deleted mid-run: ${chatId}`);
 									gone.name = "AbortError";
 									throw gone;
 								}
-								// The batch's messages, snapshotted when the run computed
-								// coverage — if a message mutates mid-run (a quiz answer
-								// merges in), the stored fingerprint won't match its new
-								// one and it re-opens: honest by construction.
+								// The batch was snapshotted at coverage time: a message that changes mid-run won't match its
+								// stored fingerprint and re-opens.
 								const foldedAt = new Date().toISOString();
 								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
 									foldedAt,
@@ -1240,8 +879,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
-								// The layout ledger evolves with the merge (sync — the
-								// next snapshot fetch must already reflect the new nodes).
+								// Sync: the next snapshot fetch must already include the new nodes.
 								settleGraphLayout(graphStore);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
@@ -1252,10 +890,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					});
 				} catch (err) {
 					settled.push({ status: "rejected", reason: err });
-					// A source-wide abort (user abort / session deletion)
-					// ends the WHOLE run: later batches would mint fresh,
-					// un-aborted jobs and hang — stop here. Isolated
-					// FAILURES keep going (siblings still merge).
+					// A source-wide abort ends the run: later batches would mint fresh, un-aborted jobs and hang.
+					// Isolated failures keep going.
 					if (err instanceof Error && err.name === "AbortError") break;
 				}
 			}
@@ -1266,32 +902,22 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			);
 			return stats;
 		} catch (err) {
-			// Pre-fan-out failures only (stage gate, coverage read): aborts
-			// and job-level failures are absorbed at the fan-out site, per
-			// job — merged batches stay covered, partial usage persists per
-			// job, the aggregate returns what actually merged.
+			// Pre-fan-out failures only; job-level failures are absorbed per job above.
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			throw err;
 		} finally {
 			inFlight.delete(chatId);
-			finishExtraction(chatId); // done or failed — no longer running
+			finishExtraction(chatId);
 		}
 	}
 
-	// ── the notes front door (format-agnostic: raw text in, same graph out) ──
-
-	/** The raw source view the notes stages see: the file path + the text
-	 *  VERBATIM. No message ids — provenance is the file itself. */
 	function notesView(input: { filePath: string; text: string; part?: { i: number; n: number } }): string {
 		const part = input.part && input.part.n > 1 ? ` (part ${input.part.i}/${input.part.n})` : "";
 		return `SOURCE (the author's personal notes): ${input.filePath}${part}\n\n${input.text}`;
 	}
 
-	/** Chunk the notes text under the same budget the chat path uses
-	 * (owner, 2026-09-28: the whole-file-in-one-call design collapsed a
-	 * weak model — 26 propositions, structure bleed mid-emission).
-	 * Greedy by line, chars/4 like every other estimate in the app; a
-	 * single over-budget line rides alone (never split a line). */
+	// Greedy by line, chars/4 tokens. An over-budget line rides alone; lines are never split.
+	// Chunked because one whole-file call overwhelmed weaker models.
 	function chunkNotes(text: string, budget: number): string[] {
 		if (text.trim().length === 0) return [];
 		const out: string[] = [];
@@ -1313,14 +939,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		jobKey: string,
 		input: { id: string; filePath: string; text: string; part?: { i: number; n: number } },
 	): Promise<NotesFindings> {
-		// jobKey (per-chunk jobs, owner 2026-09-28): the registry key —
-		// "src#i" for chunk jobs — so the abort signal reaches the call.
-		// input.id stays the SOURCE id for the view and store ledgers.
+		// jobKey is the registry key ("src#i" for chunks) so the abort reaches the call; input.id
+		// stays the source id.
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
 		const view = notesView(input);
-		// Same digest law as the chat door (owner, 2026-09-30 evening): the
-		// chunk extractor continues its own source, ids verbatim.
 		const graph = getGraph(graphStore);
 		const digest = sourceDigest(graph, input.id);
 		const prompt = digest === "" ? view : `${digest}\n\n${view}`;
@@ -1330,7 +953,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		);
 		const t0 = performance.now();
 		const findings = await runNotesExtractor(
-			stageEngine("extractor", deps.extractor),
+			requireStageEngine("extractor"),
 			input.id,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
@@ -1344,36 +967,20 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return findings;
 	}
 
-	// The notes auditor is the SAME identity-linker as the chat one (one
-	// schema now that attribution is gone) — audit() above, verbatim.
-
 	async function runNotesExtraction(input: { id: string; filePath: string; text: string; importedAt: string }): Promise<EmissionStats> {
 		const { id } = input;
 		// importNotes owns the source exclusion, including metadata and cleanup.
 		const t0 = performance.now();
 		const mergedStats: EmissionStats = { nodes: 0, chains: 0 };
 		try {
-			// BYOK per-need gate (owner, 2026-09-22) + key presence
-			// (2026-09-25): same refusal as the chat front door — no
-			// extractor/auditor engines, or a stage key gone, no run.
 			refuseIfStagesUnready();
-			// CHUNKED like the chat path (owner, 2026-09-28): each chunk is a
-			// standalone extract → audit → merge, so no single call carries a
-			// whole large file. Abort mid-run keeps earlier chunks merged
-			// (same doctrine as chat batches).
-			const chunkTokens = deps.getChunkTokens?.() ?? EXTRACTION_BATCH_TOKENS;
+			// Each chunk is a standalone extract → audit → merge; an abort keeps earlier chunks merged.
+			const chunkTokens = EXTRACTION_BATCH_TOKENS;
 			const chunks = chunkNotes(input.text, chunkTokens);
 			console.info(
 				`[extraction ${id}] notes pipeline start (${input.filePath}) — ${chunks.length} chunk(s) of ≤${chunkTokens} tok`,
 			);
-			// PER-CHUNK JOBS (owner, 2026-09-28), SERIALIZED PER SOURCE (owner,
-			// 2026-09-30 evening): same law as the chat door — chunks run
-			// STRICTLY IN ORDER, each chunk's extractor continuing the
-			// source's digest (everything earlier chunks merged). Cross-source
-			// runs stay parallel; individual worker requests share admission,
-			// while audits serialize through the consistency gate. The
-			// part rides the registry entry (feed suffix "· i/N") only when
-			// the file actually chunked.
+			// Chunks run strictly in order, each continuing the source's digest.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [chunkIndex, chunk] of chunks.entries()) {
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
@@ -1387,10 +994,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							setPhase(jobKey, "extracting", "notes", input.filePath, part);
 							chunkSignal = runningExtractions.get(jobKey)?.controller.signal;
 							const findings = await notesExtract(jobKey, { ...input, text: chunk, part });
-							// SERIALIZED AUDIT (owner, 2026-09-28): audit + merge one
-							// at a time, process-wide — the auditor explores the graph
-							// as it stands AFTER every earlier job's merge. Reacquired
-							// per chunk so cross-source runs interleave fairly.
+							// Reacquired per chunk so cross-source runs interleave fairly.
 							return withAuditLock(jobKey, "notes", input.filePath, async () => {
 								setPhase(jobKey, "auditing", "notes", input.filePath, part);
 								const auditResult = await audit(jobKey, input.id, findings);
@@ -1402,13 +1006,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									{ chatStore, graphStore },
 									{ foldedAt: input.importedAt, onResolved: tagResolved(findings) },
 								);
-								// Capture the committed merge BEFORE layout/usage can fail.
+								// Capture the committed merge before layout/usage can fail.
 								mergedStats.nodes += merged.nodes;
 								mergedStats.chains! += merged.chains ?? 0;
 								if (merged.droppedChains)
 									mergedStats.droppedChains = (mergedStats.droppedChains ?? 0) + merged.droppedChains;
-								// The layout ledger evolves with each merge — the next
-								// snapshot fetch reflects every finished chunk.
 								settleGraphLayout(graphStore);
 								console.info(`[extraction ${jobKey}] merged: ${merged.nodes} nodes, ${merged.chains ?? 0} chains`);
 								return merged;
@@ -1426,8 +1028,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						failure = aborted;
 					}
 					settled.push({ status: "rejected", reason: failure });
-					// Same source-wide-abort law as the chat door: stop the
-					// run; isolated failures keep going.
 					if (failure instanceof Error && failure.name === "AbortError") break;
 				}
 			}
@@ -1452,7 +1052,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
-			finishExtraction(id); // done or failed — no longer running
+			finishExtraction(id);
 		}
 	}
 
@@ -1460,7 +1060,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 * auditor and usage history remain source-scoped; this is not exactly-once. */
 	async function importNotes(input: NotesImportInput): Promise<EmissionStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
-		// Acquire BEFORE source upsert: overlapping contents must not alter metadata.
+		// Acquire before the source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
 		try {

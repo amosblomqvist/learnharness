@@ -1,5 +1,4 @@
 // Port baseline: @earendil-works/pi-coding-agent 1.1.0 image utilities (MIT).
-/** Native resize overrides, supplied by the caller for the selected model. */
 export interface ModelImageResizeOptions {
 	maxWidth?: number;
 	maxHeight?: number;

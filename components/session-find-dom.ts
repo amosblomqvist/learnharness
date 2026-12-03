@@ -15,22 +15,15 @@ interface DisplayRun { text: string; characters: DisplayCharacter[] }
 
 const BLOCK_DISPLAYS = new Set(["block", "flex", "grid", "list-item", "table", "table-row", "table-cell", "table-caption", "flow-root"]);
 
-function styleOf(element: Element): CSSStyleDeclaration | null {
-	const view = element.ownerDocument.defaultView;
-	// Test DOMs (linkedom) may ship no CSS OM — degrade to attribute-only
-	// visibility checks; real browsers always implement it.
-	return typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
-}
-
-function hidden(element: Element, style: CSSStyleDeclaration | null): boolean {
+function hidden(element: Element, style: CSSStyleDeclaration): boolean {
 	return element.matches(EXCLUDED)
-		|| !!style && (style.display === "none" || style.visibility === "hidden"
-			|| style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden");
+		|| style.display === "none" || style.visibility === "hidden"
+		|| style.visibility === "collapse" || style.opacity === "0" || style.contentVisibility === "hidden";
 }
 
 function displayedRoot(root: Element): boolean {
 	for (let element: Element | null = root; element; element = element.parentElement) {
-		if (hidden(element, styleOf(element))) return false;
+		if (hidden(element, getComputedStyle(element))) return false;
 	}
 	return true;
 }
@@ -67,13 +60,11 @@ function displayRuns(root: Element): DisplayRun[] {
 		}
 	};
 	const visit = (element: Element) => {
-		const style = styleOf(element);
+		const style = getComputedStyle(element);
 		if (hidden(element, style)) return;
 		if (element.tagName === "BR") { flush(); return; }
-		const block = !!style && BLOCK_DISPLAYS.has(style.display);
-		// Without a CSS OM (test DOMs), the HTML defaults stand: only pre-family
-		// tags keep literal whitespace.
-		const whiteSpace = style?.whiteSpace ?? (element.matches("pre, listing, plaintext") ? "pre" : "normal");
+		const block = BLOCK_DISPLAYS.has(style.display);
+		const whiteSpace = style.whiteSpace;
 		if (block) flush();
 		for (const child of element.childNodes) {
 			if (child.nodeType === 3) append(child as Text, whiteSpace);
@@ -84,36 +75,6 @@ function displayRuns(root: Element): DisplayRun[] {
 	visit(root);
 	flush();
 	return runs;
-}
-
-/** Minimal AbstractRange stand-in for DOMs without live Range support
- *  (linkedom in tests). Real browsers always take document.createRange. */
-class StaticRangeLike {
-	startContainer: Node = null as unknown as Node;
-	startOffset = 0;
-	endContainer: Node = null as unknown as Node;
-	endOffset = 0;
-	setStart(node: Node, offset: number): void { this.startContainer = node; this.startOffset = offset; }
-	setEnd(node: Node, offset: number): void { this.endContainer = node; this.endOffset = offset; }
-	get collapsed(): boolean { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; }
-	toString(): string {
-		const text = (node: Node) => (node.nodeType === 3 ? (node as Text).data : "");
-		if (this.startContainer === this.endContainer) return text(this.startContainer).slice(this.startOffset, this.endOffset);
-		// Cross-node: gather the document-order text between the boundaries.
-		const texts: Text[] = [];
-		const walk = (node: Node | null): void => {
-			if (!node) return;
-			if (node.nodeType === 3) texts.push(node as Text);
-			for (const child of node.childNodes) walk(child);
-		};
-		walk(this.startContainer.ownerDocument);
-		const start = texts.indexOf(this.startContainer as Text);
-		const end = texts.indexOf(this.endContainer as Text);
-		let out = text(this.startContainer).slice(this.startOffset);
-		for (let i = start + 1; i < end && i >= 0; i++) out += texts[i]!.data;
-		if (end >= 0) out += text(this.endContainer).slice(0, this.endOffset);
-		return out;
-	}
 }
 
 export function sessionFindRanges(scope: HTMLElement, query: string): Range[] {
@@ -130,8 +91,7 @@ export function sessionFindRanges(scope: HTMLElement, query: string): Range[] {
 			for (const match of findSessionTextMatches(run.text, query)) {
 				const start = run.characters[match.start]!.start;
 				const end = run.characters[match.end - 1]!.end;
-				const native = scope.ownerDocument.createRange?.();
-				const range = typeof native?.setStart === "function" ? native : (new StaticRangeLike() as unknown as Range);
+				const range = scope.ownerDocument.createRange();
 				range.setStart(start.node, start.offset);
 				range.setEnd(end.node, end.offset);
 				ranges.push(range);

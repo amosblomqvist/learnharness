@@ -1,6 +1,6 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 
-/** Native SDK IDs stay distinct from the app's persisted connection routes. */
+// Native SDK IDs stay distinct from the app's persisted connection routes.
 export type NativeSubscriptionProviderId = "github-copilot" | "xai";
 export type NativeSubscriptionLogicalId = "github-copilot-subscription" | "xai-subscription";
 
@@ -17,7 +17,7 @@ export interface SubscriptionPrompt {
 	options?: readonly { id: string; label: string; description?: string }[];
 }
 
-/** Only public device user codes, never the private device_code or tokens. */
+/** Carries only the public device user code, never the private device_code or tokens. */
 export interface SubscriptionInteraction {
 	attemptId: string;
 	prompt?: SubscriptionPrompt;
@@ -41,7 +41,6 @@ export interface NativeSubscriptionStatus {
 	interaction?: SubscriptionInteraction;
 }
 
-/** Private inherited IPC also carries safe, SDK-supported catalog metadata. */
 export interface NativeSubscriptionSnapshot {
 	statuses: NativeSubscriptionStatus[];
 	models: Partial<Record<NativeSubscriptionProviderId, Model<Api>[]>>;

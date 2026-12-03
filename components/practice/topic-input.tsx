@@ -5,8 +5,6 @@ import { XIcon } from "lucide-react";
 import type { PracticeTopic } from "@/src/core";
 import { matchSuggestions, type TopicSuggestion } from "./topic-suggestions";
 
-/** Topic chips: type and press Enter (or a comma), or pick a suggestion
- *  from the graph. Backspace on an empty field removes the last chip. */
 export function TopicInput({ topics, onChange, suggestions }: {
 	topics: PracticeTopic[];
 	onChange: (next: PracticeTopic[]) => void;

@@ -8,7 +8,6 @@ import { useServerResync } from "@/components/server-events";
 import { formatScore, type PracticeSummary } from "@/src/core";
 import { PRACTICE_CHANGED, listPractice, practiceActions } from "./practice-api";
 
-/** The sidebar's right-hand note for a set. Pure, for tests. */
 export function practiceRowMeta(s: Pick<PracticeSummary, "status" | "score" | "total">): string {
 	if (s.status === "generating") return "writing";
 	if (s.status === "grading") return "grading";

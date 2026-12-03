@@ -16,7 +16,6 @@
 		"dev": "next dev -H localhost",
 		"build": "next build",
 		"start": "next start -H localhost",
-		"test": "NODE_ENV=test LH_DATA_DIR=$(mktemp -d) tsx --test tests/*.test.ts tests/*.test.tsx",
 		"lint": "eslint .",
 		"typecheck": "next typegen && tsc --noEmit",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",

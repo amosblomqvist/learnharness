@@ -1,77 +1,35 @@
 import { randomUUID } from "node:crypto";
-import type { AssistantMessage, Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
-import { normalizeContext } from "@earendil-works/pi-ai";
+import type { Message, Tool, ToolResultMessage, Usage } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
-import { piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
-import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
-import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
+import type { PiEngine } from "../models.ts";
+import { providerEventObserver } from "../provider-events.ts";
+import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
 import { createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { VisualResult } from "../../core/contracts.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
-import { getHeadless, type HeadlessApi } from "./headless.ts";
-
-/**
- * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
- * brief, renders it to a PNG with the same rasterizer the transcript
- * will use, LOOKS at the
- * result, and iterates until correct — a direct port of the vault POC's
- * svg-maker doctrine ("the one rule that matters: verify by looking").
- *
- * LOOP SHAPE (decided in the W6 brief): hand-rolled with generateText + a
- * messages array, because the loop must feed an IMAGE back to the model after
- * each render. write_svg / render_svg are declared WITHOUT execute — when the
- * model calls them generateText stops with the tool calls, and this loop
- * appends the tool results itself, followed by a user message containing the
- * rendered PNG as a file part ("Here is the current render"). ToolLoopAgent's
- * execute-tool plumbing can't express that image-in-the-loop shape cleanly.
- *
- * Doctrine enforcement in code: if the model tries to finish while the
- * current SVG has never been rendered (or changed since its last render), the
- * loop renders it anyway, shows the image, and asks the model to look before
- * finishing. Nothing is delivered without having been looked at.
- *
- * Failure semantics mirror the demo-builder: { svg: "", notes: "FAILED: …" }.
- *
- * IMAGE MODE (issue #363): with a learner image the maker annotates it
- * instead. The model sees the picture and places it with a placeholder
- * href (LEARNER_IMAGE_HREF); the loop embeds bytes only for rendering.
- * Delivered SVGs retain the placeholder and a session snapshot reference.
- * The maker receives native image content, never base64 in SVG text/edits.
- *
- * PDF MODE: with a PDF page the maker first sees the whole page, crops the
- * figure the brief names with crop_page (re-rendered from the PDF, then
- * shown back), and annotates the crop exactly as in image mode.
- */
+import { getHeadless } from "./headless.ts";
+import { streamOnce } from "./pi-run.ts";
 
 export interface VisualMakerInput {
 	brief: string;
-	/** The learner image to annotate, already bounded for storage. */
+	// Already bounded for storage.
 	image?: LearnerImage;
-	/** A page of the learner's PDF to crop a figure from and annotate. */
 	pdf?: PdfFigureSource;
 }
 
-/** The placeholder href the model gives the learner's picture. */
 export { LEARNER_IMAGE_HREF };
 
 export interface VisualMakerOptions {
-	/** Test seam: scripted engine; production uses the visualMaker role. */
-	engine?: PiEngine;
-	headless?: HeadlessApi;
-	/** Optional assistant-turn cap; omitted = no turn-count limit. */
+	engine: PiEngine;
+	// Omitted = no turn limit.
 	maxIterations?: number;
-	/** Live activity-line callback (updates the job record). */
 	onActivity?: (line: string) => void;
-	/** Kills the run mid-model-call (2026-09 real-kill abort semantics). */
 	abortSignal?: AbortSignal;
-	/** Money channel: one call per loop iteration (streamSimple), folded
-	 * into JobRecord.usage. */
 	onUsage?: (usage: Usage) => void;
-	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
 }
 
@@ -148,9 +106,7 @@ const PDF_INSTRUCTIONS = `FINDING THE FIGURE ON A PDF PAGE — the picture you w
 - If the figure the brief names is not on this page, write no SVG: finish with notes saying so and what
   the page shows instead.`;
 
-/** The wire declarations (pi-ai Tool, TypeBox parameters): this loop owns
- *  execution itself — write/edit dispatch inline below, render feeds the
- *  image-in-the-loop message — so the declarations carry no execute. */
+// No execute: the loop runs the tools itself so each render can be fed back as an image.
 export function createVisualTools(mode: { pdf?: boolean } = {}): Record<string, Tool> {
 	return {
 		...(mode.pdf
@@ -202,8 +158,8 @@ const cropLookMessage = (width: number, height: number) =>
 const UNLOOKED_FINISH_MESSAGE =
 	"You finished without looking at a render of your final SVG. Above is its render. If it is correct and clean, reply with just your notes; otherwise call write_svg with fixes and render again.";
 
-export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerOptions = {}): Promise<VisualResult> {
-	const headless = opts.headless ?? getHeadless();
+export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerOptions): Promise<VisualResult> {
+	const headless = getHeadless();
 	const brief = input.brief.trim() || "(no brief)";
 	const pdf = input.pdf;
 	const maxIterations = opts.maxIterations;
@@ -215,13 +171,11 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 
 	const tools = createVisualTools({ pdf: Boolean(pdf) });
 	const toolDeclarations = Object.values(tools);
-	const engine = opts.engine ?? piEngineFor("visualMaker");
-	// BYOK (owner, 2026-09-22): the level rides the injected engine — no
-	// factory pin to consult (engine.level is the resolved/clamped value).
+	const { engine } = opts;
 	const reasoning = engine.level;
 	const sessionId = randomUUID();
 	const capture = createBackgroundCapture({ role: "visualMaker", runId: sessionId, sourceId: opts.chatId });
-	/** The picture being annotated; in PDF mode crop_page replaces it. */
+	// In PDF mode crop_page replaces this.
 	let learnerImage: LearnerImage | PdfFigureImage | undefined = input.image ?? pdf?.pageImage;
 	const systemPrompt = pdf
 		? `${INSTRUCTIONS}\n\n${IMAGE_INSTRUCTIONS}\n\n${PDF_INSTRUCTIONS}`
@@ -265,17 +219,14 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			},
 		];
 	}
-	/** Render-only embedding; persisted SVGs keep the small placeholder. */
+	// Render-only embedding; persisted SVGs keep the small placeholder href.
 	const embed = (svg: string): string => learnerImage ? embedLearnerImage(svg, learnerImage) : svg;
 	const render = (svg: string) => headless.renderSvg(embed(svg), learnerImage ? { nativeOnly: true } : undefined);
-	/** Image mode: the problem with an SVG that doesn't place the picture
-	 *  exactly once (null = fine, and always fine without an image). */
 	const placementProblem = (svg: string): string | null => {
 		if (!learnerImage) return null;
 		return annotationPlacementProblem(svg, learnerImage.width, learnerImage.height);
 	};
 	let currentSvg: string | null = null;
-	/** The svg shown in the most recent render (null = never rendered). */
 	let renderedSvg: string | null = null;
 	let finalText = "";
 	let captureError: unknown;
@@ -284,8 +235,6 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 
 	try {
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
-			// One model call per iteration (streamSimple, no agent loop — this
-			// loop owns tool execution and the image-in-the-loop injection).
 			const result = await streamOnce(
 				streamEngine,
 				systemPrompt,
@@ -297,7 +246,6 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				opts.chatId ? providerEventObserver(opts.chatId, "job:visualMaker") : undefined,
 				capture,
 			);
-			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
 			messages = [...messages, result];
 
@@ -308,9 +256,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					.map((c) => c.text)
 					.join("")
 					.trim();
-				// Doctrine gate: never deliver an unlooked SVG. If the current SVG
-				// changed since its last render (or was never rendered), show it now
-				// and make the model look before accepting the finish.
+				// Never deliver an SVG the model hasn't looked at: show it and ask again.
 				if (currentSvg && renderedSvg !== currentSvg) {
 					let png: Buffer;
 					try {
@@ -341,7 +287,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			}
 
 			const toolResults: ToolResultMessage[] = [];
-			let renderImage: Extract<ProcessImageResult, { ok: true }> | null = null; // appended AFTER the tool results
+			let renderImage: Extract<ProcessImageResult, { ok: true }> | null = null;
 			let cropImage: {
 				image: Extract<ProcessImageResult, { ok: true }>;
 				width: number;
@@ -468,7 +414,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 					toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}". Use ${known}.`));
 				}
 			}
-			// Message order: assistant tool-calls → tool results → render image.
+			// The images must follow the tool results.
 			for (const result of toolResults) capture?.toolResult(result);
 			messages = [...messages, ...toolResults];
 			if (cropImage) {
@@ -525,47 +471,6 @@ function toolText(toolCallId: string, toolName: string, value: string): ToolResu
 	};
 }
 
-/** One raw model call (no agent loop): drain the event stream to the final
- *  AssistantMessage; provider errors and aborts throw so the loop's catch
- *  path keeps its old generateText semantics. */
-async function streamOnce(
-	engine: PiEngine,
-	systemPrompt: string,
-	messages: Message[],
-	tools: Tool[],
-	sessionId: string,
-	reasoning: ThinkingLevel | undefined,
-	abortSignal?: AbortSignal,
-	onProviderStreamEvent?: ProviderEventObserver,
-	capture?: BackgroundCapture,
-): Promise<AssistantMessage> {
-	// 0.87.1: provider-facing contexts are TranscriptContexts — the prompt
-	// and tool declarations fold into a leading system message.
-	// normalizeContext is the library's only Context→TranscriptContext entry.
-	const stream = engine.streamFn(engine.model, normalizeContext({ systemPrompt, messages, tools }), {
-		sessionId,
-		reasoning: reasoning && reasoning !== "off" ? reasoning : undefined,
-		signal: abortSignal,
-		onProviderStreamEvent: onProviderStreamEvent as never,
-	} as never);
-	for await (const event of stream) {
-		if (event.type === "done") { capture?.reply(event.message); return event.message; }
-		if (event.type === "error") {
-			capture?.reply(event.error);
-			if (event.reason === "aborted") {
-				const err = new Error("aborted");
-				err.name = "AbortError";
-				throw err;
-			}
-			throw new Error(event.error.errorMessage ?? "the model call failed");
-		}
-	}
-	throw new Error("the model stream ended without a result");
-}
-
-/** A 3-line numbered context window around the closest fuzzy match for a
- *  failed edit — enough for the model to see what went wrong and retry
- *  (the pi svg_tools snippetAround semantics). */
 function snippetAround(svg: string, target: string): string {
 	const words = target.trim().split(/\s+/).filter(Boolean);
 	if (words.length === 0) return "(empty old_text)";

@@ -7,16 +7,13 @@ import {
 	sameSessionRange, sessionFindRanges, sessionRangeIdentity, type SessionRangeIdentity,
 } from "@/components/session-find-dom";
 import { scrollSessionTarget, type SessionScrollContext } from "@/components/session-navigation";
-import { useOptionalInteractionLayers } from "./interaction-layers";
-import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./interaction-scope";
+import { useInteractionLayers } from "./interaction-layers";
+import { isInteractionScopeEligible } from "./interaction-scope";
 
 export const SESSION_FIND_HIGHLIGHT = "lh-session-find";
 export const SESSION_FIND_ACTIVE_HIGHLIGHT = "lh-session-find-active";
 
-/** ::highlight() rules live OUTSIDE globals.css on purpose: the PostCSS/
- *  Tailwind v4 pipeline rejects the Custom Highlight pseudo-element as a
- *  parse error, which downed the whole stylesheet. A tiny <style> element,
- *  injected once on first client mount, ships them verbatim. */
+/** ::highlight() rules live outside globals.css: the PostCSS/Tailwind v4 pipeline rejects the pseudo-element and drops the whole stylesheet. */
 const FIND_STYLE_ID = "lh-session-find-style";
 export function injectFindStyles(): void {
 	if (document.getElementById(FIND_STYLE_ID)) return;
@@ -29,13 +26,11 @@ export function injectFindStyles(): void {
 }
 
 export function clearSessionFindHighlights(): void {
-	if (typeof CSS === "undefined") return;
-	CSS.highlights?.delete(SESSION_FIND_HIGHLIGHT);
-	CSS.highlights?.delete(SESSION_FIND_ACTIVE_HIGHLIGHT);
+	CSS.highlights.delete(SESSION_FIND_HIGHLIGHT);
+	CSS.highlights.delete(SESSION_FIND_ACTIVE_HIGHLIGHT);
 }
 
 function publishHighlights(ranges: readonly Range[], index: number): void {
-	if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") return;
 	// Avoid a huge argument spread when a short query matches many times.
 	const all = new Highlight();
 	for (const range of ranges) all.add(range);
@@ -44,13 +39,6 @@ function publishHighlights(ranges: readonly Range[], index: number): void {
 	active.priority = 1;
 	if (ranges[index]) active.add(ranges[index]!);
 	CSS.highlights.set(SESSION_FIND_ACTIVE_HIGHLIGHT, active);
-}
-
-/** One-Esc law: a surfaced menu/dialog/cheat sheet outranks this non-modal
- * bar, regardless of where focus happened to be left. Closed Radix exits
- * must not block Find once they have stopped being a surfaced layer. */
-export function sessionFindHasForegroundLayer(doc: Document, scope?: HTMLElement | null): boolean {
-	return hasLegacyInteractionForeground(doc, scope);
 }
 
 /** Mounted for the lifetime of ONE Chat (which is keyed by chatId). Closing
@@ -63,7 +51,7 @@ export function SessionFind({ scopeRef, scrollContextRef, onOpenChange }: {
 	 *  current match (a paged lesson opens the page that holds it). */
 	onOpenChange?: (open: boolean, match: Node | null) => void;
 }) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState({ index: -1, count: 0 });
@@ -106,8 +94,8 @@ export function SessionFind({ scopeRef, scrollContextRef, onOpenChange }: {
 		inputRef.current?.focus({ preventScroll: true });
 		inputRef.current?.select();
 		const onEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || controller?.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
-			controller?.claimEscape(event);
+			if (event.key !== "Escape" || event.defaultPrevented || controller.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
+			controller.claimEscape(event);
 			event.preventDefault();
 			event.stopPropagation();
 			close();
@@ -175,13 +163,13 @@ export function SessionFind({ scopeRef, scrollContextRef, onOpenChange }: {
 			className="lh-no-drag flex h-10 shrink-0 items-center gap-2 border-b border-border pl-4 pr-3 font-ui text-[13px]"
 			onKeyDown={(event) => {
 				if (event.key === "Enter") {
-					event.stopPropagation(); // NEVER reach question/global Enter submits.
+					event.stopPropagation(); // must never reach question/global Enter submits
 					if ((event.target as HTMLElement).tagName !== "INPUT" || event.nativeEvent.isComposing) return;
 					event.preventDefault();
 					step(event.shiftKey ? -1 : 1);
 				} else if (event.key === "Escape") {
 					if (!isInteractionScopeEligible(inputRef.current, controller)) return;
-					controller?.claimEscape(event);
+					controller.claimEscape(event);
 					event.preventDefault();
 					event.stopPropagation();
 					close();

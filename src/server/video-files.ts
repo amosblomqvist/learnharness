@@ -2,10 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Readable } from "node:stream";
 import { plainFileInside, projectPaths } from "../store/videos.ts";
-import { getVideo, videoDeps } from "./videos.ts";
-
-/** Serving a video's files: its outputs (with Range for seeking), the
- *  captions as WebVTT for the player, and the layout-check frames. */
+import { getVideo } from "./videos.ts";
 
 const TYPES: Record<string, string> = { ".mp4": "video/mp4", ".srt": "application/x-subrip; charset=utf-8", ".vtt": "text/vtt; charset=utf-8", ".png": "image/png" };
 const REVIEW_PREFIX = "review__";
@@ -14,11 +11,10 @@ export function srtToVtt(srt: string): string {
 	return `WEBVTT\n\n${srt.replace(/\r\n?/g, "\n").replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")}`;
 }
 
-/** The layout-check frames, as names this module serves. */
 export function reviewFrames(id: string): string[] {
 	const r = getVideo(id);
 	if (!r?.script) return [];
-	const dir = projectPaths(id, r.script.slug, videoDeps.root()).review;
+	const dir = projectPaths(id, r.script.slug).review;
 	try { return fs.readdirSync(dir).filter((n) => n.endsWith(".png")).sort().map((n) => `${REVIEW_PREFIX}${n}`); } catch { return []; }
 }
 
@@ -29,7 +25,7 @@ export async function videoFileResponse(id: string, rawName: string, range: stri
 	if (!r?.script) return notFound();
 	const name = decodeURIComponent(rawName);
 	if (name !== path.basename(name) || name.includes("..")) return notFound();
-	const paths = projectPaths(id, r.script.slug, videoDeps.root());
+	const paths = projectPaths(id, r.script.slug);
 	const outputs = Object.values(r.outputs ?? {}).filter((p): p is string => typeof p === "string");
 	let file: string | null = null;
 	let vtt = false;
@@ -42,7 +38,6 @@ export async function videoFileResponse(id: string, rawName: string, range: stri
 	} else {
 		file = outputs.find((p) => path.basename(p) === name) ?? null;
 	}
-	// Only plain files inside this video's folder: never a link, never anywhere else.
 	file = file ? plainFileInside(file, paths.root) : null;
 	if (!file) return notFound();
 	const type = TYPES[vtt ? ".vtt" : path.extname(file)] ?? "application/octet-stream";

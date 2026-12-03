@@ -4,9 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fuzzyScore } from "@/src/core";
 import { SearchField } from "@/components/ui/search-field";
 
-/** The model picker's search, arrow-walk, row styling and scrolling machine.
- * Models and dictation languages supply only their catalog and row content.
- * The caller owns the shared MenuShell and dismissal behavior. */
+/** Models and dictation languages supply only their catalog and row content;
+ * the caller owns the MenuShell and dismissal. */
 export function SearchMenuList<T>({
 	items, itemKey, searchTerms, compare, prioritize, isSelected, onPick, renderItem,
 	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty,
@@ -16,9 +15,8 @@ export function SearchMenuList<T>({
 	itemKey: (item: T) => string;
 	searchTerms: (item: T) => string[];
 	compare?: (a: T, b: T) => number;
-	/** Optional grouping key: items it answers true for sort ahead of the
-	 *  rest, fuzzy rank still deciding within each group (a stable partition,
-	 *  never a filter — nothing is hidden). */
+	/** Items it answers true for sort first, fuzzy rank deciding within each
+	 *  group. A stable partition, never a filter. */
 	prioritize?: (item: T) => boolean;
 	isSelected: (item: T) => boolean;
 	onPick: (item: T) => void;

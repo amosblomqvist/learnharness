@@ -1,9 +1,3 @@
-/**
- * Videos (Just Learn Things, project 3): explainer videos and vertical
- * shorts, rebuilt from the owner's /notes-to-video skill. The record shapes
- * and the pure rules: time split, word targets, script checks, and reading
- * chapters and the transcript out of video_utils' durations.json.
- */
 import type { JobUsage } from "./contracts/jobs.ts";
 
 export type VideoKind = "full" | "short";
@@ -12,47 +6,40 @@ export type VideoStep = "sources" | "script" | "review" | "narration" | "code" |
 export const VIDEO_STEPS: readonly VideoStep[] = ["sources", "script", "review", "narration", "code", "layout", "render", "join", "captions"];
 
 export type KokoroVoice = "af_heart" | "am_puck";
-/** A Kokoro voice, or a cloned voice (ZONOS3-Mini) by its id in the voice store. */
+/** A cloned voice is `clone:<voice-store id>`. */
 export type VideoVoice = KokoroVoice | `clone:${string}`;
-/** af_heart first: the default (Kokoro's best-graded voice, A; am_puck is C+). */
 export const VIDEO_VOICES: readonly KokoroVoice[] = ["af_heart", "am_puck"];
 export const DEFAULT_VOICE: KokoroVoice = "af_heart";
 export const VOICE_LABEL: Record<KokoroVoice, string> = { am_puck: "Kokoro, male", af_heart: "Kokoro, female" };
-/** Every voice narrates at 150 words a minute, gaps included: narration is paced to it after TTS (video_utils/pace.py). */
+/** Narration is paced to this after TTS, gaps included, for every voice. */
 export const NARRATION_WPM = 150;
 const CLONE_VOICE = /^clone:([a-z0-9-]{1,64})$/;
 
-/** The voice id of a cloned voice (`clone:<id>`); null for a Kokoro voice. */
 export function cloneVoiceId(voice: string): string | null {
 	return CLONE_VOICE.exec(voice)?.[1] ?? null;
 }
-/** The refusal for a cloned voice that no longer exists. */
 export const deletedVoiceMessage = (name?: string): string => (name ? `The voice "${name}" was deleted. Pick another voice.` : "That voice was deleted. Pick another voice.");
-/** A saved cloned voice as the browser sees it (the fingerprint stays on the server). */
+/** The fingerprint stays on the server. */
 export type VoiceSummary = { id: string; name: string; createdAt: string };
-/** What a video's voice is called: Kokoro's label, or a cloned voice's name (null if it has none stored). */
+/** Null for a cloned voice with no stored name. */
 export function voiceLabel(s: { voice: VideoVoice; voiceName?: string }): string | null {
 	return VOICE_LABEL[s.voice as KokoroVoice] ?? s.voiceName ?? null;
 }
 
-/** Every video (owner): 1080p at 30 fps, captions burned in plus an .srt. No choices. */
+/** Every video is 1080p at 30 fps with burned-in captions plus an .srt. */
 export const VIDEO_FPS = 30;
 export const LENGTH_PRESETS = [5, 8, 12, 15, 20, 25, 30] as const;
-/** A short: under a minute at 150 WPM with its 3 s thinking pause: about 125 words and at most 135. One idea
- *  told clearly beats a packed minute (owner, 12/2026: "make stuff less complex… especially in shorts"). */
+/** A short stays under a minute: about 125 words, at most 135. */
 export const SHORT_WORD_TARGET = 125;
 export const SHORT_MAX_WORDS = 135;
 export const LAYOUT_ROUNDS = 6;
 
-/** How many scenes to render at once (owner: "use whatever's fastest").
- *  Manim draws on one core and pipes frames to an ffmpeg that uses another,
- *  so about one scene per two cores, with ~2 GB of memory each, at most five. */
+/** Manim uses one core and ffmpeg another, so about one scene per two cores, ~2 GB each, at most five. */
 export function renderSlots(cores: number, memoryBytes: number): number {
 	return Math.max(1, Math.min(5, Math.floor(cores / 2), Math.floor(memoryBytes / 2 ** 31)));
 }
 
-/** Run `fn` over `items`, at most `limit` at a time. Every started call is
- *  allowed to finish; then the first error (if any) is thrown. */
+/** Every started call finishes before the first error (if any) is thrown. */
 export async function inParallel<T>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<void>): Promise<void> {
 	let next = 0;
 	let failure: { error: unknown } | null = null;
@@ -88,37 +75,33 @@ export interface VideoSettings {
 	/** Full videos: a length preset. Shorts: always 1. */
 	minutes: number;
 	voice: VideoVoice;
-	/** A cloned voice's name when the video was made, for the message if the voice is deleted later. */
+	/** Kept for the message if the voice is deleted later. */
 	voiceName?: string;
-	/** Approve the script before it renders. */
 	review: boolean;
-	/** Shorts: the concept to build it on (optional). */
+	/** Shorts only; optional. */
 	concept: string;
 }
 
-/** A full video's parts, in the order they play (3b1b: the question first, name it last). */
+/** In play order: the question first, named last. */
 export type ScenePart = "question" | "build" | "example" | "wrap";
 export const SCENE_PARTS: readonly ScenePart[] = ["question", "build", "example", "wrap"];
 
-/** The legend's colours (3b1b's palette). YELLOW is kept for "look here" highlights. */
+// YELLOW is left out: it is reserved for "look here" highlights.
 export const LEGEND_COLORS = ["BLUE", "TEAL", "GREEN", "RED", "PINK", "ORANGE", "PURPLE"] as const;
 export type LegendColor = (typeof LEGEND_COLORS)[number];
 export const LEGEND_HEX: Record<LegendColor, string> = {
 	BLUE: "#58C4DD", TEAL: "#5CD0B3", GREEN: "#83C167", RED: "#FC6255", PINK: "#D147BD", ORANGE: "#FF862F", PURPLE: "#9A72AC",
 };
-/** One symbol or concept and the colour it has for the whole video. */
+/** A colour holds for the whole video. */
 export interface LegendEntry { name: string; color: LegendColor; meaning: string }
 
-/** The reserved cue for a thinking pause after a question: the voice adds 3 s of silence there (at least
- *  3 s, as wait-time research suggests). Full videos: at most two per scene; shorts: one. */
+/** The voice adds PAUSE_SECONDS of silence at this cue. Full videos only; at most two per scene. */
 export const PAUSE_CUE = "PAUSE";
 export const PAUSE_SECONDS = 3;
 
-/** One planned visual action, fired at its cue. */
 export interface VideoBeat {
-	/** The cue's name, as in the text without braces. */
+	/** As in the text, without braces. */
 	cue: string;
-	/** What happens on screen at that cue. */
 	show: string;
 }
 
@@ -127,10 +110,8 @@ export interface VideoSegment {
 	/** Narration with {CUE} markers. */
 	text: string;
 	/** One per cue in the text, in the same order. */
-	beats?: VideoBeat[];
-	/** Older scripts: what the picture does during this segment. */
-	onScreen?: string;
-	/** The owner changed it: kept word for word from now on. */
+	beats: VideoBeat[];
+	/** Edited by the user: kept word for word from now on. */
 	edited?: boolean;
 }
 
@@ -138,8 +119,7 @@ export interface VideoScene {
 	/** The Manim class name (Scene1_Why). */
 	name: string;
 	title: string;
-	/** "concepts": older scripts. */
-	part: ScenePart | "concepts";
+	part: ScenePart;
 	/** The core visual this scene builds and keeps. */
 	visual?: string;
 	segments: VideoSegment[];
@@ -148,14 +128,12 @@ export interface VideoScene {
 export interface VideoScript {
 	title: string;
 	slug: string;
-	/** Symbol or concept → colour, for the whole video. */
 	legend?: LegendEntry[];
 	scenes: VideoScene[];
 	/** The Python check's output for the worked example's numbers. */
 	check: string;
-	/** Claim ids the video covers. */
 	claims: string[];
-	/** Words the narrator may misread, with how they sound ("nah kah moo rah"). */
+	/** e.g. "nah kah moo rah". */
 	pronunciations?: { word: string; sayLike: string }[];
 }
 
@@ -183,7 +161,7 @@ export interface VideoRecord {
 	layoutRounds?: number;
 }
 
-/** The skill's project folder for one video (all absolute paths). */
+/** All absolute paths. */
 export type ProjectPaths = {
 	root: string;
 	intermediate: string;
@@ -197,7 +175,6 @@ export type ProjectPaths = {
 	durations: string;
 };
 
-/** Everything a video is made from, as the writer reads it. */
 export type GatheredSources = {
 	text: { name: string; body: string }[];
 	claims: { id: string; name: string; statement: string }[];
@@ -218,8 +195,7 @@ export interface VideoSummary {
 
 const round15 = (seconds: number) => Math.round(seconds / 15) * 15;
 
-/** A full video's split, in seconds rounded to 15 s: ~10 % question, ~25 % worked example,
- *  ~5 % wrap, the build the rest. */
+/** Seconds, rounded to 15 s: ~10 % question, ~25 % worked example, ~5 % wrap, the build the rest. */
 export function allocation(minutes: number): { question: number; build: number; example: number; wrap: number } {
 	const total = minutes * 60;
 	const question = Math.max(15, round15(total * 0.1));
@@ -228,17 +204,15 @@ export function allocation(minutes: number): { question: number; build: number; 
 	return { question, build: total - question - example - wrap, example, wrap };
 }
 
-/** 75 → "1:15". */
 const mss = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 
-/** The split as people read it: "0:30 question → 3:00 build → 1:15 worked example → 0:15 wrap". */
+/** "0:30 question → 3:00 build → 1:15 worked example → 0:15 wrap". */
 export function allocationText(minutes: number): string {
 	const a = allocation(minutes);
 	return `${mss(a.question)} question → ${mss(a.build)} build → ${mss(a.example)} worked example → ${mss(a.wrap)} wrap`;
 }
 
-/** A short's rewrite target: the usual one, or fewer words when this voice's measured pace would run past a minute
- *  (57 s of speech: shorts have no thinking pause). */
+/** Fewer words when this voice's measured pace would run past 57 s of speech. */
 export function shortRewriteTarget(measuredWpm: number): number {
 	return Math.min(SHORT_WORD_TARGET, Math.floor((57 * measuredWpm) / 60));
 }
@@ -248,12 +222,11 @@ export function wordTarget(s: Pick<VideoSettings, "kind" | "minutes" | "voice">)
 
 const CUE = /\{([^{}]*)\}/g;
 
-/** Spoken words in a narration line; {CUE} markers don't count. */
+// {CUE} markers don't count.
 export function segmentWords(text: string): number {
 	return text.replace(CUE, " ").split(/\s+/).filter(Boolean).length;
 }
 
-/** The {CUE} names in a narration line, in order. */
 export function segmentCues(text: string): string[] {
 	return [...text.matchAll(CUE)].map((m) => m[1]!);
 }
@@ -262,18 +235,16 @@ export function scriptWords(script: Pick<VideoScript, "scenes">): number {
 	return script.scenes.reduce((n, sc) => n + sc.segments.reduce((m, sg) => m + segmentWords(sg.text), 0), 0);
 }
 
-/** Seconds of narration for `words`; every voice runs at NARRATION_WPM (`_voice` kept for callers). */
+/** `_voice` is unused; every voice runs at NARRATION_WPM. */
 export function estimateSeconds(words: number, _voice: VideoVoice): number {
 	return Math.round((words / NARRATION_WPM) * 60);
 }
 
 const SCENE_NAME = /^Scene\d+_[A-Za-z0-9_]+$/;
-/** Where each part may come; older scripts' "concepts" stands where the build does. */
-const PART_RANK: Record<VideoScene["part"], number> = { question: 0, build: 1, concepts: 1, example: 2, wrap: 3 };
-/** Most spoken words between two beats (counting the segment's start and end): about 11 s full, 7 s short. */
+const PART_RANK: Record<VideoScene["part"], number> = { question: 0, build: 1, example: 2, wrap: 3 };
+/** Counting the segment's start and end: about 11 s full, 7 s short. */
 export const BEAT_GAP_WORDS = { full: 30, short: 20 } as const;
 
-/** Full videos: a question scene first, then build, example and wrap, in that order. */
 function checkParts(scenes: readonly VideoScene[]): string | null {
 	const order = "parts go question → build → example → wrap";
 	for (const sc of scenes) if (!Object.hasOwn(PART_RANK, sc.part)) return `${sc.name}: part "${sc.part}" must be question, build, example or wrap.`;
@@ -284,7 +255,7 @@ function checkParts(scenes: readonly VideoScene[]): string | null {
 		const prev = scenes[i - 1]!;
 		if (PART_RANK[sc.part] < PART_RANK[prev.part]) return `${sc.name} ("${sc.part}") comes after ${prev.name} ("${prev.part}"); ${order}.`;
 	}
-	if (!scenes.some((sc) => sc.part === "build" || sc.part === "concepts")) return `Add a build scene after the question: ${order}.`;
+	if (!scenes.some((sc) => sc.part === "build")) return `Add a build scene after the question: ${order}.`;
 	if (!scenes.some((sc) => sc.part === "example")) return `Add a worked example scene after the build: ${order}.`;
 	const wrap = scenes.find((sc) => sc.part === "wrap");
 	if (!wrap) return `End with a wrap scene: the opening question asked again for the viewer to answer from memory, with {${PAUSE_CUE}} after it, then the answer in one sentence (${order}).`;
@@ -311,10 +282,9 @@ function checkLegend(legend: readonly LegendEntry[] | undefined): string | null 
 	return null;
 }
 
-/** A segment's beats against its text: one per cue, same order, each with a show, never too far apart. */
 function checkBeats(sg: VideoSegment, cues: readonly string[], short: boolean): string | null {
 	if (cues.length === 0) return `${sg.key} has no {CUE} markers; put a cue at each visual moment (about one per sentence or clause) and give each one a beat.`;
-	const beats = sg.beats ?? [];
+	const beats = sg.beats;
 	if (beats.length === 0) return `${sg.key} has no beats; give one beat per {CUE} in its text (${cues.join(", ")}), in order, each saying what happens on screen.`;
 	const planned = beats.map((b) => b.cue);
 	const missing = cues.find((c) => !planned.includes(c));
@@ -337,7 +307,7 @@ function checkBeats(sg: VideoSegment, cues: readonly string[], short: boolean): 
 	return null;
 }
 
-/** Checks a script against the skill's rules; null when it fits. */
+/** Null when the script fits. */
 export function validateScript(script: VideoScript, s: VideoSettings, knownClaims: ReadonlySet<string>): string | null {
 	if (!script.title.trim()) return "Give the video a title.";
 	if (script.scenes.length === 0) return "Write at least one scene.";
@@ -371,7 +341,7 @@ export function validateScript(script: VideoScript, s: VideoSettings, knownClaim
 			if (dup) return `${sg.key}: cue ${dup} appears twice; each cue name is used once per segment.`;
 			const hasPause = cues.includes(PAUSE_CUE);
 			if (hasPause) pauses++;
-			if (sg.edited) continue; // the owner's words are theirs
+			if (sg.edited) continue;
 			if (hasPause && short) return `${sg.key}: a short has no {${PAUSE_CUE}} and no prediction question; its steps lead straight into the answer. Remove the question, {${PAUSE_CUE}} and its beat.`;
 			const n = segmentWords(sg.text);
 			const [lo, hi] = short ? [20, 50] : [60, 100];
@@ -423,12 +393,11 @@ function sceneTimings(durations: unknown, script: Pick<VideoScript, "scenes">): 
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-/** One chapter per scene, starting where its audio starts. Empty before narration exists. */
+/** Empty before narration exists. */
 export function chaptersFrom(durations: unknown, script: Pick<VideoScript, "scenes">): { title: string; start: number }[] {
 	return sceneTimings(durations, script)?.map(({ scene, start }) => ({ title: scene.title, start: round3(start) })) ?? [];
 }
 
-/** Every spoken sentence with its time in the finished video. */
 export function transcriptFrom(durations: unknown, script: Pick<VideoScript, "scenes">): { text: string; start: number; end: number }[] {
 	const scenes = sceneTimings(durations, script);
 	if (!scenes) return [];
@@ -501,7 +470,6 @@ export function videoSummary(r: VideoRecord): VideoSummary {
 	};
 }
 
-/** The skill's project slug: short, lowercase, filename-safe. */
 export function slugify(title: string): string {
 	const s = title.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24).replace(/_+$/g, "");
 	return s || "video";

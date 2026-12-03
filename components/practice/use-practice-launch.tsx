@@ -8,8 +8,6 @@ import { defaultPracticeConfig, type PracticeTopic } from "@/src/core";
 import { seedPractice } from "./practice-seed";
 import { createPractice } from "./practice-api";
 
-/** Starting practice from elsewhere (the graph): Practice opens the form
- *  with the topics filled in; Make a quiz generates a default quiz at once. */
 export function usePracticeLaunch(initialConfigured = true) {
 	const router = useRouter();
 	const { configured, zeroKeys } = useModelSetup(initialConfigured);

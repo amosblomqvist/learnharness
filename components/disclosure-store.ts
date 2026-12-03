@@ -1,13 +1,7 @@
 "use client";
 
-/**
- * One open/closed store for every collapsible kind in DISCLOSURES (your
- * thinking, Why, agent thinking). Each block starts at its kind's
- * Appearance "Start expanded" setting; a click toggles just that block.
- * A keyboard toggle sets every block of the kind, mounted now or later,
- * for this page load only: nothing persists, so a reload returns to the
- * setting. A changed setting replaces any keyboard set for its kind.
- */
+// A keyboard toggle sets every block of a kind for this page load only; a reload
+// returns to the Appearance setting, and a changed setting overrides it.
 
 import { useEffect, useState } from "react";
 import { DISCLOSURE_KINDS, type DisclosureKind } from "@/src/core";

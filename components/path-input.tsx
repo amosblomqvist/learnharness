@@ -40,12 +40,7 @@ type Controller = {
 	remember: () => void;
 };
 
-/**
- * A controlled plaintext editor. Only the source string is state; chips are atomic
- * views of it. React never reconciles the editable DOM after a native mutation.
- */
-/** The field's own box classes (the question card's layout stand-in
- *  rebuilds an empty field from them). */
+/** Exported so the question card's layout stand-in can rebuild an empty field. */
 export function pathInputClassName(singleLine: boolean): string {
 	return cn("block w-full min-w-0 outline-none data-[empty=true]:before:pointer-events-none data-[empty=true]:before:text-muted-foreground data-[empty=true]:before:content-[attr(data-placeholder)]", singleLine ? "whitespace-pre break-normal overflow-x-auto overflow-y-hidden" : "whitespace-pre-wrap break-words overflow-y-auto");
 }

@@ -1,30 +1,11 @@
 "use client";
 
-/**
- * Keyboard shortcuts — window-bubble fallback and registry dispatch.
- * Shared interaction layers own early event snapshots and dismissal:
- *
- * - Tab is DEAD: browser tab-focus navigation is abandoned by owner decision
- *   (2026-09-17). Provider capture prevents native defaults without stopping
- *   leaf handlers. Explicit field/row and thinking cycles remain scoped.
- * - Escape reaches dictation cancellation / turn abort only if no original
- *   layer or leaf editor owned it. Closing a layer never exposes this
- *   fallback to the same physical key.
- * - Global actions dispatch lh:kbd-<action> window events; surfaces that are
- *   mounted listen (the lh:chat-renamed pattern). A surface that isn't
- *   mounted simply doesn't listen — an F2 on the graph view is a no-op, not
- *   an error. Actions live in src/core/keyboard.ts (registry + persisted
- *   overrides), the ONE table the settings milestone will render as its
- *   editor.
- *
- * Listeners attach at the WINDOW level (bubble's last stop) so every
- * component-level handler — popovers' own Esc, the composer's Esc — gets the
- * event first and can claim it with stopPropagation.
- */
+// Listeners attach at the window (bubble's last stop) so component handlers get the event first and can claim it.
+// Browser Tab focus navigation is disabled. Global actions dispatch lh:kbd-<action>; an unmounted surface simply doesn't listen.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
-import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { useInteractionLayers } from "@/components/interaction-layers";
 import { useRouter } from "next/navigation";
 import {
 	actionForBinding,
@@ -37,19 +18,14 @@ import {
 } from "@/src/core";
 import { composingQuestionKey } from "./ime";
 import { isDictationActive } from "@/components/dictation";
-import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/interaction-scope";
+import { isInteractionScopeEligible } from "@/components/interaction-scope";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
-
-// Re-exported for the contract pin (tests/keyboard-toggle-sidebar.test.ts):
-// the dispatcher composes event names through the ONE helper — a second
-// spelling here is how the ⌘B bug happened.
-export { kbdEventForAction };
 
 export function KeyboardShortcuts() {
 	const router = useRouter();
 	const [cheatOpen, setCheatOpen] = useState(false);
 	const { open: openSettings } = useSettingsDialog();
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 
 	// Router + cheat + settings state inside a ref so the keydown listener
 	// (attached once) never goes stale.
@@ -64,17 +40,12 @@ export function KeyboardShortcuts() {
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (composingQuestionKey(e)) return;
 			// Provider capture already suppressed native Tab without stopping
-			// target propagation. Keep the legacy unprovided fixture fallback.
+			// target propagation.
 			if (e.key === "Tab") {
-				if (!controller) e.preventDefault();
 				if (e.shiftKey) {
 					window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
 				}
-				// Plain Tab cycles the active surface's text fields (owner,
-				// keyboard round 2026-10-06) — forward-only, wrapping; each
-				// composer-bearing page answers with its own chain. The quiz
-				// dock's rows↔thinking claim stops propagation at document
-				// level, so a claimed Tab never reaches this dispatch.
+				// Plain Tab cycles the active surface's text fields; a claimed Tab never reaches here.
 				else if (!e.metaKey && !e.ctrlKey && !e.altKey)
 					window.dispatchEvent(new CustomEvent("lh:kbd-cycle-fields"));
 				return;
@@ -83,19 +54,9 @@ export function KeyboardShortcuts() {
 			if (e.key === "Escape") {
 				// The provider snapshots before leaf handlers. A closed/blocked
 				// original owner never exposes this fallback to the same event.
-				if (e.defaultPrevented || (controller ? controller.isEscapeOwned(e) : hasLegacyInteractionForeground(document))) return;
-				// THE ONE-ESC LAW (owner, keyboard round 2026-10-06): one
-				// Esc, one action, on the topmost active layer. Field-level
-				// handlers claim at their element (focus in a field: the
-				// field's action); every SURFACED layer (popovers, plan,
-				// overlays, dialogs) claims at the DOCUMENT level, which
-				// fires before this window listener — so reaching here means
-				// NOTHING is surfaced and no field is focused. This chain is
-				// the fallback, bottom-up: dictation (a live capture, not a
-				// surface — it survives Esc that closes a plan or overlay),
-				// then abort the turn (a server-side turn has no client
-				// request to abort — the abort seam in Chat decides what's
-				// honestly stoppable, layered by escAbortTarget).
+				if (e.defaultPrevented || controller.isEscapeOwned(e)) return;
+				// Reaching here means nothing is surfaced and no field is focused. Fallback order: dictation, then abort the turn
+				// (Chat decides what is stoppable).
 				if (isDictationActive()) {
 					e.preventDefault();
 					window.dispatchEvent(new CustomEvent("lh:kbd-cancel-dictation"));
@@ -105,7 +66,7 @@ export function KeyboardShortcuts() {
 				return;
 			}
 
-			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
+			// Leaf editors and rebinding keep their claims.
 			if (e.defaultPrevented) return;
 			const action = actionForBinding(eventBinding(e));
 			if (!action) return;
@@ -122,8 +83,6 @@ export function KeyboardShortcuts() {
 					handlersRef.current.router.push("/chat/new");
 					break;
 				case "open-settings":
-					// Settings-app wave: the dialog is the surface, the URL is
-					// gone — /settings redirects to the draft shell.
 					handlersRef.current.openSettings();
 					break;
 				case "jump-graph":
@@ -179,9 +138,7 @@ export function KeyboardShortcuts() {
 	return <CheatSheet open={cheatOpen} onClose={() => setCheatOpen(false)} />;
 }
 
-/** The ? overlay — the registry rendered as a table (grouped by scope).
- *  Until the settings milestone ships an editor, this is how shortcuts
- *  stay discoverable. */
+/** The ? overlay: the registry rendered as a table. */
 function CheatSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
 	const headingId = useId();
 	const scopes = ["global", "chat", "graph"] as const;

@@ -5,15 +5,8 @@ import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import type { VideoKind, VideoScript } from "../../core/videos.ts";
 
-/**
- * The clarity editor (videos): the skill's "read it aloud before TTS" check
- * as its own pass. It reads the narration the way a viewer with no
- * background hears it, and lists every sentence that breaks the skill's
- * TOP RULE; the writer then rewrites those. The learner's own lines are
- * never touched.
- */
+// The learner's own lines are never flagged for rewrite.
 
-/** The TOP RULE block, word for word from writer.md's Step 3. */
 export function topRule(): string {
 	const text = readPrompt("writer.md");
 	const start = text.indexOf("- **Teach it the way 3Blue1Brown does");
@@ -76,7 +69,6 @@ export async function reviewClarity(o: { script: VideoScript; kind: VideoKind; e
 	return out.problems.filter((p) => editable.has(p.key));
 }
 
-/** The editor's findings, as the writer's instructions for the next rewrite. */
 export function clarityFeedback(problems: readonly ClarityProblem[]): string {
 	return [
 		"A clarity editor read your narration aloud as a viewer with no background and got lost here. Rewrite these so a friend follows every sentence on first hearing (the top rule), keeping the rest:",

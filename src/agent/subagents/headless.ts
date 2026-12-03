@@ -6,58 +6,36 @@ import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { standardFontsDir } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
 
-/**
- * Verification engines for sub-agents: demos use the app's own Electron
- * browser-service via puppeteer-core, with system Chrome as fallback.
- * SVGs use only resvg; PDFs use pdfjs + Skia (no browser).
- * No extra Chromium is shipped or downloaded.
- *
- * Chrome fallback resolution: CHROME_PATH first, then common macOS,
- * Windows and Linux install paths. `available()` is a cheap executable
- * check; the helper must still prove it can launch/connect at job time.
- *
- * Test seam: `headlessOverride.current` replaces the whole API (tests inject
- * a fake; nothing here touches a real browser). Builders call `getHeadless()`.
- */
-
 export interface DemoRunResult {
-	/** console.error / console messages of type "error". */
 	consoleErrors: string[];
-	/** Uncaught exceptions (window.onerror / unhandled rejections). */
+	// Uncaught exceptions and unhandled rejections.
 	pageErrors: string[];
-	/** Network requests that failed (CDN scripts that didn't load, …). */
 	failedRequests: string[];
-	/** Value of the optional probe expression, when requested and successful. */
 	probeResult?: unknown;
-	/** True when nothing above recorded anything. */
 	ok: boolean;
 }
 
 export interface RunDemoOptions {
-	/** How long to let the page settle (animations, async CDN loads) — default 2s. */
+	// Default 2000.
 	settleMs?: number;
-	/** Optional JS expression evaluated in the page after settling; its value
-	 * is returned to the builder so it can assert on internal state. */
+	// JS evaluated after settling; its value goes back to the builder to assert on.
 	probe?: string;
 }
 
 export interface RenderSvgOptions {
-	/** Annotation images keep strict native input: skip ordinary figure display repairs. */
+	// Annotation images keep strict native input: skip the figure display repairs.
 	nativeOnly?: boolean;
-	/** Viewport size — defaults to the SVG's width/height attrs, else 900×700. */
+	// Defaults to the SVG's width/height attrs, else 900×700.
 	width?: number;
 	height?: number;
 }
 
 export interface RenderPdfOptions {
-	/** Render DPI — 72 is 100% zoom; the skill's guidance is 100/150/200.
-	 *  With fitLongSide it is the ceiling instead. */
+	// 72 is 100% zoom. With fitLongSide it is the ceiling.
 	dpi?: number;
-	/** Rasterize only this part of the page (fractions of the page as
-	 *  displayed, after rotation, from the top-left corner). */
+	// Fractions of the page as displayed (after rotation), from the top-left.
 	crop?: PdfCrop;
-	/** Scale so the rendered region's longer side is about this many pixels,
-	 *  never above dpi. */
+	// Pixels for the region's longer side, never above dpi.
 	fitLongSide?: number;
 }
 
@@ -74,26 +52,17 @@ export interface RenderedPdfPage {
 }
 
 export interface HeadlessApi {
-	/** True when a browser helper or Chrome is resolvable (cheap, no launch). */
+	// Cheap executable check, no launch: launching can still fail at job time.
 	available(): boolean;
-	/** Why not — for error messages. */
 	unavailableReason(): string | null;
-	/** Execute HTML in a browser, capture errors, optionally probe. */
 	runDemo(html: string, opts?: RunDemoOptions): Promise<DemoRunResult>;
-	/** Rasterize an SVG to a PNG buffer (for verify-by-looking). */
 	renderSvg(svg: string, opts?: RenderSvgOptions): Promise<Buffer>;
-	/** Render PDF pages to PNGs natively (pdfjs + Skia) for the pdf-reader. */
 	renderPdfPages(pdfPath: string, pages: number[], opts?: RenderPdfOptions): Promise<RenderedPdfPage[]>;
 }
 
-/** Test seam — undefined in production. */
-export const headlessOverride: { current?: HeadlessApi } = {};
-
 export function getHeadless(): HeadlessApi {
-	return headlessOverride.current ?? realHeadless;
+	return realHeadless;
 }
-
-// ─── Chrome resolution ───────────────────────────────────────────────────────
 
 const CHROME_CANDIDATES = [
 	...(process.platform === "win32" ? [
@@ -129,15 +98,9 @@ const NO_CHROME_MESSAGE =
 	"Install Google Chrome or set CHROME_PATH to a Chrome executable. " +
 	"(Verification is mandatory — demos are never delivered untested.)";
 
-// ─── The app's own Chromium as a browser service (Wave E stage 3) ────────────
-// Demos execute JS and need a browser. PRIMARY: this very app's binary
-// spawned with --browser-service (main.cjs boots a hidden window with a CDP
-// port and prints "BROWSER_SERVICE_CDP <port>"). FALLBACK: system Chrome.
-// A Node IPC channel owns its lifetime: parent death/disconnect quits the
-// helper on every OS (Windows Electron stdin is synthetic EOF). No orphans.
-// PDFs and SVGs never come here (native now).
-
-/** Handshake line parser (pure; exported for tests). */
+// Demos run in this app's own binary spawned with --browser-service (main.cjs prints
+// "BROWSER_SERVICE_CDP <port>"). An IPC channel, not stdin, ties the helper's lifetime
+// to this process: Windows Electron stdin is a synthetic EOF.
 export function parseBrowserServiceLine(line: string): number | null {
 	const m = line.match(/^BROWSER_SERVICE_CDP (\d+)$/);
 	if (!m) return null;
@@ -145,9 +108,8 @@ export function parseBrowserServiceLine(line: string): number | null {
 	return port >= 1 && port <= 65535 ? port : null;
 }
 
-/** Spawn env sanitizer (pure; exported for tests): the helper must run as a
- *  FULL Electron app — ELECTRON_RUN_AS_NODE must not leak — and must not
- *  inherit the dev-shell userData redirect. */
+// The helper must run as a full Electron app (no ELECTRON_RUN_AS_NODE) and must not
+// inherit the dev-shell userData redirect.
 export function browserServiceSpawnEnv(
 	env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
@@ -160,9 +122,8 @@ export function browserServiceSpawnEnv(
 	return out;
 }
 
-/** The helper binary: inside the packaged app the server runs under
- *  ELECTRON_RUN_AS_NODE so process.execPath IS the app binary; in dev
- *  (plain node) the electron package resolves to the dev binary path. */
+// Packaged, the server runs under ELECTRON_RUN_AS_NODE so execPath is the app binary;
+// in dev the electron package resolves to the binary path.
 export function browserServiceBinary(): string | null {
 	if (process.versions.electron) return process.execPath;
 	try {
@@ -189,23 +150,20 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 	let proc = browserServiceProc;
 
 	if (proc && proc.exitCode === null) {
-		// Helper alive from a previous run — reuse its endpoint.
 		port = (proc as { __cdpPort?: number }).__cdpPort ?? null;
 	}
 	if (port === null) {
 		const binary = browserServiceBinary();
 		if (!binary) return null;
-		// Packaged: execPath runs the bundled app (flag reaches main.cjs).
-		// Dev: the bare electron binary needs the repo root as the app arg —
-		// flagless it would open Electron's default app instead of our shell.
+		// In dev the bare electron binary needs the repo root as its app arg,
+		// or it opens Electron's default app.
 		const appArgs = process.versions.electron ? ["--browser-service"] : [
 			// src/agent/subagents → repo root
 			path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
 			"--browser-service",
 		];
 		proc = spawn(binary, appArgs, {
-			// Cast: the sanitizer is pure over a loose record; NODE_ENV is
-			// always present in a real process.env.
+			// Cast: NODE_ENV is always present in a real process.env.
 			env: browserServiceSpawnEnv(process.env) as NodeJS.ProcessEnv,
 			stdio: ["ignore", "pipe", "pipe", "ipc"] as const,
 		});
@@ -243,8 +201,8 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		const version = await fetch(`http://127.0.0.1:${port}/json/version`);
 		const info = (await version.json()) as { webSocketDebuggerUrl?: string };
 		if (!info.webSocketDebuggerUrl) return null;
-		// connect ≠ launch: browser.close() below merely disconnects — the
-		// helper stays resident for the next job (IPC-owned lifetime).
+		// connect, not launch: close() only disconnects, so the helper stays
+		// resident for the next job.
 		const browser = await puppeteer.connect({
 			browserWSEndpoint: info.webSocketDebuggerUrl,
 			defaultViewport: null,
@@ -255,14 +213,12 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 	}
 }
 
-/** Serialize acquisition, page use and invalidation together: the helper owns
- * ONE page target. Queued jobs must acquire after the previous job retires or
- * discards its helper, never capture a Browser while a handshake is pending. */
+// The helper owns one page target, so acquisition, use and invalidation are
+// serialized: a queued job must not capture a Browser while a handshake is pending.
 let helperPageChain: Promise<unknown> = Promise.resolve();
 
 async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => Promise<T>): Promise<T> {
-	// Helper first (owner ruling 2026-10-10: the app's own Chromium primary,
-	// system Chrome fallback) — deterministic across users, zero install.
+	// The app's own Chromium first: deterministic across users, nothing to install.
 	const run = async (): Promise<{ value: T } | null> => {
 		const helper = await connectBrowserService();
 		if (!helper) return null;
@@ -289,13 +245,11 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	const result = await next;
 	if (result) return result.value;
 
-	// Chrome fallback: per-job launch, close on the way out (old semantics).
+	// Chrome fallback: launch per job, close afterwards.
 	const puppeteer = (await import("puppeteer-core")).default;
 	const executablePath = resolveChromeExecutablePath();
 	const browser = await puppeteer.launch({
 		headless: true,
-		// Explicit path when we found one; otherwise let puppeteer resolve the
-		// system Chrome install itself via the "chrome" channel.
 		...(executablePath ? { executablePath } : { channel: "chrome" as const }),
 		args: ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage"],
 	});
@@ -307,16 +261,12 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	}
 }
 
-// ─── Isolated page loading ───────────────────────────────────────────────────
-// Demo HTML is model output, so it is untrusted.
-// They load in memory on about:blank, which gives the document an opaque
-// origin like the learner's sandboxed iframe. A file:// document could read
-// any local file. As a second layer, requests for any other scheme (file:
-// included) are aborted while the page is loaded.
+// Demo HTML is untrusted model output. It loads in memory on about:blank (an opaque
+// origin, like the learner's sandboxed iframe) because a file:// document could read
+// any local file. Requests for other schemes, file: included, are also aborted.
 
 const ISOLATED_PAGE_SCHEMES = new Set(["http:", "https:", "data:", "blob:", "about:"]);
 
-/** Request filter for isolated pages (pure; exported for tests). */
 export function isIsolatedPageRequestAllowed(url: string): boolean {
 	try {
 		return ISOLATED_PAGE_SCHEMES.has(new URL(url).protocol);
@@ -332,9 +282,8 @@ type IsolatedPage = Pick<
 
 class IsolatedPageCleanupError extends Error {}
 
-/** Load untrusted markup in memory with the request filter on. Cleanup first
- * retires the document under that same guard, then disables interception.
- * If retirement fails, leave the guard installed and discard the helper. */
+// Cleanup retires the document under the same guard before disabling interception.
+// If retirement fails, the guard stays installed and the helper must be discarded.
 export async function loadIsolatedPage(page: IsolatedPage, html: string): Promise<() => Promise<void>> {
 	const onRequest = (request: import("puppeteer-core").HTTPRequest) => {
 		const decision = isIsolatedPageRequestAllowed(request.url()) ? request.continue() : request.abort("accessdenied");
@@ -363,14 +312,11 @@ export async function loadIsolatedPage(page: IsolatedPage, html: string): Promis
 	}
 }
 
-// ─── Demo execution ──────────────────────────────────────────────────────────
-
 async function runDemo(html: string, opts: RunDemoOptions = {}): Promise<DemoRunResult> {
 	return withBrowserPage(page => runDemoOnPage(page, html, opts));
 }
 
-/** Production execution on an owned page; the packaged gate uses this same
- * function with its explicitly scratch-profiled helper target. */
+// Exported for the demo runtime smoke script, which supplies its own page.
 export async function runDemoOnPage(page: import("puppeteer-core").Page, html: string, opts: RunDemoOptions = {}): Promise<DemoRunResult> {
 	const settleMs = opts.settleMs ?? 2000;
 	const consoleErrors: string[] = [];
@@ -421,8 +367,6 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	};
 }
 
-// ─── SVG rasterization ───────────────────────────────────────────────────────
-
 function svgViewport(svg: string, opts: RenderSvgOptions): { width: number; height: number } {
 	if (opts.width && opts.height) return { width: opts.width, height: opts.height };
 	const width = Number(svg.match(/\bwidth\s*=\s*"?(\d+(?:\.\d+)?)/)?.[1]);
@@ -433,31 +377,12 @@ function svgViewport(svg: string, opts: RenderSvgOptions): { width: number; heig
 	};
 }
 
-/** Canonicalize a raw Chrome screenshot for the model's eyes (2026-09-19 fix).
- *
- *  WHY: Chrome writes PNGs with a SPLIT IDAT stream (4KB chunks) — and
- *  Alibaba's vision decoder (behind OpenRouter's qwen3.8-flash, the
- *  visual-maker's look-model) rejected those outright during the
- *  2026-09-18/19 window: "The image format is illegal and cannot be opened",
- *  deterministically, at every size (50–800px) — while every single-IDAT
- *  form passed (a handcrafted 1×1, and sharp re-encodes). On a later re-test
- *  raw Chrome PNGs passed too (the upstream decoder was fixed or is flaky
- *  per backend), but the canonical form stays: PNG spec says the IDAT chunks
- *  are an arbitrary SPLIT of one zlib stream, so merging them is the more
- *  standard shape, byte-identical stream, zero re-encoding.
- *
- *  Pure Node on purpose (no sharp): historically the process already carried
- *  a native image lib via @huggingface/transformers' nested sharp + libvips,
- *  and importing the root sharp (Next's optional dependency) put a SECOND
- *  libvips into the process — macOS's ObjC runtime warns (duplicate
- *  GNotificationCenterDelegate, "mysterious crashes"). The transformers
- *  embedder died with wave 6 (2026-09-23) but the rule lives on: one native
- *  image lib per process; app code carries none. */
+/** Merges split IDAT chunks into one (same zlib stream, no re-encode): some provider
+ * vision decoders have rejected split-IDAT PNGs. Pure Node on purpose: a second native
+ * image library (libvips) in the process triggers macOS ObjC runtime crashes. */
 export function providerSafePng(png: Buffer): Buffer {
 	const SIG_LEN = 8;
 	if (png.length < SIG_LEN + 12 || png.subarray(0, SIG_LEN).toString("hex") !== "89504e470d0a1a0a") return png;
-	// Walk the chunks once, merging the IDAT split into its canonical
-	// single-chunk form (first IDAT's position, concatenated payload).
 	const parts: Array<{ type: string; data: Buffer }> = [];
 	let off = SIG_LEN;
 	while (off + 12 <= png.length) {
@@ -481,7 +406,6 @@ export function providerSafePng(png: Buffer): Buffer {
 	return Buffer.concat(out);
 }
 
-/** One PNG chunk (length + type + data + CRC32) — the spec's exact layout. */
 function chunk(type: string, data: Buffer): Buffer {
 	const out = Buffer.alloc(12 + data.length);
 	out.writeUInt32BE(data.length, 0);
@@ -491,7 +415,6 @@ function chunk(type: string, data: Buffer): Buffer {
 	return out;
 }
 
-/** CRC-32 (PNG's polynomial, table-less) for chunk checksums. */
 function crc32(buf: Buffer): number {
 	let c = ~0;
 	for (const byte of buf) {
@@ -502,10 +425,7 @@ function crc32(buf: Buffer): number {
 }
 
 async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buffer> {
-	// Static native rasterization only. Ordinary figures get the same two
-	// render-only repairs as their display; annotation inputs remain strict.
-	// Native errors propagate to the existing visual-maker revision/failure
-	// handling, never executable browser markup or a system Chrome fallback.
+	// Native only: errors go back to the visual-maker, never to a browser fallback.
 	const { width } = svgViewport(svg, opts);
 	const { Resvg } = await import("@resvg/resvg-js");
 	const resvg = new Resvg(opts.nativeOnly ? svg : svgImageSource(svg), {
@@ -516,16 +436,11 @@ async function renderSvg(svg: string, opts: RenderSvgOptions = {}): Promise<Buff
 	return providerSafePng(resvg.render().asPng());
 }
 
-// ─── PDF page rasterization (pdfjs paints, Skia hosts) ─────────────────
-
-/** Decimal megapixels: at four bytes per pixel this is about 61 MiB per
- *  page canvas, before pdfjs/Skia's other working memory. */
+// About 61 MiB per page canvas at four bytes per pixel.
 export const MAX_PDF_CANVAS_PIXELS = 16_000_000;
 export const MAX_PDF_CANVAS_SIDE = 8192;
 
-/** Plan the allocation from the scale-1 viewport (including PDF rotation).
- *  Keep ordinary DPI/ceil arithmetic unchanged; oversized pages lose scale,
- *  never gain it. Exported as a pure seam so extreme geometry needs no canvas. */
+// Takes the scale-1 (rotated) viewport. Oversized pages lose scale, never gain it.
 export function pdfCanvasGeometry(baseWidth: number, baseHeight: number, dpi: number): {
 	scale: number;
 	width: number;
@@ -587,8 +502,7 @@ function pdfRenderOptions(opts: RenderPdfOptions) {
 	return { dpi, crop, fitLongSide };
 }
 
-/** Render an already-open page without reopening its source. The caller owns
- * the document. Cancellation waits for the render task to settle. */
+// The caller owns the document. Cancellation waits for the render task to settle.
 export async function renderOpenPdfPage(page: PDFPageProxy, opts: RenderPdfOptions = {}, signal?: AbortSignal): Promise<Buffer> {
 	return paintPdfPage(page, pdfRenderOptions(opts), signal);
 }
@@ -631,32 +545,16 @@ async function paintPdfPage(page: PDFPageProxy, { dpi, crop, fitLongSide }: Retu
 	}
 }
 
-/** Render PDF pages to PNGs — the sources-v0 pdf-reader's eyes.
- *
- *  History: pdfjs ALWAYS painted the pages (scale = dpi/72, the skill's
- *  zoom arithmetic) — first inside a headless Chrome tab (canvas shim,
- *  toDataURL, 2026-09-19), now into @napi-rs/canvas in this process (Wave
- *  E, 2026-10-10). The paint engine never changed; only the canvas host:
- *  Skia in-process via pdfjs-dist v6's own Node integration. No browser,
- *  no temp files, no base64 hop. */
 async function renderPdfPages(
 	pdfPath: string,
 	pages: number[],
 	opts: RenderPdfOptions = {},
 ): Promise<RenderedPdfPage[]> {
 	const renderOpts = pdfRenderOptions(opts);
-	// NATIVE CANVAS (Wave E, owner 2026-10-10): pdfjs paints into
-	// @napi-rs/canvas in this process — no browser involved. pdfjs-dist v6's
-	// own Node integration IS @napi-rs/canvas (its optionalDependency: the
-	// NodeCanvasFactory requires it), so the paint engine is the exact code
-	// that used to run in the Chrome shim tab; only the canvas host changed
-	// (Skia in-process instead of a DOM canvas). Text-side pdf tools never
-	// needed a browser; now renders don't either.
 	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
 	const data = new Uint8Array(fs.readFileSync(path.resolve(pdfPath)));
-	// Standard-font data as a directory path (live-smoke finding 2026-09-19:
-	// without it pdfjs renders non-embedded standard fonts via fallback);
-	// verbosity 0 = errors only (JBIG2 noise on scanned PDFs).
+	// Without standardFontDataUrl, non-embedded standard fonts render via fallback.
+	// verbosity 0 silences JBIG2 noise on scanned PDFs.
 	const loadingTask = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), verbosity: 0 });
 	const doc = await loadingTask.promise;
 	try {
@@ -672,12 +570,8 @@ async function renderPdfPages(
 	}
 }
 
-// ─── the real API ────────────────────────────────────────────────────────────
-
 export const realHeadless: HeadlessApi = {
 	available() {
-		// The helper binary exists by construction in the packaged app; in dev
-		// it resolves via the electron package. System Chrome widens coverage.
 		return browserServiceBinary() !== null || resolveChromeExecutablePath() !== null;
 	},
 	unavailableReason() {

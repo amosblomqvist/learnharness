@@ -41,11 +41,9 @@ type RunClaudeOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSig
 type ClaudeChild = ChildProcessWithoutNullStreams | null;
 export type RunClaude = (args: string[], options: RunClaudeOptions) => ClaudeChild | Promise<ClaudeChild>;
 
-// A held MCP call lasts until pi calls back with the tool result, which for a question tool is
-// whenever the learner answers; this must outlast the live-process idle timeout so the CLI never
-// times out first.
-// A held call sends no progress, so the CLI's separate idle timeout (300 s by default) needs
-// the same bound, or it aborts an unanswered question first.
+// A question tool holds its MCP call until the learner answers, so this must outlast the
+// live-process idle timeout. A held call sends no progress, so the CLI's own idle timeout
+// (300 s by default) needs the same bound.
 const MCP_TOOL_TIMEOUT_MS = 30 * 60_000;
 
 const PRIVATE_FILE_MODE = 0o600;
@@ -151,13 +149,8 @@ class ClaudeTurn {
 	private readonly partialJson = new Map<number, string>();
 	private readonly toolBlocks = new Map<number, ToolCall>();
 	private readonly intents: ToolCall[] = [];
-	/**
-	 * (Just Learn Things) Display-only previews of `send_to_user` messages
-	 * while their arguments stream, keyed by CLI block index. Each is a plain
-	 * text block, never a tool call, so it can't become executable; all are
-	 * removed before any call is admitted and before the turn ends, so the
-	 * final message holds exactly what it did before (admitted calls only).
-	 */
+	// Display-only text previews of streaming `send_to_user` arguments, keyed by CLI block index.
+	// They are never tool calls, and are removed before any call is admitted or the turn ends.
 	private readonly previews = new Map<number, { type: "text"; text: string }>();
 	/** Where the current CLI message began, so an abandoned attempt can be rolled back. */
 	private messageStart: { content: number; intents: number; stopReason: StopReason } = { content: 0, intents: 0, stopReason: "pending" };
@@ -356,7 +349,6 @@ class ClaudeTurn {
 		}
 	}
 
-	/** Show the streamed part of a `send_to_user` message in its preview. */
 	private updatePreview(index: number, args: unknown): void {
 		const preview = this.previews.get(index);
 		if (!preview || !args || typeof args !== "object") return;

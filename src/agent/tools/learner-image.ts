@@ -7,15 +7,14 @@ import { detectSupportedImageMimeType, detectSupportedImageMimeTypeFromFile, typ
 import { checkImageDimensions, MAX_LEARNER_IMAGE_BYTES } from "./learner-image-dimensions.ts";
 import type { ImageSnapshot } from "../../core/contracts.ts";
 
-/** One bounded, upright, metadata-free snapshot; path is provenance, not identity. */
+// Bounded, upright and metadata-free; the path is provenance, not identity.
 export interface LearnerImage extends ImageSnapshot {
 	path: string;
 	snapshotId: string;
 }
 
 export async function checkLearnerImage(rawPath: string): Promise<string> {
-	// Reuse the shared file-access policy, including canonical/symlink checks.
-	const absolute = resolveSourcePath(rawPath);
+		const absolute = resolveSourcePath(rawPath);
 	try {
 		const stat = await fs.stat(absolute);
 		if (!stat.isFile()) throw new Error("it is not a regular file");
@@ -75,8 +74,6 @@ export async function loadLearnerImage(rawPath: string, signal?: AbortSignal): P
 	return learnerImageFromBytes(bytes, absolute, signal);
 }
 
-/** Store image bytes from any source (a file, a rendered PDF page) the same
- *  way; sourcePath is provenance only. */
 export async function learnerImageFromBytes(bytes: Uint8Array, sourcePath: string, signal?: AbortSignal): Promise<LearnerImage> {
 	const mime = detectSupportedImageMimeType(bytes);
 	if (!mime) throw new Error(`Not a supported image: ${sourcePath}`);

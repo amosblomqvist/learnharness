@@ -1,25 +1,4 @@
 "use client";
-/**
- * THE SETTINGS DIALOG (settings-app wave, 2026-09-20): the thin settings
- * page graduated into the designed surface — a centered modal over
- * everything, left section nav + one scrolling content column.
- *
- * Owner decisions this wave:
- * - Dialog, not a page: opens over whatever screen you're on (the payoff:
- *   appearance edits restyle the chat LIVE behind the dialog). Escape,
- *   backdrop, and ✕ all close. Modal-only — /settings redirects, so
- *   nothing links into a dead surface.
- * - Left section nav in the app's mono chrome, with small decorative
- *   Lucide icons for the built-in sections; active = bg-accent. Icons
- *   inherit the row's color, without a separate palette.
- * - The dialog is surface-agnostic by construction: the sections talk to
- *   /api/settings* and localStorage only, so this shell can be re-mounted
- *   as a true OS window in the Electron round with near-zero churn.
- *
- * The record + the single `write` seam moved here from the thin page:
- * one record instance for the whole dialog, sections write through it,
- * switching sections never refetches.
- */
 
 import {
 	createContext,
@@ -61,7 +40,6 @@ import { KeyboardSection } from "./keyboard-section.tsx";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
 import { NativeSubscriptionUIProvider } from "./subscription-connections.tsx";
 
-/** Settings pages (Just Learn Things): one level deep, in this order. */
 export const SETTINGS_SECTIONS = [
 	{ id: "models", label: "Models" },
 	{ id: "keys", label: "Providers and keys" },
@@ -75,22 +53,15 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 type SectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
 
-/** Where a deep link lands: retired section ids keep resolving, and the
- *  dictation key's row lives on the Dictation page now. */
+/** Retired section ids keep resolving to where their rows live. */
 export function resolveSettingsSection(section?: string | null, row?: string | null): SectionId {
 	if (section === "keys" && row === "DEEPGRAM_API_KEY") return "dictation";
 	if (section === "agent" || section === "appearance" || section === "general") return "models";
 	return SETTINGS_SECTIONS.some((s) => s.id === section) ? section as SectionId : "models";
 }
 
-/** `open(section?, row?)` — the optional ROW deep-links into the Keys
- *  section with that row unfolded (zero-keys wave: the dictation error's
- *  click lands on the Deepgram row). `row` is the KEY ID (the env-var
- *  name, e.g. DEEPGRAM_API_KEY — KeysSection's openRow state), not the
- *  row's testid. */
+/** `row` is the key id (the env-var name, e.g. DEEPGRAM_API_KEY), not the row's testid. */
 const DialogContext = createContext<{ open: (section?: string, row?: string) => void }>({ open: () => {} });
-/** Tests: stand in for the dialog's `open`. */
-export const SettingsDialogContext = DialogContext;
 // Authority belongs to the persistent Settings host, not a particular field or
 // open/close lifetime: a delayed response must not roll back a newer ACK.
 interface SettingsWriteOrder {
@@ -112,9 +83,6 @@ function settingsCompletion() {
 }
 const WriteOrderContext = createContext<RefObject<SettingsWriteOrder> | null>(null);
 
-/** AppShell-level mount: the sidebar row and the mod+, chord call this.
- *  `open(section)` lands the dialog on a specific section (the first-run
- *  setup flow deep-links to Keys when no provider key exists yet). */
 export function SettingsDialogProvider({
 	children,
 }: {
@@ -164,7 +132,7 @@ function SettingsDialog({
 	initialSection: SectionId;
 	navigationRequest: number;
 	layerId: string;
-	/** The keys-section row to unfold (see DialogContext above). */
+	/** The keys-section row to unfold. */
 	initialRow: string | null;
 }) {
 	// Keep the original visual frame and plain dim backdrop. The shared
@@ -179,8 +147,8 @@ function SettingsDialog({
 			}}>{frame.props.children}</HostDialog>} />;
 }
 
-/** The dialog without the portal/backdrop — the SSR-testable frame
- *  (portals render nothing under renderToStaticMarkup). */
+/** The dialog without the portal, so it is SSR-testable (portals render nothing
+ *  under renderToStaticMarkup). */
 export function SettingsDialogBody({
 	onClose,
 	initialSection: requestedSection = "models",
@@ -189,13 +157,12 @@ export function SettingsDialogBody({
 	renderFrame,
 }: {
 	onClose: () => void;
-	/** The runtime supplies the shared modal shell; standalone SSR retains the frame. */
-	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
+	/** The runtime supplies the shared modal shell. */
+	renderFrame: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 	initialSection?: string;
 	/** Repeated opens must retarget even when the requested section is unchanged. */
 	navigationRequest?: number;
-	/** The keys row to unfold on arrival (null = none). While-open
-	 *  retargets follow it exactly like initialSection below. */
+	/** null = none. While-open changes retarget like initialSection. */
 	initialRow?: string | null;
 }) {
 	const { onAppearanceChange } = useAppearance();
@@ -210,13 +177,9 @@ export function SettingsDialogBody({
 	// MenuShell open-count — drives the content column's scroll lock.
 	const [openMenus, setOpenMenus] = useState(0);
 	const contentRef = useRef<HTMLDivElement | null>(null);
-	// Scroll-lock (fix wave, owner ruling: the scrollbar MAY stay,
-	// scrolling must NOT happen, nothing may move): the content column
-	// keeps overflow-y-auto — the scrollbar and every width stay exactly
-	// as they are — and while any MenuShell is open, non-passive wheel +
-	// touchmove listeners on the column preventDefault. React attaches
-	// synthetic wheel/touch passively at the root, so this needs the
-	// native-listener ref seam.
+	// While any MenuShell is open, block wheel and touchmove on the content column
+	// rather than hiding the scrollbar, so nothing shifts. React attaches synthetic
+	// wheel/touch listeners passively, so this needs native listeners.
 	useEffect(() => {
 		const el = contentRef.current;
 		if (!el || openMenus === 0) return;
@@ -241,11 +204,8 @@ export function SettingsDialogBody({
 	}, []);
 	const initialSection = resolveSettingsSection(requestedSection, initialRow);
 	const [active, setActive] = useState<SectionId>(initialSection);
-	// A deep-link fired while the dialog is ALREADY open (first exercised by
-	// the wave-6 embedding picker's "Add a provider key first…" link — the
-	// picker itself died with wave 7, the mechanism is general) changes
-	// initialSection under our feet — follow it, or the link silently does
-	// nothing.
+	// A deep link fired while the dialog is already open changes initialSection;
+	// follow it or the link silently does nothing.
 	useEffect(() => {
 		setActive(initialSection);
 	}, [initialSection, navigationRequest]);
@@ -291,9 +251,7 @@ export function SettingsDialogBody({
 		return () => { alive = false; };
 	}, [writeOrder]);
 
-	/** ONE writer for the whole dialog: PUT the whole section, keep the
-	 *  record mirror in sync, surface route errors inline (a 400 is a
-	 *  schema mistake caught by the validation surface). */
+	/** PUTs the whole section and keeps the record mirror in sync; route errors show inline. */
 	const write = useCallback(
 		async (
 			section: "agent" | "models" | "appearance" | "graph" | "compaction",
@@ -381,7 +339,6 @@ export function SettingsDialogBody({
 			className="settings-dialog-pop flex h-[640px] max-h-[85vh] w-[920px] max-w-[min(90vw,calc(100vw-2rem))] flex-col max-md:max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-border bg-background"
 			onClick={(e) => e.stopPropagation()}
 		>
-			{/* Header — the app's quiet CMU title language. */}
 			<header className="flex h-[42px] shrink-0 items-center gap-1 border-b border-border px-4">
 				<h2 className="font-ui text-[13px] text-jlt-mute">Settings<span className="mx-1.5 text-jlt-faint">/</span><span className="font-medium text-foreground">{activeLabel}</span></h2>
 				<Hint
@@ -411,8 +368,6 @@ export function SettingsDialogBody({
 			</header>
 
 			<div className="flex min-h-0 flex-1">
-				{/* Left nav — mono labels and theme-inherited decorative icons,
-					    active = bg-accent. */}
 				<nav
 					aria-label="Settings sections"
 					data-testid="settings-nav"
@@ -437,12 +392,6 @@ export function SettingsDialogBody({
 					))}
 				</nav>
 
-				{/* Content column — one section at a time, this scrolls — and
-				    LOCKS while any MenuShell is open (owner ruling: no
-				    scrolling with a dropdown down; MenuShell announces
-				    open/close, the count keeps overlap honest). The lock
-				    intercepts wheel/touch instead of hiding the scrollbar —
-				    nothing may shift when the lock engages. */}
 				<div
 					ref={contentRef}
 					className="min-w-0 flex-1 overflow-y-auto"
@@ -530,5 +479,5 @@ export function SettingsDialogBody({
 			</div>
 		</div>
 	);
-	return renderFrame ? renderFrame(frame) : frame;
+	return renderFrame(frame);
 }

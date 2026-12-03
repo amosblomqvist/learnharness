@@ -8,13 +8,6 @@ import { Hint } from "@/components/ui/hint";
 import type { LessonPart, OutlineEntry, PartKind } from "@/components/lesson-parts";
 import { cn } from "@/lib/utils";
 
-/**
- * The lesson outline and page chrome (lesson pages, 2026-12-02): the list of
- * parts (docked as a rail on wide windows, a popover from the title bar on
- * narrow ones), the heading at the top of each page, and the links to the
- * pages before and after it at the bottom.
- */
-
 const KIND_NAME: Record<Exclude<PartKind, "step">, string> = {
 	start: "Getting started",
 	plan: "Plan",

@@ -4,32 +4,18 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { writeFileAtomicSync } from "../../store/atomic-write.ts";
-import { REASON_LABELS, withLegacyState, type InstallCtx, type Piece, type PieceStatus } from "./manifest.ts";
+import { REASON_LABELS, type InstallCtx, type Piece, type PieceStatus } from "./manifest.ts";
 import type { RuntimePaths } from "./paths.ts";
 import { installerEnv } from "./pieces/common.ts";
 
-/**
- * Installs pieces into the runtime folder, one at a time, under a lock that
- * every server sharing the folder respects. A piece builds inside
- * `staging/<id>` and moves its result into place itself as its last step; it
- * counts as ready only once `verify` passes and `state.json` holds its version.
- * Partial downloads (`<file>.part`) survive in the stage, so the next try or
- * the next run resumes them. A piece that would leave too little disk space
- * fails before it starts, and every failure carries a short `reason` for the UI.
- */
+// One piece at a time, under a lock every server sharing the folder respects. A piece is ready
+// only once `verify` passes and state.json holds its version. `.part` downloads survive to resume.
 
 export type RunOptions = {
 	paths: RuntimePaths;
 	signal: AbortSignal;
-	/** `checked` is false until every piece's state is known (ready or not), which
-	 *  is learned piece by piece, each reported as soon as it is checked. */
+	// `checked` is false until every piece's state is known.
 	onStatus(s: PieceStatus[], checked: boolean): void;
-	fetch?: typeof fetch;
-	retryDelaysMs?: number[];
-	/** How often a runner waiting on another live process's lock looks again. */
-	lockPollMs?: number;
-	/** Free bytes on the volume holding `dir` (test seam). */
-	freeBytes?: (dir: string) => number;
 };
 
 const TRIES = 3;
@@ -39,21 +25,17 @@ const PROGRESS_EVERY_MS = 500;
 /** A lock file still empty after this long was left by a process that died while taking it. */
 const EMPTY_LOCK_STALE_MS = 10_000;
 const PARTIAL = ".part";
-/** Space a piece needs before it starts: twice its download (archive plus unpacked) and 2 GB to spare. */
+// A piece needs twice its download (archive plus unpacked) plus this much free before it starts.
 const SPARE_BYTES = 2e9;
 
 const NO_INTERNET = "No internet connection.";
 const NO_SPACE = "Not enough disk space.";
-/** Node's and undici's network error codes, and fetch's own messages ("terminated": the body was cut off). */
 const NETWORK_CODES = /\b(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)\b|fetch failed/;
 const NETWORK_MESSAGES = new Set(["terminated"]);
-/** What uv, pip, huggingface_hub, tlmgr and curl print when the network is down. */
 const CHILD_NETWORK = /failed to fetch|connection refused|could not resolve host|name or service not known|nodename nor servname|network is unreachable|timed out|temporary failure in name resolution|ConnectionError|MaxRetryError|unable to download/i;
 const DISK_FULL = /\bENOSPC\b|No space left on device/i;
-/** Thrown by the video env on older macOS; shown as is. */
 const OLD_MACOS = "Videos need macOS 14 or later.";
 
-/** The messages, codes and child stderr of an error, its causes and an AggregateError's errors. */
 function errorParts(error: unknown): { texts: string[]; stderr: string[] } {
 	const texts: string[] = [];
 	const stderr: string[] = [];
@@ -74,9 +56,7 @@ function errorParts(error: unknown): { texts: string[]; stderr: string[] } {
 	return { texts, stderr };
 }
 
-/** The one short line the UI shows under `Setup failed · Retry`. Looks through
- *  the error, its codes, its causes (fetch hides the network code there) and a
- *  failed child's whole stderr. */
+// Looks through causes too: fetch hides the network code there.
 export function classifyFailure(error: unknown, piece: Pick<Piece, "id">): string {
 	const { texts, stderr } = errorParts(error);
 	const text = texts.join("\n");
@@ -100,9 +80,9 @@ export async function runPieces(pieces: Piece[], o: RunOptions): Promise<PieceSt
 	const statuses: PieceStatus[] = pieces.map((p) => ({ id: p.id, label: p.label, state: "missing", doneBytes: 0, totalBytes: p.bytes }));
 	let checked = false;
 	const emit = () => o.onStatus(statuses.map((x) => ({ ...x })), checked);
-	/** Read-only: state.json plus each piece's own verify. Safe without the lock. */
+	// Read-only, so safe without the lock.
 	const checkAll = async () => {
-		const state = withLegacyState(readState(o.paths.state), pieces);
+		const state = readState(o.paths.state);
 		for (const [i, piece] of pieces.entries()) {
 			const s = statuses[i]!;
 			const ready = state[piece.id] === piece.version && (await piece.verify(o.paths).catch(() => false));
@@ -149,11 +129,10 @@ export async function runPieces(pieces: Piece[], o: RunOptions): Promise<PieceSt
 }
 
 async function install(piece: Piece, s: PieceStatus, o: RunOptions, emit: () => void): Promise<void> {
-	const delays = o.retryDelaysMs ?? RETRY_DELAYS_MS;
 	const stage = path.join(o.paths.staging, piece.id);
 	delete s.error;
 	delete s.reason;
-	if ((o.freeBytes ?? freeBytes)(o.paths.root) < piece.bytes * 2 + SPARE_BYTES) {
+	if (freeBytes(o.paths.root) < piece.bytes * 2 + SPARE_BYTES) {
 		s.state = "failed";
 		s.doneBytes = 0;
 		s.error = s.reason = NO_SPACE;
@@ -185,12 +164,12 @@ async function install(piece: Piece, s: PieceStatus, o: RunOptions, emit: () => 
 				s.reason = classifyFailure(error, piece);
 				return emit();
 			}
-			await sleep(delays[attempt - 1] ?? 0, o.signal);
+			await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 0, o.signal);
 		}
 	}
 }
 
-/** Empties the stage of everything but partial downloads, so a half-built piece never carries over. */
+// Keeps only partial downloads, so a half-built piece never carries over.
 function freshStage(stage: string): void {
 	fs.mkdirSync(stage, { recursive: true });
 	for (const name of fs.readdirSync(stage)) {
@@ -200,7 +179,7 @@ function freshStage(stage: string): void {
 
 function installCtx(s: PieceStatus, stage: string, o: RunOptions, emit: () => void): InstallCtx {
 	let lastProgressAt = 0;
-	let downloaded = 0; // the expected bytes of this try's finished downloads
+	let downloaded = 0; // expected bytes of this try's finished downloads
 	const progress = (doneBytes: number) => {
 		s.doneBytes = Math.min(Math.max(doneBytes, 0), s.totalBytes);
 		const now = Date.now();
@@ -222,17 +201,16 @@ function installCtx(s: PieceStatus, stage: string, o: RunOptions, emit: () => vo
 	};
 }
 
-/** Streams `url` to `<stage>/<basename>`, resuming `<basename>.part` with `Range`. */
 async function download(url: string, sha256: string, stage: string, o: RunOptions, onBytes: (got: number) => void): Promise<string> {
 	const name = path.basename(new URL(url).pathname);
 	const file = path.join(stage, name);
 	const partial = file + PARTIAL;
 	const get = async (from: number): Promise<Response> => {
 		try {
-			return await (o.fetch ?? fetch)(url, { signal: o.signal, headers: from > 0 ? { Range: `bytes=${from}-` } : {} });
+			return await fetch(url, { signal: o.signal, headers: from > 0 ? { Range: `bytes=${from}-` } : {} });
 		} catch (error) {
 			if (o.signal.aborted) throw error;
-			// Keep fetch's own message ("fetch failed") and the error itself: its cause holds the network code.
+			// Keep the error itself: its cause holds the network code.
 			const message = error instanceof Error ? error.message : String(error);
 			const cause = error instanceof Error ? (error.cause as { message?: unknown; code?: unknown } | undefined) : undefined;
 			const detail = String(cause?.message || cause?.code || "");
@@ -242,7 +220,6 @@ async function download(url: string, sha256: string, stage: string, o: RunOption
 	let have = fs.existsSync(partial) ? fs.statSync(partial).size : 0;
 	let res = await get(have);
 	if (res.status === 416) {
-		// The partial file is no prefix of this download: start over.
 		await res.body?.cancel();
 		fs.rmSync(partial, { force: true });
 		have = 0;
@@ -293,13 +270,12 @@ function run(cmd: string, args: string[], cwd: string | undefined, o: RunOptions
 			if (code === 0) return resolve();
 			if (o.signal.aborted) return reject(o.signal.reason);
 			const last = stderr.trim().split("\n").filter(Boolean).at(-1);
-			// The whole stderr rides along, so classifyFailure can spot a network error above the last line.
+			// Whole stderr, so classifyFailure can spot a network error above the last line.
 			reject(Object.assign(new Error(last ?? `${path.basename(cmd)} exited with ${code ?? signal}`), { stderr }));
 		});
 	});
 }
 
-/** Waits for the lock (calling `onWaiting` once if another live process holds it); false when aborted. */
 async function takeLock(o: RunOptions, onWaiting: () => Promise<void>): Promise<boolean> {
 	let waiting = false;
 	while (!o.signal.aborted) {
@@ -308,7 +284,7 @@ async function takeLock(o: RunOptions, onWaiting: () => Promise<void>): Promise<
 			waiting = true;
 			await onWaiting();
 		}
-		await sleep(o.lockPollMs ?? LOCK_POLL_MS, o.signal);
+		await sleep(LOCK_POLL_MS, o.signal);
 	}
 	return false;
 }
@@ -333,7 +309,7 @@ function tryLock(lock: string): boolean {
 	return false;
 }
 
-/** A lock's owner: `{pid, startedAt}`, or a bare PID from older versions. */
+// Older lock files hold a bare PID.
 function lockOwner(text: string): { pid: number; startedAt?: number } | null {
 	try {
 		const value: unknown = JSON.parse(text);
@@ -348,9 +324,7 @@ function lockOwner(text: string): { pid: number; startedAt?: number } | null {
 	return null;
 }
 
-/** Stale when its process is gone, or when it was taken before this boot (the
- *  PID may since belong to something else). A bare-PID lock is stale only when
- *  its process is gone. */
+// A lock taken before this boot is stale even if its PID is alive: the PID may belong to something else.
 function lockIsStale(lock: string): boolean {
 	let text: string;
 	let age: number;
@@ -372,7 +346,7 @@ function lockIsStale(lock: string): boolean {
 	}
 }
 
-/** Removes the lock if this process holds it. Synchronous, so a signal handler can call it. */
+// Synchronous so a signal handler can call it.
 export function releaseLock(lock: string): void {
 	try {
 		if (lockOwner(fs.readFileSync(lock, "utf8").trim())?.pid === process.pid) fs.rmSync(lock, { force: true });
@@ -394,7 +368,6 @@ function writeState(file: string, id: string, version: string): void {
 	writeFileAtomicSync(file, `${JSON.stringify({ ...readState(file), [id]: version }, null, "\t")}\n`);
 }
 
-/** Resolves after `ms`, or at once when `signal` aborts; leaves no timer behind. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
 		if (signal.aborted) return resolve();

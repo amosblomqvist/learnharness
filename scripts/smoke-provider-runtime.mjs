@@ -1,7 +1,7 @@
 /**
- * OFFLINE native Pi Google/Bedrock initialization gate (no generation or provider calls).
+ * Offline native Pi Google/Bedrock initialization gate (no generation or provider calls).
  * Unlike /api/models, this traverses Pi's lazy adapters and constructs real SDK clients.
- * The real onPayload hook throws a unique sentinel BEFORE SDK request dispatch.
+ * The real onPayload hook throws a unique sentinel before SDK request dispatch.
  * All file modules must resolve inside the payload, including nested dependencies.
  *
  * node scripts/smoke-provider-runtime.mjs [--standalone <dir>] [--runtime <Node/Electron>]
@@ -139,8 +139,8 @@ async function probe(standalone) {
 			noNetwork();
 			console.log(`[smoke-provider-runtime] ${name}: public native OAuth and ${seenApis.size} transport APIs initialized offline`);
 		}
-		// Resolution/evaluation, not folder-exists checks. This also covers the
-		// previously missing transitive edge and permits legitimate nested deps.
+		// Resolution/evaluation, not folder-exists checks, so legitimate nested
+		// deps pass.
 		for (const name of ["@google/genai", "google-auth-library", "gcp-metadata", "json-bigint", "bignumber.js"]) {
 			assert.ok([...loaded].some((file) => file.includes(`${path.sep}node_modules${path.sep}${name.replaceAll("/", path.sep)}${path.sep}`)),
 				`Google runtime chain was not loaded: ${name}`);

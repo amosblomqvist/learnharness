@@ -47,9 +47,7 @@ async function resizeImageInWorker(workerPath: string, inputBytes: Uint8Array, m
 }
 
 export async function resizeImage(inputBytes: Uint8Array, mimeType: string, options?: ModelImageResizeOptions): Promise<ResizedImage | null> {
-	// Source-vs-runtime adaptation: Next bundles the TS orchestration, but traces
-	// unbundled .mjs worker/core/EXIF/Photon resources at this cwd-relative path.
-	// The packaged server's cwd is the standalone root. No Bun path is needed.
+	// Next traces the unbundled .mjs worker at this cwd-relative path; the packaged server's cwd is the standalone root.
 	const workerPath = path.join(process.cwd(), "src/agent/image-processing/resize-worker.mjs");
 	try {
 		return await resizeImageInWorker(workerPath, inputBytes, mimeType, options);

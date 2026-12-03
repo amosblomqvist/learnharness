@@ -4,15 +4,12 @@ import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
 import { buildEnv, managedPython, moveIntoPlace, output, PYTHON_DIR, shortDigest } from "./common.ts";
 
-/** The video env: manim, Kokoro, misaki and the rest, from python/video-requirements.lock
- *  (with the wheels in python/wheels that PyPI lacks). */
-
 export type VideoEnvPin = { python: string; bytes: number };
 
 const LOCK = path.join(PYTHON_DIR, "video-requirements.lock");
 const WHEELS = path.join(PYTHON_DIR, "wheels");
 
-/** torch's wheels (and ours) need macOS 14; say so instead of a resolver error. `release` is Darwin's. */
+// torch's wheels need macOS 14; say so instead of a resolver error. `release` is Darwin's version.
 export function assertMacos14(release = os.release()): void {
 	if (!(Number.parseInt(release, 10) >= 23)) throw new Error("Videos need macOS 14 or later.");
 }

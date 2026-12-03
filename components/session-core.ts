@@ -1,17 +1,5 @@
-/**
- * THE SESSION MODEL (Wave D): the chat session's state machine, extracted
- * PURE — no React, one injectable fetch — so the attach/replay/settle/
- * error/abort paths are testable in the repo's node:test world. The React
- * hook (components/session.ts) is a thin adapter: it re-renders on change
- * and projects the view (core/view.ts).
- *
- * ONE VIEW PROTOCOL: every turn is a server-side background process (owner
- * ruling 2026-09-25); this model is a view. Sends POST one explicit input
- * event ({chatId, input}); the response and the reattach stream
- * (GET /api/chats/[id]/stream) are the SAME verbatim AgentEvent SSE,
- * applied by the same function. Status vocabulary (pre-Wave-D parity):
- * ready | submitted | streaming | error.
- */
+// Every turn runs server-side; this model is only a view. The POST response and
+// the reattach stream carry the same AgentEvent SSE, applied by the same function.
 
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
@@ -56,7 +44,7 @@ export interface SessionRecordReadOptions {
 	/** Internal pre-replay/terminal reads may replace while status is busy. */
 	allowInFlight?: boolean;
 	recoveringDrop?: boolean;
-	/** Preserve reattach's existing non-OK-record replay fallback. */
+	/** Reattach still replays when the record read fails. */
 	tolerateHttpFailure?: boolean;
 }
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
@@ -66,16 +54,7 @@ export const TURN_POLL_MS = 500;
 /** Give up waiting (a wake turn can run long) and surface the 409. */
 export const TURN_WAIT_MAX_MS = 30_000;
 
-export interface SessionModelDeps {
-	/** Injectable fetch (tests); defaults to the global. */
-	fetch?: typeof globalThis.fetch;
-	/** Injectable retry timing (tests). */
-	pollMs?: number;
-	waitMaxMs?: number;
-}
-
-/** A local optimistic id (never a server stamp — absorption and the
- *  settle swap both key on this prefix). */
+// Absorption and the settle swap both key on the c_ prefix of local ids.
 let localSeq = 0;
 function localId(): string {
 	return `c_${Date.now().toString(36)}_${(localSeq++).toString(36)}`;
@@ -97,7 +76,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 
 async function turnInFlight(model: SessionModel): Promise<boolean | null> {
 	try {
-		const res = await model.fetch(`/api/jobs?chatId=${encodeURIComponent(model.chatId)}`);
+		const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(model.chatId)}`);
 		if (!res.ok) return null;
 		return ((await res.json()) as { turnInFlight?: boolean }).turnInFlight === true;
 	} catch {
@@ -114,7 +93,7 @@ class StreamReadError extends Error {
 	}
 }
 
-/** Wire events; return true ONLY for the explicit completion marker. */
+/** Return true only for the explicit completion marker. */
 export async function* sseEvents(reader: ReadableStreamDefaultReader<Uint8Array>): AsyncGenerator<Record<string, unknown>, boolean> {
 	const decoder = new TextDecoder();
 	let buf = "";
@@ -139,8 +118,7 @@ export async function* sseEvents(reader: ReadableStreamDefaultReader<Uint8Array>
 	}
 }
 
-/** The dangling question call's tool name (the optimistic answer result's
- *  toolName — the server stamps the same from its own record scan). */
+/** The server stamps the same toolName from its own record scan. */
 export function pendingCallTool(messages: readonly LhMessage[], toolCallId: string): string | null {
 	// Match projection's newest-occurrence pairing for pre-uniquifier records.
 	for (let mi = messages.length - 1; mi >= 0; mi--) {
@@ -154,12 +132,8 @@ export function pendingCallTool(messages: readonly LhMessage[], toolCallId: stri
 	return null;
 }
 
-/**
- * Has the record ABSORBED this optimistic tail entry? The write-ahead
- * normally persists content-identical copies with server-stamped ids — match
- * content, not the (local) id. Only `c_` entries are ever
- * absorbed (live turn content is never dropped).
- */
+// The write-ahead persists content-identical copies with server ids, so match
+// content, not id. Only optimistic c_ entries are ever absorbed.
 export function absorbed(m: LhMessage, record: readonly LhMessage[]): boolean {
 	if (typeof m.id !== "string" || !m.id.startsWith("c_")) return false;
 	const role = (m as { role?: string }).role;
@@ -178,12 +152,7 @@ export function absorbed(m: LhMessage, record: readonly LhMessage[]): boolean {
 		);
 	}
 	if (role === "custom") {
-		// Markers (the thinking submission, 2026-10-05 — the doubled-card
-		// bug: the optimistic practice-thinking card was never absorbed, so
-		// the adoption window rendered it beside the write-ahead's server
-		// copy for the whole turn). TOTAL over roles by identity key — a
-		// marker is itself when its customType AND structured details match;
-		// types that never appear optimistically simply never reach here.
+		// A marker matches on customType and structured details.
 		const marker = m as LhMarkerMessage;
 		return record.some(
 			(r) =>
@@ -195,8 +164,7 @@ export function absorbed(m: LhMessage, record: readonly LhMessage[]): boolean {
 	return false;
 }
 
-/** Structural deep-equal for marker details (JSON-stable payloads — the
- *  constructors mint plain data). */
+// Marker details are plain data, so JSON equality is structural equality.
 function sameDetails(a: unknown, b: unknown): boolean {
 	return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -212,23 +180,18 @@ export interface SessionState {
 	status: SessionStatus;
 	reconciliation: "ready" | "syncing" | "failed";
 	error: { message: string } | null;
-	/** Steers sent but not yet drained (composer steering, 2026-10-03):
-	 *  the queued indicator's truth. An entry dies when its id lands in
-	 *  the messages (the drain's verbatim events upsert the real card) —
-	 *  visibleQueuedSteers is the pure fold. */
+	/** Steers sent but not yet drained. */
 	steerQueue: SteerQueueItem[];
 }
 
-/** One queued composer steer: the client-minted id (the upsert key) + text. */
+// The client-minted id becomes the message's upsert key.
 export interface SteerQueueItem {
 	id: string;
 	text: string;
 }
 
-/** The indicator's fold (pure): a queued steer stays visible until its id
- *  lands in the message list — from the live stream's upsert, the settle
- *  sync, or a reload. A steer parked server-side (stranded behind a
- *  question) keeps its line: honest "waiting" until the next run drains it. */
+// A steer parked server-side (stranded behind a question) stays visible until
+// the next run drains it.
 export function visibleQueuedSteers(
 	queue: readonly SteerQueueItem[],
 	messages: readonly LhMessage[],
@@ -237,33 +200,24 @@ export function visibleQueuedSteers(
 	return queue.filter((s) => !ids.has(s.id));
 }
 
-export interface SessionModelOptions extends SessionModelDeps {
+export interface SessionModelOptions {
 	chatId: string;
 	initialMessages: LhMessage[];
 	/** Retained, memory-only server failure when reopening a session. */
 	initialError?: string;
-	/** Fires on every state change (the hook re-renders). */
 	onChange?: () => void;
-	/** The reattach settled terminal (turn-settled): no turn running, the
-	 *  record is current — the caller refetches it. */
+	/** The turn settled with no turn running; the caller refetches the record. */
 	onReattachSettled?: () => void;
 }
 
 export class SessionModel {
 	readonly chatId: string;
-	/** Injectable fetch (tests); defaults to the global. */
-	fetch: typeof globalThis.fetch;
-	/** Steers sent but not yet drained (the queued indicator's truth). */
 	private steerQueueValue: SteerQueueItem[] = [];
-	private readonly pollMs: number;
-	private readonly waitMaxMs: number;
 	private onReattachSettled?: () => void;
-	/** The hook's re-render trigger (set by the adapter). */
 	onChange?: () => void;
 
-	// THE STATE: the record (server canon) + the live tail (this client's
-	// optimistic appends and the streaming turn's messages). The tail dies
-	// at every full sync; the write-ahead absorbs the optimistic entries.
+	// base is the server record; tail holds optimistic appends and the streaming
+	// turn, and is cleared at every full sync.
 	private base: LhMessage[];
 	private tail: LhMessage[] = [];
 	private questionDrafts = new Map<string, QuestionDraft>();
@@ -275,7 +229,7 @@ export class SessionModel {
 	// whose invalidation can legitimately require a current terminal retry.
 	private connectionGeneration = 0;
 	private reconciliationConnectionGeneration = 0;
-	// Shared authority for EVERY canonical GET writer, including independent
+	// Shared authority for every canonical GET writer, including independent
 	// Chat refreshes. Issuing a read does not invalidate another response:
 	// only accepted canonical adoption or an action/stream epoch does.
 	private canonicalIssued = 0;
@@ -283,26 +237,23 @@ export class SessionModel {
 	private canonicalEpoch = 0;
 	/** Only learner answers submitted through send(), never silent dismissals. */
 	private unconfirmedAnswers = new Map<string, string>();
-	// The live turn's execution layer (view model mid-turn states):
 	private executions = new Map<string, LiveExecution>();
 	private streamingIds = new Set<string>();
 	private incompleteUsageIds = new Set<string>();
-	/** The in-flight assistant message's client id (see applyWireEvent). */
 	private streamingMessageId: string | null = null;
 	private statusValue: SessionStatus = "ready";
 	/** Request/loop failures are transient; provider failures derive from messages. */
 	private errorValue: { message: string } | null = null;
 	/** Dismissing a banner must not authorize an automatic replacement turn. */
 	private automaticContinuationBlocked = false;
-	/** A completed failure from THIS consume, not the previous attempt's record. */
+	/** A completed failure from this consume, not the previous attempt's record. */
 	private liveFailureId: string | null = null;
-	// The single live consume (POST response or reattach stream): a newer
-	// consume cancels the older — one reader at a time.
+	// A newer consume cancels the older: one reader at a time.
 	private consumeAbort: AbortController | null = null;
 	/** Retain the latest request across stop(): an opening POST still owns
 	 * its refusal after view detachment, but never after a newer request. */
 	private latestRequest: AbortController | null = null;
-	/** Synchronous ready check for the gate (send/read mount logic). */
+	/** Synchronous ready check for send and mount gating. */
 	readyRef = true;
 
 	private history?: { base: LhMessage[]; tail: LhMessage[]; messages: LhMessage[] };
@@ -313,18 +264,10 @@ export class SessionModel {
 		this.tail = copyImmutableData(this.tail);
 		this.errorValue = opts.initialError === undefined ? null : { message: opts.initialError };
 		this.automaticContinuationBlocked = opts.initialError !== undefined;
-		// BOUND: the browser's native fetch is a Window method — storing it
-		// unbound makes every call throw "Illegal invocation" in the browser
-		// (Node's undici doesn't care, so the tests never saw it). Always go
-		// through a receiver-preserving wrapper.
-		this.fetch = opts.fetch ?? ((...args) => globalThis.fetch(...args));
-		this.pollMs = opts.pollMs ?? TURN_POLL_MS;
-		this.waitMaxMs = opts.waitMaxMs ?? TURN_WAIT_MAX_MS;
 		this.onChange = opts.onChange;
 		this.onReattachSettled = opts.onReattachSettled;
 	}
 
-	/** Injectable settle hook (the adapter wires its ref). */
 	setReattachSettled(fn: () => void): void {
 		this.onReattachSettled = fn;
 	}
@@ -370,7 +313,6 @@ export class SessionModel {
 		return this.statusValue;
 	}
 
-	/** Mutate model state + notify (the hook re-renders). */
 	private mutate(fn: () => void): void {
 		fn();
 		// Streaming SDK partials and POST inputs remain caller-owned. Detach only
@@ -431,7 +373,7 @@ export class SessionModel {
 	async readStats(signal?: AbortSignal): Promise<SessionStatsSnapshot | undefined> {
 		const ticket = ++this.canonicalIssued;
 		const epoch = this.canonicalEpoch;
-		const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}?view=stats`, { signal });
+		const response = await fetch(`/api/chats/${encodeURIComponent(this.chatId)}?view=stats`, { signal });
 		if (!response.ok) throw new Error("Could not refresh session stats.");
 		const stats = await response.json() as SessionStatsSnapshot;
 		if (signal?.aborted || epoch !== this.canonicalEpoch || ticket < this.canonicalAcknowledged) return undefined;
@@ -482,9 +424,8 @@ export class SessionModel {
 		return task;
 	}
 
-	/** The 409 identity-retry fetch (the Wave B contract): the event was
-	 *  never persisted (write-ahead happens only on acceptance), so the
-	 *  retry waits out the running turn and re-POSTs the SAME body. */
+	/** A 409 means the event was never persisted (write-ahead happens only on
+	 *  acceptance), so wait out the running turn and re-POST the same body. */
 	async postInputEvent(input: ChatInput, signal?: AbortSignal): Promise<Response> {
 		const body = JSON.stringify({ chatId: this.chatId, input });
 		const init: RequestInit = {
@@ -493,14 +434,14 @@ export class SessionModel {
 			body,
 			signal,
 		};
-		const post = () => this.fetch("/api/chat", init);
+		const post = () => fetch("/api/chat", init);
 		let response = await post();
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
-			if (signal?.aborted || waited >= this.waitMaxMs) return response;
-			await delay(this.pollMs, signal);
-			waited += this.pollMs;
+			if (signal?.aborted || waited >= TURN_WAIT_MAX_MS) return response;
+			await delay(TURN_POLL_MS, signal);
+			waited += TURN_POLL_MS;
 			if (signal?.aborted) return response;
 			if ((await turnInFlight(this)) !== false) continue;
 			response = await post(); // may 409 again → loop
@@ -509,18 +450,13 @@ export class SessionModel {
 	}
 
 	/**
-	 * ONE event application for both the POST stream and the reattach
-	 * replay (pi's events carry the FULL partial message — a view REPLACES,
-	 * never assembles deltas). Returns whether the event did VIEW WORK:
-	 * the consume flips submitted→streaming on the first ACTED event, not
-	 * the first wire byte — agent_start/turn_start release nothing, so
-	 * the Thinking… placeholder (gated on submitted) covers the whole
-	 * provider-connect gap (owner, optimistic round 3, 2026-10-02).
+	 * pi events carry the full partial message, so the view replaces instead of
+	 * assembling deltas. Returns whether the event did view work: status flips to
+	 * streaming on the first such event, so Thinking covers the provider-connect gap.
 	 */
 	applyWireEvent(event: Record<string, unknown>): boolean {
 		if (event.type === "error") {
-			// Loop-level failure (agent.continue threw outside the stream) —
-			// raw text (owner ruling, Wave D): the banner shows exactly this.
+			// Loop-level failure; the banner shows this text verbatim.
 			this.setError(String(event.errorText ?? "An error occurred."));
 			return false;
 		}
@@ -540,12 +476,8 @@ export class SessionModel {
 					id?: string;
 				};
 				if ((message as { role?: string }).role !== "assistant") {
-					// Wave C: markers injected mid-run (pi's follow-up delivery)
-					// arrive as custom-role message_start/message_end events -
-					// UPSERT by id (markers always carry steer_<id> ids; id-less
-					// non-assistant events never occur - injected messages emit
-					// start+end only, no streaming partials). Without this the
-					// live stream dropped the marker until the settle sync.
+					// Markers injected mid-run arrive as custom-role start/end events
+					// carrying ids; upsert by id.
 					const mid = message.id;
 					if (mid === undefined) return false;
 					// Adoption/refetch may already carry this durable message before
@@ -559,26 +491,17 @@ export class SessionModel {
 					});
 					return true;
 				}
-				// pi streams AssistantMessages with NO id — the id exists only
-				// once the server's persistTurn stamps the record (the live
-				// streaming bug, 2026-09-26: minting a fresh id per event made
-				// every message_update APPEND a full copy — a divider + thinking
-				// block per chunk, cleaned up only by the settle sync). The
-				// in-flight message is tracked by SLOT instead: message_start
-				// mints and remembers the id; updates and the end REPLACE that
-				// same tail entry. Exactly one assistant message streams at a
-				// time (pi's strict start → updates → end ordering per step; the
-				// reattach replay replays the same sequence), so the slot is
-				// unambiguous. An explicit message.id (if one ever appears on
-				// the wire) still wins.
+				// pi streams assistant messages without ids (the record stamps them
+				// later), so track the in-flight message by slot: message_start mints
+				// the id and later events replace that entry. Only one assistant
+				// message streams at a time.
 				const id = message.id ?? this.streamingMessageId ?? localId();
 				const withId = { ...message, id } as LhMessage;
 				if (agent.type === "message_end") {
 					this.incompleteUsageIds.delete(id);
 					if (message.role === "assistant" && message.stopReason === "error") {
 						this.liveFailureId = id;
-						// A newer provider failure replaces an earlier connection/loop
-						// error, just as the live message_end did before restoration.
+						// A newer provider failure replaces an earlier connection/loop error.
 						this.errorValue = null;
 					}
 				} else this.incompleteUsageIds.add(id);
@@ -600,8 +523,7 @@ export class SessionModel {
 				return true; // a message event is view work, even empty content
 			}
 			case "tool_execution_end": {
-				// The execution layer: clean question placeholders are IGNORED
-				// downstream (view.ts fork 2); errors keep their validation text.
+				// Clean question placeholders are ignored downstream; errors keep their validation text.
 				const result = agent.result as
 					| Pick<ToolResultMessage, "content" | "details">
 					| null;
@@ -617,8 +539,7 @@ export class SessionModel {
 				return true; // the execution layer updated the tool part's card
 			}
 			case "turn_end": {
-				// The results batch: append as native messages (client-stamped
-				// ids — the settle sync lands the server canon).
+				// Client-stamped ids; the settle sync lands the server canon.
 				this.mutate(() => {
 					this.tail = [
 						...this.tail,
@@ -654,8 +575,7 @@ export class SessionModel {
 				if (next.done) { sawDone = next.value; break; }
 				const event = next.value;
 				if (event.type === "turn-settled") {
-					// The raced-settle terminal: no turn to attach to — the
-					// record is current; the settle hook refetches.
+					// No turn to attach to: the record is current and the settle hook refetches.
 					sawDone = true;
 					return;
 				}
@@ -690,7 +610,7 @@ export class SessionModel {
 
 	private async fetchView(url: string, signal: AbortSignal | undefined, recoveringDrop: boolean): Promise<Response> {
 		try {
-			const res = await this.fetch(url, { signal });
+			const res = await fetch(url, { signal });
 			if (recoveringDrop && !res.ok) throw new Error((await res.text()) || STREAM_DROPPED);
 			return res;
 		} catch (err) {
@@ -700,39 +620,19 @@ export class SessionModel {
 	}
 
 	/**
-	 * Reattach (the wake/handoff/mount path): a server-side turn with no
-	 * live view of ours. ATTACH-FIRST (owner, reattach round 2026-10-02):
-	 * a fresh-mount reattach passes refetchRecordFirst=false — the page
-	 * render just read the record, so the blocking record round-trip only
-	 * added handshake latency before the instant replay; the running
-	 * turn's partial lives solely in the server event log, and the replay
-	 * rebuilds it regardless of the refetch. Mid-session callers (the
-	 * handoff watch) keep the default: their base may trail the record,
-	 * and the refetch absorbs it (write-ahead adoption) before the replay
-	 * lands on top. The stream then replays the turn from its first event
-	 * through the SAME consume path.
+	 * Reattach to a server-side turn. A fresh mount passes refetchRecordFirst=false:
+	 * the page just read the record and the replay rebuilds the partial anyway.
+	 * Mid-session callers refetch first so the base catches up before the replay.
 	 */
 	async resumeStream(refetchRecordFirst = true, allowRecovery = true): Promise<void> {
 		this.consumeAbort?.abort();
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
-		// REPLAY ONTO A CLEAN SLATE (owner, optimistic round 3, 2026-10-02):
-		// the reattach stream replays the turn from its FIRST event — an
-		// aborted earlier attempt (React StrictMode's simulated remount)
-		// must not leave partials the replay would DOUBLE onto. The old
-		// record refetch provided this reset accidentally; attach-first
-		// made it explicit.
-		//
-		// THE FLICKER FIX (owner, 2026-10-10 — connection-diet B follow-up):
-		// on the REFETCH path the clear must NOT precede the fetch — send()
-		// just landed the optimistic answer/note cards in the tail, and any
-		// refetch latency (dev-compile stalls measured at 1.7s) re-showed
-		// the answered-away question for the whole window: card vanished,
-		// dock returned, both snapped back only when the record landed.
-		// The refetch block below swaps base+tail ATOMICALLY when the record
-		// arrives (and clears on failure — the clean-slate guard holds on
-		// every path that actually replays onto a stale tail).
+		// The replay starts from the turn's first event, so stale partials (e.g. from
+		// a StrictMode remount) must be cleared or they double. On the refetch path the
+		// clear waits for the record and swaps atomically, so optimistic cards don't
+		// vanish while the fetch is slow.
 		if (!refetchRecordFirst) {
 			this.mutate(() => {
 				this.incompleteUsageIds.clear();
@@ -746,8 +646,7 @@ export class SessionModel {
 				const record = await this.readRecord({ signal: controller.signal, allowInFlight: true, recoveringDrop: !allowRecovery, tolerateHttpFailure: true, isCurrent: () => this.consumeAbort === controller });
 				if (this.consumeAbort !== controller) return;
 				if (!record) {
-					// The record did not land — restore the clean-slate guard
-					// before the replay (no atomic swap is coming).
+					// No record landed, so no atomic swap is coming: clear before the replay.
 					this.mutate(() => {
 						this.incompleteUsageIds.clear();
 						this.tail = [];
@@ -773,10 +672,8 @@ export class SessionModel {
 	}
 
 	/**
-	 * SEND: one explicit input event. Optimistic appends first (the instant
-	 * answer/note UX — the server's write-ahead persists the canon), then
-	 * POST + consume. Ready-gated: one turn per client at a time (the
-	 * server's 409 + identity retry covers the wake-race window).
+	 * Optimistic appends first, then POST. Ready-gated to one turn per client; the
+	 * server's 409 retry covers the wake race.
 	 */
 	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void): Promise<boolean> {
 		let deliverySettled = false;
@@ -823,19 +720,13 @@ export class SessionModel {
 			}
 		}
 		if (input.type !== "continue") this.automaticContinuationBlocked = false;
-		// The optimistic appends — exactly the messages the server's
-		// write-ahead will persist (inputAppends), with LOCAL ids so
+		// Exactly what the server's write-ahead persists, with local ids so
 		// adoption can tell them from the record's absorbed copies.
 		const optimistic: LhMessage[] = [];
 		if (input.type === "text") optimistic.push({ ...newUserMessage(input.text), id: localId() });
 		else if (input.type === "thinking") {
-			// The practice submissions (2026-10-04): the marker lands
-			// optimistically — the card renders from its details the
-			// moment the button fires.
 			optimistic.push({ ...newThinkingMessage(input.problemCallId, input.text), id: localId() });
 		} else if (input.type === "next") {
-			// The move-on signal (owner round 16): the NEXT PROBLEM line
-			// renders the instant the chip/Enter fires.
 			optimistic.push({ ...newNextMessage(), id: localId() });
 		} else if (input.type === "answer") {
 			const tool = pendingCallTool(this.nativeHistory(), input.toolCallId) ?? "quiz";
@@ -848,17 +739,8 @@ export class SessionModel {
 		});
 		let accepted = false;
 		try {
-			// SUBMITS ARE NOT ABORTABLE BY VIEW TEARDOWN (owner, 2026-10-10 —
-			// the dead-session-start postmortem): the POST must NOT ride
-			// consumeAbort. Diet A's abort-on-unmount (session.ts's stop())
-			// fires on React StrictMode's simulated remount in dev — it killed
-			// the ?prompt first send ~8ms in (POST aborted, never retried:
-			// the page's sentInitial guard had already flipped), leaving the
-			// session dead until a second message, which then persisted
-			// WITHOUT the first — the optimistic tail rode a record that never
-			// contained it. The POST is a short Diet B ack. The STREAM
-			// consume stays on the controller — releasing that held
-			// connection is Diet A's whole job.
+			// The POST must not ride consumeAbort: StrictMode's simulated unmount
+			// would abort the first send and lose it. Only the stream consume is abortable.
 			const res = await this.postInputEvent(input);
 			if (res.status === 409) {
 				settleDelivery();
@@ -885,17 +767,11 @@ export class SessionModel {
 			// Opening-message handover ends at acceptance, not stream completion.
 			onAccepted?.();
 			settleDelivery();
-			// CONNECTION DIET B (owner, 2026-10-10 — parallel-session freeze
-			// postmortem): the POST acknowledges and closes; there is no stream
-			// on this response to consume. Attach through the SAME reattach wire
-			// a returning visitor uses (refetch-first: the record refetch absorbs
-			// the server's write-ahead copy of our optimistic messages, then the
-			// replay lands on top). One live view connection per page, always —
-			// the browser's 6-per-origin pool is the scarce resource.
+			// The POST only acknowledges. Attach through the reattach stream so each
+			// page holds one live connection (the browser allows 6 per origin).
 			await res.text().catch(() => {}); // drain the tiny ack; release the socket
-			// A stop() or a newer send/consume won while the ack was in
-			// flight: the turn is live server-side either way — do not attach
-			// a stream from a view that is gone or superseded.
+			// A stop() or newer send won while the ack was in flight; the turn is
+			// live server-side either way, so don't attach from a superseded view.
 			if (this.consumeAbort !== controller) return true;
 			await this.resumeStream(true);
 			return true;
@@ -911,10 +787,8 @@ export class SessionModel {
 			}
 			const detachedOpening = failedOpening && this.consumeAbort === null && this.latestRequest === controller;
 			if ((this.consumeAbort !== controller || controller.signal.aborted) && !detachedOpening) return accepted;
-			// A detached opening refusal must still reach the replayed mount's
-			// existing setup recovery. A newer send/reattach ALWAYS owns errors
-			// and status instead, even if that request has since been stopped.
-			// Ordinary text and answer teardown behavior stays unchanged.
+			// A detached opening refusal must still reach the remount's setup
+			// recovery. Otherwise a newer send/reattach owns errors and status.
 			if (input.type === "answer") {
 				const ids = new Set(optimistic.map(m => m.id));
 				this.mutate(() => {
@@ -932,16 +806,9 @@ export class SessionModel {
 	}
 
 	/**
-	 *  STEER (composer steering, owner arc 2026-10-03): the learner's
-	 *  mid-turn message for the RUNNING turn. NOT a turn — no optimistic
-	 *  transcript card, no status flip: the message joins the queued
-	 *  indicator (the quiet line above the composer) and POSTs to the
-	 *  steer route, which hands it to the live agent's steering queue.
-	 *  When pi drains it at the next response boundary, the verbatim
-	 *  message events upsert the real card (the client-minted id is the
-	 *  key) and the indicator's fold drops the line. A 409 means the turn
-	 *  settled mid-send (the race): fall back to the plain text send —
-	 *  the entry is dropped and send() pushes its own optimistic card.
+	 * A mid-turn message for the running turn: no optimistic card and no status
+	 * change, only the queued line until the stream upserts the real card.
+	 * A 409 means the turn settled mid-send, so fall back to a plain text send.
 	 */
 	async steer(text: string, onAccepted?: () => void, onDeliverySettled?: () => void): Promise<boolean> {
 		let deliverySettled = false;
@@ -957,7 +824,7 @@ export class SessionModel {
 			this.onChange?.();
 		};
 		try {
-			const res = await this.fetch(`/api/chats/${this.chatId}/steer`, {
+			const res = await fetch(`/api/chats/${this.chatId}/steer`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ input: { type: "steer", id, text: t } }),
@@ -977,19 +844,14 @@ export class SessionModel {
 		return false;
 	}
 
-	/** The answer path (the dock): the answer IS the question call's tool
-	 *  result (fork 1), riding as its input event. */
+	/** The answer is the question call's tool result. */
 	submitAnswer(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string): Promise<void> {
 		void tool;
 		return this.send({ type: "answer", toolCallId, answer: output }, undefined, questionKey).then(() => undefined);
 	}
 
-	/** The dismissal path (owner design 2026-10-03, "A2"): the skipped
-	 * toolResult lands optimistically, then the SILENT route persists it
-	 * — no turn, no stream, nothing wakes. The session pauses at the
-	 * user's choice; the next plain send is the wake. On failure the
-	 * durable record wins: the error surfaces, the record-changed sync
-	 * (or any later refetch) replaces the optimistic append with truth. */
+	/** Persists silently (no turn, nothing wakes); the next plain send is the wake.
+	 * On failure the record-changed sync replaces the optimistic append. */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
 		if (!this.readyRef) return;
 		const subject = pendingQuestionOf(this.nativeHistory());
@@ -1000,7 +862,7 @@ export class SessionModel {
 			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: localId() }];
 		});
 		try {
-			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
+			const res = await fetch(`/api/chats/${this.chatId}/dismiss`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ input: { type: "dismiss", toolCallId, answer } }),
@@ -1012,10 +874,8 @@ export class SessionModel {
 		}
 	}
 
-	/** The problem discard (practice sessions, owner 2026-10-04): the
-	 *  ask-style dismissal — the UI-only marker lands optimistically, then
-	 *  the SILENT route persists it (no turn, no wake). The composer
-	 *  returns; the conclude synthesis rides the user's next input. */
+	/** A UI-only marker persisted silently, like dismissQuestion; the conclude
+	 *  synthesis rides the user's next input. */
 	async dismissProblem(problemCallId: string): Promise<void> {
 		if (!this.readyRef) return;
 		this.invalidateCanonicalReads();
@@ -1023,7 +883,7 @@ export class SessionModel {
 			this.tail = [...this.tail, { ...newProblemDismissedMarker(problemCallId), id: localId() }];
 		});
 		try {
-			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
+			const res = await fetch(`/api/chats/${this.chatId}/dismiss`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ input: { type: "dismiss-problem", problemCallId } }),
@@ -1067,7 +927,6 @@ export class SessionModel {
 		}
 	}
 
-	/** Full snapshot swap (the idle settle sync — server canon). */
 	setMessages(record: LhMessage[], turnError?: string): void {
 		this.invalidateCanonicalReads();
 		this.replaceMessages(record, turnError);
@@ -1089,11 +948,8 @@ export class SessionModel {
 	}
 
 	/**
-	 * Append-only adoption (the mid-turn steer/artifact ground rule): swap
-	 * in the record — every current base message must still be present
-	 * (the server appends only) — keeping the live tail, minus entries the
-	 * record already carries by id and optimistic entries it has absorbed
-	 * (their server-stamped copies just landed; without this messages double).
+	 * Append-only adoption: every current base message must still be in the record.
+	 * Drops tail entries the record carries by id or has absorbed, or messages double.
 	 */
 	adoptRecord(record: LhMessage[]): void {
 		this.invalidateCanonicalReads();
@@ -1121,7 +977,6 @@ export class SessionModel {
 		}
 	}
 
-	/** The mount/sync continuation fold (native-messages.ts). */
 	static needsContinuation = needsContinuation;
 
 	clearError(): void {

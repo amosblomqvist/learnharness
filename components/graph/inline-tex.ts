@@ -2,8 +2,7 @@ import katex from "katex";
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** Plain text with `$…$` inline math, as HTML: text is escaped, math is
- *  KaTeX. An unmatched `$` and `\$` stay literal. */
+// Text outside math is HTML-escaped. An unmatched `$` and `\$` stay literal.
 export function texHtml(text: string): string {
 	let out = "";
 	let i = 0;
@@ -30,7 +29,6 @@ function findDollar(s: string, from: number): number {
 
 const unescapeDollar = (s: string) => s.replace(/\\\$/g, "$");
 
-/** The text with math markers removed, for search and accessible names. */
 export function texPlain(text: string): string {
 	return text.replace(/\\\$/g, "\u0000").replace(/\$/g, "").replace(/\u0000/g, "$");
 }

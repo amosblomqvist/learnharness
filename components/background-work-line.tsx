@@ -4,22 +4,15 @@ import { useCallback, useRef, useState } from "react";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useActivity, type ActivityFeed } from "@/components/activity-dock";
 import { workLabel } from "@/components/work-label";
-import { isBuiltinJobKind } from "@/src/core";
 
 type RunningWork = { id: string; label: string };
 
-/** Everything running right now, newest first, as plain-language lines. */
 export function runningWork(feed: ActivityFeed): RunningWork[] {
-	const jobs = feed.jobs.flatMap((j) => {
-		const kind = j.kind;
-		return j.status === "running" && isBuiltinJobKind(kind) ? [{ id: j.id, label: workLabel({ kind }) }] : [];
-	});
+	const jobs = feed.jobs.flatMap((j) => j.status === "running" ? [{ id: j.id, label: workLabel({ kind: j.kind }) }] : []);
 	const extractions = feed.extractions.map((e) => ({ id: e.id, label: workLabel({ kind: "extraction" }) }));
 	return [...jobs, ...extractions];
 }
 
-/** The status bar's left slot: one line while background work runs, nothing
- *  when idle. Clicking it lists everything running. */
 export function BackgroundWorkLine({ feed: feedProp }: { feed?: ActivityFeed }) {
 	const live = useActivity();
 	const work = runningWork(feedProp ?? live.feed);

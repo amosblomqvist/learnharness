@@ -1,4 +1,4 @@
-import type { PieceId, PieceStatus } from "../../core/runtime-status.ts";
+import type { PieceId } from "../../core/runtime-status.ts";
 export type { PieceId, PieceStatus } from "../../core/runtime-status.ts";
 import type { RuntimePaths } from "./paths.ts";
 import { PINS, TEX_PACKAGES } from "./pins.ts";
@@ -11,18 +11,12 @@ import { videoEnvPiece } from "./pieces/video-env.ts";
 import { whisperEnvPiece, whisperModelPiece } from "./pieces/whisper.ts";
 import { zonosEnvPiece, zonosModelPiece } from "./pieces/zonos.ts";
 
-/** What the runtime folder holds: each piece is one tool, pinned and verified. */
-
-/** What a piece's `install` gets from the engine. */
 export type InstallCtx = {
 	paths: RuntimePaths;
-	/** `staging/<id>`: the piece builds here and moves its result into place as its last step. */
+	// The piece builds here and moves its result into place as its last step.
 	stage: string;
 	signal: AbortSignal;
-	/** Downloads into `stage` (resuming a partial file), checks the SHA-256 and returns the file.
-	 *  `bytes` is the expected size, for progress. */
 	download(url: string, sha256: string, bytes: number): Promise<string>;
-	/** Runs a program with the runtime's environment; throws with stderr's last line. */
 	run(cmd: string, args: string[], o?: { cwd?: string }): Promise<void>;
 	progress(doneBytes: number): void;
 };
@@ -31,17 +25,13 @@ export type Piece = {
 	id: PieceId;
 	label: string;
 	version: string;
-	/** Expected size on the wire, for progress. */
 	bytes: number;
 	needs: PieceId[];
-	/** Whether `state.json` holds an older piece's entry that this piece's install still is
-	 *  (the whisper piece became whisper-env and whisper-model); verify still has to pass. */
-	legacy?(state: Record<string, unknown>): boolean;
 	install(ctx: InstallCtx): Promise<void>;
 	verify(p: RuntimePaths): Promise<boolean>;
 };
 
-/** How a failure reason names each piece: `Couldn't install {label}.` */
+// Used as `Couldn't install {label}.`
 export const REASON_LABELS: Record<PieceId, string> = {
 	tex: "LaTeX",
 	uv: "uv",
@@ -55,17 +45,9 @@ export const REASON_LABELS: Record<PieceId, string> = {
 	"zonos-model": "Voice clone model",
 };
 
-/** `state.json` as the pieces read it: a piece with no entry of its own whose older
- *  piece's entry it still is counts as installed at its version (no 1.6 GB download again). */
-export function withLegacyState(state: Record<string, unknown>, pieces: Piece[]): Record<string, unknown> {
-	const out = { ...state };
-	for (const p of pieces) if (out[p.id] === undefined && p.legacy?.(state)) out[p.id] = p.version;
-	return out;
-}
-
 export { PINS, TEX_PACKAGES } from "./pins.ts";
 
-/** The download order is fixed: TeX first, so practice PDFs work soonest. */
+// TeX first, so practice PDFs work soonest.
 export const PIECES: Piece[] = [
 	texPiece(PINS.tex, TEX_PACKAGES),
 	uvPiece(PINS.uv),

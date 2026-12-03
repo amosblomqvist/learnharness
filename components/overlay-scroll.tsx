@@ -3,20 +3,12 @@
 import { useCallback, useEffect, useRef, useState, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 
-/** How long the bar stays after the last scroll, before fading. */
 const LINGER_MS = 900;
 const MIN_THUMB = 24;
 
-/**
- * A scroller whose bar OVERLAYS its content instead of reserving a gutter
- * (owner, sidebar polish round): rows, rules and highlights run to the right
- * edge. The bar is thin and draggable, shown only while scrolling or while
- * the pointer is over the area, then fades. Native wheel/keyboard/touch
- * scrolling are untouched; only the native bar is hidden.
- */
+/** The bar overlays content instead of reserving a gutter, so rows run to the right edge. Native scrolling is untouched. */
 export function OverlayScrollArea({ scrollRef, areaClassName, className, children, ...props }: HTMLAttributes<HTMLDivElement> & {
 	scrollRef?: RefObject<HTMLDivElement | null>;
-	/** Classes for the positioned area around the scroller (margins). */
 	areaClassName?: string;
 }) {
 	const ownRef = useRef<HTMLDivElement | null>(null);

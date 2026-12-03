@@ -1,98 +1,43 @@
-/**
- * THE USER SETTINGS RECORD's shape + sanitizer (settings-storage wave,
- * 2026-09-19): one versioned, DELTA-shaped record at the data-dir seam
- * (config.SETTINGS_FILE) holding every non-secret product preference.
- *
- * DELTA SEMANTICS (owner decision, 2026-09-19): the record stores EXPLICIT
- * user choices only — ABSENT keys resolve to the factory defaults compiled
- * into this module (FACTORY_SETTINGS). MODELS are the exception (owner,
- * 2026-09-22 — BYOK all the way down): no factory pins exist, so an absent
- * model key resolves to EMPTY and the per-need gates refuse honestly. A
- * software update that ADDS a knob (new
- * tool, new role, new appearance field) therefore needs no migration: old
- * records simply lack the new keys. `version` is a PRIVATE schema counter
- * for BREAKING shape changes only (field renamed / meaning changed) —
- * unrelated to the app release version. Migrations live in the adapter
- * (src/store/settings.ts), not here.
- *
- * Sanitizer contract (mirrors render-settings.ts discipline): whatever
- * arrives from disk or the network passes through sanitizeUserSettings
- * before use — never trusted raw. Strict on known fields, PRESERVES
- * unknown keys verbatim (a newer record must never be destroyed by an
- * older app reading it). Invalid known values degrade gracefully:
- * out-of-range numbers CLAMP, wrong-typed/invalid fields DROP (resolve to
- * factory default), never throw. File-access policy is the exception:
- * malformed policy stays restricted/empty, never default-unrestricted.
- *
- * Browser-safe: pure logic + types only, no node imports. The resolved
- * (fully concrete) view lives in settings-resolution.ts.
- */
+// Absent keys resolve to FACTORY_SETTINGS, except models: there are no factory pins, so unset resolves empty.
+// Browser-safe: no node imports.
 
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
-import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import type { KeyAction } from "./keyboard.ts";
 
-/** The schema version this code understands. Bump ONLY for breaking shape
- *  changes (a field renamed/meaning changed); pure additions never bump. */
+// Bump only for breaking shape changes; added fields never bump.
 export const CURRENT_SETTINGS_VERSION = 1;
 
-/** The background-agent roles whose models the Agent settings expose.
- *  The conversation pair (prober/teacher) stays out — chat-controlled via
- *  the strong slot (one controller, the model picker). Tests pin the set. */
+// Prober/teacher stay out: the chat's model picker controls them.
 export const BACKGROUND_MODEL_ROLES = [
 	"researcher",
 	"demoBuilder",
 	"visualMaker",
 	"extractor",
 	"auditor",
-	// Side questions (#16): listed here for the schema-level override only
-	// (agent.models.sideQuestion). The role itself runs in the foreground,
-	// despite the list's name.
+	// Runs in the foreground; listed only for its agent.models override.
 	"sideQuestion",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
 
-/** A per-role model/thinking override — every field independent (absent
- *  field = that aspect falls back to config.ts's pin for the role). */
+// Each field is independent; an absent field falls back to the role's slot.
 export interface RoleModelOverride {
-	/** The model swap: both coordinates or neither (mirrors ChatSettings.model). */
 	model?: { provider: string; id: string };
-	/** The thinking budget swap. */
 	thinkingLevel?: ThinkingLevel;
 }
 
-// ─── Model slots (model slots wave, 2026-09-20) ──────────────────────────────
-
-/** The capability tiers a user can pin models into (owner-settled mapping):
- *  strong = prober + teacher (also the per-session default-teacher
- *  starting point); cheap = researcher, demo-builder, extractor, auditor,
-; vision = visual-maker + pdf-reader. Resolution per role:
- *  ROLE OVERRIDE → slot → factory pin. */
 export const MODEL_SLOTS = ["strong", "cheap", "vision"] as const;
 export type ModelSlotName = (typeof MODEL_SLOTS)[number];
 
-/** The DEFAULT thinking level for UNSET levels only (owner, 2026-09-22):
- *  a slot/override/chat that names a model but no thinking level resolves
- *  to the FIRST entry in this order that the model supports
- *  (getSupportedThinkingLevels); a non-reasoning model resolves "off"
- *  regardless (pi reports exactly ["off"]). EXPLICITLY set levels never
- *  consult this list — they clamp nearest via pi's native
- *  clampThinkingLevel on model switches.
- *
- *  Client surface (interlude, 2026-09-22): this constant lives in the CORE
- *  BARREL — the UI imports it to auto-populate a thinking level on a FRESH
- *  model pick (one source of truth, AUTH_KEYS precedent; per-model
- *  supportedLevels already reach the client via the catalog). The ordering
- *  has NO other client role: legacy unset records keep the runtime
- *  defaultThinkingLevel fallback at engine build. */
+// For unset levels only: the first entry the model supports. Explicit levels
+// never consult this; they clamp via pi's clampThinkingLevel on model switches.
 export const DEFAULT_THINKING_ORDER = [
 	"medium",
 	"low",
@@ -102,19 +47,20 @@ export const DEFAULT_THINKING_ORDER = [
 	"max",
 ] as const satisfies readonly ThinkingLevel[];
 
-/** The machine-readable NOT-CONFIGURED refusal envelope (owner, 2026-09-22):
- *  every per-need gate — the turn gate in chat-handler, a job spawn, a
- *  notes import — refuses with this exact shape. HTTP callers get 503 +
- *  this JSON; in-band consumers (the job record's error field) carry the
- *  human `error` line. `missing` names the slot TIER(S) the refused
- *  action needs and found unset. */
+export function defaultOrderLevel(supported: readonly ThinkingLevel[]): ThinkingLevel {
+	for (const level of DEFAULT_THINKING_ORDER) {
+		if (supported.includes(level)) return level;
+	}
+	return supported[0] ?? "off";
+}
+
+// Every per-need gate refuses with this shape; HTTP callers get 503 + this JSON.
 export const MODELS_NOT_CONFIGURED_CODE = "models_not_configured" as const;
 export interface ModelsNotConfigured {
-	/** Human-readable — safe to render as-is. */
+	/** Safe to render as-is. */
 	error: string;
-	/** The machine discriminator the client switches on. */
 	code: typeof MODELS_NOT_CONFIGURED_CODE;
-	/** Which slot tiers the refused action needs ("strong" | "cheap" | "vision"). */
+	/** Slot tiers the refused action needs and found unset. */
 	missing: ModelSlotName[];
 }
 export function modelsNotConfigured(missing: ModelSlotName[]): ModelsNotConfigured {
@@ -125,16 +71,10 @@ export function modelsNotConfigured(missing: ModelSlotName[]): ModelsNotConfigur
 	};
 }
 
-/** The refusal error text (BYOK, 2026-09-22): job/turn surfaces compose the
- *  record wording around this prefix; UI consumers detect refused work by
- *  it (info tone, not scary-error) — the envelope's home module owns the
- *  string so the writer and the matcher can never drift. */
+// The UI shows refused work as info, not an error, by matching this prefix.
 export function isModelsRefusal(error: string | undefined): boolean {
 	return !!error && error.startsWith(modelsNotConfigured([]).error);
 }
-/** The typed throw for in-process seams (extraction pipeline): callers
- *  catch it to skip honestly (trigger) or surface the 503 envelope
- *  (routes) instead of logging a failure. */
 export class ModelsNotConfiguredError extends Error {
 	readonly envelope: ModelsNotConfigured;
 	constructor(missing: ModelSlotName[]) {
@@ -144,26 +84,18 @@ export class ModelsNotConfiguredError extends Error {
 	}
 }
 
-/** The key-presence refusal (provider-key interlude, owner, 2026-09-25):
- * a PINNED model is not enough — its provider's key must be present, or
- * the action dies mid-stream masked to a generic error. Same envelope
- * family as modelsNotConfigured: HTTP callers get 503 + this JSON;
- * in-band consumers (the job record's error field) carry the human
- * `error` line. `provider` names whose key is gone; `slots` names the
- * slot tier(s) the refused action resolves to that provider. */
+// A pinned model is not enough: without its provider's key the action fails
+// mid-stream with a generic error, so gates refuse up front (503 + this JSON).
 export const PROVIDER_KEY_MISSING_CODE = "provider_key_missing" as const;
 export interface ProviderKeyMissing {
-	/** Human-readable — safe to render as-is. */
+	/** Safe to render as-is. */
 	error: string;
-	/** The machine discriminator the client switches on. */
 	code: typeof PROVIDER_KEY_MISSING_CODE;
-	/** The provider whose key is gone, e.g. "openrouter". */
 	provider: string;
-	/** Which slot tiers the refused action resolves to that provider. */
+	/** Slot tiers the refused action resolves to that provider. */
 	slots: ModelSlotName[];
 }
-/** The refusal wording's invariant tail — the matcher below keys on it
- * (the label prefix varies by provider). */
+// The matcher keys on this tail because the label prefix varies by provider.
 const PROVIDER_KEY_MISSING_TAIL = "key is set — add one in Settings → Keys";
 const CLAUDE_CODE_UNAVAILABLE = "Claude Code is unavailable. Enable and set it up in Settings → Providers.";
 export function providerKeyMissing(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
@@ -175,16 +107,9 @@ export function providerKeyMissing(provider: string, slots: ModelSlotName[]): Pr
 		slots,
 	};
 }
-/** The refusal error text (same discipline as isModelsRefusal): UI
- * consumers detect key-refused work by the wording (info tone, not
- * scary-error) — the envelope's home module owns the string so the
- * writer and the matcher can never drift. */
 export function isProviderKeyRefusal(error: string | undefined): boolean {
 	return !!error && (error.endsWith(PROVIDER_KEY_MISSING_TAIL) || error === CLAUDE_CODE_UNAVAILABLE);
 }
-/** The typed throw for in-process seams (extraction pipeline) — the
- * ProviderKeyMissing sibling of ModelsNotConfiguredError: callers catch
- * it to skip honestly (trigger) or surface the 503 envelope (routes). */
 export class ProviderKeyMissingError extends Error {
 	readonly envelope: ProviderKeyMissing;
 	constructor(provider: string, slots: ModelSlotName[]) {
@@ -197,87 +122,60 @@ export class ProviderKeyMissingError extends Error {
 
 export const CACHE_RETENTIONS = ["none", "short", "long"] as const satisfies readonly CacheRetention[];
 
-/** Stored model-slot preferences. A slot is configured only when model is
- * present; sanitized level-only records can be retained but resolve as unset.
- * A thinking level alone does not select an implicit fallback model. */
+// Configured only when model is present; a level-only slot resolves as unset.
 export interface ModelSlot {
-	/** Native Pi preference. Absent leaves Pi/environment behavior unchanged. */
+	/** Absent leaves Pi/environment behavior unchanged. */
 	cacheRetention?: CacheRetention;
-	/** Configured model coordinates; provider and id must be supplied together. */
 	model?: { provider: string; id: string };
-	/** Optional thinking level used with this slot's configured model. */
 	thinkingLevel?: ThinkingLevel;
 }
 
-/** The `models` settings section (owner decision 2026-09-20: a dedicated
- *  section — slots are engine-level choices, not one session's). All slots
- *  optional: an absent slot means every role of its tier runs whatever the
- *  deeper tiers of the chain resolve to (per-role override → factory pin). */
 export interface ModelsSettings {
 	strong?: ModelSlot;
 	cheap?: ModelSlot;
 	vision?: ModelSlot;
 }
 
-// ─── Custom OpenAI-compatible endpoint ───────────────────────────────────────
-// ONE user-configured OpenAI-compatible server (vLLM / Ollama / a proxy). It is
-// one more provider in the Keys list, keyed by a base URL instead of an env var.
-// NON-SECRET config only (base URL + discovered model ids); the API key is a
-// secret in the auth store, never here. Registered into pi-ai as a normal
-// provider (server/custom-provider.ts).
-
-/** Budget fallbacks only; custom endpoint pricing is unknown. */
+// Budget fallbacks only; custom endpoint pricing is unknown.
 export const CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW = 8192;
 export const CUSTOM_MODEL_DEFAULT_MAX_TOKENS = 4096;
 
-/** Custom budgets accept every positive integer, including small output caps. */
+// Custom budgets accept every positive integer, including small output caps.
 export const CUSTOM_MODEL_PIN_FLOOR = 1;
 
-/** One discovered custom model. `image`/`reasoning`/`context`/`maxTokens` are
- *  detected from the endpoint's /models metadata; anything it omits falls back
- *  to a default. */
+// Fields the endpoint's /models metadata omits fall back to defaults.
 export interface CustomModel {
 	id: string;
-	/** Accepts image input (Vision-capable). Default false (text-only). */
+	/** Absent = text-only. */
 	image?: boolean;
-	/** Accepts a reasoning effort (thinking). Default false → the only
-	 *  thinking level is "off", exactly like a non-reasoning built-in. */
+	/** Absent = the only thinking level is "off". */
 	reasoning?: boolean;
-	/** Context window in tokens, from the endpoint. Absent → the default. */
+	/** Tokens. */
 	context?: number;
-	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
 }
 
-/** A user pin for one custom model: it beats what the endpoint publishes
- *  (owner ruling — explicit user intent wins; a local server's number is
- *  often wrong or absent). Absent field = no pin. `reasoning` is tri-state:
- *  true declares reasoning support, false removes that declaration, absent
- *  uses discovery. This is NOT a backend execution/disable switch. */
+// User pins beat what the endpoint publishes (local servers often report wrong numbers).
+// `reasoning`: true declares support, false removes it, absent uses discovery.
 export interface CustomModelOverride {
 	context?: number;
 	maxTokens?: number;
 	reasoning?: boolean;
 }
 
-/** The single custom endpoint's stored config (delta section). */
+// Non-secret config only; the API key lives in the auth store.
 export interface CustomProviderSettings {
-	/** Server-owned random authorization nonce; never a credential hash. */
+	/** Server-owned random nonce; never a credential hash. */
 	credentialBindingId?: string;
-	/** Explicit authentication intent; never inferred from a saved key. */
+	/** Explicit intent; never inferred from a saved key. */
 	authMode?: "keyless" | "apiKey";
-	/** Normalized base URL (see normalizeBaseUrl). Empty/absent = not configured. */
+	/** Normalized by normalizeBaseUrl; absent = not configured. */
 	baseUrl?: string;
-	/** Models this endpoint offers: advertised ids merged with the typed
-	 *  manual ones (rewritten on connect; a failed probe keeps the same
-	 *  endpoint's last snapshot). */
+	/** Advertised ids merged with manual ones; a failed probe keeps the last snapshot. */
 	models?: CustomModel[];
-	/** User pins keyed by model id — pure user intent, never rewritten by
-	 *  discovery, pruned on connect to the ids that connect offers. */
+	/** Never rewritten by discovery; pruned on connect to the ids it offers. */
 	overrides?: Record<string, CustomModelOverride>;
-	/** Model ids the user typed by hand, for an endpoint that publishes no
-	 *  usable /models list. Kept apart from the snapshot so a reconnect can
-	 *  re-merge them after discovery refreshes. */
+	/** Kept apart from the snapshot so a reconnect can re-merge them. */
 	manualModels?: string[];
 }
 
@@ -287,8 +185,7 @@ export function parseModelIds(raw: unknown): string[] {
 	return [...new Set(ids)];
 }
 
-/** Canonical base-URL form (single source): trims, requires absolute http(s),
- *  drops trailing slashes. Returns "" for anything invalid ("not configured"). */
+// Returns "" (not configured) for anything invalid.
 export function normalizeBaseUrl(raw: string): string {
 	const value = raw.trim();
 	if (!value) return "";
@@ -303,26 +200,18 @@ export function normalizeBaseUrl(raw: string): string {
 	return url.toString().replace(/\/+$/, "");
 }
 
-/** THE single source of "is the custom endpoint usable?": a non-empty base URL.
- *  Key presence is deliberately excluded (keyless local servers are allowed). */
+// Key presence is deliberately excluded: keyless local servers are allowed.
 export function customProviderUsable(
 	cp: CustomProviderSettings | undefined,
 ): cp is CustomProviderSettings & { baseUrl: string } {
 	return Boolean(cp?.baseUrl);
 }
 
-/** First-run gate (model-slots wave, owner 2026-09-20): the app refuses
- *  to start chats until the user has actively picked all three slots —
- *  there ARE no defaults for 33 providers; a configured app is one whose
- *  models section carries a model in every slot. Thinking levels stay
- *  optional (absent = the resolved tier's budget). */
+// First-run gate: there are no default models, so chats wait until every slot has one.
 export function slotsConfigured(models: ModelsSettings | undefined): boolean {
 	return Boolean(models?.strong?.model && models?.cheap?.model && models?.vision?.model);
 }
 
-/** Which slot a role draws from (model slots wave, 2026-09-20). Includes the
- *  conversation pair and pdfReader (not BackgroundModelRoles — the slot
- *  tier spans every role; only background roles surface per-role overrides). */
 export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	prober: "strong",
 	teacher: "strong",
@@ -332,15 +221,13 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	auditor: "cheap",
 	visualMaker: "vision",
 	pdfReader: "vision",
-	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
+	sideQuestion: "strong",
 };
 
-/** The downloads the user can point at their own copy instead (Settings → Tools). */
+// Downloads the user can replace with their own copy (Settings → Tools).
 export const TOOL_ITEMS = ["latex", "videoPython", "ffmpeg", "voiceModel", "dictationPython", "dictationModel", "clonePython", "cloneModel"] as const;
 export type ToolItem = (typeof TOOL_ITEMS)[number];
-/** A Settings → Tools row (`GET /api/tools`): downloaded, your own copy (`ok`: its last check
- *  passed, else `problem`), or not set up; `feature` is what its Download requests, and
- *  `failure` why its download failed. */
+// `ok`/`problem`: the own copy's last check; `feature`: what its Download requests.
 export type ToolView = {
 	item: ToolItem;
 	label: string;
@@ -351,12 +238,11 @@ export type ToolView = {
 	problem?: string;
 	failure: string | null;
 };
-/** Each item pointed at the user's own copy: an absolute path (LaTeX: a TeX bin folder;
- *  the Pythons and ffmpeg: the program; the models: their folder). Absent = downloaded. */
+// Absolute paths (LaTeX: a TeX bin folder; Pythons and ffmpeg: the program; models: their folder).
+// Absent = downloaded.
 export type ToolsSettings = Partial<Record<ToolItem, string>>;
 
 export const isToolItem = (value: unknown): value is ToolItem => typeof value === "string" && (TOOL_ITEMS as readonly string[]).includes(value);
-/** An absolute path, never relative or `~`: what an own copy is saved as. */
 export const isAbsoluteToolPath = (value: unknown): value is string => typeof value === "string" && value.startsWith("/") && !value.includes("\0");
 
 function sanitizeTools(raw: Record<string, unknown>): ToolsSettings {
@@ -365,59 +251,35 @@ function sanitizeTools(raw: Record<string, unknown>): ToolsSettings {
 	return out;
 }
 
-/** One app-wide dictation preference, shared by every composer. */
 export interface DictationSettings {
 	language?: DictationLanguage;
 }
 
-/** Agent settings — everything about the non-conversation machinery. */
 export interface AgentSettings {
-	/** Maximum simultaneous background-worker model requests (default 8).
-	 *  Direct conversations bypass this limit. Positive safe integers only:
-	 *  no arbitrary ceiling, rounding, or clamping. */
+	/** Background-worker request cap; conversations bypass it. Positive safe integers, never clamped. */
 	workerRequestConcurrency?: number;
-	/** Background-role model/thinking overrides (absent role = config pin). */
 	models?: Partial<Record<BackgroundModelRole, RoleModelOverride>>;
-	/** Tool toggles keyed by tool id (absent key = enabled). User-level
-	 *  only — no per-chat override (owner decision 2026-09-19). */
+	/** Absent key = enabled. No per-chat override. */
 	tools?: Record<string, boolean>;
-	/** Search-engine preference (search wave, 2026-09-20). OPTIONAL by
-	 *  owner decision: setting a key auto-activates its engine — the user
-	 *  never chooses an engine to make search work. An explicit choice only
-	 *  pins the preference (e.g. when BOTH keys are present); the chosen
-	 *  engine must still have its key, else search is honestly unavailable.
-	 *  Absent + no key = unavailable (no silent fallback, no default). */
+	/** A key alone activates its engine; this only pins a preference, and the
+	 *  pinned engine still needs its key (no silent fallback). */
 	search?: { engine?: SearchEngineId };
-	/** Prober graph tools (wave 7, owner ruling 2026-09-23): read-only
-	 *  knowledge-graph views for the prober agent — a session list +
-	 *  per-session propositions with understanding levels. Its SUBJECT
-	 *  is the graph but its MECHANISM is agent capability (tool
-	 *  registration), so it lives here in its OWN subsection, not in the
-	 *  tool-toggles map. Absent = enabled (the toggle discipline); the
-	 *  effective gate composes graph.enabled AND this switch. */
+	/** Absent = enabled; effective only when graph.enabled is also on. */
 	graphTools?: { enabled?: boolean };
-	/** System-prompt override SWITCHES keyed by segment path (absent key =
-	 *  off). Switch-on requires the override file to exist (enforced by the
-	 *  route); the switch is explicit so users keep a file on disk but run
-	 *  the source default to compare (owner decision 2026-09-19). */
+	/** Absent key = off. Separate from file presence so a user can keep an
+	 *  override file but run the source default. */
 	prompts?: Record<string, boolean>;
-	/** Optional learner-source boundary, OFF when absent. ON with no folders
-	 *  refuses all learner-source reads. Paths are absolute or ~/ anchored;
-	 *  the current policy is read per new tool call/job start. Existing
-	 *  sensitive-location/credential denials always win, not a whole-data ban. */
+	/** Off when absent; on with no folders refuses all learner-source reads.
+	 *  Sensitive-location and credential denials always win. */
 	fileAccess?: FileAccessSettings;
 }
 
-/** Markdown-rendering knobs — the bare-bones set (owner decision). */
 export interface MdRenderingSettings {
-	/** Heading font weight (100–900, default 900). CSS resolves the nearest
-	 *  available weight of the chosen font — no font introspection needed. */
+	/** 100–900; CSS picks the nearest weight the font has. */
 	headingWeight?: number;
 }
 
-/** The collapsible blocks whose starting state Appearance → Start expanded
- *  sets (`expandByDefault` is the factory value) and whose chat shortcut
- *  flips every block of the kind for the page load. */
+// `expandByDefault` is each collapsible kind's factory starting state.
 export const DISCLOSURES = {
 	userThinking: { expandByDefault: true, action: "toggle-user-thinking", label: "Your thinking" },
 	why: { expandByDefault: false, action: "toggle-why", label: "Why explanations" },
@@ -427,41 +289,31 @@ export const DISCLOSURES = {
 export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
 
-/** Appearance settings — type, layout, markdown rendering. */
 export interface AppearanceSettings {
-	/** The main reading font (everything that is Source Sans 3 today), by
-	 *  name — user-chosen from installed fonts. null = Source Sans 3. */
+	/** null = Source Sans 3. */
 	fontFamily?: string | null;
-	/** Reading font size in px (12–24, default 16). Headings render as
-	 *  multiples of this, so one knob scales the document coherently. */
+	/** px, 12–24. Headings scale from it. */
 	proseFontSize?: number;
-	/** Permit normal font ligatures in code (including inline code and code editors). Default false; prose is unaffected. */
+	/** Code only; prose is unaffected. */
 	codeLigatures?: boolean;
-	/** Session names in CMU Serif (default true — today's look). */
+	/** Session names in CMU Serif. */
 	sessionNameSerif?: boolean;
-	/** Single-line monospace rows in the session sidebar. Default false. */
+	/** Single-line monospace rows in the session sidebar. */
 	compactSessionList?: boolean;
-	/** Session transcript maximum width in rem (TRANSCRIPT_WIDTH_MIN_REM–
-	 *  TRANSCRIPT_WIDTH_MAX_REM, even steps). Absent = Full (no cap). Caps
-	 *  everything in the transcript, centered; narrow windows keep the
-	 *  column's own margins. It is also the adapted question card's limit. */
+	/** rem, even steps within the TRANSCRIPT_WIDTH bounds; absent = Full (no cap).
+	 *  Also caps the adapted question card. */
 	transcriptMaxWidth?: number;
-	/** Native questions adapt the bottom region's width/layout while
-	 *  expanded (wide content; question/answers side by side). Default true. */
+	/** Expanded native questions widen the bottom region (question and answers side by side). */
 	adaptiveQuestions?: boolean;
 	mdRendering?: MdRenderingSettings;
-	/** Which DISCLOSURES kinds start expanded; an absent kind takes its
-	 *  factory value. */
 	expandByDefault?: Partial<Record<DisclosureKind, boolean>>;
 }
 
-/** Transcript width bounds (rem). The minimum is the default composer
- *  width; the slider's top step before Full is the maximum. */
+// rem. The minimum is the default composer width.
 export const TRANSCRIPT_WIDTH_MIN_REM = 46;
 export const TRANSCRIPT_WIDTH_MAX_REM = 120;
-export const TRANSCRIPT_WIDTH_STEP_REM = 2;
+const TRANSCRIPT_WIDTH_STEP_REM = 2;
 
-/** A valid stored transcript width: an even integer rem inside the bounds. */
 export function isTranscriptMaxWidth(value: unknown): value is number {
 	return (
 		typeof value === "number" &&
@@ -472,62 +324,29 @@ export function isTranscriptMaxWidth(value: unknown): value is number {
 	);
 }
 
-/** Knowledge-graph settings — a strict dependency ladder (owner decision
- *  2026-09-19): graph → embedding → clustering → labeling, each rung only
- *  meaningful when its parent is on (the UI grays dependents out; stored
- *  values persist but resolve inert). All default true. */
 export interface GraphSettings {
-	/** MASTER (and, since wave 7, ONLY): off = no extraction, no auditor.
-	 *  The wave-7 collapse (owner ruling 2026-09-23) deleted the three
-	 *  subordinate rungs — embedding/clustering/labeling — and the BYOK
-	 *  embeddingModel: clustering is the free birth-session partition
-	 *  derived on read (core/session-clusters.ts), labels ARE session
-	 *  names, and the prober graph tools read the ledgers directly — there
-	 *  is nothing left to configure. Data stays stored either way. */
+	/** Off = no extraction and no auditor; stored data is kept. */
 	enabled?: boolean;
-	/** GRAPH RENDERING (owner, 2026-10-06 — the release graph-controls
-	 *  round): gates ONLY the home's main view. Off = the home shows the
-	 *  chains view instead of the canvas; the ledgers, the extraction
-	 *  pipeline, and every write path are untouched — this is a display
-	 *  switch, not a data switch (the extraction master above is the
-	 *  data switch). Default on. */
+	/** Display only: off shows the chains view instead of the canvas. */
 	rendering?: boolean;
 }
 
-/**
- * COMPACTION (owner round 14, 2026-10-05): the context-fitting mechanic's
- * user-facing controls: the trigger threshold and opt-in reasoning accounting.
- * The effective trigger is min(this, model contextWindow − 16k reserve)
- * (owner ruling: on big models the setting rules; on small ones the
- * window rules before the provider overflows).
- *
- * FACTORY DEFAULT 150_000 (owner ruling).
- *
- * FLOOR 32_000 (implementer's call, the chunk-budget discipline): below
- * the kept tail (20k) + a summary the chat would re-compact every turn —
- * a burn, not a preference. NO CEILING: a huge threshold just means "fit
- * everything" until the window rule binds.
- */
+// Effective trigger: min(thresholdTokens, model context window − 16k reserve).
 export interface CompactionSettings {
 	thresholdTokens?: number;
-	/** Use saved output usage for replayable same-model Responses reasoning.
-	 *  Absent = false: preserve the original readable-content heuristic. */
+	/** Count saved output usage for replayable same-model Responses reasoning. */
 	includeReasoning?: boolean;
 }
 
-/** THE record. Every section optional (delta); unknown top-level keys are
- *  preserved verbatim by the sanitizer (forward-compat with newer records). */
 export interface UserSettings {
 	version: number;
 	dictation?: DictationSettings;
-	/** Downloads pointed at the user's own copies (written only after their check passes). */
+	/** Written only after each copy's check passes. */
 	tools?: ToolsSettings;
-	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
+	/** Explicit opt-in; absent or invalid = off. */
 	claudeCode?: { enabled?: boolean };
 	agent?: AgentSettings;
-	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
-	/** The custom OpenAI-compatible endpoint (non-secret config only). */
 	customProvider?: CustomProviderSettings;
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
@@ -535,11 +354,8 @@ export interface UserSettings {
 	[key: string]: unknown;
 }
 
-/** Factory defaults for everything core can pin (owner decisions
- *  2026-09-19). NO factory models exist anywhere (owner, 2026-09-22 — BYOK
- *  all the way down): the chat section and every slot stay empty until the
- *  user picks, and the per-need gates refuse honestly; tools default on;
- *  prompts default off — hence their absence here. */
+// No factory models: slots stay empty until the user picks. Tools default on
+// and prompt overrides off, hence their absence here.
 export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
@@ -583,8 +399,6 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
-// ─── Sanitizer ─────────────────────────────────────────────────────────────
-
 const PROSE_FONT_MIN = 12;
 const PROSE_FONT_MAX = 24;
 
@@ -625,9 +439,6 @@ function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	return Object.keys(out).length ? out : undefined;
 }
 
-/** The models section (model slots wave, 2026-09-20): each slot keeps
- *  only well-formed parts — the same shape rules as a role override, so a
- *  stale client can't park junk in a slot. */
 function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 	const out: ModelsSettings = {};
 	for (const slot of MODEL_SLOTS) {
@@ -642,12 +453,10 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 	return out;
 }
 
-/** A positive integer, or undefined — keeps only meaningful token counts. */
 function positiveInt(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/** One pin, clamped up to the floor (clamp-never-reject on read). */
 function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const rec = raw as Record<string, unknown>;
@@ -660,9 +469,8 @@ function sanitizeCustomModelOverride(raw: unknown): CustomModelOverride | undefi
 	return Object.keys(out).length ? out : undefined;
 }
 
-/** THE pins map + THE prune law: well-formed entries only, ids trimmed, and
- *  when `liveIds` is given every entry for a model the endpoint no longer
- *  advertises drops. POST passes the discovered ids, PATCH the stored list. */
+// With `liveIds`, pins for models the endpoint no longer offers drop.
+// POST passes the discovered ids, PATCH the stored list.
 export function sanitizeCustomModelOverrides(
 	raw: unknown,
 	liveIds?: Iterable<string>,
@@ -679,9 +487,6 @@ export function sanitizeCustomModelOverrides(
 	return out;
 }
 
-/** The customProvider section: normalized base URL (invalid → dropped) and
- *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
 	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
@@ -745,24 +550,18 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 	if (tools) out.tools = tools;
 	const prompts = sanitizeBooleanMap(raw.prompts);
 	if (prompts) out.prompts = prompts;
-	// Search preference: lenient read side (an unknown engine id drops;
-	// the write side's parser is strict — a stale client can't brick the
-	// record, it just loses the pin and auto-detection resumes).
+	// Lenient on read (an unknown engine drops) so a stale record can't brick settings;
+	// the write parser is strict.
 	if (raw.search !== null && typeof raw.search === "object" && !Array.isArray(raw.search)) {
 		const engine = (raw.search as Record<string, unknown>).engine;
 		if (isSearchEngineId(engine)) out.search = { engine };
 	}
-	// Prober graph tools (wave 7): its own agent-section subsection —
-	// lenient read side (a bad shape drops the key and the default ON
-	// resumes; the write side's parser is strict).
 	if (raw.graphTools !== null && typeof raw.graphTools === "object" && !Array.isArray(raw.graphTools)) {
 		const enabled = (raw.graphTools as Record<string, unknown>).enabled;
 		if (enabled === undefined) out.graphTools = {};
 		else if (typeof enabled === "boolean") out.graphTools = { enabled };
 	}
-	// Never drop a malformed access policy into the unrestricted default.
-	// The strict store reader separately reports its configuration error;
-	// this safe view also preserves the boundary during unrelated UI writes.
+	// A malformed access policy must never fall back to the unrestricted default.
 	if (raw.fileAccess !== undefined) {
 		const parsed = parseFileAccessSettings(raw.fileAccess);
 		out.fileAccess = parsed.ok ? parsed.settings : { restricted: true, folders: [] };
@@ -782,9 +581,6 @@ function sanitizeMdRendering(raw: unknown): MdRenderingSettings {
 
 function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	const out: AppearanceSettings = {};
-	// The removed theme feature's keys (theme/background/colors, and the
-	// older mode/lightBackground) are no longer read — dropped here like
-	// the graph's dead rungs; the next appearance write flushes them.
 	if (raw.fontFamily !== undefined) {
 		out.fontFamily = typeof raw.fontFamily === "string" && raw.fontFamily.trim() ? raw.fontFamily : null;
 	}
@@ -815,16 +611,6 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 }
 
 function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
-	// Wave 7 collapse (owner ruling 2026-09-23): the section is the master
-	// switch ONLY. The dead rungs' keys (embedding/clustering/labeling/
-	// embeddingModel) in existing records are simply UNREAD and DROPPED by
-	// this reconstruction — the migration story: the next graph-section
-	// write (PUT is replace-whole) persists the collapsed shape, and no
-	// active code ever looks at the stale fields.
-	//
-	// extractionChunkTokens (the token-budget trigger, 2026-09-24 →
-	// 2026-11-30): gone — the graph follows the lesson plan now. Old
-	// records' key is unread and dropped here, like the wave-7 rungs.
 	const out: GraphSettings = {};
 	const enabled = boolOrDrop(raw.enabled);
 	if (enabled !== undefined) out.enabled = enabled;
@@ -833,10 +619,7 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	return out;
 }
 
-/** clamp-never-reject (the sanitizer's discipline): a finite positive
- *  number floors to COMPACTION_THRESHOLD_FLOOR, anything else drops (the
- *  factory default resolves at read time). Exported for the PUT parser's
- *  reject-with-rationale (the graph chunk-budget precedent). */
+// Below the kept 20k tail plus a summary, a chat would re-compact every turn.
 export const COMPACTION_THRESHOLD_FLOOR = 32_000;
 
 function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
@@ -850,12 +633,8 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	return out;
 }
 
-/**
- * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
- * known fields validated strictly (invalid ones drop/clamp per module doc),
- * UNKNOWN KEYS PRESERVED VERBATIM (a newer record must survive an older
- * app). Never throws. Non-objects → null.
- */
+// Never throws: invalid known fields drop or clamp. Unknown keys are kept so an
+// older app never destroys a newer record.
 export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const r = raw as Record<string, unknown>;
@@ -897,11 +676,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
 	}
-	// Unknown top-level keys ride along untouched (forward-compat). One
-	// known-DEAD key is stripped instead of riding: `chat` (the old
-	// default-settings section) died with per-session models (owner,
-	// 2026-09-28) — a fossil copy on disk must never resurrect through
-	// reads (and any later write flushes it from the file for good).
+	// The retired `chat` section is stripped so a stale copy on disk can't resurface.
 	for (const [key, value] of Object.entries(r)) {
 		if (key === "chat") continue;
 		if (!(key in out)) out[key] = value;

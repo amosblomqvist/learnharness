@@ -31,12 +31,3 @@ In labelled answer/Why reveals, only the first direct paragraph is inline with i
 ## Historical answers
 
 `answerForPresentation` joins display fields to original calls without rewriting answer facts. Labels bind through unambiguous selected values, exact/source-recovered labels, or the uniquely remaining pair in a complete bijection. Ambiguous rows keep saved snapshots. Order, indices, values, verdicts, confidence, learner text, and dismissals remain intact. No migration is performed.
-
-## Verification
-
-- `tests/content-recovery.test.ts`: recovery/preservation, code, rows, and comments.
-- `tests/escaped-code-recovery.test.tsx`: encoding profiles, exact code-copy contents, native literals/math, previews, and pending → saved/answered source preservation.
-- `tests/tool-content-presentation.test.tsx`: synthetic corpus, historical joins, ambiguity.
-- `tests/tool-content-interaction.test.tsx`: selection/submission/persistence/reveal and paragraphs.
-
-Corpus collection and larger diagnostic runs are not prerequisites for unit tests. The Markdown, card, practice, shape, and grading suites remain relevant.

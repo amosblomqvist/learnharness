@@ -11,8 +11,6 @@ import { SettingsGroup, SettingsRow } from "./controls";
 
 const quiet = "rounded-sm border border-border px-2.5 py-1 font-ui text-xs text-foreground transition-colors hover:bg-jlt-hover disabled:opacity-40";
 
-/** Settings → Knowledge graph: import notes, and every source with its
- *  claim count and a Delete. */
 export function GraphSourcesGroups() {
 	const { snapshot } = useGraphSnapshot();
 	const { directory } = useSourceDirectory(true);

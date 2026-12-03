@@ -1,23 +1,4 @@
-/**
- * Keyboard shortcuts (shortcut wave, 2026-09-17) — the single source of truth
- * for every app action that has a binding. This module is PURE (no React, no
- * window access at module scope beyond the guarded helpers) so it can render
- * a cheat sheet, match events, and — at the settings milestone — drive a
- * user-editable key map without touching any component.
- *
- * Design (owner-approved plan):
- * - Tab is DEAD: browser tab-focus navigation is abandoned entirely. Tab
- *   does nothing; Shift+Tab alone cycles the thinking level.
- * - Esc is a layered dismiss: topmost popover (each popover stopPropagation's
- *   its own Esc) → dictation stop → abort in-flight turn.
- * - The key map persists overrides in localStorage (`lh:keymap`, overrides
- *   only) merged over DEFAULT_BINDINGS — the settings wave adds the editor.
- *
- * Binding strings are normalized, cross-platform:
- *   "mod+d"    — mod = ⌘ on macOS, Ctrl elsewhere (both are accepted live)
- *   "shift+tab", "alt+arrowdown", "mod+shift+f", "?", "f2", "escape"
- * Order is fixed: mod, alt, shift, then the key.
- */
+// Binding strings put modifiers in a fixed order (mod, alt, shift, then the key); mod is ⌘ on macOS, Ctrl elsewhere.
 
 export type KeyAction =
 	| "toggle-dictation"
@@ -45,20 +26,16 @@ export type KeyAction =
 	| "next-part"
 	| "toggle-outline";
 
-/** Where the cheat sheet groups an action (display only — dispatch is
- *  global; a seam that isn't mounted simply no-ops). */
+/** Cheat-sheet grouping only; dispatch is global and an unmounted surface no-ops. */
 export type KeyScope = "global" | "chat" | "graph";
 
 export interface KeyActionDef {
 	id: KeyAction;
-	/** Cheat-sheet label. */
 	label: string;
 	scope: KeyScope;
-	/** "" = unbound until the user assigns a key in Settings → Keyboard. */
+	/** "" means unbound until the user assigns a key. */
 	binding: string;
-	/** Display-only (cheat sheet) — contextual keys a SURFACE owns (the
-	 *  question dock's row machine); never dispatched from the registry,
-	 *  so they can't leak to pages where the surface isn't mounted. */
+	/** Owned by a surface and never dispatched from the registry, so the keys can't leak to other pages. */
 	displayOnly?: boolean;
 }
 
@@ -70,10 +47,6 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
 	
-	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
-	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
-	// walk the filtered list, Enter opens (first match when nothing
-	// walked) — see sidebar.tsx's search input.)
 	{ id: "jump-graph", label: "Knowledge graph", scope: "global", binding: "mod+g" },
 	{ id: "toggle-fields-panel", label: "Toggle fields panel", scope: "graph", binding: "mod+shift+f" },
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
@@ -83,24 +56,14 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "" },
 	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
-	// Lesson pages (2026-12-02): flip between the lesson's parts and show
-	// or hide the outline. ⌘[ is the browser's Back, so the dispatcher
-	// claims both chords.
+	// ⌘[ is the browser's Back, so the dispatcher claims both chords.
 	{ id: "previous-part", label: "Previous part of the lesson", scope: "chat", binding: "mod+[" },
 	{ id: "next-part", label: "Next part of the lesson", scope: "chat", binding: "mod+]" },
 	{ id: "toggle-outline", label: "Show or hide the lesson outline", scope: "chat", binding: "mod+shift+o" },
-	// Mod+F is surface-scoped: graph node search and session text Find share
-	// one action/binding. Only the currently mounted surface listens.
+	// Graph node search and session Find share this binding; only the mounted surface listens.
 	{ id: "find", label: "Find", scope: "global", binding: "mod+f" },
 	{ id: "cheat-sheet", label: "Shortcut cheat sheet", scope: "global", binding: "?" },
-	// The question dock's row machine (wave B) — displayOnly: the dock owns
-	// the keys while a question is expanded; the registry never dispatches
-	// them, so bare arrows stay free everywhere else.
 	{ id: "question-focus", label: "Question · focus thinking ↔ rows", scope: "chat", binding: "tab", displayOnly: true },
-	// (The model-menu entries — "walk results" ↑/↓, "pick result" ↵ — were
-	// REMOVED, owner 2026-10-10: obvious in-field menu navigation, never
-	// dispatched, never rebindable — not settings material. The menu's own
-	// arrow machine (menu-shell.tsx) is unchanged.)
 	{ id: "question-next-row", label: "Question · next row", scope: "chat", binding: "arrowdown", displayOnly: true },
 	{ id: "question-prev-row", label: "Question · previous row", scope: "chat", binding: "arrowup", displayOnly: true },
 	{ id: "question-pick-row", label: "Question · pick row", scope: "chat", binding: "space", displayOnly: true },
@@ -112,9 +75,6 @@ export type KeymapOverrides = Partial<Record<KeymapAction, string>>;
 export const KEYMAP_CHANGED_EVENT = "lh:keymap-changed";
 const STORAGE_KEY = "lh:keymap";
 
-/** localStorage overrides ({actionId: binding}) — read once per module
- *  instance; the settings editor will write this key. Guarded: SSR and a
- *  corrupt/absent store both fall back to defaults. */
 export function loadOverrides(): KeymapOverrides {
 	if (typeof window === "undefined") return {};
 	try {
@@ -128,9 +88,6 @@ export function loadOverrides(): KeymapOverrides {
 	return {};
 }
 
-/** Write the full overrides map ({actionId: binding}) — the settings
- *  editor's rebind/reset persistence. Guarded: SSR no-ops. An empty
- *  map clears the store entirely (all-defaults). */
 export function saveOverrides(overrides: KeymapOverrides): void {
 	if (typeof window === "undefined") return;
 	try {
@@ -142,24 +99,21 @@ export function saveOverrides(overrides: KeymapOverrides): void {
 	window.dispatchEvent?.(new window.Event(KEYMAP_CHANGED_EVENT));
 }
 
-/** The live key map: defaults with user overrides applied. */
 export function effectiveKeymap(): Map<string, KeyAction> {
 	const overrides = loadOverrides();
 	const map = new Map<string, KeyAction>();
 	for (const def of KEYBOARD_ACTIONS) {
-		if (def.displayOnly) continue; // surface-owned, never dispatched
+		if (def.displayOnly) continue;
 		const binding = overrides[def.id] ?? def.binding;
 		if (typeof binding === "string" && binding) map.set(binding, def.id);
 	}
 	return map;
 }
 
-/** Which action a normalized binding fires, if any (override-aware). */
 export function actionForBinding(binding: string): KeyAction | undefined {
 	return effectiveKeymap().get(binding);
 }
 
-/** The effective (override-aware) binding for one action — display use. */
 export function bindingForAction(id: KeyAction): string {
 	const overrides = loadOverrides();
 	const def = KEYBOARD_ACTIONS.find((a) => a.id === id);
@@ -167,20 +121,11 @@ export function bindingForAction(id: KeyAction): string {
 	return overrides[id] ?? def.binding;
 }
 
-/**
- * Normalize a KeyboardEvent to a canonical binding string. Rules:
- * - mod matches BOTH meta (⌘) and ctrl — Ctrl+K works on a Mac keyboard too.
- * - a printable key ("?") bakes its shift in: "shift+/?" collapses to "?".
- * - with mod or alt held, a single non-ASCII character falls back to its
- *   physical A–Z/comma position (Russian Ctrl+"л" → mod+k). ASCII characters
- *   keep following `key`, including AZERTY/Dvorak mappings.
- */
+/** mod matches both ⌘ and Ctrl. With mod or alt held, a non-ASCII character falls back to its physical
+ *  key (Russian Ctrl+"л" → mod+k); ASCII keeps following `key`, so AZERTY/Dvorak mappings hold. */
 export function eventBinding(e: KeyboardEvent): string {
 	const mod = e.metaKey || e.ctrlKey;
-	// A bare printable key bakes its shift into the character ("?" not
-	// "shift+/"), so it returns alone. With a real modifier riding along,
-	// shift is explicit (⌘⇧F = "mod+shift+f"); non-printable keys (Tab,
-	// arrows) always keep their shift (Shift+Tab = "shift+tab").
+	// A bare printable key bakes its shift into the character: "?", not "shift+/".
 	if (e.key.length === 1 && !mod && !e.altKey) return e.key.toLowerCase();
 	const mods: string[] = [];
 	if (mod) mods.push("mod");
@@ -189,9 +134,6 @@ export function eventBinding(e: KeyboardEvent): string {
 	return [...mods, modifiedKey(e)].join("+");
 }
 
-/** The key part of a modified binding. A non-ASCII `key` (the layout's own
- *  letter) falls back to `code` — KeyK → "k", Comma → "," — the only keys the
- *  registry binds by character. */
 function modifiedKey(e: KeyboardEvent): string {
 	const key = e.key.toLowerCase();
 	// Inspect the reported character: lowercasing can expand it (İ → i̇).
@@ -201,21 +143,11 @@ function modifiedKey(e: KeyboardEvent): string {
 	return letter?.[1] ? letter[1].toLowerCase() : key;
 }
 
-/** The window event name a registry action dispatches/answers on —
- *  the ONE spelling shared by the dispatcher (keyboard-shortcuts) and
- *  every surface listener. Born from the ⌘B bug (owner interlude
- *  2026-09-25): the sidebar listened on the pre-convention name
- *  "lh:toggle-sidebar" while the dispatcher sent "lh:kbd-toggle-sidebar",
- *  so ⌘B silently did nothing. With both sides composing through this
- *  helper the mismatch is structurally impossible.
- */
+/** Dispatcher and listeners both build event names here, so they can't drift apart. */
 export function kbdEventForAction(action: KeyAction): string {
 	return `lh:kbd-${action}`;
 }
 
-/** True when the event lands in a typing surface (input, textarea, or a
- *  contentEditable). In one, only mod/alt combos (and Tab, which types
- *  nothing) may fire — bare keys belong to the field (typing, caret). */
 export function isTypingSurface(e: KeyboardEvent): boolean {
 	const target = e.target as HTMLElement | null;
 	if (!target) return false;
@@ -224,7 +156,6 @@ export function isTypingSurface(e: KeyboardEvent): boolean {
 	return target.isContentEditable;
 }
 
-/** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */
 export const IS_MAC =
 	typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
 
@@ -244,10 +175,9 @@ const KEY_GLYPH: Record<string, string> = {
 	" ": "Space",
 };
 
-/** Format a binding for display: "mod+shift+f" → "⌘⇧F". */
 export function formatBinding(binding: string): string {
 	const parts = binding.split("+");
-	const key = parts.pop()!; // last part is always the key
+	const key = parts.pop()!;
 	const glyphs: string[] = [];
 	for (const part of parts) {
 		if (part === "mod") glyphs.push(MOD_GLYPH);

@@ -1,75 +1,41 @@
-/**
- * ADAPTIVE QUESTION LAYOUT (owner-approved plan, session-appearance-layout).
- *
- * While a native question is expanded and "Adapt question layout" is on,
- * the bottom region may widen beyond the default composer width:
- *
- * - STACKED (every native question): the card is the larger of the default
- *   width and its widest content that cannot wrap (code lines, display math,
- *   long words), capped at the transcript width.
- * - TWO COLUMNS (questions with options only): question on the left,
- *   options + confidence on the right, "Your thinking" full width below.
- *   Trigger: at the default stacked width the question part is at least as
- *   tall as the answer part. Fit: both column minimums side by side within
- *   the transcript width. Each column is at least 23rem (or its unbreakable
- *   content) and at most 70ch (raised by unbreakable content and by the
- *   natural width of diagrams/images). Widths: find the lowest card height
- *   reachable, then narrow each column as far as it can go at that height.
- *
- * Diagrams/images count as shrinkable: their natural width is a PREFERRED
- * minimum. When a question diagram cannot keep its natural width beside the
- * answer column, the question column takes all the remaining width (the
- * answer column stays at its minimum) so the diagram shrinks only as far as
- * it must.
- *
- * The solver below is pure (heights come from a callback) so it can be
- * tested without a browser; the DOM probe measures cloned content off-screen
- * so the live dock never reflows during the search. Nothing here runs on
- * typing: callers recompute only on question/content/width/settings change.
- */
+// Stacked: the card widens to its widest unbreakable content, capped at the transcript.
+// Two columns (options only), when the question is at least as tall as the answer:
+// each column 23rem..70ch, picking the lowest card height, then the narrowest widths.
+// Heights come from a callback so the solver stays testable without a browser.
 
-/** One column's measured constraints (px, padding and borders included). */
+/** px, padding and borders included. */
 export interface ColumnSpec {
-	/** Hard floor: max(23rem, widest unbreakable content). */
+	// max(23rem, widest unbreakable content).
 	min: number;
-	/** Preferred floor: also covers diagram/image natural width. */
+	// Also covers diagram/image natural width.
 	preferredMin: number;
-	/** Useful maximum: max(70ch, unbreakable, media natural) incl. padding. */
+	// max(70ch, unbreakable, media natural) incl. padding.
 	max: number;
-	/** Column height at a width (px). */
 	height(width: number): number;
-	/** The widths whose heights were measured (ascending, from `min`, with
-	 *  `preferredMin` and `max`). When present the solver chooses only
-	 *  among them, so every height it compares is a measured one. */
+	// When present the solver chooses only among these, so every height it compares was measured.
 	widths?: readonly number[];
 }
 
-/** `binding`: the available width limited the result (a wider budget could
- *  change it). */
+/** `binding`: a wider budget could change the result. */
 export type QuestionLayout =
 	| { kind: "stacked"; width: number; binding: boolean }
 	| { kind: "columns"; question: number; answer: number; width: number; height: number; binding: boolean };
 
-/** Heights within this many px count as equal (sub-pixel rounding). */
+// Sub-pixel rounding.
 const HEIGHT_TOLERANCE = 1;
-/** Width search granularity (px): coarse steps keep the evaluations few. */
+// px; coarse steps keep the evaluations few.
 export const WIDTH_STEP = 16;
 
-/** The stacked card width: never below the default, widened to fit
- *  unbreakable content, never beyond the available width (unless the
- *  available width is itself below the default — the container's own
- *  w-full shrink handles narrow windows). */
+// Below the default only when the window itself is; the container's w-full handles that.
 export function stackedWidth(base: number, need: number, available: number): number {
 	return Math.max(base, Math.min(Math.max(base, need), available));
 }
 
-/** Two-column trigger: question part at least as tall as the answer part,
- *  both measured at the default stacked width. */
+// Both heights are measured at the default stacked width.
 export function twoColumnTriggered(questionHeight: number, answerHeight: number): boolean {
 	return questionHeight + HEIGHT_TOLERANCE >= answerHeight;
 }
 
-/** Ascending widths from min to max at WIDTH_STEP, max included. */
 export function widthGrid(min: number, max: number, step = WIDTH_STEP): number[] {
 	const lo = Math.ceil(min);
 	const hi = Math.max(lo, Math.floor(max));
@@ -79,7 +45,7 @@ export function widthGrid(min: number, max: number, step = WIDTH_STEP): number[]
 	return out;
 }
 
-/** First index in [lo, hi] where pred holds (pred monotone false→true); hi + 1 if none. */
+// pred must be monotone false→true; returns hi + 1 if none.
 function firstTrue(lo: number, hi: number, pred: (i: number) => boolean): number {
 	let a = lo;
 	let b = hi + 1;
@@ -91,11 +57,8 @@ function firstTrue(lo: number, hi: number, pred: (i: number) => boolean): number
 	return a;
 }
 
-/**
- * Column heights never grow when a column widens (wrapping only loosens),
- * so the search is binary rather than exhaustive: each height evaluation is
- * a real layout of the probe, and resizes must stay cheap.
- */
+// Heights never grow as a column widens, so binary search suffices; each
+// evaluation is a real probe layout and resizes must stay cheap.
 function solveWithFloors(q: ColumnSpec, a: ColumnSpec, qMin: number, aMin: number, available: number, step: number) {
 	if (qMin + aMin > available + 0.5) return null;
 	const qMax = Math.max(qMin, Math.min(Math.max(q.max, qMin), available - aMin));
@@ -109,32 +72,25 @@ function solveWithFloors(q: ColumnSpec, a: ColumnSpec, qMin: number, aMin: numbe
 	const aMemo = new Map<number, number>();
 	const qh = (i: number) => { let h = qMemo.get(i); if (h === undefined) qMemo.set(i, (h = q.height(qs[i]!))); return h; };
 	const ah = (j: number) => { let h = aMemo.get(j); if (h === undefined) aMemo.set(j, (h = a.height(as[j]!))); return h; };
-	// The widest answer width the budget leaves beside question width i.
 	const aFor = (i: number) => firstTrue(0, as.length - 1, (j) => as[j]! > available - qs[i]! + 0.5) - 1;
 	// Question widths that leave room for at least the answer floor.
 	const iLast = firstTrue(0, qs.length - 1, (i) => aFor(i) < 0) - 1;
 	if (iLast < 0) return null;
-	// 1. The lowest card height: the question side shrinks as it widens, the
-	// answer side (given the remaining budget) grows — the optimum is at
-	// their crossing, or the neighbour just before it.
+		// The question side shrinks as it widens while the answer side (given the
+		// remaining budget) grows, so the lowest height is at their crossing.
 	const cost = (i: number) => Math.max(qh(i), ah(aFor(i)));
 	const cross = firstTrue(0, iLast, (i) => qh(i) <= ah(aFor(i)));
 	let best = Infinity;
 	for (const i of [cross - 1, cross]) if (i >= 0 && i <= iLast) best = Math.min(best, cost(i));
-	// 2. Narrow each column as far as it can go while fitting that height.
-	// The optimal pair already satisfies both, so the narrowest qualifying
-	// widths are no wider than it and still fit the budget.
+		// Then narrow each column as far as it can go at that height.
 	const qi = firstTrue(0, qs.length - 1, (i) => qh(i) <= best + HEIGHT_TOLERANCE);
 	const aj = firstTrue(0, as.length - 1, (j) => ah(j) <= best + HEIGHT_TOLERANCE);
-	// Unbound: both columns reached their useful maximum within the budget.
 	const binding = Math.max(q.max, qMin) + Math.max(a.max, aMin) > available + 0.5;
 	return { question: qs[qi]!, answer: as[aj]!, height: best, binding };
 }
 
-/** Two-column widths, or null when the columns cannot fit side by side.
- *  Preferred floors (media at natural width) first. A question diagram that
- *  cannot keep its natural width beside the answer column takes all the
- *  remaining width (answer at its minimum). Hard floors last. */
+// Tries preferred floors (media at natural width) first. A diagram that can't keep its
+// natural width takes all the remaining width so it shrinks only as far as it must.
 export function solveColumns(q: ColumnSpec, a: ColumnSpec, available: number, step = WIDTH_STEP) {
 	const preferred = solveWithFloors(q, a, q.preferredMin, a.preferredMin, available, step);
 	if (preferred) return preferred;
@@ -143,18 +99,18 @@ export function solveColumns(q: ColumnSpec, a: ColumnSpec, available: number, st
 		return { question: rest, answer: a.min, height: Math.max(q.height(rest), a.height(a.min)), binding: true };
 	}
 	const hard = solveWithFloors(q, a, q.min, a.min, available, step);
-	// Media below its natural width: a wider budget would change the result.
+		// Media below its natural width: a wider budget would change the result.
 	return hard && { ...hard, binding: true };
 }
 
 export interface LayoutInput {
-	/** Maximum card inner width (px): the transcript width less chrome. */
+		// Transcript width less chrome.
 	available: number;
-	/** The default card inner width (46rem container less chrome). */
+		// 46rem container less chrome.
 	base: number;
-	/** Widest unbreakable content in the stacked layout (px, card inner). */
+		// Card inner px.
 	stackedNeed: number;
-	/** Present only for questions with options. */
+		// Present only for questions with options.
 	columns?: { triggered: boolean; question: ColumnSpec; answer: ColumnSpec };
 }
 
@@ -168,54 +124,35 @@ export function solveQuestionLayout(input: LayoutInput, step = WIDTH_STEP): Ques
 	return { kind: "stacked", width: stackedWidth(input.base, input.stackedNeed, input.available), binding };
 }
 
-// ─── DOM probe ────────────────────────────────────────────────────────────────────
-
-/** Column classes shared by the live columns and the probe: the probe
- *  must lay content out exactly as the real column does. */
-// 24px between the columns (12px each side), 16px at the card's edges —
-// with no divider, two full 16px paddings read as a doubled gap (owner).
+// Shared by the live columns and the probe so the probe lays out exactly like the real column.
+// With no divider, two full 16px paddings would read as a doubled gap.
 export const QUESTION_COLUMN_PAD = "pl-4 pr-3 pt-3 pb-2";
-/** The stacked card's question area: label, question, options and
- *  confidence share its 16px sides (live area and probe alike). */
 export const STACKED_AREA_PAD = "px-4 pt-3";
-/** The confidence row's vertical rhythm, in either arrangement. */
 export const CONFIDENCE_ROW_PAD = "pt-1.5 pb-3.5";
 export const ANSWER_COLUMN_FRAME = "flex flex-col justify-center";
 export const ANSWER_OPTIONS_PAD = "pl-3 pr-4 pt-3";
-/** The confidence row's sides in the answer column (matches the options). */
-/** The answer column's own side padding (pl-3 + pr-4) and the space between
- *  the two columns' contents (pr-3 + pl-3), as CSS lengths: answered cards,
- *  whose padding is the card's, rebuild the same geometry from them. */
+// As CSS lengths, so answered cards (whose padding is the card's) rebuild the same geometry.
 export const ANSWER_COLUMN_INSET_CSS = "1.75rem";
 export const COLUMN_GAP_CSS = "1.5rem";
 
-/** The root font size (px) the rem-based geometry below scales with. */
-export function rootRem(doc: Document | undefined = typeof document === "undefined" ? undefined : document): number {
-	const px = doc ? parseFloat(getComputedStyle(doc.documentElement).fontSize) : NaN;
+export function rootRem(doc: Document): number {
+	const px = parseFloat(getComputedStyle(doc.documentElement).fontSize);
 	return px > 0 ? px : 16;
 }
 
-/** The question card's geometry at a root font size (px): the dock
- *  container's width (46rem), its horizontal chrome (px-4 padding + the
- *  shell's 1px borders), the card's default inner width (the container less
- *  that) and the column floor (owner: half the default card, 23rem). */
+// px at a root font size. chrome = px-4 padding + the shell's 1px borders.
 export function questionCardGeometry(rem = 16) {
 	const chrome = 2 * rem + 2;
 	return { container: 46 * rem, chrome, base: 46 * rem - chrome, floor: 23 * rem };
 }
 
-/** The widest the dock container may grow (px): the Transcript width
- *  setting (rem; null = Full) or, at Full, the bottom block less 1rem — the
- *  transcript's px-6 and the dock's px-4 differ by 0.5rem per side, so the
- *  card's shell then lines up with the transcript's text. */
+// At Full width, 1rem less than the block so the card's shell lines up with the transcript's text.
 export function dockContainerMax(blockWidth: number, rem: number, transcriptMaxWidth: number | null): number {
 	const cap = transcriptMaxWidth === null ? Infinity : transcriptMaxWidth * rem;
 	return Math.min(cap, blockWidth - rem);
 }
 
-/** Everything a solved layout's measurements depend on besides content and
- *  widths: the reading font and size, and the markdown styles that change
- *  text metrics (heading weight, code ligatures). */
+// Markdown styles that change text metrics are part of the measurement key too.
 export function layoutFontKey(appearance: {
 	fontFamily?: string | null;
 	proseFontSize: number;
@@ -226,21 +163,17 @@ export function layoutFontKey(appearance: {
 }
 
 export interface QuestionParts {
-	/** Where the probe is attached (inherits fonts/variables). */
+		// Where the probe is attached, to inherit fonts and variables.
 	root: HTMLElement;
-	/** Label + question text + context. */
 	question: HTMLElement;
-	/** The options list (absent for text-answer questions). */
 	options: HTMLElement | null;
-	/** The confidence row (quizzes only). */
+		// Quizzes only.
 	confidence: HTMLElement | null;
-	/** Where diagrams/images are LIVE, when question/options are themselves
-	 *  stand-ins (answered cards): natural sizes are read there. */
+		// For answered cards, whose question/options are stand-ins: natural sizes are read here.
 	media?: { question: HTMLElement; options: HTMLElement | null };
 }
 
-/** A rendered diagram: the chart svg, its holder's direct child (md-blocks),
- *  never the toolbar icons beside it. */
+// The chart svg only, never the toolbar icons beside it.
 const MEDIA_SVG = '[data-testid="md-mermaid"][data-streamdown="mermaid"] > div > svg';
 
 /** Clones keep the live images' intrinsic sizes even before they decode. */
@@ -256,8 +189,7 @@ export function cloneWithImageSizes(live: HTMLElement): Node {
 	return clone;
 }
 
-/** Typing surfaces (the Other answer field) in a clone, emptied back to
- *  their placeholder: a draft is never content the layout depends on. */
+// A typed Other answer is never content the layout depends on.
 const DRAFT_FIELD = '[role="textbox"], [contenteditable]:not([contenteditable="false"])';
 function withoutDrafts(clone: HTMLElement): HTMLElement {
 	for (const field of clone.querySelectorAll<HTMLElement>(DRAFT_FIELD)) {
@@ -267,14 +199,9 @@ function withoutDrafts(clone: HTMLElement): HTMLElement {
 	return clone;
 }
 
-/** Width of 70ch in the reading font at its current size. */
 const MEASURE_CH = 70;
 
-/**
- * Off-screen measurer over clones of the live question parts. Heights are
- * memoized per width; dispose() removes the probe. Clipped by a zero-size
- * overflow-hidden wrapper so it never adds scrollable overflow anywhere.
- */
+// Clipped by a zero-size overflow-hidden wrapper so it never adds scrollable overflow.
 export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = parts.root) {
 	const doc = parts.root.ownerDocument;
 	const wrapper = doc.createElement("div");
@@ -297,18 +224,15 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		el.className = className;
 		return el;
 	};
-	// One clone of each part, MOVED between the two arrangements below.
-	// Drafts never count: a typed Other answer measures as the empty field.
+		// One clone per part, moved between the two arrangements.
 	const question = cloneWithImageSizes(parts.question) as HTMLElement;
 	const options = parts.options ? withoutDrafts(cloneWithImageSizes(parts.options) as HTMLElement) : null;
 	const confidence = options && parts.confidence ? (parts.confidence.cloneNode(true) as HTMLElement) : null;
-	// STACKED: the live stacked card's box model (16px sides throughout).
-	// flow-root sections keep each part's own margins inside its height.
+		// flow-root keeps each part's margins inside its height.
 	const sBox = place(div(STACKED_AREA_PAD));
 	const sQuestion = div("flow-root");
 	const sAnswer = div("flow-root");
 	sBox.append(sQuestion, sAnswer);
-	// TWO COLUMNS: the live columns' box model.
 	const qBox = place(div(QUESTION_COLUMN_PAD));
 	let aBox: HTMLElement | null = null;
 	let pad: HTMLElement | null = null;
@@ -328,8 +252,7 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 			return;
 		}
 		qBox.append(question);
-		// Confidence scrolls with the options in both arrangements (owner):
-		// in the answer column's scroller, whose padding supplies its sides.
+			// Confidence scrolls with the options, inside the answer column's padding.
 		if (options) pad!.append(options);
 		if (confidence) {
 			confidence.className = CONFIDENCE_ROW_PAD;
@@ -354,10 +277,7 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		byWidth.set(width, h);
 		return h;
 	};
-	/** Horizontal overflow at a width: the box's own scrollable overflow
-	 *  plus any sideways scroller (code, display math, wide tables) —
-	 *  overflow-visible descendants already show in the box itself. Clipped
-	 *  (hidden/clip) boxes are deliberate truncation, not content. */
+		// Overflow-visible descendants already show in the box; clipped ones are deliberate truncation.
 	const overflowAt = (box: HTMLElement, width: number) => {
 		box.style.width = `${width}px`;
 		let over = Math.max(0, box.scrollWidth - box.clientWidth);
@@ -368,11 +288,8 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		}
 		return over;
 	};
-	/** The narrowest width (≥ start) at which nothing overflows. Overflow
-	 *  that does not shrink when widened is not width-dependent; ignore it.
-	 *  Any overflow counts — even under a pixel it shows a scrollbar — and
-	 *  the result carries 1px of slack: scrollWidth/clientWidth are rounded
-	 *  integers, the content's real width is fractional (more so at 2x). */
+		// Overflow that doesn't shrink when widened isn't width-dependent. The 1px slack covers
+		// scrollWidth/clientWidth rounding (content widths are fractional, more so at 2x).
 	const unbreakable = (box: HTMLElement, start: number) => {
 		const o1 = overflowAt(box, start);
 		if (o1 <= 0) return start;
@@ -381,18 +298,16 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		if (o2 <= 0) return w2;
 		return o2 < o1 ? Math.ceil(w2 + o2) + 1 : start;
 	};
-	/** Natural width of diagrams and images, plus the column's own
-	 *  horizontal padding/border. Read from the LIVE part (clones of images
-	 *  may not have decoded yet). Only rendered diagrams count — never icon
-	 *  or KaTeX glyph svgs (their viewBoxes are not display sizes). */
+		// Read from the live part (cloned images may not have decoded). Icon and KaTeX svgs
+		// don't count: their viewBoxes are not display sizes.
 	const mediaNatural = (box: HTMLElement) => {
 		const source = parts.media ?? parts;
 		const live = box === qBox ? source.question : source.options;
 		if (!live) return 0;
 		let widest = 0;
 		for (const svg of live.querySelectorAll<SVGSVGElement>(MEDIA_SVG)) {
-			// The holder's font-parity cap (md-blocks) is the chart's size at
-			// the reading font (`em` or `px`); mermaid's own inline cap is the fallback.
+				// The holder's font-parity cap is the chart's size at the reading font;
+				// mermaid's own inline cap is the fallback.
 			const holderEl = svg.parentElement;
 			const holder = holderEl?.style.maxWidth ?? "";
 			const holderFs = holderEl && holder.endsWith("em") ? parseFloat(getComputedStyle(holderEl).fontSize) : 0;
@@ -414,14 +329,12 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 	const chPx = ch.getBoundingClientRect().width;
 
 	return {
-		/** The stacked card's question area (at the card's inner width). */
 		stacked: sBox,
-		/** Question part and answer part heights in the stacked card. */
 		stackedHeights(width: number): [number, number] {
 			sBox.style.width = `${width}px`;
 			return [sQuestion.getBoundingClientRect().height, sAnswer.getBoundingClientRect().height];
 		},
-		/** Move the parts into the two-column boxes (after stacked measuring). */
+			// Call after stacked measuring.
 		toColumns() { arrange("columns"); },
 		question: qBox,
 		answer: aBox,
@@ -429,7 +342,6 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 		height,
 		unbreakable,
 		mediaNatural,
-		/** Column constraints for the two-column solver. */
 		column(box: HTMLElement, floor: number): ColumnSpec {
 			const cs = getComputedStyle(box);
 			const chrome = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
@@ -444,44 +356,31 @@ export function createQuestionProbe(parts: QuestionParts, host: HTMLElement = pa
 }
 
 export interface MeasureOptions {
-	/** Maximum card inner width (px). */
 	available: number;
-	/** Default card inner width (px). */
 	base: number;
-	/** Column floor (23rem in px). */
+		// 23rem in px.
 	floor: number;
 }
 
-/** One column's content-only measurements: everything but the window. */
 export interface MeasuredColumn {
 	min: number;
 	preferredMin: number;
 	max: number;
-	/** Heights at min, min + WIDTH_STEP, …, and max (ascending widths). */
+		// Heights at min, min + WIDTH_STEP, …, and max.
 	widths: number[];
 	heights: number[];
 }
 
-/**
- * Everything the layout needs that depends only on the question's content
- * and the reading font — never on the window. Measured ONCE per question;
- * a window/transcript width change re-decides from these numbers by
- * arithmetic alone (solveMeasured): no DOM reads, no forced layout.
- */
+// Content-only: a width change re-decides from these numbers alone (solveMeasured), with no DOM reads.
 export interface QuestionMeasure {
 	stackedNeed: number;
-	/** Present only for questions with options. */
 	columns?: { triggered: boolean; question: MeasuredColumn; answer: MeasuredColumn };
 }
 
 type Probe = ReturnType<typeof createQuestionProbe>;
 
-/**
- * A column's height curve on its width grid. Height never grows as a
- * column widens, so where the two ends of a stretch agree, everything
- * between agrees too: only the stretches where wrapping changes are split
- * further. A short options column costs two measurements.
- */
+// Where the two ends of a stretch agree, everything between agrees too (height never
+// grows as width does), so only stretches where wrapping changes are split further.
 export function heightCurve(widths: number[], height: (w: number) => number): number[] {
 	const out = new Array<number>(widths.length);
 	const fill = (lo: number, hi: number) => {
@@ -501,8 +400,6 @@ export function heightCurve(widths: number[], height: (w: number) => number): nu
 	return out;
 }
 
-/** The widths a column's curve is measured at: its grid from `min`,
- *  plus `preferredMin` (a diagram's natural width) when it falls between. */
 export function curveWidths(min: number, preferredMin: number, max: number): number[] {
 	const widths = widthGrid(min, max);
 	const p = Math.ceil(preferredMin);
@@ -512,9 +409,7 @@ export function curveWidths(min: number, preferredMin: number, max: number): num
 	return widths;
 }
 
-/** Height at any width from the curve: exact at measured widths; between
- *  them, the measured width below (never an underestimate — narrower never
- *  wraps less). Only a diagram column given "all the rest" asks between. */
+// Between measured widths, uses the one below: never an underestimate.
 export function curveHeight(c: MeasuredColumn, width: number): number {
 	let lo = 0;
 	let hi = c.widths.length - 1;
@@ -526,19 +421,14 @@ export function curveHeight(c: MeasuredColumn, width: number): number {
 	return c.heights[lo]!;
 }
 
-/** The content-only pass: overflow scans, diagram widths, 70ch, the
- *  trigger heights and both columns' height curves. */
 export function measureQuestionContent(probe: Probe, options: Pick<MeasureOptions, "base" | "floor">): QuestionMeasure {
 	const { base, floor } = options;
-	// Stacked, as the live stacked card lays out: its widest unbreakable
-	// content, and the trigger — the question part at least as tall as the
-	// answer part (options + confidence), both at the default width.
+	// The trigger: question part at least as tall as the answer part, both at the default width.
 	const stackedNeed = probe.unbreakable(probe.stacked, base);
 	if (!probe.answer) return { stackedNeed };
 	const [qh, ah] = probe.stackedHeights(base);
 	const triggered = twoColumnTriggered(qh, ah);
 	probe.toColumns();
-	// Not triggered: the columns are never used, the curves never needed.
 	const column = (box: HTMLElement): MeasuredColumn => {
 		const spec = probe.column(box, floor);
 		const widths = triggered ? curveWidths(spec.min, spec.preferredMin, spec.max) : [spec.min];
@@ -548,7 +438,6 @@ export function measureQuestionContent(probe: Probe, options: Pick<MeasureOption
 	return { stackedNeed, columns: { triggered, question: column(probe.question), answer: column(probe.answer) } };
 }
 
-/** Decide the layout for a budget from the measured numbers alone. */
 export function solveMeasured(m: QuestionMeasure, input: Pick<MeasureOptions, "available" | "base">): QuestionLayout {
 	const spec = (c: MeasuredColumn): ColumnSpec => ({
 		min: c.min, preferredMin: c.preferredMin, max: c.max, widths: c.widths, height: (w) => curveHeight(c, w),
@@ -561,7 +450,6 @@ export function solveMeasured(m: QuestionMeasure, input: Pick<MeasureOptions, "a
 	});
 }
 
-/** Measure the live parts once and decide. One probe per call; removed after. */
 export function measureQuestionLayout(parts: QuestionParts, options: MeasureOptions, host?: HTMLElement): { layout: QuestionLayout; measure: QuestionMeasure } {
 	const probe = createQuestionProbe(parts, host);
 	try {
@@ -572,12 +460,8 @@ export function measureQuestionLayout(parts: QuestionParts, options: MeasureOpti
 	}
 }
 
-/**
- * A persistent, empty measuring box inside `root`: strict containment makes
- * it its own layout root, so probes inserted and removed inside it never
- * invalidate the page around it (a probe appended to the card itself
- * relaid out the whole transcript — on every resize frame, per card).
- */
+// Strict containment makes this its own layout root, so probes inside it never
+// invalidate the page (otherwise every resize frame relaid out the whole transcript per card).
 export function createProbeHost(root: HTMLElement): HTMLElement {
 	const host = root.ownerDocument.createElement("div");
 	host.setAttribute("aria-hidden", "true");
@@ -587,17 +471,13 @@ export function createProbeHost(root: HTMLElement): HTMLElement {
 		position: "absolute", left: "0", top: "0", width: "0", height: "0",
 		overflow: "hidden", visibility: "hidden", pointerEvents: "none", contain: "strict",
 	});
-	// First child: never the card's :last-child (cards key spacing off it).
+		// First child: cards key spacing off :last-child.
 	root.prepend(host);
 	return host;
 }
 
-/** What the question's rendered content is made of: element counts (a
- *  diagram or formula rendering adds elements), the option text and the
- *  loaded web fonts. A solved layout is only reused for the same
- *  fingerprint, so one solved before the content settled is never reused
- *  after it. Selection state and drafts are excluded: options count only
- *  rich elements and text outside typing fields (the Other answer). */
+// A layout solved before the content settled must not be reused after it. Selection
+// state and drafts (the Other answer) are excluded.
 export function questionContentFingerprint(parts: Pick<QuestionParts, "question" | "options">): string {
 	const options = parts.options;
 	let rich = 0;
@@ -606,15 +486,11 @@ export function questionContentFingerprint(parts: Pick<QuestionParts, "question"
 		for (const el of options.querySelectorAll(".katex, svg, img, code, table")) if (!el.closest(DRAFT_FIELD)) rich++;
 		for (const field of options.querySelectorAll(DRAFT_FIELD)) if (!field.parentElement?.closest(DRAFT_FIELD)) text -= field.textContent?.length ?? 0;
 	}
-	return `${parts.question.querySelectorAll("*").length}|${rich}|${text}|${fontEpoch(parts.question.ownerDocument?.fonts)}`;
+	return `${parts.question.querySelectorAll("*").length}|${rich}|${text}|${fontEpoch(parts.question.ownerDocument.fonts)}`;
 }
 
-/**
- * Fonts NEWLY loaded, as an epoch. Chrome fires "loadingdone" again during
- * window resizes for faces that loaded long ago, so the event alone is not
- * news: the epoch moves only when the count of loaded faces grew. Counted
- * once per event for the page, never per card or per check.
- */
+// Chrome fires "loadingdone" during resizes for faces loaded long ago, so the epoch
+// moves only when the count of loaded faces grew.
 type FontTracker = { epoch: number; loaded: number; listeners: Set<() => void> };
 const fontTrackers = new WeakMap<object, FontTracker>();
 function loadedFaces(set: FontFaceSet): number {
@@ -642,7 +518,6 @@ function fontTracker(set: FontFaceSet | undefined): FontTracker | null {
 function fontEpoch(set: FontFaceSet | undefined): number {
 	return fontTracker(set)?.epoch ?? 0;
 }
-/** Call `listener` when the document newly loaded fonts; returns unsubscribe. */
 export function onFontsLoaded(set: FontFaceSet | undefined, listener: () => void): () => void {
 	const t = fontTracker(set);
 	if (!t) return () => {};
@@ -650,9 +525,7 @@ export function onFontsLoaded(set: FontFaceSet | undefined, listener: () => void
 	return () => { t.listeners.delete(listener); };
 }
 
-/** Rich content still settling: a diagram rendering (or its font-parity cap
- *  not yet applied), an image still loading, or web fonts loading. Solving
- *  before it settles would only be thrown away. */
+// Solving before rich content settles would only be thrown away.
 export function questionContentReady(parts: Pick<QuestionParts, "question" | "options">): boolean {
 	for (const part of [parts.question, parts.options]) {
 		if (!part) continue;
@@ -662,5 +535,5 @@ export function questionContentReady(parts: Pick<QuestionParts, "question" | "op
 		}
 		for (const img of part.querySelectorAll("img")) if (!img.complete) return false;
 	}
-	return parts.question.ownerDocument?.fonts?.status !== "loading";
+	return parts.question.ownerDocument.fonts.status !== "loading";
 }

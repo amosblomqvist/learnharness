@@ -1,52 +1,27 @@
 /**
- * THE WEAK-MODEL ARGUMENT HEAL — the pure core (owner, 2026-10-09 —
- * generalize the 2026-10-04 practice heal; see agent/tools/heal.ts for
- * the registry-wide wiring story). Lives in core because BOTH seams need
- * it (the tool-parts law: display parses mirror boundary coercion or a
- * healed-at-boundary call whose record keeps the RAW arguments renders
- * as an invisible pending quiz):
- *
- *   - the agent boundary: pi's prepareArguments seam, BEFORE TypeBox
- *     validation (withArgumentHeal / healToolRecord);
- *   - the display parse: tool-parts' parseQuizInput, before
- *     boundaryParse — the persisted record keeps raw arguments, so the
- *     same wobble heals on read.
- *
- * Born of the GLM incident (owner, 2026-10-04): 19 consecutive rejected
- * `problem` calls, every one carrying `"mode": "\"recall\""` — a
- * JSON-string-encoded enum — while TypeBox's error text `must be equal
- * to constant` never named the expected values, so the model re-emitted
- * the identical payload each time; the 2026-10-09 whitehead session ran
- * the same loop on quiz `type` for ten turns. A STRING value where the
- * schema expects a literal union / boolean / null / number / array is
- * JSON.parse-d and kept when the parsed value satisfies the expectation.
- * Well-formed args pass through UNTOUCHED (same reference); unhealable
- * values stay for validation to reject honestly.
+ * Weak models send JSON-encoded strings (`"mode": "\"recall\""`) where the schema expects
+ * a literal, boolean, null, number or array, and loop on the rejection. Such a string is
+ * parsed and kept only if the result fits. Well-formed args pass through as the same
+ * reference. Used both before validation and when displaying saved (raw) arguments.
  */
 
-/** One property schema of a TypeBox object (the shapes this fork emits:
- * literal unions carry anyOf[{const}], scalars carry type). */
 type PropSchema = {
 	type?: string;
 	const?: unknown;
 	anyOf?: PropSchema[];
 };
 
-/** The literal values a property accepts ([] when it is not a literal
- *  union / bare literal). */
+// [] when the property is not a literal union or bare literal.
 function literalsOf(prop: PropSchema): unknown[] {
 	if (prop.anyOf) return prop.anyOf.flatMap((m) => literalsOf(m));
 	return "const" in prop ? [prop.const] : [];
 }
 
-/** Does the property accept null (Type.Null standalone or as a union
- *  member)? */
 function acceptsNull(prop: PropSchema): boolean {
 	if (prop.type === "null") return true;
 	return (prop.anyOf ?? []).some((m) => m.type === "null");
 }
 
-/** JSON.parse that never throws (undefined for malformed input). */
 function tryParse(raw: string): unknown {
 	try {
 		return JSON.parse(raw) as unknown;
@@ -70,11 +45,10 @@ export function healEncodedArguments(
 		let fixed: unknown;
 		const literals = literalsOf(prop);
 		if (literals.length > 0) {
-			if (literals.includes(raw)) continue; // already a valid member
+			if (literals.includes(raw)) continue;
 			if (literals.includes(parsed)) fixed = parsed;
 		}
-		// The literal branch does not cover null (Type.Null carries no
-		// const) — a union of literals ∪ null must also accept "null".
+		// Type.Null carries no const, so the literal branch doesn't cover "null".
 		if (fixed === undefined && acceptsNull(prop) && parsed === null) fixed = null;
 		if (fixed === undefined && prop.type === "boolean" && typeof parsed === "boolean") {
 			fixed = parsed;

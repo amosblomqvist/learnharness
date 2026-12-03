@@ -8,8 +8,6 @@ import { SettingsGroup, SettingsRow } from "./controls";
 
 const quiet = "rounded-sm border border-border px-2.5 py-1 font-ui text-xs text-foreground transition-colors hover:bg-jlt-hover disabled:opacity-40";
 
-/** Settings → Knowledge graph → Fields: the list claims are filed under,
- *  editable as an indented outline, with a reset to Wikipedia's list. */
 export function FieldListGroup() {
 	const [view, setView] = useState<FieldsView | null>(null);
 	const [editing, setEditing] = useState(false);

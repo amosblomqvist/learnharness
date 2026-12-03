@@ -11,11 +11,7 @@ import { cn } from "@/lib/utils";
 /** ⌘⇧O on a narrow window: open (or close) the outline list. */
 export const OUTLINE_POPOVER_EVENT = "jlt:outline-popover";
 
-/** The lesson's path in the title bar: a thin segmented bar and "4/9" (or,
- *  before there is a plan, the name of the page on screen). On wide windows
- *  it shows and hides the docked outline; on narrow ones it opens the
- *  outline as a list under it. Renders nothing while the lesson is one
- *  page. */
+/** Wide windows toggle the docked outline; narrow ones open it as a list. Renders nothing while the lesson is one page. */
 export function PathProgress({
 	steps,
 	entries,
@@ -31,7 +27,6 @@ export function PathProgress({
 	selected: number;
 	onSelect: (index: number) => void;
 	working: boolean;
-	/** The window is wide enough to dock the outline beside the lesson. */
 	docked: boolean;
 	railOpen: boolean;
 	onToggleRail: () => void;

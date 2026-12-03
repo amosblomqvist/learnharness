@@ -1,22 +1,6 @@
-/**
- * The graph-family FORMAT STAMP (schema-versioning wave, owner 2026-10-10):
- * data/graph/format.json — one sidecar versioning the whole graph dir
- * family (the four JSONL ledgers, sources.json, render-settings.json).
- * JSONL ledgers can't carry inline stamps without per-line bloat, and the
- * JSON files share the family's fate, so the stamp lives beside them.
- * positions.json is rebuildable (owner ruling) and needs no protection.
- *
- * The contract:
- *  - LAZY v1: NO sidecar = v1 (the pre-stamp world stays valid forever);
- *    the first graph-family WRITE creates it. Reads never write.
- *  - Honest refusal (owner: refuse-honestly ruling): a sidecar stamped
- *    NEWER than this build (the downgrade scenario — user reverted the
- *    app) makes graph-family reads THROW. Read-modify-write stores must
- *    never rewrite what they don't understand; a ledger store must never
- *    silently skip lines it can't interpret as current-format data.
- *
- * Version constants: contracts/graph.ts CURRENT_GRAPH_FORMAT_VERSION.
- */
+// One version stamp for the whole graph folder, since JSONL lines can't carry one each. No file means v1;
+// the first write creates it and reads never write. A stamp from a newer build makes reads throw, so
+// nothing rewrites or silently skips data it doesn't understand. positions.json is rebuildable.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -29,19 +13,17 @@ function stampedVersion(): number | null {
 	try {
 		raw = fs.readFileSync(GRAPH_FORMAT_FILE, "utf-8");
 	} catch {
-		return null; // no sidecar — the lazy-v1 pre-stamp world
+		return null; // no stamp means v1
 	}
 	try {
 		const parsed = JSON.parse(raw) as { version?: unknown };
 		return typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
 	} catch {
-		return null; // corrupt sidecar reads as unstamped (v1), not fatal
+		return null; // corrupt reads as v1
 	}
 }
 
-/** READ-SIDE GUARD: throws when the data dir was written by a NEWER build.
- *  Called by every graph-family read — never writes (the golden fixtures
- *  pin reads as byte-identical). */
+// Never writes: reads must leave the data folder unchanged.
 export function assertGraphFormat(): void {
 	const v = stampedVersion();
 	if (v !== null && v > CURRENT_GRAPH_FORMAT_VERSION) {
@@ -52,8 +34,7 @@ export function assertGraphFormat(): void {
 	}
 }
 
-/** WRITE-SIDE STAMP: creates the sidecar on the first graph-family write
- *  (lazy); afterwards a no-op existence-wise. Callers keep their own mkdir. */
+// Callers do their own mkdir.
 export function ensureGraphFormat(): void {
 	if (stampedVersion() !== null) return;
 	fs.mkdirSync(path.dirname(GRAPH_FORMAT_FILE), { recursive: true });

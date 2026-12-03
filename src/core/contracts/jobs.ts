@@ -1,27 +1,8 @@
-/**
- * Sub-agent job contracts — the async ack-and-steer protocol
- *
- * Part of the domain-split contracts (src/core/contracts/): each domain file
- * is owned outright by its stream — cross-domain schema changes go through
- * master. Pure types + protocol docs + tiny pure helpers; type-only imports
- * of "ai" (safe everywhere: server, client, tests). See docs/archive/vision.md.
- */
 import type { CallUsage } from "./chat.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
 
-// ─── Async sub-agent jobs (docs/archive/vision.md §2.5; docs/archive/plan.md Wave 0 protocol) ────────────
-
 export type JobKind = "research" | "demo" | "visual" | "pdf";
-/** Every kind this app dispatches. */
-export type BuiltinJobKind = JobKind;
-const BUILTIN_JOB_KINDS: ReadonlySet<string> = new Set<BuiltinJobKind>(["research", "demo", "visual", "pdf"]);
-/** Saved job records can still carry an old kind (`"plugin"`, from the
- * removed plugin system). Recovery, the runner and the activity feed skip
- * any record that fails this check. */
-export function isBuiltinJobKind(kind: string): kind is BuiltinJobKind {
-	return BUILTIN_JOB_KINDS.has(kind);
-}
 export type JobResult = ResearchResult | DemoResult | VisualResult | PdfResult;
 export type JobStatus = "running" | "done" | "error";
 
@@ -29,57 +10,41 @@ export interface JobRecord {
 	id: string;
 	kind: JobKind;
 	chatId: string;
-	/** The tool part this job fulfills. */
 	toolCallId: string;
-	/** Dispatch-time arguments, saved before spawn. Older jobs resolve from history. */
-	input?: unknown;
-	/** Session-owned delivery, independent of the worker's terminal outcome.
-	 * A failure notice uses error text, never an invented result or learner abort.
-	 * Absent on legacy records: old terminal jobs must never be replayed. */
+	/** Saved before spawn. */
+	input: unknown;
+	/** Independent of the worker's outcome; absent until a notice is owed. */
 	delivery?: { kind: "result" | "abort" | "failure"; status: "pending" | "delivered" };
 	/** Worker computation only; a pending delivery does not keep it running. */
 	status: JobStatus;
-	/** Latest human-readable activity line, e.g. `web_search: "sigma.js v3"`. */
+	/** e.g. `web_search: "sigma.js v3"`. */
 	activity: string;
 	createdAt: string;
 	updatedAt: string;
-	/** The sub-agent's result (steer-artifact payload). */
 	result?: unknown;
 	error?: string;
-	/** Money channel (observability, 2026-09): accumulated token usage of
-	 * the sub-agent's run, written by the runner as steps complete. Cost is
-	 * inferred at read time (core/prices.ts). Absent on pre-2026-09 jobs and
-	 * until the runner's capture lands — renderers show "—", never zero. */
+	/** Absent on old jobs and before the first step; show "—", never zero. */
 	usage?: JobUsage;
 }
 
-/** Accumulated model usage for one worker run: token totals plus a call
- * count, with optional per-call accounting. As with CallUsage, a token field
- * no call reported remains undefined; missing usage must not imply zero cost. */
+/** A token field no call reported stays undefined; never read missing usage as zero cost. */
 export interface JobUsage {
-	/** Provider-qualified model identity (provider:id) for catalog lookup. */
+	/** "provider:id". */
 	model: string;
-	/** Running totals summed over the run's model calls so far. */
 	inputTokens: number | undefined;
 	outputTokens: number | undefined;
 	cacheReadTokens: number | undefined;
 	cacheWriteTokens: number | undefined;
 	reasoningTokens: number | undefined;
 	cacheWrite1hTokens?: number;
-	/** Individual calls for current-catalog per-call tier pricing. Absent on
-	 * older jobs; never backfill them from cumulative totals. */
+	/** Absent on older jobs; never backfill from the totals. */
 	calls?: CallUsage[];
-	/** How many model calls the run has made (each bills separately). */
+	/** Model calls made so far. */
 	steps: number;
-	/** Most recent completed model call's accounting, used for current context
-	 * usage rather than cumulative totals. Absent until a call completes;
-	 * unreported provider fields remain undefined. */
+	/** Used for current context size, not the cumulative totals. */
 	lastStep?: CallUsage;
 }
 
-/** The per-model-call usage shape we fold into JobUsage — the SDK's
- * LanguageModelUsage narrowed structurally (no runtime "ai" import: any
- * object with these fields folds, including the real thing and test fakes). */
 export interface UsageStepLike {
 	inputTokens?: number | undefined;
 	inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number; cacheWrite1hTokens?: number } | undefined;
@@ -87,9 +52,6 @@ export interface UsageStepLike {
 	outputTokenDetails?: { reasoningTokens?: number } | undefined;
 }
 
-/** pi-ai's Usage shape (input/output/cacheRead/cacheWrite/reasoning?) →
- * UsageStepLike. Structural — no pi import here; the engine band maps at
- * its boundaries. */
 export function piUsageToStep(usage: {
 	input: number;
 	output: number;
@@ -106,10 +68,7 @@ export function piUsageToStep(usage: {
 	};
 }
 
-/** Fold one model call's usage into the run's running total (pure). A
- * field neither the total nor the step reported stays undefined; once
- * reported, later unreported calls contribute 0. The `steps` counter is
- * the billing count: one per model call, reported or not. */
+/** A field stays undefined until some call reports it; after that, unreported calls add 0. */
 export function accumulateJobUsage(
 	total: JobUsage | undefined,
 	model: string,
@@ -141,71 +100,20 @@ export function accumulateJobUsage(
 	};
 }
 
-/**
- * THE ASYNC PROTOCOL — "ack now, steer later" (the pi sub-agents model,
- * vision §2.5):
- *
- *  1. Job tools (research / demo / visual / pdf) are SERVER-EXECUTED. The model
- *     calls one MID-TURN; execute creates the job record, fires the
- *     background runner, and resolves IMMEDIATELY with an acknowledgement
- *     ("dispatched — continue your turn"). The teacher's turn does NOT end
- *     at the call: it keeps teaching, may dispatch other independent jobs
- *     (full parallelism), and ends whenever it ends. The tool part's output
- *     is the ack, forever.
- *
- *  2. The background runner (src/agent/subagents/runner.ts) runs the kind's
- *     sub-agent loop — isolated context, modelFor(role), the
- *     verify-never-one-shot doctrine (headless-tested demos, looked-at SVGs,
- *     sourced briefs) — tracking a live activity line in the job record.
- *     ONE central client poll of GET /api/jobs?chatId=… (in Chat) drives every
- *     job surface: the transcript dispatch cards (live activity by
- *     toolCallId, quiet one-liner after worker completion), the sub-agents sidebar
- *     panel, and the single re-sync when a job settles.
- *
- *  3. Dispatch saves input on the job before spawn. On completion the
- *     runner saves result + terminal worker status + pending delivery in
- *     one job update, then queues buildSubagentSteer WITHOUT waiting for
- *     delivery. The native custom marker's content is model-facing text;
- *     details carry the full artifact payload for the UI. Worker resources
- *     are released even if a question keeps the result pending indefinitely.
- *     Only computing workers appear in Background agents or accept abort.
- *
- *  4. Session delivery owns one registry entry per deterministic steer ID,
- *     including while a wake is in flight or a 409/403 returns its cargo.
- *     A live agent takes it via pi steering; registration restores saved
- *     pending jobs before the answer run's first poll. Otherwise the idle
- *     wake uses the normal turn composition and respects pending questions,
- *     dismissal, and background consent. A saved transcript marker completes
- *     delivery; HTTP 200 or streamed visibility alone does not.
- *
- *     Failed starts remain quietly pending until a learner run or restart
- *     recovery, without new timers, visible delivery errors, or worker-status
- *     changes. Existing 409 backoff and consent deferral remain. Accepted
- *     turns are never automatically replayed. Legacy running records with a
- *     result become finished/pending; legacy terminal records with no
- *     delivery metadata remain untouched. Session deletion discards pending
- *     deliveries rather than treating them as running work.
- *
- *  5. No pending job parts ever exist, so the composer never gates on jobs
- *     (the learner can interject mid-job; the steer queues behind their
- *     turn) and job tool outputs never trigger the client-side
- *     sendAutomatically continuation — that mechanism stays quiz/ask-only.
- */
+// Job tools ack immediately and the teacher's turn continues; the result arrives later as a steer marker.
+// Delivery completes only when that marker is saved in the transcript. No job part is ever pending, so the composer never waits on jobs.
 
 export interface ResearchToolInput {
 	question: string;
-	/** What the teacher needs it for — focuses the research brief. */
 	context?: string;
 }
 
 export interface ResearchResult {
 	brief: string;
-	/** Rendered as links, so only http(s) URLs belong here (isWebSourceUrl).
-	 *  Records saved before that rule may still hold other schemes. */
+	/** Rendered as links, so only http(s) URLs belong here; older records may hold other schemes. */
 	sources: { title: string; url: string }[];
 }
 
-/** True for http(s) URLs: the only research sources that become links. */
 export function isWebSourceUrl(url: string): boolean {
 	try {
 		const { protocol } = new URL(url);
@@ -217,117 +125,76 @@ export function isWebSourceUrl(url: string): boolean {
 
 export interface DemoToolInput {
 	title: string;
-	/** Precise brief: concept, parameters/interactions, visual style. */
 	brief: string;
 }
 
 export interface DemoResult {
 	title: string;
-	/** Self-contained single-file HTML/JS document (sandboxed-iframe ready). */
+	/** Self-contained single file, rendered in a sandboxed iframe. */
 	html: string;
-	/** The builder sub-agent headlessly executed the demo before delivery. */
+	/** The builder ran the demo headlessly before delivery. */
 	tested: true;
 	notes?: string;
 }
 
 export interface VisualToolInput {
-	/** Precise brief for ONE visual (what it must show, exactly). */
 	brief: string;
-	/** A learner image file to annotate (issue #363): the maker draws its
-	 *  marks on top of it instead of authoring a figure from scratch. */
+	/** A learner image to annotate instead of drawing from scratch. */
 	image?: string;
-	/** A page of the learner's PDF: the maker crops the figure the brief
-	 *  names from it and annotates the crop. Never set with image. */
+	/** Never set together with image. */
 	pdf?: { path: string; page: number };
 }
 
 export interface VisualResult {
-	/** Complete SVG markup (verified by the maker looking at the render).
-	 *  Annotation SVGs retain a learner-image placeholder; image identifies the session snapshot. */
+	/** Annotation SVGs keep a placeholder for the learner image; `image` identifies the snapshot. */
 	svg: string;
 	notes?: string;
-	/** Present when the figure annotates a learner image: its absolute
-	 *  path. Photos never invert, so the card hides the switch. From a PDF,
-	 *  path is the PDF, page is 1-based, and crop (page fractions from the
-	 *  top-left) is absent when the whole page was annotated. */
+	/** path is absolute. From a PDF: page is 1-based; crop is in page fractions from the top-left, absent for the whole page. */
 	image?: { path: string; snapshotId: string; page?: number; crop?: { x: number; y: number; width: number; height: number } };
 }
 
-/** The pdf-reader (sources v0, 2026-09): reads a learner-provided PDF on
- *  the teacher's behalf — triage, targeted extraction, look-at-the-page
- *  renders inside its own loop — and returns a text brief with page
- *  citations (user-decided: rendered images never leave the sub-agent's
- *  context; the teacher gets text). */
+// Rendered page images never leave the reader's context; the teacher gets text only.
 export interface PdfToolInput {
-	/** Path to the learner's PDF (relative or absolute). */
+	/** Relative or absolute. */
 	path: string;
-	/** What the teacher needs from the document — focuses the brief. */
 	question: string;
 }
 
 export interface PdfResult {
 	path: string;
 	question: string;
-	/** The distilled brief. Page citations inside the text point at
-	 *  pagesConsulted. Failure shape: /^PDF failed:/i (mirrors research). */
+	/** Starts with "PDF failed:" on failure. */
 	brief: string;
-	/** Pages the reader actually READ — extract or render output entered the
-	 *  loop (the honest count for the UI badge; search-hit snippets don't
-	 *  count — sources v1 split, 2026-09-19, after the "78 pages consulted"
-	 *  overstatement on a long-book search-first read). */
+	/** Pages actually extracted or rendered; search-hit snippets don't count. */
 	pagesRead: number[];
-	/** Every page whose content entered the loop, search-hit context lines
-	 *  included — the full audit set (the brief's citations may point here). */
+	/** Every page whose content entered the loop, search hits included. */
 	pagesConsulted: number[];
 }
 
-// ─── Sub-agent steer messages (THE ASYNC PROTOCOL §3–4) ─────────────────────
-//
-// Wave B (owner-approved 2026-09-26): steers are NATIVE record messages —
-// LhMarkerMessage customs (role "custom"), the custom-message taxonomy's
-// wake members. The model-facing text rides `content` (single-sourced
-// below); the UI payload (the artifact, the abort badge) rides `details`
-// and never reaches the model (toLlmMessages maps the marker to a user
-// message carrying `content` only). The deterministic id (`steer_<jobId>`)
-// IS the idempotency key — steerDelivered matches on it.
+// Only a marker's `content` reaches the model; `details` (artifact, abort badge) are UI-only.
 
-/** Message metadata marking a sub-agent steer (contracts.ts §3). */
 export interface SubagentResultMeta {
 	jobId: string;
 	kind: JobKind;
 	toolCallId: string;
-	/** Present only on an abort steer (2026-09 abort semantics): the
-	 * learner aborted the job (it lands as error "Aborted by learner");
-	 * the teacher is told so its promise of a result doesn't hang
-	 * silently in the lesson. */
+	/** Abort steers only, so the teacher's promised result doesn't hang silently. */
 	aborted?: true;
-	/** Delivery/recovery failure, not a learner abort or fabricated task outcome. */
+	/** Delivery or recovery failure, not a learner abort. */
 	failure?: string;
 }
 
-/** The data-subagent-artifact part payload: what the UI renders. */
 export interface SubagentArtifactData {
 	kind: JobKind;
 	result: JobResult;
-	/** The learner's pinned UI state (invert switch) riding the record. */
 	ui?: { inverted?: boolean };
 }
 
-/** A result steer's marker details: the UI's meta + artifact in one
- *  payload (the projection splits it into metadata + data part). */
 export interface SteerDetails extends SubagentResultMeta {
 	result: JobResult;
-	/** LEARNER UI state pinned onto the artifact (owner, 2026-10-07): the
-	 *  invert switch's position, persisted so navigating away and back (or
-	 *  restarting) keeps it. A VIEW preference — never enters the teacher's
-	 *  context, never exports (the markdown engine reads `result` only). */
+	/** View preference only: never reaches the model or exports. */
 	ui?: { inverted?: boolean };
 }
 
-/** Set a steer message's ui.inverted (pure): returns a NEW message array
- *  with the target's details updated — no-op (same array) when the message
- *  is missing or not an invertible artifact steer. The silent route's
- *  whole body. */
 export function setSteerUiInverted(
 	messages: readonly LhMessage[],
 	messageId: string,
@@ -341,10 +208,8 @@ export function setSteerUiInverted(
 	});
 }
 
-/** Anything the wake pipeline may queue and deliver — a native marker. */
 export type SteerMessage = LhMarkerMessage;
 
-/** Whether a result is the failure shape (html/svg empty, failure brief). */
 export function isSubagentFailure(
 	kind: JobKind,
 	result: JobResult,
@@ -365,7 +230,6 @@ export function isSubagentFailure(
 	return typeof r.svg !== "string" || r.svg.length === 0;
 }
 
-/** The model-facing text of a steer: what the result IS, what to do with it. */
 function steerText(kind: JobKind, result: JobResult): string {
 	if (isSubagentFailure(kind, result)) {
 		if (kind === "research")
@@ -395,11 +259,7 @@ function steerText(kind: JobKind, result: JobResult): string {
 	}.\nReference its elements as you teach.`;
 }
 
-/**
- * Build the steer message for a finished job (pure — shared by the runner,
- * the wake pipeline, and tests). Deterministic id per job makes re-delivery
- * idempotent.
- */
+// The id is deterministic per job, so re-delivery is idempotent.
 export function buildSubagentSteer(
 	job: Pick<JobRecord, "id" | "kind" | "toolCallId">,
 	result: JobResult,
@@ -420,9 +280,7 @@ export function buildSubagentSteer(
 	};
 }
 
-/** Build the abort steer for an aborted job (pure — shared by the
- * abort path in src/server/jobs.ts and tests). Same id space as the result
- * steer (same id space — exactly one delivers). */
+// Shares the result steer's id, so exactly one of them delivers.
 export function buildAbortSteer(
 	job: Pick<JobRecord, "id" | "kind" | "toolCallId">,
 ): SteerMessage {
@@ -438,7 +296,6 @@ export function buildAbortSteer(
 	};
 }
 
-/** Honest pipeline failure: same deterministic marker id, no invented task result. */
 export function buildJobFailureSteer(
 	job: Pick<JobRecord, "id" | "kind" | "toolCallId">,
 	failure: string,
@@ -451,8 +308,6 @@ export function buildJobFailureSteer(
 	};
 }
 
-/** What the teacher reads: one line telling it the result is not coming,
- * how to acknowledge, and that re-dispatching is allowed. */
 function abortText(kind: JobKind): string {
 	if (kind === "research")
 		return "Research aborted — the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).";
@@ -463,23 +318,12 @@ function abortText(kind: JobKind): string {
 	return "The figure job was aborted by the learner — no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";
 }
 
-// ─── the probe handoff steer (the probe→teach split, docs/archive/probe-teach-split.md §2) ──
-//
-// probe_done's execute queues this through the same wake pipeline; the
-// pump fires it once the prober's turn ends (gates + grace). It carries no
-// artifact — the assessment it references is durable in the transcript as
-// the probe_done tool result. Deterministic id per chat: exactly one
-// handoff, idempotent re-delivery. The marker's content is HANDOFF_TEXT
-// (core/contracts/chat.ts — single source); the UI renders the quiet
-// system line off the customType. Nothing human-looking is persisted, ever.
-
+// One handoff per chat (deterministic id); it carries no artifact because the assessment is already in the transcript.
 export function buildProbeHandoffSteer(chatId: string): SteerMessage {
 	return newHandoffMessage(chatId);
 }
 
-/** True when the transcript already carries this steer — idempotent
- *  delivery for ANY steer kind: every steer id is deterministic per its
- *  event (steer_<jobId> for jobs, steer_probe_<chatId> for the handoff). */
+// Every steer id is deterministic per event, so presence in the transcript means delivered.
 export function steerDelivered(messages: LhMessage[], steerId: string): boolean {
 	return messages.some((m) => m.id === steerId);
 }

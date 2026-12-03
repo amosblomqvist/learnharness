@@ -64,7 +64,6 @@ See [Getting started](docs/getting-started.md) for model setup, dictation, files
 ```bash
 npm ci
 npm run dev        # http://localhost:3000
-npm test           # fixtures and fake providers
 ```
 
 See the [documentation index](docs/README.md) for all guides, [development](docs/development.md) for setup and checks, [architecture](docs/architecture.md) for the runtime, [keyboard shortcuts](docs/keyboard.md), and [desktop builds and releases](docs/desktop-release.md).

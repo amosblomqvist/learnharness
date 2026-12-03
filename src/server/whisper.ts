@@ -9,13 +9,7 @@ import { toolPaths } from "./own-tools.ts";
 import { runtimeStatus } from "./runtime/setup.ts";
 import { withoutSecrets } from "./video-sandbox.ts";
 
-/**
- * On-device dictation (Just Learn Things, plan 6): Whisper Large v3 Turbo
- * through mlx-whisper, in one long-lived Python worker that keeps the model
- * loaded. Audio never leaves the machine. The worker is the Dictation Python
- * (the runtime's whisper env or the user's own) and the model the Dictation
- * model (the runtime's pinned snapshot or the user's own folder), loaded offline.
- */
+// One long-lived worker keeps the model loaded. Audio never leaves the machine.
 
 export const WHISPER_MODEL_LABEL = "Whisper Large v3 Turbo";
 
@@ -27,37 +21,25 @@ export type WhisperState =
 
 type Pending = { resolve: (text: string) => void; reject: (error: Error) => void };
 
-/** Test seams. */
-export const whisperDeps = {
-	platform: () => `${process.platform}-${process.arch}`,
-	/** The runtime's dictation piece: ready, or how far its setup is. */
-	setup: (): { ready: boolean; percent: number } => {
-		const s = runtimeStatus();
-		return { ready: s.ready.dictation, percent: s.percent.dictation };
-	},
-	python: (): string => toolPaths().dictationPython,
-	/** The model's folder (config + weights): the pinned snapshot in the runtime, or the user's own. */
-	modelPath: (): string => toolPaths().dictationModel,
-	spawnWorker: (python: string, model: string): ChildProcessWithoutNullStreams =>
-		spawn(python, ["-I", path.join(/* turbopackIgnore: true */ ROOT, "src", "server", "whisper", "worker.py"), model], {
-			env: { ...runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1" },
-			stdio: ["pipe", "pipe", "pipe"],
-		}),
-};
+function spawnWorker(): ChildProcessWithoutNullStreams {
+	const tools = toolPaths();
+	return spawn(tools.dictationPython, ["-I", path.join(/* turbopackIgnore: true */ ROOT, "src", "server", "whisper", "worker.py"), tools.dictationModel], {
+		env: { ...runtimeEnv(withoutSecrets(process.env) as NodeJS.ProcessEnv), HF_HUB_OFFLINE: "1", PYTHONUNBUFFERED: "1" },
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+}
 
-// One worker per server process. State lives on globalThis because Next dev
-// gives each route its own module instances (the jobs.ts lesson); a
-// module-level variable would start a second worker and load the model twice.
+// globalThis: Next dev gives each route its own module copy, which would load the model twice.
 type WhisperGlobal = { worker: ChildProcessWithoutNullStreams | null; ready: Promise<void> | null; state: WhisperState; pending: Map<string, Pending> };
 const g = globalThis as typeof globalThis & { __jltWhisper?: WhisperGlobal };
 const W = (g.__jltWhisper ??= { worker: null, ready: null, state: { state: "idle" }, pending: new Map() });
 const pending = W.pending;
 
 export function whisperState(): WhisperState {
-	if (whisperDeps.platform() !== "darwin-arm64") return { state: "unsupported", message: "On-device dictation needs a Mac with Apple silicon." };
+	if (`${process.platform}-${process.arch}` !== "darwin-arm64") return { state: "unsupported", message: "On-device dictation needs a Mac with Apple silicon." };
 	if (W.state.state === "idle") {
-		const setup = whisperDeps.setup();
-		if (!setup.ready) return { state: "setting-up", percent: setup.percent };
+		const s = runtimeStatus();
+		if (!s.ready.dictation) return { state: "setting-up", percent: s.percent.dictation };
 	}
 	return W.state;
 }
@@ -70,14 +52,13 @@ function fail(message: string) {
 	W.ready = null;
 }
 
-/** Start the worker (and load the model) if it is not running. */
 export function warmWhisper(): Promise<void> {
 	const current = whisperState();
 	if (current.state === "unsupported") return Promise.reject(new Error(current.message));
 	if (current.state === "setting-up") return Promise.reject(new Error(`Setting up… (${current.percent}%)`));
 	if (W.ready) return W.ready;
 	W.state = { state: "starting" };
-	const child = whisperDeps.spawnWorker(whisperDeps.python(), whisperDeps.modelPath());
+	const child = spawnWorker();
 	W.worker = child;
 	let stderr = "";
 	W.ready = new Promise<void>((resolve, reject) => {
@@ -115,7 +96,7 @@ export function warmWhisper(): Promise<void> {
 	return W.ready;
 }
 
-/** 16 kHz mono 16-bit PCM → a WAV file's bytes. */
+// Input: 16 kHz mono 16-bit PCM.
 export function pcmToWav(pcm: Buffer, sampleRate = 16000): Buffer {
 	const header = Buffer.alloc(44);
 	header.write("RIFF", 0);
@@ -134,7 +115,7 @@ export function pcmToWav(pcm: Buffer, sampleRate = 16000): Buffer {
 	return Buffer.concat([header, pcm]);
 }
 
-/** Whisper's language code for a stored dictation language ("en-US" → "en"; "multi" → detect). */
+// "en-US" → "en"; "multi" → detect (null).
 export function whisperLanguage(language: string | null | undefined): string | null {
 	if (!language || language === "multi") return null;
 	return language.split("-")[0]!.toLowerCase();
@@ -156,13 +137,4 @@ export async function transcribePcm(pcm: Buffer, language?: string | null): Prom
 	} finally {
 		fs.rmSync(file, { force: true });
 	}
-}
-
-/** Tests only: forget the worker. */
-export function resetWhisperForTests() {
-	W.worker?.kill();
-	W.worker = null;
-	W.ready = null;
-	W.state = { state: "idle" };
-	pending.clear();
 }

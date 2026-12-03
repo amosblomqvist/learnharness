@@ -1,8 +1,5 @@
-/** Dictation languages, with locale aliases kept so saved choices stay
- * valid. Whisper uses the base code ("en-GB" → "en"); "multi" lets it
- * detect the language. (The list began as Deepgram Nova-3's; every entry
- * is a language Whisper understands.)
- */
+// Locale aliases stay so saved choices remain valid. Whisper uses the base
+// code ("en-GB" → "en"); "multi" lets it detect the language.
 const NOVA_3_LANGUAGES = [
 	["Afrikaans", ["af", "af-ZA"]],
 	["Arabic", ["ar", "ar-AE", "ar-SA", "ar-QA", "ar-KW", "ar-SY", "ar-LB", "ar-PS", "ar-JO", "ar-EG", "ar-SD", "ar-TD", "ar-MA", "ar-DZ", "ar-TN", "ar-IQ", "ar-IR"]],

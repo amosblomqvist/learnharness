@@ -15,9 +15,8 @@ interface BridgeState {
 const key = Symbol.for("lh.chatgpt.bridge");
 const unavailable = (): ChatGPTStatus => ({ available: false, pending: false, allowBackgroundUse: true, activeId: null, accounts: [], error: null });
 const validStamp = (s: Stamp) => s && [s.epoch, s.authorityRevision, s.revision].every((v) => Number.isSafeInteger(v) && v >= 0);
-/** Next dev also uses parent/child IPC. IPC alone is not our desktop
- * transport: require the same launch markers set by Electron startServer.
- * These identify the transport, not a substitute for admission/lease checks. */
+// Next dev also uses parent/child IPC, so IPC alone does not mean desktop: require Electron's launch
+// markers too. They identify the transport and do not replace admission checks.
 function desktopIPCConnected(): boolean {
  return process.env.LH_DESKTOP_SERVER === "1" && (process.env.LH_DESKTOP_API_SECRET?.length ?? 0) >= 64 && typeof process.send === "function" && process.connected === true;
 }

@@ -2,7 +2,7 @@
 
 const HEADER = "x-learnharness-desktop";
 
-/** Called for EVERY outgoing request, so redirects cannot carry the secret
+/** Called for every outgoing request, so redirects cannot carry the secret
  * to another origin. Never expose this function or its secret to preload. */
 function desktopAPIHeaders(details, origin, secret, windows) {
 	const headers = { ...details.requestHeaders };

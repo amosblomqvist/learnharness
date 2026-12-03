@@ -6,7 +6,7 @@ import * as Popper from "@radix-ui/react-popper"
 import { Presence } from "@radix-ui/react-presence"
 import { useControllableState } from "@radix-ui/react-use-controllable-state"
 import { Slot, VisuallyHidden, type Tooltip as TooltipPrimitive } from "radix-ui"
-import { InteractionLayerOwner, useOptionalInteractionLayers } from "@/components/interaction-layers"
+import { InteractionLayerOwner, useInteractionLayers } from "@/components/interaction-layers"
 import { cn } from "@/lib/utils"
 
 /** Cold pointer rest. Keyboard focus opens immediately; no tooltip owns keys. */
@@ -23,7 +23,6 @@ type ProviderState = {
 }
 const ProviderContext = React.createContext<ProviderState | null>(null)
 const openObservers = new Set<(identity: object) => void>()
-const noSubscribe = () => () => {}
 const emptySnapshot = () => null
 
 function TooltipProvider({ delayDuration = TOOLTIP_DELAY_MS, skipDelayDuration = 300, children }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
@@ -279,12 +278,12 @@ const PositionedContent = React.forwardRef<HTMLDivElement, ContentProps>(functio
 
 const TooltipContent = React.forwardRef<HTMLDivElement, ContentProps>(function TooltipContent({ forceMount, ...props }, forwardedRef) {
   const context = useTooltip()
-  const controller = useOptionalInteractionLayers()
+  const controller = useInteractionLayers()
   const ownerId = React.useContext(InteractionLayerOwner)
-  React.useSyncExternalStore(controller?.subscribe ?? noSubscribe, controller?.getSnapshot ?? emptySnapshot, emptySnapshot)
+  React.useSyncExternalStore(controller.subscribe, controller.getSnapshot, emptySnapshot)
   const [body, setBody] = React.useState<HTMLElement | null>(null)
   React.useLayoutEffect(() => { setBody(document.body) }, [])
-  const container = body && (controller?.getPortalContainer(context.trigger, controller.ownerOf(context.trigger)?.id ?? ownerId) ?? body)
+  const container = body && (controller.getPortalContainer(context.trigger, controller.ownerOf(context.trigger)?.id ?? ownerId) ?? body)
   if (!container) return null
   return createPortal(<Presence present={!!forceMount || context.open}><PositionedContent {...props} ref={forwardedRef} /></Presence>, container)
 })

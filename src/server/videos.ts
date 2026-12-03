@@ -3,7 +3,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
-import { VIDEOS_DIR } from "../../config.ts";
 import {
 	VIDEO_STEPS, chaptersFrom, cloneVoiceId, deletedVoiceMessage, shortRewriteTarget, inParallel, renderSlots, scriptWords, videoSummary, wordTarget,
 	type VideoRecord, type VideoScene, type VideoScript, type VideoSettings, type VideoStep, type VideoSummary,
@@ -18,7 +17,7 @@ import { reviewScreenshots } from "../agent/video/reviewer.ts";
 import { getHeadless } from "../agent/subagents/headless.ts";
 import { assertPlainTree, claimVideoFiles, deleteVideo as deleteVideoDir, listVideos, newVideoId, plainFileInside, projectPaths, readPlainFile, readVideo, videoDir, videoFilePath, writeVideo, type ProjectPaths } from "../store/videos.ts";
 import { gatherSources, type GatheredSources } from "./video-sources.ts";
-import { addCaptions, frameTimes, generateNarration, joinVideo, mediaDeps, refreshSceneHeader, renderScene } from "./video-media.ts";
+import { addCaptions, frameTimes, generateNarration, joinVideo, refreshSceneHeader, runFfmpeg, renderScene } from "./video-media.ts";
 import { killTree, runSandboxed, toolsRoot } from "./video-sandbox.ts";
 import { videoPython } from "./video-tools.ts";
 import { ownSandbox, recheckOwnCopies, VIDEO_ITEMS } from "./own-tools.ts";
@@ -27,12 +26,8 @@ import { jobCost } from "./pricing.ts";
 import { getVoice } from "./voices.ts";
 import { stores } from "./stores.ts";
 
-/**
- * Videos (project 3): the pipeline. Steps run in VIDEO_STEPS order and
- * leave their results on disk, so a failed, stopped or interrupted video
- * resumes at its step. Narration through captions hold one render lock
- * across all videos (one CPU-heavy video at a time).
- */
+// Steps leave their results on disk, so a failed, stopped or interrupted video resumes at its step.
+// Narration through captions hold one lock across all videos: one CPU-heavy video at a time.
 
 export const PROGRESS = {
 	script: "Writing the script",
@@ -47,35 +42,14 @@ export const PROGRESS = {
 } as const;
 
 type Role = "teacher" | "pdfReader";
-/** How many times the clarity editor reads a script (each failed read sends it back for a rewrite). */
 export const CLARITY_READS = 3;
-type StepOpts = { signal?: AbortSignal; onChild?(c: ChildProcess): void };
 
-export const videoDeps = {
-	root: () => VIDEOS_DIR,
-	engine: (role: Role): PiEngine | undefined => {
-		const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
-		return spec ? piEngineForSpec(spec, true) : undefined;
-	},
-	tools: runtimeStatus,
-	/** Why the user's own tools no longer work (re-checked at most once a minute); none when they do. */
-	recheck: () => recheckOwnCopies(VIDEO_ITEMS),
-	gather: gatherSources,
-	write: writeScript,
-	clarity: reviewClarity,
-	code: codeScenes,
-	/** The vision reviewer of the coder's screenshots. */
-	review: reviewScreenshots,
-	narrate: generateNarration,
-	render: renderScene,
-	/** Scenes rendered at once: about one per two cores (see renderSlots). */
-	renderSlots: () => renderSlots(os.availableParallelism(), os.totalmem()),
-	join: joinVideo,
-	captions: addCaptions,
-	coderTools: (record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools => makeCoderTools(record, paths, ctx),
-};
+function engineFor(role: Role): PiEngine | undefined {
+	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
+	return spec ? piEngineForSpec(spec, true) : undefined;
+}
 
-// ─── Run state (globalThis: Next dev gives each route its own module copy) ─
+// globalThis: Next dev gives each route its own module copy.
 
 type Running = { controller: AbortController; children: Set<ChildProcess>; done: Promise<void> };
 type Waiter = { id: string; resolve: () => void; reject: (e: Error) => void };
@@ -85,9 +59,8 @@ const V: VideosGlobal = (g.__jltVideos ??= { running: new Map(), lock: { holder:
 
 type RunCtx = { id: string; signal: AbortSignal; onChild(c: ChildProcess): void };
 
-const root = () => videoDeps.root();
-const read = (id: string) => readVideo(id, root());
-const save = (r: VideoRecord) => writeVideo(r, root());
+const read = (id: string) => readVideo(id);
+const save = (r: VideoRecord) => writeVideo(r);
 function update(id: string, change: (r: VideoRecord) => VideoRecord): VideoRecord | null {
 	const r = read(id);
 	return r ? save(change(r)) : null;
@@ -122,15 +95,6 @@ function start(id: string, from: VideoStep): void {
 	V.running.set(id, { controller, children, done });
 }
 
-/** Tests: wait for a video's running work. */
-export async function videoIdle(id: string): Promise<void> {
-	for (let i = 0; i < 1000; i++) {
-		const r = V.running.get(id);
-		if (!r) return;
-		await r.done;
-	}
-}
-
 /** A video left mid-run by a restart fails at its step, so it can be tried again. */
 function reconcile(r: VideoRecord): VideoRecord {
 	if ((r.status === "writing" || r.status === "making" || r.status === "queued") && !V.running.has(r.id)) {
@@ -145,7 +109,7 @@ export function getVideo(id: string): VideoRecord | null {
 }
 
 export function listVideoSummaries(): VideoSummary[] {
-	return listVideos(root()).map((r) => videoSummary(reconcile(r)));
+	return listVideos().map((r) => videoSummary(reconcile(r)));
 }
 
 export function videoCost(r: Pick<VideoRecord, "usage">): number | null {
@@ -158,19 +122,17 @@ export function videoCost(r: Pick<VideoRecord, "usage">): number | null {
 	return total;
 }
 
-// ─── Create, edit, approve, stop, retry ────────────────────────────────────
-
 export function createVideo(settings: VideoSettings, o: { parent?: VideoRecord } = {}): VideoRecord {
 	const id = newVideoId();
 	const now = new Date().toISOString();
 	const sources = settings.sources.map((s) => {
 		if (s.kind !== "file" || !s.file) return s;
 		if (o.parent) copyParentFile(o.parent.id, id, s.file);
-		const [claimed] = claimVideoFiles(id, [s.file], root());
+		const [claimed] = claimVideoFiles(id, [s.file]);
 		return claimed ? { ...s, file: claimed } : null;
 	}).filter((s): s is NonNullable<typeof s> => s !== null);
 	const title = settings.kind === "short" && settings.concept ? settings.concept : settings.sources[0]?.label ?? "New video";
-	// A cloned voice's name, kept so a later narration can say which voice was deleted.
+	// Kept so a later narration can say which voice was deleted.
 	const clone = cloneVoiceId(settings.voice);
 	const voiceName = clone ? getVoice(clone)?.name ?? settings.voiceName : undefined;
 	const r = save({
@@ -183,14 +145,13 @@ export function createVideo(settings: VideoSettings, o: { parent?: VideoRecord }
 }
 
 function copyParentFile(parentId: string, id: string, file: NonNullable<VideoSettings["sources"][number]["file"]>) {
-	const from = videoFilePath(file, parentId, root());
+	const from = videoFilePath(file, parentId);
 	if (!from) return;
-	const to = path.join(videoDir(id, root()), "sources", file.id, path.basename(from));
+	const to = path.join(/* turbopackIgnore: true */ videoDir(id), "sources", file.id, path.basename(from));
 	fs.mkdirSync(path.dirname(to), { recursive: true });
 	fs.copyFileSync(from, to);
 }
 
-/** "Make a short from this": the same sources, built on the video's subject. */
 export function makeShortFrom(id: string): VideoRecord | { error: string } | null {
 	const parent = read(id);
 	if (!parent) return null;
@@ -199,7 +160,7 @@ export function makeShortFrom(id: string): VideoRecord | { error: string } | nul
 	return createVideo({ ...parent.settings, kind: "short", minutes: 1, concept: parent.title }, { parent });
 }
 
-/** The owner's line edits during review; edited lines are kept from now on. */
+// Edited lines are kept through later rewrites.
 export function updateScript(id: string, edits: { key: string; text: string }[]): VideoRecord | null {
 	return update(id, (r) => {
 		if (!r.script || r.status !== "review") return r;
@@ -210,7 +171,6 @@ export function updateScript(id: string, edits: { key: string; text: string }[])
 
 const pendingFeedback = new Map<string, string>();
 
-/** "Ask for changes": the writer revises with the feedback; edits stay. */
 export function reviseScript(id: string, feedback: string): VideoRecord | null {
 	const r = read(id);
 	if (!r || r.status !== "review" || V.running.has(id)) return r;
@@ -237,7 +197,6 @@ export function stopVideo(id: string): VideoRecord | null {
 	return read(id);
 }
 
-/** Resume a failed or stopped video at the step it stopped on. */
 export function retryVideo(id: string): VideoRecord | null {
 	const r = getVideo(id);
 	if (!r || (r.status !== "failed" && r.status !== "stopped") || V.running.has(id)) return r;
@@ -251,10 +210,8 @@ export function retryVideo(id: string): VideoRecord | null {
 
 export function deleteVideo(id: string): boolean {
 	stopVideo(id);
-	return deleteVideoDir(id, root());
+	return deleteVideoDir(id);
 }
-
-// ─── The pipeline ──────────────────────────────────────────────────────────
 
 const usageInto = (id: string, phase: keyof VideoRecord["usage"]) => (usage: Usage, model: string) => {
 	update(id, (r) => ({ ...r, usage: { ...r.usage, [phase]: accumulateJobUsage(r.usage[phase] as JobUsage | undefined, model, piUsageToStep(usage)) }, models: { ...r.models, [phase]: model } }));
@@ -267,32 +224,29 @@ function end(id: string, step: VideoStep): void {
 	update(id, (r) => ({ ...r, steps: { ...r.steps, [step]: { ...(r.steps[step] ?? { startedAt: new Date().toISOString() }), endedAt: new Date().toISOString() } } }));
 }
 
-const sourcesFile = (id: string) => path.join(videoDir(id, root()), "intermediate", "sources.json");
+const sourcesFile = (id: string) => path.join(/* turbopackIgnore: true */ videoDir(id), "intermediate", "sources.json");
 function readSources(id: string): GatheredSources | null {
 	try { return JSON.parse(readPlainFile(sourcesFile(id), path.dirname(sourcesFile(id)))) as GatheredSources; } catch { return null; }
 }
 
-/** Replace a file the sandbox could have planted a link at: remove whatever is there, then write. */
+// The sandbox could have planted a link here, so remove whatever is there before writing.
 function writeFresh(file: string, data: string | Uint8Array): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.rmSync(file, { force: true });
 	fs.writeFileSync(file, data, { flag: "wx" });
 }
 
-/** The script's colour legend beside durations.json, where the scene header loads it
- *  (`LEGEND = load_legend(...)`). Written before every coder run; narration clears the folder. */
+// Written before every coder run because narration clears the folder.
 function writeLegend(paths: ProjectPaths, script: VideoScript | undefined): void {
 	assertPlainTree(paths.intermediate);
 	writeFresh(path.join(path.dirname(paths.durations), "legend.json"), JSON.stringify(script?.legend ?? []));
 }
 
-/** Total narration length from durations.json. */
 export function audioSeconds(durations: unknown, script: Pick<VideoScript, "scenes">): number {
 	const d = (durations ?? {}) as Record<string, { scene_duration?: number }>;
 	return script.scenes.reduce((s, sc) => s + (d[sc.name]?.scene_duration ?? 0), 0);
 }
 
-/** Is the narration off its target enough to rewrite? Shorts: under 48 s or a minute or more. */
 export function offTarget(seconds: number, settings: VideoSettings): boolean {
 	if (settings.kind === "short") return seconds >= 60 || seconds < 48;
 	const target = settings.minutes * 60;
@@ -304,13 +258,13 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 	const steps = VIDEO_STEPS.slice(VIDEO_STEPS.indexOf(from));
 	let current: VideoStep = from;
 	try {
-		if (!videoDeps.tools().supported) throw new Error("Videos need a Mac with Apple silicon.");
-		// Own tools that stopped working say so, never a cryptic render error later.
-		const broken = await videoDeps.recheck();
+		if (!runtimeStatus().supported) throw new Error("Videos need a Mac with Apple silicon.");
+		// Fail now with a clear reason rather than a cryptic render error later.
+		const broken = await recheckOwnCopies(VIDEO_ITEMS);
 		if (broken.length) throw new Error(broken.join("\n"));
-		const tools = videoDeps.tools();
+		const tools = runtimeStatus();
 		if (!tools.ready.videos) throw new Error(`Setting up… (${tools.percent.videos}%)`);
-		const main = () => { const e = videoDeps.engine("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return e; };
+		const main = () => { const e = engineFor("teacher"); if (!e) throw new Error("Set a Main model in Settings → Models."); return e; };
 		let record = read(id)!;
 		const runPython = (paths: ProjectPaths) => async (code: string) => {
 			fs.mkdirSync(paths.intermediate, { recursive: true });
@@ -323,11 +277,11 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 			current = step;
 			if (ctx.signal.aborted) throw new Error("aborted");
 			record = read(id)!;
-			const paths = projectPaths(id, record.script?.slug ?? "video", root());
+			const paths = projectPaths(id, record.script?.slug ?? "video");
 
 			if (step === "sources") {
 				begin(id, step, PROGRESS.script);
-				const gathered = await videoDeps.gather(record);
+				const gathered = await gatherSources(record);
 				writeFresh(sourcesFile(id), JSON.stringify(gathered));
 				end(id, step);
 			} else if (step === "script") {
@@ -335,18 +289,17 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				update(id, (r) => ({ ...r, status: "writing" }));
 				const feedback = pendingFeedback.get(id);
 				pendingFeedback.delete(id);
-				const write = async (fb: string | undefined, previous: VideoScript | undefined) => keepEdits(await videoDeps.write({
+				const write = async (fb: string | undefined, previous: VideoScript | undefined) => keepEdits(await writeScript({
 					settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: wordTarget(record.settings),
 					...(fb ? { feedback: fb } : {}), ...(previous ? { previous } : {}),
-					runPython: runPython(projectPaths(id, "video", root())), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
+					runPython: runPython(projectPaths(id, "video")), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
 				}), previous);
 				let next = await write(feedback, record.script);
-				// The skill's "read it aloud before TTS": an editor reads it as a listener with no background.
 				// A rewrite can come out worse, so the clearest version read so far is the one that goes on.
 				let best = { script: next, problems: Number.POSITIVE_INFINITY };
 				for (let round = 1; round <= CLARITY_READS; round++) {
 					update(id, (r) => ({ ...r, progress: PROGRESS.clarity }));
-					const problems = await videoDeps.clarity({ script: next, kind: record.settings.kind, engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer") });
+					const problems = await reviewClarity({ script: next, kind: record.settings.kind, engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer") });
 					if (problems.length < best.problems) best = { script: next, problems: problems.length };
 					if (problems.length === 0 || round === CLARITY_READS) break;
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
@@ -372,7 +325,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 					const script = read(id)!.script!;
 					const measuredWpm = scriptWords(script) / (audioSeconds(durations, script) / 60);
 					update(id, (r) => ({ ...r, progress: PROGRESS.script }));
-					const next = keepEdits(await videoDeps.write({
+					const next = keepEdits(await writeScript({
 						settings: record.settings, sources: readSources(id) ?? { text: [], claims: [], assets: [] }, target: record.settings.kind === "short" ? shortRewriteTarget(measuredWpm) : wordTarget(record.settings),
 						previous: script, measuredWpm, runPython: runPython(paths), engine: main(), signal: ctx.signal, onStep: usageInto(id, "writer"),
 					}), script);
@@ -387,8 +340,8 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				begin(id, "code", PROGRESS.code);
 				writeLegend(paths, read(id)!.script);
 				try {
-					await videoDeps.code({
-						record: read(id)!, paths, durations, tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(),
+					await codeScenes({
+						record: read(id)!, paths, durations, tools: makeCoderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(),
 						engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
 						onRound: (n) => { current = "layout"; update(id, (r) => ({ ...r, step: "layout", progress: PROGRESS.layout(n + 1 > 6 ? 6 : n + 1), layoutRounds: n })); },
 					});
@@ -407,10 +360,10 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				// because every scene lives in one code file.
 				let done = 0;
 				const progress = () => update(id, (r) => ({ ...r, progress: PROGRESS.render(done, scenes.length) }));
-				const renderOne = (name: string) => videoDeps.render(name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, own: true });
+				const renderOne = (name: string) => renderScene(name, paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, own: true });
 				const failed = new Map<string, unknown>();
 				progress();
-				await inParallel(scenes, videoDeps.renderSlots(), async (sc) => {
+				await inParallel(scenes, renderSlots(os.availableParallelism(), os.totalmem()), async (sc) => {
 					try {
 						await renderOne(sc.name);
 						done++;
@@ -427,9 +380,9 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 						if (attempt >= 2) throw error;
 						durations ??= readDurations(paths);
 						writeLegend(paths, read(id)!.script);
-						await videoDeps.code({
+						await codeScenes({
 							record: read(id)!, paths, durations, repair: { scene: sc.name, error: error instanceof Error ? error.message : String(error) },
-							tools: videoDeps.coderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(), engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
+							tools: makeCoderTools(read(id)!, paths, ctx), toolsRoot: toolsRoot(), engine: main(), signal: ctx.signal, onStep: usageInto(id, "coder"),
 						});
 						try {
 							await renderOne(sc.name);
@@ -447,14 +400,14 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 				await holdLock(ctx, step);
 				begin(id, step, PROGRESS.join);
 				assertPlainTree(paths.intermediate);
-				const joined = await videoDeps.join(read(id)!.script!.scenes.map((s) => s.name), paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild });
+				const joined = await joinVideo(read(id)!.script!.scenes.map((s) => s.name), paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild });
 				update(id, (r) => ({ ...r, outputs: { ...r.outputs, video: joined.video, ...(joined.cover ? { cover: joined.cover } : {}) } }));
 				end(id, step);
 			} else if (step === "captions") {
 				await holdLock(ctx, step);
 				begin(id, step, PROGRESS.captions);
 				assertPlainTree(paths.intermediate);
-				const cap = await videoDeps.captions(paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, video: read(id)!.outputs?.video });
+				const cap = await addCaptions(paths, record.settings, { signal: ctx.signal, onChild: ctx.onChild, video: read(id)!.outputs?.video });
 				durations ??= readDurations(paths);
 				const script = read(id)!.script!;
 				update(id, (r) => ({
@@ -473,7 +426,7 @@ async function pipeline(ctx: RunCtx, from: VideoStep): Promise<void> {
 	}
 }
 
-/** Steps after narration need the lock too (a resumed video starts there). */
+// A resumed video may start after narration, so later steps take the lock too.
 async function holdLock(ctx: RunCtx, step: VideoStep) {
 	if (V.lock.holder === ctx.id) return;
 	update(ctx.id, (r) => ({ ...r, status: "queued", step, progress: PROGRESS.queued }));
@@ -486,14 +439,12 @@ function readDurations(paths: ProjectPaths): unknown {
 }
 
 async function narrate(ctx: RunCtx, r: VideoRecord, paths: ProjectPaths): Promise<unknown> {
-	const durations = await videoDeps.narrate(r.script!, paths, r.settings, { signal: ctx.signal, onChild: ctx.onChild });
+	const durations = await generateNarration(r.script!, paths, r.settings, { signal: ctx.signal, onChild: ctx.onChild });
 	if (!fs.existsSync(paths.durations)) writeFresh(paths.durations, JSON.stringify(durations));
 	return durations;
 }
 
-// ─── The scene coder's tools, for real ─────────────────────────────────────
-
-/** frames.json limits: the model's scene code can write the review folder, so its contents are untrusted. */
+// The model's scene code can write the review folder, so frames.json is untrusted.
 const FRAMES_MAX_BYTES = 2 * 1024 * 1024;
 const FRAMES_MAX = 1000;
 const NOTE_NARRATION_MAX = 600;
@@ -502,8 +453,7 @@ const PNG_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\.png$/;
 
 type Word = { t: number; text: string };
 
-/** Every spoken word of a scene at its time in the scene: segment start (the earlier segments
- *  plus the pause after each) + sentence start + word start. */
+// Word time = segment start (earlier segments plus their pauses) + sentence start + word start.
 function sceneWords(durations: unknown, scene: VideoScene): Word[] {
 	const d = (durations ?? {}) as Record<string, { segments?: Record<string, { duration?: unknown; sentences?: unknown }> } | undefined> & { meta?: { segment_gap?: unknown } };
 	const gap = typeof d.meta?.segment_gap === "number" ? d.meta.segment_gap : 0.5;
@@ -524,9 +474,8 @@ function sceneWords(durations: unknown, scene: VideoScene): Word[] {
 	return out;
 }
 
-/** The validator's per-beat frames (`<review>/frames.json`: {frames: [{file, scene, seg, cue, from, to}]},
- *  from/to in seconds of the scene), each with a note for the reviewer: the words spoken while it is
- *  up and the beat the script planned. Entries that don't check out are dropped. */
+// frames.json: {frames: [{file, scene, seg, cue, from, to}]}, from/to in seconds of the scene.
+// Entries that don't check out are dropped.
 export function beatFrames(review: string, script: Pick<VideoScript, "scenes">, durations: unknown): { png: string; note: string }[] {
 	const file = plainFileInside(path.join(review, "frames.json"), review);
 	if (!file) return [];
@@ -556,7 +505,7 @@ export function beatFrames(review: string, script: Pick<VideoScript, "scenes">, 
 		if (!words.has(scene.name)) words.set(scene.name, sceneWords(durations, scene));
 		let spoken = words.get(scene.name)!.filter((w) => w.t >= from && w.t < to).map((w) => w.text).join(" ").replace(/\s+([,.;:!?…])/g, "$1").trim();
 		if (spoken.length > NOTE_NARRATION_MAX) spoken = `${spoken.slice(0, NOTE_NARRATION_MAX)}…`;
-		const show = cue ? segment.beats?.find((b) => b.cue === cue)?.show : undefined;
+		const show = cue ? segment.beats.find((b) => b.cue === cue)?.show : undefined;
 		out.push({
 			png: path.join(review, name),
 			note: `${seg}${cue ? ` {${cue}}` : ""} (${from.toFixed(1)}–${to.toFixed(1)} s). Narration: ${spoken ? `"${spoken}"` : "(silence)"}.${show ? ` Planned: ${show}` : ""}`,
@@ -568,7 +517,7 @@ export function beatFrames(review: string, script: Pick<VideoScript, "scenes">, 
 function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): CoderTools {
 	const sandbox = async (args: string[], timeoutMs: number) => {
 		fs.mkdirSync(paths.intermediate, { recursive: true });
-		const r = await mediaDeps.sandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
+		const r = await runSandboxed(args, { cwd: paths.intermediate, writeDir: paths.intermediate, timeoutMs, signal: ctx.signal, onChild: ctx.onChild, ...ownSandbox() });
 		// A refusal is the profile's problem, not the scene's: stop with the path instead of burning layout rounds.
 		if (r.denied.length) throw new FatalToolError(`the sandbox blocked ${r.denied[0]}`);
 		return r;
@@ -576,7 +525,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 	const validator = path.join(toolsRoot(), "video_utils", "validate_scenes.py");
 	const rel = (p: string) => path.relative(paths.intermediate, p);
 	let figure = 0;
-	/** The skill's check for scenes with few fill() calls (shorts): frames at every cue and segment end, from a quick render. */
+	// For scenes with few fill() calls (shorts): frames at every cue and segment end, from a quick render.
 	const cueFrames = async (): Promise<string[]> => {
 		const durations = readDurations(paths);
 		const out: string[] = [];
@@ -587,7 +536,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			for (const t of frameTimes(durations, sc)) {
 				const png = path.join(paths.review, `${sc.name}_t${t.toFixed(2)}.png`);
 				fs.rmSync(png, { force: true });
-				const r = await mediaDeps.ffmpeg(["-y", "-ss", String(t), "-i", mp4, "-frames:v", "1", png], { signal: ctx.signal, onChild: ctx.onChild, timeoutMs: 60_000 });
+				const r = await runFfmpeg(["-y", "-ss", String(t), "-i", mp4, "-frames:v", "1", png], { signal: ctx.signal, onChild: ctx.onChild, timeoutMs: 60_000 });
 				if (r.code === 0 && fs.existsSync(png)) out.push(png);
 			}
 		}
@@ -612,7 +561,7 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 		},
 		cropPdfFigure: async (file, page, clip) => {
 			const source = record.settings.sources.find((s) => s.file?.name === file && s.file.kind === "pdf")?.file;
-			const pdf = source ? videoFilePath(source, record.id, root()) : null;
+			const pdf = source ? videoFilePath(source, record.id) : null;
 			if (!pdf) throw new Error(`No source PDF named ${file}.`);
 			const [png] = await getHeadless().renderPdfPages(pdf, [page], { dpi: 288, crop: clip });
 			if (!png) throw new Error(`Couldn't render page ${page}.`);
@@ -633,16 +582,15 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 			const r = await sandbox([videoPython(), validator, paths.sceneFile, "--screenshots"], 15 * 60_000);
 			if (r.code !== 0) return `Screenshots failed: ${r.stderr.trim().split("\n").at(-1) ?? ""}`;
 			assertPlainTree(paths.review);
-			// Beat scenes: one frame per beat, each with the narration spoken over it (frames.json).
 			const noted = record.script ? beatFrames(paths.review, record.script, readDurations(paths)) : [];
 			const claimed = new Set(noted.map((f) => f.png));
 			let pngs: string[] = [];
 			try { pngs = fs.readdirSync(paths.review).filter((n) => n.endsWith(".png")).sort().map((n) => path.join(paths.review, n)).filter((p) => !claimed.has(p)); } catch { /* none */ }
 			let frames: (string | { png: string; note: string })[] = [...noted, ...pngs];
 			if (frames.length === 0) frames = await cueFrames();
-			const vision = videoDeps.engine("pdfReader");
+			const vision = engineFor("pdfReader");
 			if (!vision || !vision.model.input.includes("image")) return `${frames.length} screenshots captured; no Vision model that reads images is set, so nobody reviewed them.`;
-			return videoDeps.review(frames, { engine: vision, kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
+			return reviewScreenshots(frames, { engine: vision, kind: record.kind, legend: record.script?.legend, signal: ctx.signal, onStep: usageInto(record.id, "reviewer") });
 		},
 		loadCheck: async () => {
 			const header = sceneHeader({ toolsRoot: toolsRoot(), durations: paths.durations, kind: record.kind });
@@ -664,9 +612,9 @@ function makeCoderTools(record: VideoRecord, paths: ProjectPaths, ctx: RunCtx): 
 	};
 }
 
-/** Spend on videos for Settings → Usage: each video's cost (null when unpriced, like Claude Code) and tokens. */
+// cost is null when unpriced.
 export function videoUsage(): { id: string; title: string; at: string; cost: number | null; tokens: number }[] {
-	return listVideos(root()).map((r) => {
+	return listVideos().map((r) => {
 		let tokens = 0;
 		for (const u of Object.values(r.usage)) if (u) tokens += (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
 		return { id: r.id, title: r.title, at: r.updatedAt, cost: videoCost(r), tokens };

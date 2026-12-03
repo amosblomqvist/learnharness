@@ -10,8 +10,6 @@ import { practiceActions, type SetResponse } from "./practice-api";
 const quietButton = "rounded-sm border border-border px-3 py-1.5 font-ui text-[13px] text-foreground transition-colors hover:bg-jlt-hover";
 const primaryButton = "rounded-sm bg-foreground px-3.5 py-1.5 font-ui text-[13px] font-medium text-background transition-[opacity,transform] hover:opacity-90 active:scale-[0.97] disabled:bg-jlt-active disabled:text-jlt-faint";
 
-/** The typeset set on the left; your work and Grade my work on the right.
- *  "Answer in the app instead" swaps in problem-by-problem answering. */
 export function WorkView({ set, elapsed, onChange }: { set: PracticeSet; elapsed: number; onChange: (next: SetResponse) => void }) {
 	const sub = set.submission;
 	const [inApp, setInApp] = useState(() => !!sub && "answers" in sub);
@@ -75,7 +73,7 @@ function readDraft(id: string): Record<string, InAppAnswer> {
 	try { return JSON.parse(window.localStorage.getItem(draftKey(id)) ?? "{}") as Record<string, InAppAnswer>; } catch { return {}; }
 }
 
-/** Problem-by-problem answering in the app. Drafts survive a reload. */
+/** Drafts survive a reload. */
 function AnswerForm({ set, onChange, onPaper }: { set: PracticeSet; onChange: (next: SetResponse) => void; onPaper: () => void }) {
 	const sub = set.submission;
 	const [answers, setAnswers] = useState<Record<string, InAppAnswer>>(() => (sub && "answers" in sub ? sub.answers : {}));

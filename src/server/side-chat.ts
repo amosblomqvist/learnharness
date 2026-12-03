@@ -1,7 +1,5 @@
-/** Combined side-question service: #487's durable, server-owned lifecycle
- * behind #451's floating companion. One thread per explanation/check segment.
- * Every main request captures new raw activity across all threads. Delivery
- * is append-only; a live helper never delays the teacher. */
+// One side thread per teaching segment. Delivery to the teacher is append-only, and a running
+// helper never delays the teacher.
 import { emit } from "../core/events.ts";
 import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
@@ -49,8 +47,7 @@ export interface SideChatService {
 	list(chatId: string): { threads: SideChatThread[]; answering: Record<string, string> } | null;
 	ask(chatId: string, input: SideAskInput): Promise<Response>;
 	watch(chatId: string, threadId: string): Response;
-	/** Pure snapshot, including current streamed text. The caller publishes
-	 * new deltas at model-request boundaries, without waiting for a helper. */
+	// Includes text still streaming; never waits for a helper.
 	snapshot(chatId: string): SideChatThread[];
 	setOpen(chatId: string, threadId: string, open: boolean): SideChatThread | "unknown-chat" | "unknown-thread";
 	stop(chatId: string, threadId: string): boolean;
@@ -162,7 +159,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		if (input.retry) {
 			const last = target.messages.at(-1);
 			if (last?.role === "assistant" && last.error !== undefined) {
-				// Keep failed evidence in durable/UI history; omit only from this retry request.
+				// Failed attempts stay in saved history and are omitted only from this retry request.
 				modelThread = { ...target, messages: target.messages.slice(0, target.messages.findLastIndex((message) => message.role === "user") + 1) };
 			} else if (!sideThreadAwaitsAnswer(target)) return Response.json({ error: "Nothing to retry" }, { status: 409 });
 		} else {

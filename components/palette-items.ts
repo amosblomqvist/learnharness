@@ -2,7 +2,6 @@ import { formatClock, formatScore, fuzzyScore, type ChatListItem, type PracticeS
 
 export type PaletteGroup = "Actions" | "Go to" | "Lessons" | "Practice" | "Videos";
 
-/** What choosing an item does; the palette component performs it. */
 export type PaletteEffect =
 	| { kind: "navigate"; href: string }
 	| { kind: "event"; name: string }
@@ -13,24 +12,19 @@ export type PaletteItem = {
 	id: string;
 	group: PaletteGroup;
 	label: string;
-	/** Quiet right-hand text: a time, a count, a shortcut. */
 	meta?: string;
-	/** A shortcut, shown in DM Mono. */
 	keys?: string;
 	effect: PaletteEffect;
 };
 
 export const PALETTE_GROUPS: readonly PaletteGroup[] = ["Actions", "Go to", "Lessons", "Practice", "Videos"];
 
-/** Every command and place, for the current page. */
 export function paletteItems(input: {
 	chats: readonly ChatListItem[];
 	pathname: string;
 	keys?: Partial<Record<"new" | "sidebar" | "settings" | "graph", string>>;
 	when?: (iso: string) => string;
-	/** Quizzes and exams (project 2), shown with their scores. */
 	practice?: readonly PracticeSummary[];
-	/** Videos (project 3), with their length once made. */
 	videos?: readonly VideoSummary[];
 }): PaletteItem[] {
 	const chatId = /^\/chat\/([^/]+)$/.exec(input.pathname)?.[1];
@@ -79,8 +73,7 @@ export function paletteItems(input: {
 	return items;
 }
 
-/** The items a query shows: everything when empty (sessions capped to the
- *  most recent few), otherwise fuzzy matches ranked within each group. */
+/** Empty query: everything, sessions capped to the most recent few. Otherwise fuzzy matches ranked within each group. */
 export function filterPalette(items: readonly PaletteItem[], query: string, recentSessions = 5): PaletteItem[] {
 	const q = query.trim();
 	if (!q) {

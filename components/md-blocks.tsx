@@ -1,31 +1,7 @@
 "use client";
 
-/**
- * MARKDOWN BLOCKS, MELTED INTO THE MESSAGE (owner wave, 2026-09-19): the
- * boxed streamdown chrome — the double-framed tables (border + sidebar bg +
- * a second inner border + copy/download/fullscreen button rows), the mermaid
- * container (border box + mono label header + action pill + inner border +
- * in-chart zoom buttons), the code header bars — is REPLACED by this
- * component set, wired into Streamdown via its `components` prop:
- *
- * - Tables: a plain PROSE table (no box, no sidebar bg, no buttons bar) —
- *   hairline row rules + a stronger header underline (globals.css), wide
- *   tables scroll inside the column.
- * - Mermaid: the bare chart, part of the message — no label, no container,
- *   no zoom pill (zoom/pan lives in the session-scoped focus overlay now).
- * - Code: streamdown's CodeBlock skeleton keeps the shiki plumbing, but the
- *   container melts (subtle bg tint, no border, no header — globals.css) and
- *   the buttons go.
- * - Display math: untouched visually, but gains the corner copy.
- *
- * THE ONE AFFORDANCE (user-decided): a small muted COPY icon at each block's
- * top-right corner, revealed on hover — copying the SOURCE (table →
- * Markdown, code → text, mermaid → chart source, math → the raw TeX). It
- * never fakes a table column or shifts layout, and hover-reveal keeps the
- * reading surface clean — the whole point of the melt. Text selection stays
- * free: the icon lives in dead corner space. Mermaid additionally gets an
- * EXPAND icon (opens the session overlay) when a chat page is mounted.
- */
+// Streamdown's boxed chrome is replaced by these overrides. Each block gets one hover-revealed copy icon that copies
+// its source (table → Markdown, code → text, mermaid → chart source, math → TeX).
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, CopyIcon, MaximizeIcon } from "lucide-react";
@@ -48,15 +24,8 @@ import { BUILTIN_MERMAID_LANGUAGE } from "@/components/tool-renderers";
  * transcript rendering (including SSR/static Streamdown) stays interactive. */
 export const MarkdownDisplayOnlyContext = createContext(false);
 
-// ─── The one affordance: the hover-reveal corner copy ────────────────────────
-
-/** Clipboard write with a fallback: navigator.clipboard needs the
- *  `clipboard-sanitized-write` permission, which Electron's deny-by-default
- *  handler (electron/main.cjs) must grant from the loopback origin — and
- *  browsers with a stale/absent API reject too. The hidden-textarea
- *  execCommand path is the belt under that: a failed write would otherwise
- *  be a silent no-op, which is exactly what the owner saw. Returns whether
- *  the copy landed (drives the Copied pill). */
+/** navigator.clipboard needs a permission Electron must grant, and stale browsers reject, so fall back to a
+ *  hidden-textarea execCommand. Returns whether the copy landed. */
 async function copyText(text: string): Promise<boolean> {
 	try {
 		await navigator.clipboard.writeText(text);
@@ -80,14 +49,8 @@ async function copyText(text: string): Promise<boolean> {
 	}
 }
 
-/** A small muted copy icon for a block's top-right corner. The CONSUMER'S
- *  wrapper carries `group/md relative` (a NAMED group — the message container
- *  is also a `group`, and an unnamed group-hover would light EVERY corner in
- *  the message at once, the all-at-once the owner saw) and positions this
- *  via className; the icon self-hides until hover (opacity-0 →
- *  group-hover/md:opacity-100). Copies getText() on click; the icon flips
- *  to a check for a beat — enough feedback on its own (a "Copied" pill was
- *  tried and removed by owner ask, 2026-09-19). */
+/** The consumer's wrapper carries the named `group/md`: the message container is also a `group`, and an unnamed
+ *  group-hover would light every corner at once. */
 export function CopyCorner({
 	getText,
 	label,
@@ -123,10 +86,7 @@ export function CopyCorner({
 	);
 }
 
-// ─── Code + mermaid fences (the Streamdown `code` override) ──────────────────
-
-/** The fence source from a code element's children — a bare string in the
- *  common case; an element wrapping a string when rehype nests it. Pure. */
+/** A bare string usually; an element wrapping a string when rehype nests it. */
 export function codeSource(children: ReactNode): string {
 	if (typeof children === "string") return children;
 	if (typeof children === "number") return String(children);
@@ -137,11 +97,7 @@ export function codeSource(children: ReactNode): string {
 	return "";
 }
 
-/** Mermaid, in the message flow: the bare chart rendered synchronously via pele
- *  (components/mermaid-render.ts, styled by --pele-* CSS tokens), the hover
- *  corner with copy + expand, and the house error fallback. No container
- *  chrome, no zoom pill — zoom/pan lives in the session overlay. While the
- *  fence is still streaming, a quiet skeleton avoids doomed parses. */
+/** While the fence is still streaming, a quiet skeleton avoids doomed parses. */
 function MermaidInline({ chart }: { chart: string }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const chartId = useId();
@@ -158,11 +114,8 @@ function MermaidInline({ chart }: { chart: string }) {
 	}, [chart, incomplete, chartFont, fontEpoch, chartId, attempt]);
 	const svg = rendered?.svg ?? null;
 	const error = rendered?.error ?? null;
-	// The font-parity cap (owner rule, 2026-09-19): express the holder's cap in
-	// `em` (natural svg width / 16px base font) while globals.css gives svg.pele
-	// `width: 100%`, so diagram text tracks the live session reading font size
-	// (including sizes above 16px) and shrinks to fit narrow columns — in SSR
-	// and on live font-size changes without an extra effect pass.
+	// The cap is in em (natural width / 16px) while svg.pele is width:100%, so diagram text tracks the reading
+	// font size and still shrinks in narrow columns.
 	const capEm = useMemo(() => (svg ? chartSize(svg).w / MERMAID_FONT_SIZE : null), [svg]);
 
 	if (incomplete) {
@@ -189,8 +142,6 @@ function MermaidInline({ chart }: { chart: string }) {
 				<CopyCorner getText={() => chart} label="Copy diagram source" />
 				{overlay && (
 					<Hint
-					// Full-screen overlay copy (tooltip wave) — "session view" was
-					// internal direction-speak for the same thing.
 					label="Open full-screen"
 					side="bottom"
 				>
@@ -213,13 +164,7 @@ function MermaidInline({ chart }: { chart: string }) {
 	);
 }
 
-/** The Streamdown `code` override: inline code passes through with the
- *  house inline classes; block fences split — mermaid renders as the bare
- *  chart above, everything else delegates to streamdown's exported
- *  CodeBlock (shiki highlighting + line numbers preserved) inside a
- *  hover-copy wrapper, with NO children so its sticky button row never
- *  mounts. The container/look is CSS-melted in globals.css
- *  (data-streamdown="code-block"…). */
+/** Block fences render CodeBlock with no children so its sticky button row never mounts. */
 export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const incomplete = useIsCodeFenceIncomplete();
@@ -258,39 +203,24 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps) {
 	);
 }
 
-// ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
-
-/** GitHub-style alert markers — the syntax the models already know from a
- *  million READMEs. The PROMPT teaches only [!IMPORTANT] (one emphasis
- *  device, one meaning: load-bearing); the renderer accepts all five and
- *  boxes them identically — a stray [!NOTE] still meant "this deserves
- *  emphasis", and a literal marker line must never leak as text (owner
- *  design, callout round 2026-10-07). */
+// The prompt teaches only [!IMPORTANT], but all five markers box identically: a literal marker line must never leak as text.
 const ALERT_MARKER_RE = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)/i;
 
 export interface ParsedAlert {
 	kind: string;
-	/** The blockquote children with the marker line stripped — prose intact. */
 	children: ReactNode;
 }
 
 const significant = (c: ReactNode) => c !== null && c !== undefined && c !== "" && !(typeof c === "string" && c.trim() === "");
 
-/** The element's markdown tag — Streamdown wraps every block in its own
- *  styled component (MarkdownParagraph, …), so the React type is rarely
- *  the raw "p": the hast node carried in props tells the truth. */
+/** Streamdown wraps every block in its own component, so read the tag from the hast node, not the React type. */
 function markdownTag(el: React.ReactElement): string | null {
 	if (typeof el.type === "string") return el.type;
 	const node = (el.props as { node?: { tagName?: string } }).node;
 	return node?.tagName ?? null;
 }
 
-/** Pure: does this blockquote open with a GitHub alert marker? Returns the
- *  kind and the children with the marker line removed (the marker's own
- *  paragraph dropped entirely when it stands alone — `> [!IMPORTANT]` then
- *  a blank quote line then content; a standalone marker also drops the
- *  <br> hard-break artifact that carried its line break). Non-alert
- *  blockquotes pass through untouched. Exported for hermetic tests. */
+/** A standalone marker paragraph is dropped along with its trailing <br>. Null for non-alert blockquotes. */
 export function parseAlertMarker(children: ReactNode): ParsedAlert | null {
 	const list = Array.isArray(children) ? children : [children];
 	const para = list.find(significant);
@@ -321,18 +251,12 @@ export function parseAlertMarker(children: ReactNode): ParsedAlert | null {
 	return { kind, children: restChildren };
 }
 
-/** The key-idea callout (owner rulings, 2026-10-07): SHARP corners, a white
- *  stroke, NO background, NO label, NO icon — just the outline. The box
- *  hugs its text (width: fit-content, capped at the column) instead of
- *  stretching full-width into empty space. */
+/** The box hugs its text (fit-content, capped at the column) instead of stretching full width. */
 export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraProps) {
 	const { children, node, ...rest } = props;
 	const alert = parseAlertMarker(children);
 	if (!alert) {
-		// Plain quote — Streamdown's own styling, restored by hand: overriding
-		// `blockquote` displaced its styled component (the classes below are
-		// its verbatim defaults), and bare <blockquote> rendered unstyled
-		// (owner report, 2026-10-07).
+		// Overriding `blockquote` displaced Streamdown's styled component, so its default classes are restored here verbatim.
 		return (
 			<blockquote
 				{...rest}
@@ -354,13 +278,7 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 	);
 }
 
-// ─── Tables (the Streamdown `table` override) ────────────────────────────────
-
-/** A plain PROSE table: no wrapper box, no button rows — just the table
- *  (streamdown's inner cells keep their padding/typography; the hairline
- *  rules live in globals.css on the data-streamdown attributes) inside a
- *  horizontal-scroller for wide ones, with the corner copy. The copy
- *  serializes the REAL DOM table (the library's own extractor → Markdown). */
+/** The copy serializes the real DOM table with the library's own extractor. */
 export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
@@ -368,11 +286,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	return (
 		<div className="group/md relative my-4" data-testid="md-table">
 			{!displayOnly && <CopyCorner
-				// Contained in the table's top-right corner (owner note, 2026-09-19:
-				// the old -top-3 lifted only half the 24px button above the 12px
-				// offset, so it straddled the top outline). 4px inset, z above the
-				// cells it hovers over; the scroll container stays under it (the
-				// corner is fixed to the wrapper, not the scrolling table).
+				// Pinned to the wrapper, not the scrolling table.
 				className="absolute top-1 right-1 z-10"
 				label="Copy table"
 				getText={() => (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
@@ -380,10 +294,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 			<div className="overflow-x-auto">
 				<table
 					ref={ref}
-					// No text-sm here — the table text runs at the session prose size
-				// (owner note, 2026-09-19: streamdown's cells pin their own text-sm
-				// 12.5px; globals.css overrides cells to inherit, so tables match the
-				// 16px chat text for a consistent look).
+					// globals.css makes cells inherit the prose size instead of Streamdown's text-sm.
 					className="w-full border-collapse"
 					data-streamdown="table"
 					{...rest}
@@ -395,13 +306,8 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	);
 }
 
-// ─── Display math (the Streamdown `span` override) ────────────────────────────
-
-/** KaTeX display equations are wrapped in a SPAN.katex-display (rehype-katex
- *  renders them as spans with display:block CSS — NOT divs; verified in the
- *  static render). The corner copies TeX from the formula's data-tex,
- *  falling back to the MathML annotation for older markup. No re-parse.
- *  Every other span passes through untouched. */
+/** rehype-katex renders display math as span.katex-display (display:block), not divs. Copies TeX from data-tex,
+ *  falling back to the MathML annotation. */
 export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, className, node, ...rest } = props;
@@ -414,13 +320,8 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 		);
 	}
 	return (
-		// BLOCK, not inline: the katex-display child is itself display:block
-		// (KaTeX's CSS), and an inline wrapper around a block child gets
-		// FRAGMENTED by the anonymous-block rules — the absolutely positioned
-		// corner then has no clean containing block and pointer events never
-		// land on it (owner report: the math corner neither highlights on hover
-		// nor copies; everything else works). display:block gives the corner a
-		// real box; z-10 keeps it above the equation spans it overlays.
+		// Block, not inline: an inline wrapper around the display:block child fragments, leaving the absolute corner
+		// without a clean containing block, so it gets no hover or clicks.
 		<span className="group/md relative block z-0" data-testid="md-math">
 			{!displayOnly && <CopyCorner
 				className="absolute top-0 right-0 z-10"
@@ -436,16 +337,9 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 	);
 }
 
-// ─── The stable override set (module identity: Streamdown is memoized) ────────
+// Stable module identity: Streamdown is memoized.
 
-/** Bold as the REAL element (appearance fix, 2026-09-23): streamdown's
- *  default `strong` renders `<span class="font-semibold" data-streamdown=
- *  "strong">` — and `.lh-prose :where(strong, b)` matches strong/b
- *  ELEMENTS, so neither the factory ink (#ee928c) nor a settings
- *  boldColor ever landed on bold text (italic worked: streamdown leaves
- *  `em` native). Rendering the semantic element restores screen-reader
- *  emphasis AND lets the designed token rule apply unmodified — color
- *  --lh-ink-strong, weight 700 (beating the old 600 utility). */
+/** Render the real element: `.lh-prose :where(strong, b)` matches elements, and Streamdown's default renders a span. */
 export function MarkdownStrong(props: ComponentProps<"strong"> & ExtraProps) {
 	const { children, className, node, ...rest } = props;
 	return (

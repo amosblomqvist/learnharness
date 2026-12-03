@@ -185,9 +185,6 @@ export function SourceFolderTree<T extends TreeSource>({ groups, directory, quer
 						// Inline: the unlayered global `* { border-color }` outranks
 						// Tailwind's transparent border, which drew this slot full width.
 						style: { paddingLeft: 12 + depth * 36, borderBottom: "1px solid transparent" } })}>
-					{/* An open folder's contents are framed top AND bottom (owner,
-					    polish round): a rule under the folder row starting at the
-					    rail, like every rule between its items. */}
 					{open && hasChildren && <TreeSeparator data-testid={`folder-head-separator-${folder.id}`} outside inset={(depth + 1) * 36 + 1} />}
 					<TreeCheckbox aria-label={`Select ${sourceSelection ? "folder" : "contents of"} ${folder.name}`} data-testid={`folder-checkbox-${folder.id}`}
 						disabled={entryCheck ? false : empty ? !allowEmptySelection : members.length === 0}

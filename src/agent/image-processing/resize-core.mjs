@@ -23,19 +23,8 @@ function encodeCandidate(buffer, mimeType) {
         mimeType,
     };
 }
-/**
- * Resize an image to fit within the specified max dimensions and encoded file size.
- * Returns null if the image cannot be resized below maxBytes.
- *
- * Uses Photon (Rust/WASM) for image processing. If Photon is not available,
- * returns null.
- *
- * Strategy for staying under maxBytes:
- * 1. First resize to maxWidth/maxHeight
- * 2. Try PNG first, then JPEG qualities in insertion order (first under cap wins)
- * 3. If still too large, try the remaining JPEG qualities
- * 4. If still too large, progressively reduce dimensions until 1x1
- */
+// Returns null if Photon is unavailable or the image cannot get below maxBytes.
+// Tries PNG, then JPEG qualities, then shrinks dimensions down to 1x1.
 export async function resizeImageInProcess(inputBytes, mimeType, options) {
     const opts = { ...DEFAULT_OPTIONS, ...options };
     const inputBase64Size = Math.ceil(inputBytes.byteLength / 3) * 4;
@@ -52,8 +41,7 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
         const originalWidth = image.get_width();
         const originalHeight = image.get_height();
         const format = mimeType.split("/")[1] ?? "png";
-        // Check if already within all limits (dimensions AND encoded size)
-        if (originalWidth <= opts.maxWidth && originalHeight <= opts.maxHeight && inputBase64Size < opts.maxBytes) {
+                if (originalWidth <= opts.maxWidth && originalHeight <= opts.maxHeight && inputBase64Size < opts.maxBytes) {
             return {
                 data: Buffer.from(inputBytes).toString("base64"),
                 mimeType: mimeType || `image/${format}`,
@@ -64,8 +52,7 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
                 wasResized: false,
             };
         }
-        // Calculate initial dimensions respecting max limits
-        let targetWidth = originalWidth;
+                let targetWidth = originalWidth;
         let targetHeight = originalHeight;
         if (targetWidth > opts.maxWidth) {
             targetHeight = Math.round((targetHeight * opts.maxWidth) / targetWidth);

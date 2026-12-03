@@ -7,18 +7,16 @@ import json
 from pathlib import Path
 from manim import *
 
-# ── Standard config ──────────────────────────────────────
-BG = "#0c0c0f"   # neutral near-black (user preference; was navy #1a1a2e)
+BG = "#0c0c0f"
 config.background_color = BG
 
-# Shorts: one categorical palette, same meaning all the way through (see SKILL.md, user's short format)
+# Shorts: one categorical palette; each colour keeps its meaning all the way through.
 CAT_BLUE, CAT_ORANGE, CAT_GREEN, CAT_RED = "#58C4DD", "#F5A05A", "#83C167", "#FC6255"
 CATEGORICAL = [CAT_BLUE, CAT_ORANGE, CAT_GREEN]
 GRID_COLOR = "#3a3d44"   # faint frame / grid lines
 POINT_COLOR = "#F2F2F2"  # unassigned data points
 
-# 3b1b font — CMU Serif if installed, system default otherwise
-# Install CMU Serif for authentic 3b1b look:
+# CMU Serif if installed, system default otherwise:
 #   Linux:   sudo apt install fonts-cmu
 #   macOS:   brew install --cask font-cmu-serif
 #   Windows: download from https://www.ctan.org/pkg/cm-unicode
@@ -36,14 +34,12 @@ def _font_available(name):
 if _font_available("CMU Serif"):
     Text.set_default(font="CMU Serif")
 
-# ── Standard colors ──────────────────────────────────────
 # TEAL and GOLD are Manim's own (no override); the 3b1b palette lives in video_utils.beats.
 ACCENT  = "#e94560"
 ACCENT2 = "#0f3460"
 SOFT_WHITE = "#eaeaea"
 DIMMED  = "#555555"
 
-# ── Profiles: landscape (default) / vertical short ──────
 PROFILE = {"name": "landscape"}
 
 def vertical():
@@ -93,7 +89,6 @@ def park(m, direction=UL, buff=0.2):
         m.shift((y0 + buff - m.get_bottom()[1]) * UP)
     return m
 
-# ── Motion polish ────────────────────────────────────────
 # Entrances AND exits ease out (start fast, settle); on-screen moves/morphs ease in-out.
 # Ease-in is never used for things the viewer is watching: it starts slow, so old content
 # hangs on and then snaps away at the exact moment attention is on it.
@@ -166,7 +161,7 @@ def header_to(old, new, run_time=0.8, **kw):
     return FadeTransform(old, new, run_time=run_time, rate_func=smooth, **kw)
 
 # ── CText: fix Pango kerning ────────────────────────────
-_SF = 8  # scale factor
+_SF = 8
 
 def CText(*args, font_size=36, **kwargs):
     """Crisp Text with proper kerning.
@@ -179,8 +174,8 @@ def CText(*args, font_size=36, **kwargs):
     fw, fh = config.frame_width, config.frame_height
     text_dir = config.text_dir
     config.pixel_width, config.pixel_height = pw * _SF, ph * _SF
-    # Manim's SVG cache key ignores the layout width: keep unwrapped SVGs apart
-    # from any wrapped ones cached by older versions of this helper.
+    # Manim's SVG cache key ignores the layout width, so keep these apart from
+    # wrapped SVGs in the shared cache.
     config.text_dir = str(Path(config.get_dir("text_dir")) / "ctext_nowrap")
     try:
         t = Text(*args, font_size=font_size * _SF, **kwargs)
@@ -190,8 +185,6 @@ def CText(*args, font_size=36, **kwargs):
         config.text_dir = text_dir
     t.scale(1.0 / _SF)
     return t
-
-# ── Timing / sync helpers ───────────────────────────────
 
 def load_timing(durations_file: str | Path) -> dict:
     """Load full timing data from durations.json."""

@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteSessionDialog } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode } from "@/src/core";
-import { ClapperboardIcon, NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { ClapperboardIcon, NotebookPenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
 import { PracticeRows, usePracticeSummaries } from "@/components/practice/sidebar-practice";
 import { VideoRows, useVideoSummaries } from "@/components/videos/sidebar-videos";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
@@ -24,34 +24,16 @@ import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
-import { InteractionLayersProvider, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { InteractionLayersProvider, useInteractionLayers } from "@/components/interaction-layers";
 import { RuntimeSetupLine } from "@/components/runtime-status";
 
-/**
- * Toggleable sidebar — NOT a modal drawer: no backdrop, no focus theft. It
- * sits inline next to the content and can stay open while working in a
- * session. Open state persists across pages (provider lives in the root
- * layout) and across reloads (localStorage).
- */
+// Not a modal drawer: no backdrop, no focus theft. Open state persists across pages and reloads.
 
 const STORAGE_KEY = "lh:sidebar-open";
 
-/*
- * Narrow-window behavior (owner, 2026-09-17): below SIDEBAR_AUTOCLOSE the
- * sidebar would squeeze the page below the 640px window floor (the two
- * numbers compose: 640 + 288 sidebar = 928), so it auto-closes — and
- * auto-RESTORES when the window widens again (owner choice: the sidebar
- * pops back, not a manual re-open). The whole behavior is one expression:
- * rendered = pref && !narrow, where pref is the persisted user choice.
- * Manual closes persist and stay closed; auto-close does not touch the
- * preference. Opening the sidebar while narrow asks the Electron shell to
- * widen the window to the threshold (window.lh.expandWindow, IPC in
- * electron/main.cjs) — the resize listener flips `narrow` and the sidebar
- * appears. In the plain browser there is no window to widen and no
- * suppression — a narrow tab opens the sidebar if the user says so.
- *
- * Mirrors SIDEBAR_AUTOCLOSE in electron/main.cjs — keep in sync.
- */
+// Below SIDEBAR_AUTOCLOSE the sidebar would push the page under the 640px window floor (640 + 288 = 928), so it
+// auto-closes and auto-restores on widening without touching the saved preference. Opening it while narrow asks
+// Electron to widen the window; a plain browser tab just opens it.
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import { RouteEntrance } from "@/components/route-entrance";
@@ -75,8 +57,8 @@ declare global {
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
-			expandWindow: () => void;
-			/** The zoom truth (owner round 7): subscribes to "lh:zoom" pushes; returns unsubscribe. */
+			expandWindow: (width: number) => void;
+			/** Subscribes to "lh:zoom" pushes; returns an unsubscribe. */
 			onZoom?: (cb: (factor: number) => void) => () => void;
 			getZoom?: () => Promise<number>;
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
@@ -108,21 +90,14 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	const [mounted, setMounted] = useState(false);
 
 	useEffect(() => {
-		// Electron shell detection (merged chrome, 2026-09-17): keys the
-		// .lh-electron CSS (app/globals.css) that turns the header bands
-		// into the window's drag surface. Post-mount only — server HTML
-		// and first client render must agree (no hydration mismatch),
-		// and in the plain browser the class never appears.
+		// Post-mount only, so server HTML and the first client render agree.
 		if (IS_ELECTRON) {
 			document.documentElement.classList.add("lh-electron");
 			document.documentElement.dataset.lhPlatform = window.lh?.platform ?? "";
 		}
 
-		// THE ZOOM TRUTH (owner round 7, 2026-10-05): ⌘±/⌘0 zoom the UI
-		// (Electron zoomFactor) while the native traffic lights stay
-		// physical-fixed — the CSS gutter lengths divide by this factor so
-		// their RENDERED size never moves. getZoom covers the first-paint
-		// race; every later change arrives as an lh:zoom push.
+		// ⌘±/⌘0 zoom the UI while the traffic lights stay physically fixed, so gutter lengths divide by this factor.
+		// getZoom covers the first-paint race.
 		const setZoomVar = (factor: number) =>
 			document.documentElement.style.setProperty("--lh-zoom", String(factor));
 		const off = window.lh?.onZoom?.(setZoomVar);
@@ -135,10 +110,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		return () => off?.();
 	}, []);
 
-	// Narrow-window auto-close/auto-restore (see SIDEBAR_AUTOCLOSE note):
-	// fires only on actual resizes — a boolean compare, no layout work.
-	// Both this and the mount effect land before the first paint, so a
-	// narrow window never flashes the open sidebar on load.
+	// Both this and the mount effect land before first paint, so a narrow window never flashes the open sidebar.
 	useEffect(() => {
 		if (!IS_ELECTRON) return; // plain-browser tabs open freely
 		const onResize = () => setNarrow(window.innerWidth < SIDEBAR_AUTOCLOSE);
@@ -148,15 +120,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, []);
 
 	const toggle = useCallback(() => {
-		// Opening while narrow (auto-closed, or the user's own closed-at-
-		// narrow): ask the shell to widen to the threshold — the resize
-		// listener flips `narrow` and the sidebar appears. The preference
-		// persists like any other open, so a restart at a narrow width
-		// still auto-restores when widened.
+		// The preference persists like any open, so a restart at a narrow width still auto-restores when widened.
 		if (narrow && !open) {
 			localStorage.setItem(STORAGE_KEY, "0");
 			setOpen(true);
-			window.lh?.expandWindow();
+			window.lh?.expandWindow(SIDEBAR_AUTOCLOSE);
 			return;
 		}
 		setOpen((v) => {
@@ -165,12 +133,6 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 		});
 	}, [narrow, open]);
 
-	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
-	// and the context answers on exactly that name — the shared spelling
-	// is the fix for the interlude bug (the listener sat on the pre-
-	// convention name "lh:toggle-sidebar" while the dispatcher sent
-	// "lh:kbd-toggle-sidebar", so ⌘B silently did nothing; owner
-	// 2026-09-25).
 	useEffect(() => {
 		const event = kbdEventForAction("toggle-sidebar");
 		const onToggle = () => toggle();
@@ -186,18 +148,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	);
 }
 
-/** Hamburger for page headers — only visible when the sidebar is closed.
- *
- *  Owner, round 6c: the toggle is ALWAYS MOUNTED, owning a slot whose
- *  width+margin animate in LOCKSTEP with the sidebar's own width
- *  transition (same duration-200, same easing, both gated on mount) —
- *  before, it mounted/unmounted in one frame, so its 48px footprint
- *  (button + gap) popped and dragged the title and chips sideways while
- *  the sidebar was still mid-slide. When open the slot is exactly zero
- *  (w-0 -mr-3: width 0, the negative margin cancels the header's gap-3),
- *  so resting layouts are pixel-identical to the old conditional render.
- *  The icon fades with the slot and is clipped by it as it collapses —
- *  no popping in either direction. */
+/** Always mounted: its slot animates with the sidebar's width so the header doesn't jump.
+ *  When open the slot is zero (w-0 -mr-3 cancels the header's gap-3). */
 export function SidebarToggle() {
 	const { open, toggle } = useSidebar();
 	return (
@@ -217,9 +169,6 @@ export function SidebarToggle() {
 				onClick={toggle}
 				className={cn("sidebar-motion duration-200", open ? "pointer-events-none opacity-0" : "opacity-100")}
 			>
-				{/* Owner, round 6: size-4, SAME as the close glyph — the toggle
-				    must not grow when the sidebar is closed (it did: size-5 here).
-				    The small look is the standard, both directions. */}
 				<PanelLeftOpenIcon className="size-4" />
 			</Button>
 			</Hint>
@@ -227,32 +176,11 @@ export function SidebarToggle() {
 	);
 }
 
-/** Compact "how long ago": "just now", "5m ago", "3h ago", "2d ago",
- *  then an ISO date. Kept for older call sites; the sidebar uses shortAgo. */
-export function timeAgo(iso: string, now = new Date()): string {
-	const ms = now.getTime() - new Date(iso).getTime();
-	if (ms < 60_000) return "just now";
-	const min = Math.floor(ms / 60_000);
-	if (min < 60) return `${min}m ago`;
-	const h = Math.floor(min / 60);
-	if (h < 24) return `${h}h ago`;
-	const d = Math.floor(h / 24);
-	if (d < 7) return `${d}d ago`;
-	const date = new Date(iso);
-	const mm = String(date.getMonth() + 1).padStart(2, "0");
-	const dd = String(date.getDate()).padStart(2, "0");
-	return `${date.getFullYear()}-${mm}-${dd}`;
-}
-
-/** The right-hand label: "working" while a turn or compaction runs,
- *  otherwise how long ago. No status dots. */
 export function sessionWhen(chat: ChatListItem, now = new Date()): string {
 	if (chat.busy || chat.compacting) return "working";
 	return shortAgo(chat.updatedAt, now);
 }
 
-/** One session row: title, then the time on the right. Pure function of
- *  the list item, exported for render tests. */
 export function SessionRow({
 	chat,
 	active,
@@ -265,7 +193,6 @@ export function SessionRow({
 	onOpen: () => void;
 	/** Search-walk highlight, distinct from the active session. */
 	kbdSelected?: boolean;
-	/** Right-click opens Rename / Export / Delete. */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
 	return (
@@ -287,11 +214,9 @@ export function SessionRow({
 	);
 }
 
-/** Inline rename: same geometry as SessionRow, the title becomes an input.
- *  Enter/blur commits, Esc discards. */
 export function RenameRow({ chat, onCommit, onCancel }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void }) {
 	const [draft, setDraft] = useState(chat.title);
-	const interactions = useOptionalInteractionLayers();
+	const interactions = useInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	useEffect(() => {
 		const el = inputRef.current;
@@ -311,8 +236,8 @@ export function RenameRow({ chat, onCommit, onCancel }: { chat: ChatListItem; on
 				onKeyDown={(e) => {
 					if (e.key === "Enter") e.currentTarget.blur();
 					if (e.key === "Escape") {
-						if (interactions && !interactions.isElementEligible(e.currentTarget)) return;
-						interactions?.claimEscape(e);
+						if (!interactions.isElementEligible(e.currentTarget)) return;
+						interactions.claimEscape(e);
 						e.stopPropagation();
 						onCancel();
 					}
@@ -325,7 +250,6 @@ export function RenameRow({ chat, onCommit, onCancel }: { chat: ChatListItem; on
 	);
 }
 
-/** A titled group of sessions in the sidebar (Lessons, Practice). */
 function SessionSection({ label, children }: { label: string; children: React.ReactNode }) {
 	return (
 		<div className="pb-2" data-testid={`session-section-${label.toLowerCase()}`}>
@@ -343,8 +267,6 @@ function SessionsSidebar() {
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
 
-	/* Recent activity first. No folders: lessons and practice sessions are
-	   two flat sections. Search lives in the ⌘K palette. */
 	const shown = useMemo(() => {
 		if (!chats) return null;
 		return flattenSessionTree(buildSessionTree(chats, undefined, { query: "" }), () => false)
@@ -352,8 +274,7 @@ function SessionsSidebar() {
 	}, [chats]);
 	const lessons = useMemo(() => shown?.filter((c) => (c.kind ?? "teach") !== "practice") ?? null, [shown]);
 	const practice = useMemo(() => shown?.filter((c) => c.kind === "practice") ?? null, [shown]);
-	// Quizzes and exams (project 2) lead the Practice section; older
-	// conversational practice sessions follow them.
+	// Quizzes and exams lead the Practice section; older conversational practice sessions follow.
 	const practiceSets = usePracticeSummaries(open);
 	const videos = useVideoSummaries(open);
 
@@ -429,7 +350,6 @@ function SessionsSidebar() {
 
 	const listRef = useRef<HTMLDivElement>(null);
 
-	// Right-click a session: Rename, Export as Markdown, Delete, then coverage.
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -480,7 +400,6 @@ function SessionsSidebar() {
 		},
 		[pathname, router],
 	);
-
 
 	useEffect(() => {
 		if (!open) return;
@@ -625,7 +544,6 @@ function SessionsSidebar() {
 	);
 }
 
-/** The app frame: sidebar inline + content. Rendered once in the root layout. */
 export function AppShell({ children }: { children: React.ReactNode }) {
 	const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null);
 	const pathname = usePathname();
@@ -635,9 +553,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			<InteractionLayersProvider><SettingsDialogProvider>
 				<SessionsSidebar />
 				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}><RouteEntrance pathname={pathname}>{children}</RouteEntrance></FilePathDropZone>
-				{/* The single document-level keydown listener (keyboard wave A) —
-				    after the content in the tree, but it's window-level so order only
-				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
 				<CommandPalette />
 			</SettingsDialogProvider></InteractionLayersProvider>

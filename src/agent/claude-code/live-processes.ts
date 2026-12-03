@@ -5,10 +5,6 @@ export type LiveProcess = { readonly owner: symbol; readonly sessionId: string |
 // It stays under MCP_TOOL_TIMEOUT so the process is killed before the CLI gives up on its own.
 export const LIVE_PROCESS_IDLE_TIMEOUT_MS = 10 * 60_000;
 
-/** Test seam (runner.ts's pdfModelOverride idiom). */
-export const liveProcessIdleTimeoutMs = { current: LIVE_PROCESS_IDLE_TIMEOUT_MS };
-
-// Each live process mapped to the timer that kills it if pi never calls back.
 const liveProcesses = new Map<LiveProcess, NodeJS.Timeout>();
 
 export function addLiveProcess(process: LiveProcess): void {
@@ -16,7 +12,7 @@ export function addLiveProcess(process: LiveProcess): void {
 	const timer = setTimeout(() => {
 		removeLiveProcess(process);
 		process.kill();
-	}, liveProcessIdleTimeoutMs.current);
+	}, LIVE_PROCESS_IDLE_TIMEOUT_MS);
 
 	timer.unref();
 

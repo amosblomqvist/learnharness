@@ -1,4 +1,3 @@
-/** Byte-bounded JSON for the custom endpoint's request/discovery surfaces. */
 export class CustomBodyLimitError extends Error {}
 
 export async function readBoundedJson(message: Request | Response, limit: number, allowEmptyObject = false): Promise<unknown> {

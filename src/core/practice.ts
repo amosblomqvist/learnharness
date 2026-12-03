@@ -1,13 +1,5 @@
-/**
- * Quizzes and exams (Just Learn Things, project 2): the record shapes and
- * the pure rules (points, scoring, LaTeX). A practice set is its own record
- * under data/practice/<id>/, not a chat.
- *
- * Problem text is "math text": prose with `$…$` inline math, `$$…$$`
- * display math, `**bold**` and `*italic*`, paragraphs split by blank lines.
- * Nothing else. The app renders it with KaTeX; practiceTex turns it into
- * LaTeX for pdflatex.
- */
+// "Math text" is prose with `$…$` inline math, `$$…$$` display math, `**bold**`
+// and `*italic*`, paragraphs split by blank lines. Nothing else.
 import type { JobUsage } from "./contracts/jobs.ts";
 
 export type PracticeKind = "quiz" | "exam";
@@ -22,17 +14,14 @@ export const QUESTION_TYPE_LABEL: Record<QuestionType, string> = {
 
 export type PracticeStatus = "generating" | "ready" | "grading" | "graded" | "failed";
 
-/** A topic chip: free text, optionally linked to graph claims. */
 export interface PracticeTopic {
 	label: string;
 	claimIds: string[];
 }
 
-/** An uploaded file, staged or attached to a set. */
 export interface PracticeFile {
 	id: string;
 	name: string;
-	/** "pdf", "image" or "text". */
 	kind: PracticeFileKind;
 	/** Page count for PDFs; 1 for images and text. */
 	pages: number;
@@ -45,18 +34,18 @@ export interface PracticeConfig {
 	topics: PracticeTopic[];
 	/** Notes, slides or readings to draw from. */
 	scope: PracticeFile[];
-	/** Only ask about what the scope covers, in its notation (on by default). */
+	/** Only ask about what the scope covers, in its notation. */
 	scopeOnly: boolean;
 	types: QuestionType[];
 	/** A past exam whose style to copy. */
 	style: PracticeFile | null;
 	instructions: string;
 	problems: number;
-	/** Exams only. Quizzes score one point per problem. */
+	/** Exams only; quizzes score one point per problem. */
 	totalPoints: number | null;
 	/** Exams only; null = untimed. */
 	timeLimitMin: number | null;
-	/** Problem titles to avoid repeating (Retake similar). */
+	/** Problem titles to avoid repeating. */
 	avoid?: string[];
 }
 
@@ -64,22 +53,19 @@ export interface PracticeProblem {
 	/** 1-based. */
 	n: number;
 	type: QuestionType;
-	/** A short name for lists ("Minibatch variance"). */
 	title: string;
 	points: number;
 	/** Math text. */
 	statement: string;
-	/** mc and multi: the options, math text. */
+	/** mc and multi only; math text. */
 	choices?: string[];
-	/** The key: 0-based choice indices (mc, multi) or the expected answer (short, free). */
+	/** 0-based choice indices (mc, multi) or the expected answer (short, free). */
 	answer: { choices?: number[]; text?: string };
-	/** The worked solution, one step per entry, math text. */
+	/** One step per entry, math text. */
 	solution: string[];
-	/** Graph claim ids this problem tests. */
 	claims: string[];
 }
 
-/** A typed answer (Answer in the app instead). */
 export interface InAppAnswer {
 	choices?: number[];
 	text?: string;
@@ -101,7 +87,7 @@ export interface QuestionResult {
 	/** What the grader read (math text), or the typed answer. */
 	work?: string;
 	where?: WorkLocation;
-	/** Where it went wrong (math text); absent at full marks. */
+	/** Math text; absent at full marks. */
 	wrong?: string;
 	/** 1-based solution step the work missed or got wrong. */
 	missedStep?: number;
@@ -125,17 +111,16 @@ export interface PracticeSet {
 	updatedAt: string;
 	config: PracticeConfig;
 	status: PracticeStatus;
-	/** A one-line progress note while generating or grading. */
 	progress?: string;
-	/** Why the last run failed, and which run to try again. */
+	/** `during` says which run to try again. */
 	error?: { message: string; during: "generating" | "grading" };
 	problems: PracticeProblem[];
-	/** When the learner first opened a ready exam (the timer's start). */
+	/** When the learner first opened a ready exam; the timer's start. */
 	startedAt?: string;
 	submission?: { files: PracticeFile[]; at: string } | { answers: Record<string, InAppAnswer>; at: string };
 	results?: PracticeResults;
 	usage: { write?: JobUsage; read?: JobUsage; grade?: JobUsage };
-	/** Models used, provider:id, for the footer. */
+	/** provider:id per role. */
 	models?: { write?: string; read?: string; grade?: string };
 }
 
@@ -176,7 +161,7 @@ const clampInt = (v: unknown, lo: number, hi: number, fallback: number) => {
 	return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
 };
 
-/** A config from untrusted JSON, or an error a person can read. */
+/** Parses untrusted JSON; errors are shown to the learner. */
 export function parsePracticeConfig(raw: unknown): { ok: true; config: PracticeConfig } | { ok: false; error: string } {
 	if (!raw || typeof raw !== "object") return { ok: false, error: "Send the practice settings." };
 	const r = raw as Record<string, unknown>;
@@ -221,27 +206,17 @@ function isFileRef(v: unknown): v is PracticeFile {
 		&& typeof f.pages === "number" && typeof f.bytes === "number";
 }
 
-/** Each problem's points: quizzes one each; exams split the total evenly,
- *  the remainder going to the last problems. */
-export function distributePoints(total: number | null, n: number): number[] {
-	if (total === null) return Array.from({ length: n }, () => 1);
-	const base = Math.floor(total / n);
-	const extra = total - base * n;
-	return Array.from({ length: n }, (_, i) => base + (i >= n - extra ? 1 : 0));
-}
-
 export function totalPoints(problems: readonly PracticeProblem[]): number {
 	return problems.reduce((s, p) => s + p.points, 0);
 }
 
-/** Half-point rounding, never below 0 or above the problem's points. */
+/** Rounds to half points, within [0, points]. */
 export function clampScore(score: number, points: number): number {
 	if (!Number.isFinite(score)) return 0;
 	return Math.min(points, Math.max(0, Math.round(score * 2) / 2));
 }
 
-/** Multiple choice: all or nothing. Select all that apply: (right − wrong)
- *  over the number of right options, never below zero. */
+/** mc is all or nothing; multi scores (right − wrong) / right options, never below zero. */
 export function scoreChoice(problem: Pick<PracticeProblem, "type" | "points" | "answer">, picked: readonly number[]): number {
 	const correct = new Set(problem.answer.choices ?? []);
 	const chosen = new Set(picked);
@@ -253,7 +228,7 @@ export function scoreChoice(problem: Pick<PracticeProblem, "type" | "points" | "
 	return clampScore((problem.points * Math.max(0, right - wrong)) / correct.size, problem.points);
 }
 
-/** Green means full marks, red means zero; nothing else is colored. */
+/** Only full marks and zero get a color; partial stays neutral. */
 export function scoreTone(score: number, points: number): "full" | "zero" | "partial" {
 	if (score >= points) return "full";
 	if (score <= 0) return "zero";
@@ -264,10 +239,9 @@ export function formatScore(n: number): string {
 	return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
-/** "A", "B", … for choice i. */
 export const choiceLetter = (i: number) => String.fromCharCode(65 + i);
 
-/** Checks a writer's problems against the settings; null when they fit. */
+/** An error for the writer, or null when the problems fit the settings. */
 export function validateProblems(problems: readonly PracticeProblem[], config: PracticeConfig, knownClaims?: ReadonlySet<string>): string | null {
 	if (problems.length !== config.problems) return `Write exactly ${config.problems} problems (got ${problems.length}).`;
 	for (const p of problems) {
@@ -311,7 +285,6 @@ export function practiceSummary(set: PracticeSet): PracticeSummary {
 	};
 }
 
-/** The line under a set's title: "6 problems, 100 points, 75 minutes." */
 export function practiceSubtitle(set: Pick<PracticeSet, "kind" | "problems" | "config">): string {
 	const n = set.problems.length || set.config.problems;
 	const parts = [`${n} ${n === 1 ? "problem" : "problems"}`];
@@ -322,12 +295,9 @@ export function practiceSubtitle(set: Pick<PracticeSet, "kind" | "problems" | "c
 	return `${parts.join(", ")}. Show all work.`;
 }
 
-// ─── Math text → LaTeX ─────────────────────────────────────────────────────
-
 export type MathTextPiece = { kind: "text" | "inline" | "display"; value: string };
 
-/** Splits math text into prose and math. `\$` is a literal dollar; an
- *  unmatched `$` stays prose. */
+/** `\$` is a literal dollar; an unmatched `$` stays prose. */
 export function splitMathText(s: string): MathTextPiece[] {
 	const out: MathTextPiece[] = [];
 	let text = "";
@@ -369,7 +339,6 @@ const TEX_SPECIALS: Record<string, string> = {
 	"^": "\\textasciicircum{}", "~": "\\textasciitilde{}", "$": "\\$", "<": "\\textless{}", ">": "\\textgreater{}",
 };
 
-/** Prose for LaTeX: specials escaped, **bold** and *italic* kept. */
 export function escapeTexText(s: string): string {
 	const escaped = s.replace(/[\\{}#%&_^~$<>]/g, (c) => TEX_SPECIALS[c]!);
 	return escaped
@@ -378,7 +347,6 @@ export function escapeTexText(s: string): string {
 		.replace(/"(\S[^"]*?)"/g, "``$1''");
 }
 
-/** Math text as a LaTeX fragment: paragraphs become \par, display math \[…\]. */
 export function mathTextToTex(s: string): string {
 	return splitMathText(s.replace(/\r\n?/g, "\n"))
 		.map((p) => p.kind === "inline" ? `$${p.value}$` : p.kind === "display" ? `\n\\[${p.value}\\]\n` : escapeTexText(p.value).replace(/\n{2,}/g, "\n\n\\par\n"))
@@ -387,8 +355,7 @@ export function mathTextToTex(s: string): string {
 
 const ANSWER_SPACE: Record<QuestionType, string> = { mc: "1.5em", multi: "1.5em", short: "6em", free: "16em" };
 
-/** The whole document, in Latin Modern: text and math one family, matching
- *  the paper view in the app (KaTeX's Computer Modern). */
+/** Latin Modern keeps text and math one family, matching KaTeX's Computer Modern in the app. */
 export function practiceTex(set: Pick<PracticeSet, "title" | "kind" | "problems" | "config">): string {
 	const lines = [
 		"\\documentclass[11pt]{article}",
@@ -427,19 +394,17 @@ export function practiceTex(set: Pick<PracticeSet, "title" | "kind" | "problems"
 	return lines.join("\n");
 }
 
-/** A file-system-safe name for downloads ("Gradient descent quiz.pdf"). */
 export function downloadName(title: string, ext: string): string {
 	const base = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "Practice";
 	return `${base}.${ext}`;
 }
 
-/** Remaining exam time in ms (negative once over), or null when untimed or not started. */
+/** Negative once over; null when untimed or not started. */
 export function timeLeftMs(set: Pick<PracticeSet, "config" | "startedAt">, now: number): number | null {
 	if (!set.config.timeLimitMin || !set.startedAt) return null;
 	return Date.parse(set.startedAt) + set.config.timeLimitMin * 60_000 - now;
 }
 
-/** "52:14" or "1:02:05". */
 export function formatClock(ms: number): string {
 	const total = Math.max(0, Math.ceil(ms / 1000));
 	const h = Math.floor(total / 3600);

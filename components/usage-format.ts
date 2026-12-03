@@ -1,8 +1,3 @@
-/**
- * Money/token presentation helpers (wave-4 observability UI) — shared by the
- * activity dock and the stats bar. Pure; exported for tests.
- */
-
 /** USD for cent-scale money: >= $1 keeps two decimals, smaller keeps four. */
 export function formatUsd(c: number): string {
 	return c >= 1 ? `$${c.toFixed(2)}` : `$${c.toFixed(4)}`;
@@ -20,9 +15,7 @@ export function formatTokens(n: number): string {
 	return String(n);
 }
 
-/** Split a provider-qualified stamp "provider:id" (the usage contracts'
- *  qualification, model-slots wave 2026-09-20) into its two coordinates.
- *  No colon = no provider qualification (a bare catalog id). */
+/** No colon means a bare catalog id. */
 export function splitQualified(id: string): { provider: string | null; id: string } {
 	const colon = id.indexOf(":");
 	if (colon === -1) return { provider: null, id };

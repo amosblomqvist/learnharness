@@ -1,5 +1,4 @@
 // Ported from @earendil-works/pi-coding-agent 1.1.0, dist/utils/image-convert.js (MIT).
-// Only inline-image conversion is retained; terminal/Kitty registration is not used.
 import { applyExifOrientation } from "./exif-orientation.mjs";
 import { loadPhoton } from "./photon.mjs";
 

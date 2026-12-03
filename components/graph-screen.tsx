@@ -27,7 +27,6 @@ function readPanelOpen(): boolean {
 	try { return window.localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; }
 }
 
-/** The knowledge graph at /graph. */
 export function GraphScreen({ initialConfigured = true }: { initialConfigured?: boolean; rendering?: boolean }) {
 	const { snapshot, failed, refresh } = useGraphSnapshot();
 	const fields = useFieldTags();
@@ -84,7 +83,7 @@ export function GraphScreen({ initialConfigured = true }: { initialConfigured?: 
 
 	// /graph?claim=<id> (practice results' "Tests these claims") opens that claim.
 	const search = useSearchParams();
-	const linked = search?.get("claim") ?? null; // null outside the app router (tests)
+	const linked = search.get("claim");
 	const linkedDone = useRef<string | null>(null);
 	useEffect(() => {
 		if (!linked || !model || linkedDone.current === linked || !model.byId.has(linked)) return;

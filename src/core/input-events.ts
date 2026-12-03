@@ -1,32 +1,5 @@
-/**
- * THE INPUT-EVENTS CONTRACT (Wave B, owner ruling 2026-09-26: "input
- * events now, in the same pass"): POST /api/chat carries `{chatId, input}`
- * — ONE explicit event, never a client transcript. The server owns the
- * record; a send tells it what HAPPENED, not what the client's list looks
- * like. The 409 merge-retry died with the full-list body (an input event
- * retries idempotently: nothing was appended when a POST is refused).
- *
- * The four events (the complete client-originated input taxonomy):
- *   text    — a learner-authored user message (composer send, initial
- *             topic, the demo error-fix loop)
- *   answer  — the pending question's graded result (QuestionAnswerData,
- *             built client-side exactly as today; a dismissal is an answer
- *             carrying its flag). Server-side this becomes the call's
- *             native tool result — fork 1's normal agent history.
- *   continue — run the next turn on the current record (mount
- *             continuations, job-settle re-syncs: the record ends at an
- *             answered question with no teacher reaction yet).
- *   retry   — retry a failed model response (issue #110), without new
- *             input. Failed attempts stay in the record; only the retry's
- *             temporary agent history omits the trailing failures.
- *
- * (The plan verdict input died 2026-09-26 with the verdict itself — the
- * learner's post-plan reply is a natural text message.)
- *
- * Server-originated delivery (the wake pipeline's steers) is NOT a client
- * input — the handler accepts it on the same path (TurnInput) so every
- * turn rides one composition.
- */
+// POST /api/chat carries one input event, never a client transcript: the server owns the record,
+// and a refused POST appended nothing, so a retry is idempotent.
 
 import type { QuestionAnswerData } from "./question-core.ts";
 import type { LhMessage, SubmissionOccurrence } from "./native-messages.ts";
@@ -45,52 +18,33 @@ import {
 	questionCallsOf,
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
-import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
+import { toolQuestionKind } from "./pending.ts";
 
-/** One client-originated input event (the POST body's `input`). */
 export type ChatInput =
 	| { type: "text"; text: string }
 	| { type: "answer"; toolCallId: string; answer: QuestionAnswerData; occurrence?: SubmissionOccurrence }
 	| { type: "continue" }
-	/** The failed-turn retry (issue #110): the banner's Retry button. */
 	| { type: "retry" }
-	/** Explicit replacement of the current malformed question batch. */
+	/** Replaces the whole current malformed question batch. */
 	| { type: "retry-question"; messageId: string; contentIndex: number; toolCallId: string }
-	/** The practice dock's two buttons (owner, 2026-10-04): the learner's
-	 *  thinking on the ACTIVE problem — one lane (owner 2026-10-05):
-	 *  whether it claims an answer is read from the text. One
-	 *  problem may carry many submissions; each is its own turn. */
+	/** The learner's thinking on the active problem; whether it claims an answer is read from the text.
+	 *  A problem may carry many submissions, each its own turn. */
 	| { type: "thinking"; problemCallId: string; text: string; occurrence?: SubmissionOccurrence }
-	/** The practice move-on signal (owner round 16): the learner's
-	 *  explicit go-ahead during the between-problems pause — the Next
-	 *  chip or Enter on an empty composer. Practice sessions only, and
-	 *  only with nothing active (mid-problem input rides the dock). */
+	/** The learner's go-ahead between practice problems; only valid with no active problem. */
 	| { type: "next" };
 
-/** A wake-pipeline steer delivery — same turn composition, server-origin.
- *  Wave C (2026-09-26): the idle wake carries EVERY queued marker as its
- *  input appends — with claimSteers deleted, the pump's wake is the only
- *  steer appender left (the in-run path hands markers to pi's own
- *  follow-up queue instead, so it never builds an input event). */
+/** Server-originated steer delivery; it rides the same turn composition as client input. */
 export type SteerInput = { type: "steers"; steers: LhMessage[] };
 
-/** Every input the turn composition accepts. */
 export type TurnInput = ChatInput | SteerInput;
 
-/** The dismissal event (owner design 2026-10-03, "A2"): NEVER composes a
- *  turn — the silent route appends + persists and wakes nothing. The
- *  answer rides the event (mirroring the answer event) but must actually
- *  BE a dismissal: the silent path must never inject a live answer
- *  wake-free. Parallel question calls each get their own dismiss event;
- *  results reference their calls by id, so the appends stay independent. */
+/** Never composes a turn: appended and persisted silently. The answer must be a dismissal,
+ *  so the silent path can never inject a live answer without a wake. */
 export type DismissInput =
 	| { type: "dismiss"; toolCallId: string; answer: QuestionAnswerData }
-	/** The problem discard (practice, owner 2026-10-04): ask-style — the
-	 *  silent route appends the UI-only marker and wakes nothing; the
-	 *  conclude pair rides the user's NEXT input (inputAppends). */
+	/** Appends only a UI marker; the conclude pair rides the user's next input. */
 	| { type: "dismiss-problem"; problemCallId: string };
 
-/** Parse and validate a dismissal event off a request body. */
 export function parseDismissInput(input: unknown): DismissInput {
 	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
 	const i = input as Record<string, unknown>;
@@ -114,16 +68,10 @@ export function parseDismissInput(input: unknown): DismissInput {
 	return { type: "dismiss", toolCallId: i.toolCallId, answer };
 }
 
-/** A mid-turn steer (owner arc 2026-10-03): the learner's composer message
- *  for a RUNNING turn — queued on pi's steering rail (agent.steer, drained
- *  at the next response boundary INSIDE the same run). NOT a follow-up:
- *  it never extends an ended run, and it never composes a turn of its own
- *  (a send with no live turn is a plain text send, which already exists).
- *  The id is client-minted (steer_<localid>): the queued indicator keys on
- *  it, and the drain's message events upsert the real card by the same id. */
+/** A composer message for a running turn, drained at the next response boundary inside the same run;
+ *  it never starts a turn. The client-minted id is shared by the queued indicator and the drained card. */
 export type UserSteerInput = { type: "steer"; id: string; text: string };
 
-/** Parse and validate a steer event off a request body. */
 export function parseUserSteerInput(input: unknown): UserSteerInput {
 	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
 	const i = input as Record<string, unknown>;
@@ -137,9 +85,6 @@ export function parseUserSteerInput(input: unknown): UserSteerInput {
 	return { type: "steer", id: i.id, text: i.text };
 }
 
-/** The native appends a dismissal makes (pure — same orphan discipline
- *  as answers: the call must be a DANGLING question call, or — the
- *  practice variant — the ACTIVE problem). */
 export function dismissAppends(record: { messages: LhMessage[] }, input: DismissInput): LhMessage[] {
 	if (input.type === "dismiss-problem") {
 		const active = activeProblemOf(record.messages);
@@ -158,7 +103,7 @@ export function dismissAppends(record: { messages: LhMessage[] }, input: Dismiss
 	return [newAnswerResult(input.toolCallId, pending.tool, input.answer)];
 }
 
-/** A malformed input event (the honest 400 — the orphan-trap discipline). */
+/** A malformed input event; surfaces as a 400. */
 export class ChatInputError extends Error {}
 
 function parseOccurrence(value: unknown): SubmissionOccurrence {
@@ -168,7 +113,6 @@ function parseOccurrence(value: unknown): SubmissionOccurrence {
 	return { messageId: o.messageId, contentIndex: o.contentIndex, toolCallId: o.toolCallId, toolName: o.toolName };
 }
 
-/** Parse and validate an input event off a request body. */
 export function parseChatInput(input: unknown): ChatInput {
 	if (typeof input !== "object" || input === null) throw new ChatInputError("input must be an object");
 	const i = input as Record<string, unknown>;
@@ -187,7 +131,7 @@ export function parseChatInput(input: unknown): ChatInput {
 				throw new ChatInputError("answer input requires the graded answer object");
 			}
 			// Answers carry no images; a stray images field is dropped.
-			const { images: _images, ...answer } = i.answer as QuestionAnswerData;
+			const { images: _images, ...answer } = i.answer as QuestionAnswerData & { images?: unknown };
 			const occurrence = i.occurrence === undefined ? undefined : parseOccurrence(i.occurrence);
 			return { type: "answer", toolCallId: i.toolCallId, answer, ...(occurrence ? { occurrence } : {}) };
 		}
@@ -218,15 +162,8 @@ export function parseChatInput(input: unknown): ChatInput {
 	}
 }
 
-/**
- * The native appends an input event makes to the record (pure). The caller
- * persists them write-ahead; the agent's context is the record plus these.
- *
- * Answer validation is the orphan-400 discipline: the call must be a
- * DANGLING QUESTION call in the record (posed, never answered) — anything
- * else 400s honestly instead of silently interrupting a question or
- * double-answering.
- */
+/** The caller persists these write-ahead. An answer must target the dangling question call;
+ *  anything else 400s instead of interrupting a question or double-answering. */
 export function inputAppends(
 	record: { messages: LhMessage[]; kind?: string },
 	input: ChatInput,
@@ -245,8 +182,7 @@ export function inputAppends(
 		case "continue":
 			return dismissalConclusion(record);
 		case "retry":
-			// The input already landed write-ahead. retryDrops affects only
-			// the temporary agent history — nothing new appends here.
+			// Nothing appends: retryDrops only trims the temporary agent history.
 			return [];
 		case "retry-question":
 			return questionRecoveryAppends(record.messages, input);
@@ -258,10 +194,6 @@ export function inputAppends(
 			return [...dismissalConclusion(record), newThinkingMessage(input.problemCallId, input.text)];
 		}
 		case "next": {
-			// Honest 400s, the thinking gate's discipline: the signal is a
-			// between-problems affordance — practice sessions only, nothing
-			// active (mid-problem input rides the dock), and the client gates
-			// make violations unreachable in practice anyway.
 			if (record.kind !== "practice") {
 				throw new ChatInputError("next input is a practice-session affordance");
 			}
@@ -273,8 +205,7 @@ export function inputAppends(
 	}
 }
 
-/** Reusable post-await guard against canonical saved truth. Callers without
- * an occurrence retain their existing ID-based contract. */
+/** Re-checks after awaits against the saved record. Inputs without an occurrence keep the id-only check. */
 export function assertNativeSubmissionTarget(messages: readonly LhMessage[], input: ChatInput): void {
 	if (input.type !== "answer" && input.type !== "thinking") return;
 	if (!input.occurrence) return;
@@ -293,9 +224,8 @@ export function assertNativeSubmissionTarget(messages: readonly LhMessage[], inp
 	}
 }
 
-/** Validate before any turn effects, then again against current saved truth.
- * Never accepts a failed/aborted generation (the existing Retry/new-message
- * paths own those), a stale occurrence, or an answerable sibling. */
+// Called before any turn effects and again against the saved record. Failed or aborted
+// generations go through Retry or a new message instead.
 export function questionRecoveryAppends(
 	messages: readonly LhMessage[],
 	input: Extract<ChatInput, { type: "retry-question" }>,
@@ -311,9 +241,8 @@ export function questionRecoveryAppends(
 	}));
 }
 
-/** The failure owning the ephemeral banner. Plan presentation and
- * compaction do not resolve an error; substantive later input/output does.
- * This is deliberately broader than Retry eligibility below. */
+/** The failure that owns the error banner. Plan blocks and compaction don't resolve it;
+ *  deliberately broader than Retry eligibility. */
 export function failedResponseAtEnd(messages: readonly LhMessage[]): Extract<LhMessage, { role: "assistant" }> | undefined {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i]!;
@@ -323,22 +252,14 @@ export function failedResponseAtEnd(messages: readonly LhMessage[]): Extract<LhM
 	return undefined;
 }
 
-/** Does the record end in a failure with input that can be retried?
- * Aborts are deliberate stops; compaction after a failure requires new
- * learner input rather than a retry using a changed context. */
+/** Aborts are deliberate stops; a compaction after the failure needs new input rather than a retry. */
 export function endsInFailedTurn(messages: readonly LhMessage[]): boolean {
 	const { ids, before } = failedTail(messages);
 	return ids.size > 0 && before !== undefined && before.role !== "assistant";
 }
 
-/** The ids omitted ONLY from the retry's temporary agent history.
- * Failed attempts (including partial text and their ids) stay on disk.
- * Pi's provider conversion already skips error/aborted responses, but
- * continue() rejects an assistant tail BEFORE conversion. Omitting the
- * trailing failures lets that continuation start from the saved input or
- * completed tool results without replaying tools or resubmitting input.
- * Plan blocks may follow the failure and stay; later compaction blocks
- * Retry without changing compaction itself. */
+/** Ids omitted only from the retry's temporary agent history; failed attempts stay on disk.
+ *  pi's continue() rejects an assistant tail before provider conversion, so the trailing failures must go. */
 export function retryDrops(messages: readonly LhMessage[]): Set<string> {
 	const { ids, before } = failedTail(messages);
 	if (ids.size === 0) {
@@ -352,9 +273,7 @@ export function retryDrops(messages: readonly LhMessage[]): Set<string> {
 	return ids;
 }
 
-/** Walk back over failed assistants and UI-only plan blocks. A compaction
- * is a boundary, not a marker Retry may cross. A failure AFTER a compaction
- * can still retry: that compacted context was already its starting state. */
+// A compaction is a boundary Retry may not cross; a failure after a compaction can still retry.
 function failedTail(messages: readonly LhMessage[]): { ids: Set<string>; before: LhMessage | undefined } {
 	const ids = new Set<string>();
 	let i = messages.length - 1;
@@ -366,17 +285,9 @@ function failedTail(messages: readonly LhMessage[]): { ids: Set<string>; before:
 	return { ids, before: messages[i] };
 }
 
-/** The deferred conclude synthesis (owner ruling, 2026-10-04): a
- *  problem-dismissal marker waits for the user's next input — the pair
- *  (synthetic conclude call + ack) rides ahead of it, so the agent reads
- *  the dismissal through its own vocabulary and the slot frees. Pure;
- *  empty when nothing dismissals pend. */
+// A pending problem dismissal resolves on the next input: the synthetic conclude pair goes ahead of it
+// so the agent reads the dismissal in its own vocabulary.
 function dismissalConclusion(record: { messages: LhMessage[] }): LhMessage[] {
 	const problemCallId = pendingProblemDismissalOf(record.messages);
 	return problemCallId ? concludedByDismissalPair(problemCallId) : [];
-}
-
-/** Is this tool name a question tool (dock-owned, answer-gated)? */
-export function isQuestionTool(name: string): boolean {
-	return (QUESTION_TOOLS as readonly string[]).includes(name);
 }

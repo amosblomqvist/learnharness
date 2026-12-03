@@ -1,12 +1,5 @@
-/**
- * JobStore — the fs JSON adapter: one file per background sub-agent job in
- * data/jobs/ (contracts.ts "THE ASYNC PROTOCOL"). Keyed by toolCallId for
- * dedup: the chat-handler spawn hook never creates two jobs for the same
- * tool part. Implements core/ports.ts JobStore. Idioms: sync fs, id-guarded
- * filenames, JSON with tab indentation. Writes are small and rare (activity
- * line updates); read-modify-write sections contain no awaits. Writes keep
- * the Windows held-file compatibility fallback (owner integration q22).
- */
+// Keyed by toolCallId so the spawn hook never creates two jobs for one tool call.
+// Read-modify-write sections contain no awaits.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -17,7 +10,6 @@ import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
-/** Background jobs (data/jobs). Not in config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(/* turbopackIgnore: true */ PATHS.data, "jobs");
 
 function jobFile(id: string): string {
@@ -25,15 +17,11 @@ function jobFile(id: string): string {
 	return path.join(/* turbopackIgnore: true */ JOBS_DIR, `${id}.json`);
 }
 
-/** Use the shared retry/cleanup law. */
 function writeJob(record: JobRecord): void {
 	writeFileAtomicSync(jobFile(record.id), JSON.stringify(record, null, "\t"), { allowInPlaceFallback: true });
 }
 
-/** Writes announce on the events channel AFTER the write lands (the
- *  notify-after-write law, beginTurn precedent) — jobs-changed is what
- *  retires the view's interval poll (push S4, 2026-10-02): dispatch cards,
- *  progress lines, settles, and aborts all surface as one fetch. */
+// Writes emit jobs-changed after the write lands.
 function createJob(init: CreateJobInit): JobRecord {
 	const now = new Date().toISOString();
 	const record: JobRecord = {
@@ -41,7 +29,7 @@ function createJob(init: CreateJobInit): JobRecord {
 		kind: init.kind,
 		chatId: init.chatId,
 		toolCallId: init.toolCallId,
-		...(init.input !== undefined ? { input: init.input } : {}),
+		input: init.input,
 		status: "running",
 		activity: init.activity ?? "starting",
 		createdAt: now,
@@ -61,22 +49,17 @@ function getJob(id: string): JobRecord | null {
 	}
 }
 
-/** Merge a partial patch into the record (identity fields are immutable).
- *  An explicit patch.updatedAt is honored (tests pin deterministic order);
- *  otherwise the merge bumps it to now. */
+// Identity fields are immutable. updatedAt is bumped to now unless the patch sets it.
 function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	const record = getJob(id);
 	if (!record) return null;
 	const next: JobRecord = { ...record, ...patch, updatedAt: patch.updatedAt ?? new Date().toISOString() };
 	writeJob(next);
-	// EVERY write, not just status flips: progress-line updates must reach
-	// the dispatch cards (the view debounces the fetch bursts). A missing id
-	// wrote nothing and stays silent.
+	// Every write, not just status changes: progress lines must reach the cards.
 	emit("jobs-changed", { chatId: next.chatId });
 	return next;
 }
 
-/** All jobs for a chat, newest activity first. */
 function listJobs(chatId: string): JobRecord[] {
 	try {
 		fs.mkdirSync(JOBS_DIR, { recursive: true });
@@ -91,15 +74,11 @@ function listJobs(chatId: string): JobRecord[] {
 	}
 }
 
-/** The job fulfilling a given tool part, if any (spawn-hook dedup). */
 function findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | null {
 	return listJobs(chatId).find((j) => j.toolCallId === toolCallId) ?? null;
 }
 
-/** Delete every job record file for a chat (session-deletion wave 6) —
- *  running or finished, they are the chat's records and die with it.
- *  Returns how many files were removed. The deletion route refuses while
- *  jobs are still running, so every record here is terminal. */
+// The deletion route refuses while jobs run, so every record here is finished.
 function deleteJobsForChat(chatId: string): number {
 	let removed = 0;
 	for (const job of listJobs(chatId)) {
@@ -111,8 +90,6 @@ function deleteJobsForChat(chatId: string): number {
 			/* already gone — the count is best-effort truth */
 		}
 	}
-	// Only when something actually died — a zero-file delete wrote nothing
-	// (the endTurn present-entry law).
 	if (removed > 0) emit("jobs-changed", { chatId });
 	return removed;
 }

@@ -9,7 +9,7 @@ type GraphCosts = { totalDollars?: number | null };
 type PracticeUsage = { at: string; cost: number | null; tokens: number };
 const DAY = 86_400_000;
 
-/** Quizzes and exams folded into the totals: one row, plus week/month. Pure, for tests. */
+/** Quizzes and exams folded into the totals: one row, plus week/month. */
 export function withPracticeUsage(summary: UsageSummary, practice: readonly PracticeUsage[], now: Date): { summary: UsageSummary; row: { tokens: number; cost: number | null } | null } {
 	if (practice.length === 0) return { summary, row: null };
 	let { week, month } = summary;
@@ -26,8 +26,7 @@ export function withPracticeUsage(summary: UsageSummary, practice: readonly Prac
 	return { summary: { ...summary, week, month }, row: { tokens, cost } };
 }
 
-/** Settings → Usage: estimated spend this week and month, and per session.
- *  Reads every session's stats once per visit (sequentially). */
+/** Reads every session's stats once per visit, sequentially. */
 export function UsagePage() {
 	const [summary, setSummary] = useState<UsageSummary | null>(null);
 	const [graph, setGraph] = useState<number | null>(null);

@@ -1,10 +1,5 @@
-/**
- * ONE SEND AT A TIME (the chat composer, question dock and practice dock).
- * The lease is taken at the press — before the dictation finish — and
- * released when the POST is acknowledged or refused (the session send's
- * delivery-settled callback), never at stream completion. A press while the
- * lease is held is ignored; once acknowledged, Enter during the turn steers.
- */
+// Taken at the press, before the dictation finish, and released when the POST is acknowledged or refused,
+// never at stream completion.
 export class SendLease {
 	private holder: object | null = null;
 

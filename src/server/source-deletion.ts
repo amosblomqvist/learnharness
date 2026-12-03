@@ -24,12 +24,10 @@ export function parseSourceDeletion(raw: unknown): SourceDeletionRequest {
 	return result;
 }
 
-/** A single synchronous deletion stretch, after the same global extraction
- * refusal as the old chains-view deletion. No imports or turns are cancelled.
- * Missing entries are harmless on retry after a partially completed I/O failure. */
+// Synchronous. Missing entries are harmless when retrying after a partial I/O failure.
 export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: number } {
 	const request = parseSourceDeletion(raw);
-	const directory = sourceDirectory.read(); // validate organization before any destructive write
+	const directory = sourceDirectory.read(); // validate before any destructive write
 	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id));
 	if (targets.length && extractionStatuses().length) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
 	if (request.deleteSessions) for (const entry of targets) if (entry.kind === "chat") {
@@ -100,19 +98,7 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
 	return new SourceDeletionError(message, code === "extraction_winding_down" ? 503 : 409, code);
 }
 
-/**
- * The sidebar's folder Delete (owner, 2026-11-18): the folder, every
- * subfolder, and every session inside (practice included) go; imported
- * notes and other non-session placements inside move out to the deleted
- * folder's parent (top level for a top-level folder), keeping their graph
- * contribution. `mode` is the session dialog's choice, applied to every
- * session: preserve-graph keeps their graph contributions, delete-nodes
- * removes their traces. The single-session choreography, batched: gates
- * (409, nothing touched) → the sessions' extraction runs cancelled and
- * awaited (503 on timeout) → one synchronous block (one ledger rewrite,
- * the session records, then the organization). Chains' source deletion is
- * unchanged.
- */
+// Sessions inside are deleted; imported notes and other entries move to the folder's parent.
 export async function deleteFolderWithSessions(folderId: string, mode: ChatDeleteMode, rawScope: unknown): Promise<SourceDirectory & { graphRevision: number; deletedChatIds: string[] }> {
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") throw new SourceDeletionError('mode must be "preserve-graph" or "delete-nodes"', 400, "bad_mode");
 	const expected = parseFolderDeletionScope(rawScope);
@@ -124,9 +110,8 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 		throw blockedIn(title, settled.failure.code, settled.failure.error);
 	}
 
-	// THE SYNC BLOCK — no awaits below. Re-read: the folder's contents may
-	// have changed during the wind-down; every target is checked before any
-	// write, so a refusal still touches nothing.
+	// No awaits below. Re-read: the folder may have changed during the wind-down, and every target is
+	// checked before any write, so a refusal touches nothing.
 	const directory = sourceDirectory.read();
 	const targets = requireFolderDeletionScope(directory, folderId, expected);
 	const running = new Set(extractionStatuses().map((run) => run.chatId));

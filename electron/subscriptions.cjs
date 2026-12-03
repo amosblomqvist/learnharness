@@ -19,13 +19,13 @@ const MESSAGES = {
 	interaction: "This sign-in action is no longer available.",
 };
 function publicError(error) { return MESSAGES[error?.code] ?? MESSAGES.unavailable; }
-/** Resolve the SAME SDK installation as the standalone server, through public exports. */
+/** Resolve the same SDK installation as the standalone server, through public exports. */
 async function loadSubscriptionSDK(baseDirectory) {
 	const resolve = createRequire(path.join(baseDirectory, "package.json"));
 	const load = (id) => {
 		// Pi exports are import-only. Resolve the public export with ESM
 		// conditions, then remove this synchronous, exact-specifier hook
-		// BEFORE evaluation; no private package path or global hook remains.
+		// before evaluation; no private package path or global hook remains.
 		const hook = registerHooks({ resolve(specifier, context, next) {
 			return next(specifier, specifier === id ? { ...context, conditions: [...context.conditions, "import"] } : context);
 		} });
@@ -50,7 +50,7 @@ function createSubscriptions(options) {
 	let sdk;
 	let closed = false, paused = false;
 	const entries = new Map(PROVIDERS.map((providerId) => [providerId, {
-		providerId, state: { version: 1, allowBackgroundUse: true }, disk: options.stores?.[providerId] ?? fileStore(path.join(options.directory, `${providerId}-credentials.json`), providerId),
+		providerId, state: { version: 1, allowBackgroundUse: true }, disk: fileStore(path.join(options.directory, `${providerId}-credentials.json`), providerId),
 		epoch: 0, authorityRevision: 0, revision: 0, tail: Promise.resolve(), fatal: false, blocked: false, ready: false, error: undefined, authFailed: false, attempt: null, catalog: [], endpoint: null,
 	}]));
 	const entryFor = (id) => { const entry = entries.get(id); if (!entry) throw failure("unavailable"); return entry; };
@@ -94,7 +94,7 @@ function createSubscriptions(options) {
 		changed(entry);
 	}
 	const ready = (async () => {
-		try { sdk = options.sdk ?? await options.loadSDK(); }
+		try { sdk = await options.loadSDK(); }
 		catch { for (const entry of entries.values()) { entry.error = MESSAGES.unavailable; entry.fatal = true; changed(entry); } return; }
 		await Promise.all([...entries.values()].map(async (entry) => {
 			try {

@@ -4,15 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { OrganizationAction, SourceDirectory } from "@/src/core";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 
-/**
- * The shared source organization (folders + placements), read and changed
- * through the existing /api/graph/sources route. The session sidebar and the
- * graph's folder filter use this; Chains keeps its own established reader
- * over the same route. Operation-based writes only — never whole-state.
- *
- * A failed read leaves `directory` undefined: callers fall back to their
- * folder-less presentation instead of failing.
- */
+// Operation-based writes only, never whole-state. A failed read leaves `directory` undefined; callers fall back to a folder-less view.
 export function useSourceDirectory(enabled: boolean) {
 	const [directory, setDirectory] = useState<SourceDirectory>();
 	const [failure, setFailure] = useState("");

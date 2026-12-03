@@ -2,7 +2,6 @@ import { PracticeSetupError, practiceCost, retryPractice } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-/** Try a failed generation or grading again. */
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
 	const id = (await params).id;
 	let set;

@@ -6,12 +6,6 @@ import { runSubmitAgent } from "../subagents/submit-agent.ts";
 import { choiceLetter, clampScore, type PracticeProblem } from "../../core/practice.ts";
 import { MATH_TEXT_RULE } from "./writer.ts";
 
-/** Grading (Just Learn Things, project 2), in two passes: the Vision model
- *  reads each page of the learner's work (transcription + where each
- *  problem is), then the Main model grades every problem against the key. */
-
-// ─── Pass 1: read one page ─────────────────────────────────────────────────
-
 export const READER_SYSTEM = [
 	"You read one page of a learner's work on a quiz or exam: usually handwriting from a tablet or a scan.",
 	"For each problem whose work appears on this page, give its number, a faithful transcription of exactly what they wrote (do not fix mistakes, do not finish their work, mark illegible parts as [illegible]), and a box around that problem's work as fractions of the page (x, y from the top-left corner, width, height).",
@@ -83,8 +77,6 @@ export async function readPage(opts: {
 		return { problem: Math.round(i.problem), text: i.text.trim(), box: { x, y, width: Math.min(1 - x, clamp01(i.box.width)), height: Math.min(1 - y, clamp01(i.box.height)) } };
 	});
 }
-
-// ─── Pass 2: grade ─────────────────────────────────────────────────────────
 
 export const GRADER_SYSTEM = [
 	"You grade a learner's quiz or exam fairly and specifically, the way a good teaching assistant would.",

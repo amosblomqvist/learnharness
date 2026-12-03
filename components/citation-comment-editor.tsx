@@ -3,16 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { CITATION_MAX_COMMENT_LENGTH } from "@/src/core";
 import { Button } from "./ui/button";
-import { useOptionalInteractionLayers } from "./interaction-layers";
+import { useInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./interaction-scope";
 
-/**
- * THE CITATION COMMENT EDITOR (2026-10-31; behaviour follows T3 Code's
- * citation comment editor, MIT). Enter saves, ⌘/Ctrl+Enter saves and
- * sends, Shift+Enter is a newline, Escape cancels. Clicking away or moving
- * focus out commits a typed draft; an over-length draft keeps the popover
- * open rather than being dropped.
- */
+// Behaviour follows T3 Code's citation comment editor (MIT). Clicking away commits a typed draft; an
+// over-length draft keeps the popover open rather than being dropped.
 
 export type CommentDismissal = "escape" | "outside" | "focus-out";
 
@@ -42,7 +37,7 @@ export function CitationCommentEditor({ initial, onDraftChange, onSave, onCancel
 	onSave: (comment: string, andSend: boolean) => void;
 	onCancel: () => void;
 }) {
-	const controller = useOptionalInteractionLayers();
+	const controller = useInteractionLayers();
 	const [draft, setDraft] = useState(initial ?? "");
 	const areaRef = useRef<HTMLTextAreaElement>(null);
 	const tooLong = draft.length > CITATION_MAX_COMMENT_LENGTH;

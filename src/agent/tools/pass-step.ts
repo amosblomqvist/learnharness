@@ -8,15 +8,8 @@ const passStepInput = Type.Object({
 	nodeId: Type.String({ minLength: 1, description: "The plan node id of the explain check the learner's answer passed." }),
 });
 
-/**
- * pass_step (owner, 2026-11-30): explain answers carry no verdict — the
- * teacher grades them in prose — so the teacher marks a passed one here.
- * A pass counts exactly like a correct quiz check for that step (core/
- * coverage.ts passedChecks): it claims the step's prose for the graph.
- * Allowed only for a nodeId with an answered explain check in the record
- * (the answer is saved before the turn that reads it starts). Free-recall
- * mechanics only; behind the plan guard like every teaching tool.
- */
+// Explain answers carry no verdict, so the teacher marks a pass here; it counts like a correct quiz
+// check. Allowed only for a nodeId with an answered explain check in the record.
 export function passStepTool(ctx: PlanToolContext): AgentTool<any> {
 	return {
 		name: "pass_step",

@@ -4,10 +4,6 @@ import Link from "next/link";
 import { groupLinks, type GraphModel, type GroupNode } from "./graph-model";
 import { Tex } from "./claim-panel";
 
-
-/** The left panel: every group with its claim count, or one group's
- *  claims, what it builds on and what uses it, and its lessons. Plan 4
- *  turns groups into Wikipedia fields; this panel does not change. */
 export function GroupPanel({
 	model,
 	group,
@@ -26,7 +22,6 @@ export function GroupPanel({
 	onPractice: (ids: string[]) => void;
 	/** Generate a default quiz on these claims at once. */
 	onQuiz: (ids: string[]) => void;
-	/** Make a video on these claims. */
 	onVideo?: (ids: string[]) => void;
 	/** What the groups are called ("Fields" once claims carry fields). */
 	title?: string;
@@ -97,7 +92,6 @@ function GroupView({ model, group, title, onSelectGroup, onOpenClaim, onPractice
 	onPractice: (ids: string[]) => void;
 	/** Generate a default quiz on these claims at once. */
 	onQuiz: (ids: string[]) => void;
-	/** Make a video on these claims. */
 	onVideo?: (ids: string[]) => void;
 }) {
 	const claims = group.members.map((id) => model.byId.get(id)!).filter(Boolean);

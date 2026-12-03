@@ -5,11 +5,9 @@ import { formatClock, scriptWords, segmentWords, wordTarget, type VideoRecord, t
 import { reviewLength, segmentTags } from "./video-view-model";
 import { videoActions, type VideoResponse } from "./video-api";
 
-/** The outline's groups, in the order a video plays; "concepts" is older scripts'. */
-const GROUPS: [VideoScene["part"], string][] = [["question", "Question"], ["build", "Build"], ["concepts", "Concepts"], ["example", "Worked example"], ["wrap", "Wrap"]];
+const GROUPS: [VideoScene["part"], string][] = [["question", "Question"], ["build", "Build"], ["example", "Worked example"], ["wrap", "Wrap"]];
 const CUE_TAG = "mx-0.5 rounded-[3px] border border-border px-1 align-[2px] font-mono text-[10.5px] text-jlt-mute";
 
-/** Review the script: outline on the left, the scene's narration on the right. Click a line to edit it. */
 export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange: (next: Partial<VideoResponse> & { video: VideoRecord }) => void }) {
 	const script = video.script!;
 	const [scene, setScene] = useState(0);
@@ -81,11 +79,11 @@ export function ScriptReview({ video, onChange }: { video: VideoRecord; onChange
 											: <span key={i}>{p.value}</span>)}
 									</p>
 								)}
-								{sg.beats?.length ? (
+								{sg.beats.length ? (
 									<ul aria-label={`Beats in ${sg.key}`} className="mt-2 flex flex-col gap-1 border-l border-jlt-track pl-3 font-ui text-[12.5px] text-jlt-mute">
 										{sg.beats.map((b, i) => <li key={`${b.cue}:${i}`}><span className={CUE_TAG}>{b.cue}</span>{` ${b.show}`}</li>)}
 									</ul>
-								) : sg.onScreen ? <p className="mt-2 border-l border-jlt-track pl-3 font-ui text-[12.5px] text-jlt-mute">{`On screen: ${sg.onScreen}`}</p> : null}
+								) : null}
 							</div>
 						);
 					})}

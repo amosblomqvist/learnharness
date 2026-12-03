@@ -1,48 +1,30 @@
-/**
- * Live app notifications for turn, job, record and availability changes.
- * Consumers fetch authoritative state after a notification and refetch on
- * reconnect; notifications are not a durable replay log.
- */
+// Notifications are not a durable replay log: consumers fetch authoritative
+// state after a notification and refetch on reconnect.
 
-/** The core event vocabulary. */
 export interface ServerEvents {
-	/** A native conversation turn began server-side, including sends, wake
-	 * turns and turns initiated from another window. */
+	/** Includes sends, wake turns and turns started from another window. */
 	"turn-started": { chatId: string };
-	/** A turn settled after turn persistence. Refetch the saved record; this
-	 * does not mean asynchronous extraction or background work has completed. */
+	/** After persistence; does not mean extraction or background work has finished. */
 	"turn-settled": { chatId: string };
-	/** A job record changed (dispatch, progress, settle, abort, recovery).
-	 *  chatId when known — consumers that own one chat filter on it. */
+	/** chatId when known. */
 	"jobs-changed": { chatId?: string };
-	/** An extraction run changed phase (activity dock). */
 	"activity-changed": Record<string, never>;
-	/** The session list changed (create, delete, title). */
 	"chats-changed": Record<string, never>;
-	/** Source inventory, display names, or organizational folders changed. */
 	"sources-changed": Record<string, never>;
-	/** Web subscription state changed. No account or credential data on the bus. */
+	/** No account or credential data on the bus. */
 	"subscriptions-changed": Record<string, never>;
-	/** A chat's record changed WITHOUT a turn (the silent dismissal write).
-	 *  Same notify-then-fetch contract as the turn events: open views of
-	 *  the chat refetch and adopt the durable record. */
+	/** A record changed without a turn (e.g. a dismissal write). */
 	"record-changed": { chatId: string };
-	/** Context compaction started or finished for this chat. While running is
-	 * true, the server gates model interaction and the client disables related
-	 * composer/dock submission. This is live state, not a persisted marker. */
+	/** While running, the server gates model interaction. Live state, not persisted. */
 	"compaction-changed": { chatId: string; running: boolean };
-	/** A side conversation changed. Notify-then-fetch: open views refetch
-	 *  GET /api/chats/:id/side-chats. Closing never deletes it. */
+	/** Closing a side chat never deletes it. */
 	"side-chats-changed": { chatId: string };
-	/** Runtime setup progress or readiness changed; refetch GET /api/runtime. */
 	"runtime-changed": Record<string, never>;
 }
 
 export type ServerEventType = keyof ServerEvents;
 
-/** The vocabulary's runtime names — the client wires one listener per
- *  name (types are erased; this list is the single source of truth for
- *  what the SSE channel can carry). */
+// Types are erased, so the client wires one listener per name from this list.
 export const SERVER_EVENT_TYPES = [
 	"turn-started",
 	"turn-settled",
@@ -57,8 +39,7 @@ export const SERVER_EVENT_TYPES = [
 	"runtime-changed",
 ] as const satisfies readonly ServerEventType[];
 
-/** One notification: distribute over the vocabulary so narrowing `type`
- * actually narrows its payload. */
+// Distributes over the vocabulary so narrowing `type` narrows the payload.
 export type ServerEvent<K extends ServerEventType = ServerEventType> = {
 	[T in K]: { type: T } & ServerEvents[T];
 }[K];
@@ -69,29 +50,21 @@ interface LhEventsGlobal {
 	__lhEventBus?: Set<ServerEventListener>;
 }
 
-/** The shared listener set — globalThis-backed so every Next module entry
- *  (and every layer) sees ONE bus. Ephemeral by design: a process restart
- *  drops the listeners with their connections; emitters never queue. */
+// globalThis-backed so every Next module entry sees one bus. Emitters never queue.
 function listeners(): Set<ServerEventListener> {
 	const g = globalThis as typeof globalThis & LhEventsGlobal;
 	return (g.__lhEventBus ??= new Set());
 }
 
-/** Listen. Returns the unsubscribe function — the SSE route's cancel and
- *  any test cleanup call it; a dropped listener leaks nothing. */
 export function subscribe(listener: ServerEventListener): () => void {
 	const set = listeners();
 	set.add(listener);
 	return () => set.delete(listener);
 }
 
-/** Notify every listener. Zero subscribers is a no-op (no window open —
- *  the emission was for the stores' own bookkeeping anyway). One
- *  listener throwing must never break the others or the emitter: each
- *  call is isolated, the failure logged, the loop continues. */
+// One listener throwing must not break the others or the emitter.
 export function emit<K extends ServerEventType>(type: K, payload: ServerEvents[K]): void {
-	// Snapshot: a listener that unsubscribes (or subscribes) mid-emit must
-	// not mutate the set under iteration.
+	// Copy: listeners may (un)subscribe mid-emit.
 	for (const listener of [...listeners()]) {
 		try {
 			listener({ type, ...payload } as ServerEvent);

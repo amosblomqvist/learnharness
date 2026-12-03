@@ -1,4 +1,3 @@
-/** The native common practice pose fields. */
 import { Type } from "typebox";
 
 export const practiceProblemInputSchema = Type.Object({

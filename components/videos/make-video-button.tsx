@@ -5,7 +5,6 @@ import { ClapperboardIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { seedVideo } from "./video-seed";
 
-/** In a lesson's title bar: make a video from this lesson. */
 export function MakeVideoButton({ chatId, title }: { chatId: string; title: string }) {
 	const router = useRouter();
 	return (

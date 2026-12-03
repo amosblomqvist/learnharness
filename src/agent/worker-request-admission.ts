@@ -8,8 +8,7 @@ const DEFAULT_LIMIT = 8;
 type Waiter = { state: "queued" | "active" | "cancelled"; grant: (release: () => void) => void; release?: () => void };
 type Pool = { getLimit: () => number; limit: number; active: number; queue: Waiter[] };
 const shared = globalThis as typeof globalThis & { [POOL_KEY]?: Pool };
-// Resolve at use time as well as across module copies; tests can replace this seam
-// with a fresh, idle global pool without introducing a second production lane.
+// Shared across duplicated module copies.
 function pool(): Pool {
 	return shared[POOL_KEY] ??= { getLimit: () => DEFAULT_LIMIT, limit: DEFAULT_LIMIT, active: 0, queue: [] };
 }
@@ -18,8 +17,7 @@ function validLimit(value: number): number {
 	return value;
 }
 function drain(state: Pool): void {
-	// Never call application code/getters while releasing a permit. A failed
-	// explicit refresh must not strand active requests or unrelated waiters.
+	// Never call application getters while releasing a permit: a throwing refresh must not strand waiters.
 	while (state.active < state.limit && state.queue.length) {
 		const waiter = state.queue.shift()!;
 		if (waiter.state !== "queued") continue;
@@ -33,7 +31,7 @@ function drain(state: Pool): void {
 			state.active--;
 			drain(state);
 		};
-		// Install cancellation ownership before handing off to transport setup.
+		// Cancellation ownership is installed before transport setup starts.
 		queueMicrotask(() => waiter.grant(release));
 	}
 }
@@ -50,7 +48,7 @@ function acquire(state: Pool, grant: Waiter["grant"]): () => void {
 	};
 }
 
-/** Inject settings without importing stores/server code. Invalid getters leave the previous configuration intact. */
+// Injected so the agent layer never imports stores. An invalid limit keeps the previous one.
 export function configureWorkerRequestAdmission(getLimit: () => number): void {
 	const limit = validLimit(getLimit());
 	const state = pool();
@@ -58,7 +56,7 @@ export function configureWorkerRequestAdmission(getLimit: () => number): void {
 	state.limit = limit;
 	drain(state);
 }
-/** Increase drains immediately; decrease never cancels work already admitted. */
+// An increase drains immediately; a decrease never cancels admitted work.
 export function refreshWorkerRequestAdmission(): void {
 	const state = pool();
 	const limit = validLimit(state.getLimit());
@@ -73,18 +71,15 @@ const CONTINUATIONS_KEY = Symbol.for("lh.worker-request-admission.continuations.
 const continuationGlobal = globalThis as typeof globalThis & { [CONTINUATIONS_KEY]?: WeakMap<AbortSignal, { offer?: Continuation }> };
 const continuations = continuationGlobal[CONTINUATIONS_KEY] ??= new WeakMap();
 
-/** The native Claude adapter offers a real, parked tool continuation. Key it
- * by the internal request signal so it survives Pi's lazy stream forwarding;
- * no provider ID, stop reason alone, or transcript field grants a handoff. */
+// Keyed by the internal request signal so it survives pi's lazy stream forwarding. Only a real
+// offer grants a handoff, never a provider id, stop reason, or transcript field.
 export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: Continuation): void {
 	const request = signal && continuations.get(signal);
 	if (request) request.offer = offer;
 }
 
-/** One pull-through consumer, no copied event queue. Native producers retain
- * their own buffering; result-only callers drain and discard rather than retain.
- * Source result observation is independent of downstream iteration, so a paused
- * consumer cannot retain a completed model-request permit. */
+// One pull-through consumer with no copied event queue. The source result is observed apart from
+// iteration, so a paused consumer cannot hold a completed request's permit.
 class WorkerRequestStream extends AssistantMessageEventStream {
 	private source?: AssistantMessageEventStream;
 	private iterator?: AsyncIterator<AssistantMessageEvent>;
@@ -111,7 +106,6 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		if (this.signal?.aborted) this.cancel();
 		else this.cancelAdmission = acquire(pool(), (release) => {
 			if (this.final) { release(); return; }
-			// acquire's cancellation function owns this same idempotent release.
 			void this.start();
 		});
 	}
@@ -125,8 +119,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			stopReason: aborted ? "aborted" : "error",
 			errorMessage: aborted ? "Worker model request cancelled" : error instanceof Error ? error.message : "Worker model request failed or ended without a terminal response",
 		};
-		// Invocation is not proof of billing, but neither is a failed invocation
-		// proof of NO dispatch. Preserve native usage/identity whenever available.
+		// A failed invocation may still have been dispatched, so keep native usage when present.
 		if (!this.invoked) markUnadmittedUsage(message.usage);
 		return message;
 	}
@@ -142,22 +135,19 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		continuations.delete(signal);
 		this.signal?.removeEventListener("abort", this.onAbort);
 		this.cancelAdmission?.();
-		// Release BEFORE resolving result or yielding any terminal to Agent/tools.
+		// Release before resolving the result or yielding any terminal event.
 		super.end(message);
 	}
 	private stopSource(): void {
 		this.controller.abort();
-		// Signal/end are the native cancellation contract: wake SDK waits and
-		// discard subsequent pushes. Our own waits are bounded independently;
-		// an uncooperative custom provider's actual network cannot be forced shut.
+		// An uncooperative custom provider's network request cannot be forced shut; our waits are bounded.
 		try { this.source?.end(this.final); } catch { /* cancellation is best effort */ }
 		try { void Promise.resolve(this.iterator?.return?.()).catch(() => {}); } catch { /* likewise */ }
 	}
 	private cancel(): void {
 		if (this.constructing && !this.final) {
-			// A synchronous factory can abort its caller before returning the
-			// source. Deliver abort now, but observe that returned source's native
-			// result before scheduling synthetic cancellation below.
+			// A synchronous factory can abort before returning its source; let that source's own
+			// result arrive before synthesizing a cancellation.
 			this.controller.abort();
 			return;
 		}
@@ -167,8 +157,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			this.resolveReady();
 		};
 		if (this.source && !this.final) {
-			// Give a native abort handler's synchronously supplied terminal/result
-			// first refusal, preserving its actual usage rather than replacing it.
+			// Let a native abort handler's own result win, keeping its real usage.
 			this.controller.abort();
 			queueMicrotask(complete);
 		} else complete();
@@ -179,20 +168,17 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			this.invoked = true;
 			const [model, context, options] = this.args;
 			if (this.owner) continuations.set(this.controller.signal, {});
-			// Runtime thenables are tolerated for faulty/custom setup, even though
-			// the native StreamFunction contract itself returns synchronously.
+			// StreamFunction is synchronous, but custom setups sometimes return a thenable.
 			let source: AssistantMessageEventStream;
 			this.constructing = true;
 			try { source = this.streamFn(model, context, { ...options, signal: this.controller.signal }); }
 			finally { this.constructing = false; }
 			const pendingSetup = typeof (source as unknown as { then?: unknown })?.then === "function";
-			// Runtime async setup is not the native contract. It may never settle;
-			// do not defer cancellation while waiting for an unavailable source.
+			// Async setup may never settle, so don't defer cancellation waiting for it.
 			if (pendingSetup && this.controller.signal.aborted) this.cancel();
 			this.source = pendingSetup ? await source : source;
 			if (this.final) { this.stopSource(); return; }
-			// A custom stream's result() may start a competing drain unless its
-			// iterator is claimed FIRST. Native SDK result() itself is passive.
+			// Claim the iterator first: a custom stream's result() may otherwise start a competing drain.
 			this.iterator = this.source[Symbol.asyncIterator]();
 			void Promise.resolve(this.source.result()).then(
 				(message) => this.finish(message),
@@ -214,8 +200,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			signal.addEventListener("abort", onAbort, { once: true });
 		});
 		try {
-			// Race attaches rejection handlers to the source next() even if it
-			// settles after cancellation. No extra consumer or buffered history.
+			// race attaches a rejection handler to next() even if it settles after cancellation.
 			return await Promise.race([this.iterator!.next(), cancelled]);
 		} finally { signal.removeEventListener("abort", onAbort); }
 	}
@@ -241,8 +226,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 				yield event;
 				if (terminal) return;
 			}
-			// end(message) is a valid native result-only completion. end() without
-			// a message strands native result(), so never await it at this seam.
+			// end() without a message strands native result(), so never await it here.
 			if (!this.final) this.finish(this.failure(false), true);
 			terminal = true;
 			if (this.syntheticTerminal) yield this.syntheticTerminal;
@@ -251,8 +235,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 			terminal = true;
 			if (this.syntheticTerminal) yield this.syntheticTerminal;
 			else if (this.final?.stopReason === "error" || this.final?.stopReason === "aborted") {
-				// A native abort result can win before bounded next() unwinds.
-				// Retain that actual message/usage rather than fabricating a failure.
+				// A native abort result can win before next() unwinds; keep its real usage.
 				yield { type: "error", reason: this.final.stopReason, error: this.final };
 			}
 		} finally {
@@ -265,20 +248,18 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 		if (this.claimed) throw new Error("Worker request streams support one consumer");
 		this.claimed = true;
 		const iterator = this.events();
-		// An unstarted async generator's return() skips its finally block. Also
-		// cancel BEFORE a pending next(), rather than queuing return behind it.
+		// An unstarted generator's return() skips its finally block, and return would otherwise
+		// queue behind a pending next().
 		const originalReturn = iterator.return.bind(iterator);
 		iterator.return = (value) => {
-			// Pi returns from for-await after consuming a done event. An early
-			// return instead abandons a continuation not yet seen by the caller.
+			// An early return abandons a continuation the caller has not seen yet.
 			if (!this.deliveredContinuation) this.retireContinuation?.();
 			this.cancel();
 			return originalReturn(value);
 		};
 		return iterator;
 	}
-	// A custom stream's cancellation may close its source via end(message).
-	// Treat that public SDK seam as ownership cleanup too, not just resolution.
+	// A custom stream may cancel by calling end(message), so it also cleans up ownership.
 	override end(message?: AssistantMessage): void {
 		if (!this.final) this.finish(message ?? this.failure(true), message === undefined);
 		this.retireContinuation?.();
@@ -293,7 +274,7 @@ class WorkerRequestStream extends AssistantMessageEventStream {
 	}
 }
 
-/** Idempotent across duplicated Next modules, with explicit shared metadata. */
+// Idempotent across duplicated Next.js module copies.
 export function workerRequestStream(streamFn: StreamFunction, owner?: AbortSignal): StreamFunction {
 	if ((streamFn as StreamFunction & { [WRAPPED_KEY]?: boolean })[WRAPPED_KEY]) return streamFn;
 	const wrapped: StreamFunction = (...args) => new WorkerRequestStream(streamFn, args, owner);
@@ -301,8 +282,8 @@ export function workerRequestStream(streamFn: StreamFunction, owner?: AbortSigna
 	return wrapped;
 }
 
-/** One owner per background run, not per admitted model request. Closing the
- * scope also retires a parked child when the job exits on a tool turn. */
+// One owner per background run, not per request. Closing it also retires a parked child when the
+// job exits on a tool turn.
 export function createWorkerRequestScope(streamFn: StreamFunction, signal?: AbortSignal) {
 	const scope = new AbortController();
 	const owner = signal ? AbortSignal.any([signal, scope.signal]) : scope.signal;

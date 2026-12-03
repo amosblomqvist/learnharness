@@ -7,9 +7,6 @@ import { Button } from "@/components/ui/button";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import type { Feature, RuntimeStatus } from "@/src/core";
 
-/** The runtime folder's setup, from the browser: everything renders from the server's
- *  `stage`, `percent` and `failure` per feature. */
-
 /** The status, refetched when the server says it changed and after a reconnect. */
 export function useRuntimeStatus(): RuntimeStatus | null {
 	const hub = useNotifyHub();
@@ -52,7 +49,6 @@ export function requestRuntimeFeature(feature: Feature): Promise<void> {
 	return pending;
 }
 
-/** A POST for a button: disabled while it is pending. */
 function useGuarded(send: () => Promise<void>): { pending: boolean; run: () => void } {
 	const [pending, setPending] = useState(false);
 	const live = useRef(true);
@@ -65,13 +61,11 @@ function useGuarded(send: () => Promise<void>): { pending: boolean; run: () => v
 	return { pending, run };
 }
 
-/** Retry for a button: disabled while the POST is pending. */
 export function useRetry(): { pending: boolean; retry: () => void } {
 	const { pending, run } = useGuarded(retryRuntimeSetup);
 	return { pending, retry: run };
 }
 
-/** Download for a button: asks for a feature's setup, disabled while the POST is pending. */
 export function useRequestFeature(feature: Feature): { pending: boolean; request: () => void } {
 	const send = useCallback(() => requestRuntimeFeature(feature), [feature]);
 	const { pending, run } = useGuarded(send);
@@ -89,17 +83,14 @@ export function RetryButton({ className }: { className?: string }) {
 	return <button type="button" onClick={retry} disabled={pending} className={className ?? "underline underline-offset-2 hover:text-foreground disabled:opacity-50"}>Retry</button>;
 }
 
-/** The short muted line under every `Setup failed · Retry`. */
 export function ReasonLine({ reason, className = "" }: { reason: string | null | undefined; className?: string }) {
 	return reason ? <span data-testid="setup-reason" className={`block font-ui text-xs text-jlt-mute ${className}`}>{reason}</span> : null;
 }
 
-/** `Setup failed · Retry` with its reason under it. */
 export function SetupFailed({ reason }: { reason: string | null | undefined }) {
 	return <><span className="block">Setup failed · <RetryButton /></span><ReasonLine reason={reason} /></>;
 }
 
-/** The sidebar line: while something sets up, or when a setup failed; nothing otherwise. */
 export function RuntimeSetupView({ status }: { status: RuntimeStatus | null }) {
 	if (!setupShown(status)) return null;
 	const failed = FEATURES.find((f) => status.stage[f] === "failed");
@@ -119,7 +110,6 @@ export function RuntimeSetupLine() {
 	return <RuntimeSetupView status={useRuntimeStatus()} />;
 }
 
-/** Whether Videos' Create must wait: until the server says Videos are ready. */
 export function videosBlocked(status: RuntimeStatus | null): boolean {
 	return status?.stage.videos !== "ready";
 }
@@ -139,7 +129,6 @@ function SetupNote({ status, feature }: { status: RuntimeStatus; feature: Featur
 	return null;
 }
 
-/** Shown on the Videos page until videos are set up: download the tools, or use your own (Settings → Tools). */
 function VideoSetupCard() {
 	const { pending, request } = useRequestFeature("videos");
 	const { open } = useSettingsDialog();
@@ -153,7 +142,6 @@ function VideoSetupCard() {
 	);
 }
 
-/** What the Videos form says about setup: the setup card, progress, failure, or the Apple silicon note. */
 export function VideoSetupNote({ status }: { status: RuntimeStatus | null }) {
 	if (!setupShown(status)) return null;
 	if (!status.supported) return <p role="alert" className={NOTE}>Videos need a Mac with Apple silicon.</p>;
@@ -161,7 +149,6 @@ export function VideoSetupNote({ status }: { status: RuntimeStatus | null }) {
 	return <SetupNote status={status} feature="videos" />;
 }
 
-/** What the practice form says about TeX's setup. */
 export function PracticeSetupNote({ status }: { status: RuntimeStatus | null }) {
 	return setupShown(status) ? <SetupNote status={status} feature="practice" /> : null;
 }

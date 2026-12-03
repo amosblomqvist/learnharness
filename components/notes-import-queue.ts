@@ -23,9 +23,7 @@ export interface ImportQueueSnapshot {
 }
 export const EMPTY_IMPORT_QUEUE: ImportQueueSnapshot = { importing: false, errors: [], notices: [], completion: 0 };
 
-/** PR198's refill-on-completion, one-request-per-file transport, extended to
- * accept later selections. One instance per page, NOT three workers per click.
- * Only pending/in-flight Files are retained; no retry or persisted upload queue. */
+/** One request per file, refilled on completion; accepts later selections. One instance per page. No retry or persisted queue. */
 export function createNotesImportQueue(post: (files: readonly File[]) => Promise<NotesImportResult[]>) {
 	const listeners = new Set<() => void>();
 	const pending: { file: File; index: number }[] = [];

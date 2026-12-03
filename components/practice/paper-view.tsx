@@ -3,7 +3,6 @@
 import { choiceLetter, practiceSubtitle, type PracticeSet } from "@/src/core";
 import { MathInline, MathText } from "./math-text";
 
-/** The set as a printed page (the PDF's content, typeset with KaTeX). */
 export function PaperView({ set }: { set: Pick<PracticeSet, "title" | "kind" | "problems" | "config"> }) {
 	return (
 		<article data-testid="practice-paper" className="jlt-paper mx-auto w-full max-w-[44rem] rounded-[2px] px-12 py-11">

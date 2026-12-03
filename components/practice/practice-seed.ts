@@ -1,8 +1,6 @@
 import type { PracticeKind, PracticeTopic } from "@/src/core";
 
-/** The handoff from wherever practice was started (home, the graph, the
- *  palette, results) to the create form: what to fill in. sessionStorage,
- *  so a long claim list never rides the URL. */
+// sessionStorage, so a long claim list never rides the URL.
 
 export type PracticeSeed = { kind?: PracticeKind; topics: PracticeTopic[]; from?: string };
 

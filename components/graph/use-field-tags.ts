@@ -14,9 +14,7 @@ export type FieldsView = {
 
 const POLL_MS = 4000;
 
-/** Field tags from /api/graph/fields. While claims are still waiting for
- *  the backfill, it re-reads every few seconds so they move into their
- *  fields as they are classified. */
+// Polls while claims still wait for the field backfill, so they move into their fields as classified.
 export function useFieldTags(): { view: FieldsView | null; failed: boolean; refresh: () => void } {
 	const [view, setView] = useState<FieldsView | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -46,7 +44,6 @@ export function useFieldTags(): { view: FieldsView | null; failed: boolean; refr
 
 export const UNSORTED = "Unsorted";
 
-/** Group claims by discipline → subdiscipline from their field tag. */
 export function fieldGroupOf(view: FieldsView): (claim: Omit<Claim, "group">) => string[] {
 	return (claim) => {
 		const path = view.tags[claim.id];

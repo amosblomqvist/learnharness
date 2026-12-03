@@ -1,7 +1,5 @@
-/** Opt-in behavioral captures: one last request/reply pair per background worker run.
- * LH_BACKGROUND_CAPTURE=auditor,extractor (or all). Private diagnostic content;
- * never a credential/header recorder, retention policy, or worker recovery store.
- */
+// Opt-in diagnostics (LH_BACKGROUND_CAPTURE=auditor,extractor or all): the last request/reply pair
+// per background worker run. Never records credentials or headers.
 import * as fs from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
@@ -37,16 +35,14 @@ interface CaptureRecord {
 	error: unknown;
 }
 
-/** Test seam; production always follows the configured app data root. */
-export const backgroundCaptureDir = { current: path.join(/* turbopackIgnore: true */ PATHS.debug, "background-captures") };
+const BACKGROUND_CAPTURE_DIR = path.join(/* turbopackIgnore: true */ PATHS.debug, "background-captures");
 
 export function backgroundCaptureEnabled(role: ModelRole): boolean {
 	const selected = process.env.LH_BACKGROUND_CAPTURE?.split(",").map((value) => value.trim());
 	return selected?.includes("all") === true || selected?.includes(role) === true;
 }
 
-// Headers and credential fields are not part of behavioral inspection, including
-// when a provider nests HTTP options inside its payload. Never read auth/env keys.
+// Strip headers and credentials, including when a provider nests HTTP options inside its payload.
 const PRIVATE_FIELD = /^(?:headers|authorization|proxyauthorization|apikey|accesstoken|refreshtoken|clientsecret|credentials|password|token)$/i;
 function snapshot(value: unknown): unknown {
 	try {
@@ -70,7 +66,7 @@ function describeError(value: unknown, depth = 0): unknown {
 export function createBackgroundCapture(input: { role: ModelRole; runId: string; sourceId?: string }) {
 	if (!backgroundCaptureEnabled(input.role)) return undefined;
 	const safe = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_");
-	const file = path.join(/* turbopackIgnore: true */ backgroundCaptureDir.current, `${safe(input.role)}-${safe(input.runId)}.json`);
+	const file = path.join(/* turbopackIgnore: true */ BACKGROUND_CAPTURE_DIR, `${safe(input.role)}-${safe(input.runId)}.json`);
 	const temporary = `${file}.tmp`;
 	const record: CaptureRecord = {
 		version: 1, ...input, startedAt: Date.now(), timings: [],
@@ -139,21 +135,16 @@ export function createBackgroundCapture(input: { role: ModelRole; runId: string;
 }
 
 export type BackgroundCapture = NonNullable<ReturnType<typeof createBackgroundCapture>>;
-// Next dev can instantiate callers/adapters in different route modules. Keep
-// their association process-wide, like the app's extraction/event registries.
+// Next dev can load callers and adapters in different route modules, so keep this process-wide.
 const captureGlobal = globalThis as typeof globalThis & { __lhBackgroundCaptureContext?: AsyncLocalStorage<BackgroundCapture> };
 const activeCapture = captureGlobal.__lhBackgroundCaptureContext ??= new AsyncLocalStorage<BackgroundCapture>();
 const preparedPayloadProviders = new Set(["chatgpt", ...NATIVE_SUBSCRIPTIONS.map((provider) => provider.logicalId)]);
 
-/** Observe an app adapter's FINAL prepared body, after caller replacement and
- * local restrictions. Async-local association keeps concurrent workers isolated
- * without changing provider options or exposing auth/transport metadata. */
+// Observes the final prepared body. Async-local association keeps concurrent workers isolated.
 export function capturePreparedBackgroundPayload(payload: unknown, model: CaptureModel): void {
 	activeCapture.getStore()?.payload(payload, model);
 }
 
-/** Shared by the native Agent runner and the hand-written PDF/visual loops.
- * Caller callbacks retain their awaited replacement/exception semantics. */
 export function backgroundCaptureStream(streamFn: StreamFunction, capture: BackgroundCapture | undefined): StreamFunction<Api, SimpleStreamOptions> {
 	if (!capture) return streamFn;
 	return (model, context, options) => {
@@ -162,9 +153,7 @@ export function backgroundCaptureStream(streamFn: StreamFunction, capture: Backg
 			...options,
 			onPayload: async (raw, nativeModel) => {
 				const replacement = await options?.onPayload?.(raw, nativeModel);
-				// App subscription adapters still rewrite this payload. They call
-				// the final prepared-body observer themselves; until then retain
-				// the honestly labeled context (also on pre-dispatch failures).
+				// Subscription adapters rewrite this payload and report the final body themselves.
 				if (!preparedPayloadProviders.has(model.provider)) capture.payload(replacement === undefined ? raw : replacement, nativeModel);
 				return replacement;
 			},

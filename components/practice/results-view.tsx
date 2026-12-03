@@ -15,7 +15,7 @@ const quietButton = "rounded-sm border border-border px-3 py-1.5 font-ui text-[1
 
 const toneClass = { full: "text-ok", zero: "text-bad", partial: "text-jlt-mute" } as const;
 
-/** The opening message for "Ask about this question". Pure, for tests. */
+/** The opening message for "Ask about this question". */
 export function askOpening(kind: PracticeSet["kind"], problem: PracticeProblem, result: QuestionResult | undefined): string {
 	const full = result !== undefined && result.score >= result.points;
 	const parts = [`${full ? "I want to understand this problem from" : "I got this wrong on"} a practice ${kind} better.`, `The problem: ${problem.statement}`];

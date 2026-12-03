@@ -1,21 +1,5 @@
 "use client";
-/**
- * THE APPEARANCE APPLICATION (thin settings wave, 2026-09-19): the settings
- * record's appearance section — the type and layout knobs — applied as
- * RUNTIME CSS variables on <html>.
- *
- * Why variables and not className swaps: every seam the settings touch was
- * built token-first (--font-prose, --lh-prose-size, …), so application is
- * setProperty and nothing re-renders. The colors are fixed: app/globals.css
- * holds the one palette and app/layout.tsx puts the `dark` class on <html>.
- *
- * The provider is mounted at the ROOT LAYOUT level (like ActivityProvider):
- * every page picks appearance up on load. The settings page writes a
- * section, hands the new appearance here, and the vars move immediately.
- *
- * (The open-settings keyboard chord lives in components/keyboard-shortcuts.tsx
- * with the other navigations — mod+, pushes /settings from anywhere.)
- */
+// Appearance is applied as CSS variables on <html>, so changes take effect without re-rendering.
 
 import {
 	createContext,
@@ -53,46 +37,33 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 	};
 }
 
-/** Reading fonts the app ships itself (next/font in app/layout.tsx), by
- *  family name → the CSS variable carrying the bundled face. They work
- *  without being installed: an installed copy wins by name, the bundled
- *  one fills in otherwise. Exported for the font menu and tests. */
-export const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
+/** Fonts bundled via next/font (app/layout.tsx): family → CSS variable. They work
+ *  without being installed; an installed copy wins by name. */
+const BUNDLED_READING_FONTS: Readonly<Record<string, string>> = {
 	"DM Mono": "var(--font-dmmono)",
 };
 
-/** THE mapping: resolved appearance → the CSS variables to set on <html>.
- *  Absent entries leave the stylesheet value in place. Pure — exported for
- *  tests. */
+/** Absent entries leave the stylesheet value in place. */
 export function appearanceVars(a: ReturnType<typeof resolveAppearance>): Record<string, string> {
 	const vars: Record<string, string> = {};
 	if (a.fontFamily !== null) {
 		const bundled = BUNDLED_READING_FONTS[a.fontFamily];
 		vars["--font-prose"] = `"${a.fontFamily}", ${bundled ? `${bundled}, ` : ""}"CMU Concrete", KaTeX_Main, Georgia, serif`;
 	}
-	// The ONE documented reading-size variable (typography round 4): prose,
-	// inputs, and session titles all read it, so one setProperty moves them.
+	// Prose, inputs and session titles all read this one variable.
 	vars["--lh-prose-size"] = `${a.proseFontSize}px`;
 	// Code surfaces opt in to this token; never change prose or UI shaping.
 	// "normal" permits the font's behavior rather than forcing glyph joining.
 	vars["--lh-code-ligatures"] = a.codeLigatures ? "normal" : "none";
-	// Session names: CMU Serif by default; the toggle swaps the title font
-	// to the prose family — covers chat.tsx + new-session.tsx titles with
-	// zero component edits (they use the .font-title utility).
+	// Swaps the title font to the prose family via the .font-title utility.
 	if (!a.sessionNameSerif) vars["--font-title"] = "var(--font-prose)";
-	// The session transcript's maximum width (rem). Absent = Full: the
-	// stylesheet's `none` returns, exactly today's full-width column.
+	// rem. Absent means full width (the stylesheet's `none`).
 	if (a.transcriptMaxWidth !== null) vars["--lh-transcript-max"] = `${a.transcriptMaxWidth}rem`;
-	// Markdown heading weight.
 	vars["--lh-heading-weight"] = String(a.mdRendering.headingWeight);
 	return vars;
 }
 
-/** Pure: the previously-applied names ABSENT from the next var set —
- *  these get removeProperty so the factory stylesheet value returns.
- *  (Owner repro, fix wave: resets and toggle-backs never reverted because
- *  application only ever SET properties — the removal half was missing.)
- *  Exported for tests. */
+/** Names to removeProperty so the stylesheet value returns. */
 export function staleVarNames(
 	prevNames: readonly string[],
 	nextVars: Record<string, string>,
@@ -101,11 +72,9 @@ export function staleVarNames(
 }
 
 interface AppearanceContextValue {
-	/** Resolved appearance (the record's delta over the factory). */
 	appearance: ReturnType<typeof resolveAppearance>;
-	/** The raw record delta — what a section write composes onto. */
+	/** The raw record delta a section write composes onto. */
 	delta: AppearanceSettings | undefined;
-	/** Called by the settings page after a successful section PUT. */
 	onAppearanceChange: (delta: AppearanceSettings | undefined) => void;
 }
 
@@ -124,25 +93,17 @@ export function AppearanceProvider({
 	initialAppearance,
 }: {
 	children: React.ReactNode;
-	/** The record's appearance delta, read server-side by the layout. */
 	initialAppearance: AppearanceSettings | undefined;
 }) {
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
 	const appliedRef = useRef<string>("");
 	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
 
-	// The vars apply on every change — stringified as the change signal.
 	const vars = useMemo(() => appearanceVars(appearance), [appearance]);
 	const key = useMemo(() => JSON.stringify(vars), [vars]);
-	// REMOVAL is half the job (owner repro, fix wave): a later write that
-	// OMITS a var (empty font = factory, serif toggle back on) must clear
-	// the previously-set inline value or the stale one wins forever. Every
-	// name this effect has ever set is tracked; names absent from the new
-	// set are removed so the stylesheet value returns.
-	// An INSERTION effect: it runs before every layout effect of the
-	// commit, descendants' included, so a descendant measuring text in a
-	// layout effect (the adaptive question layout) already sees the new
-	// font and sizes rather than the previous ones.
+	// A later write that omits a var must clear the previously set inline value,
+	// or the stale one wins. An insertion effect runs before every layout effect of
+	// the commit, so descendants measuring text already see the new font and sizes.
 	const appliedNamesRef = useRef<Set<string>>(new Set());
 	useInsertionEffect(() => {
 		if (appliedRef.current === key) return;
@@ -170,8 +131,8 @@ export function AppearanceProvider({
 	}, [expandByDefault]);
 
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
-		// There is no startup settings GET to race this save: the layout
-		// seeds the record synchronously into the provider's initial state.
+		// No startup settings GET can race this save: the layout seeds the record
+		// synchronously into the provider's initial state.
 		setDelta(next);
 	}, []);
 

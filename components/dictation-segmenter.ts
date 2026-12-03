@@ -1,6 +1,5 @@
-/** Cuts a live 16 kHz PCM stream into segments for Whisper: at a pause
- *  once a segment is long enough, or at a hard maximum. Segments with no
- *  speech in them are dropped (Whisper invents words in silence). */
+// Splits a live 16 kHz PCM stream at pauses or a hard maximum. Segments without
+// speech are dropped because Whisper invents words in silence.
 
 export type SegmenterOptions = {
 	sampleRate: number;
@@ -42,7 +41,6 @@ export class Segmenter {
 		return null;
 	}
 
-	/** Whatever is left (the tail at stop). */
 	flush(): Int16Array | null {
 		return this.take();
 	}

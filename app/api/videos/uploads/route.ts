@@ -2,7 +2,6 @@ import { VideoInputError, stageVideoUpload } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-/** Stage notes, slides or a paper for a video. */
 export async function POST(request: Request) {
 	let form: FormData;
 	try { form = await request.formData(); } catch { return Response.json({ error: "Send the file as form data." }, { status: 400 }); }

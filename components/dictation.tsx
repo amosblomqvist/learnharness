@@ -11,94 +11,11 @@ import { dictationSetup, useRequestFeature, useRetry, useRuntimeStatus } from "@
 import { Segmenter } from "@/components/dictation-segmenter";
 export { isDictationActive } from "@/components/dictation-state";
 
-/**
- * Voice dictation — the cloud engine (STT wave 1, 2026-09-17).
- *
- * Architecture (docs/research/stt.md): the renderer captures mic audio in
- * an AudioWorklet (public/worklets/pcm-capture.js → linear16 16kHz mono),
- * opens the Deepgram streaming WebSocket DIRECTLY (audio never loops
- * through our server) with a short-lived token minted by /api/stt/token
- * (the real key stays server-side), and streams frames while it listens.
- * Finals append into the PRIMARY INPUT (see below).
- *
- * Ported patterns from the owner's pi `dictate` extension (his words:
- * "very well tuned") — see ~/.pi/agent/extensions/dictate:
- *   - generation counter: every start/stop increments it; all async
- *     handlers no-op when stale, so a dying session's socket can never
- *     tear down the current one.
- *   - meter: latest-RMS-never-resets — the level ref keeps the last
- *     observed value, so a tick with no fresh audio re-renders the last
- *     level instead of dropping to silence (60ms tick samples the ref).
- *   - dB mapping floor −50 / ceiling −10: the sweet spot for showing
- *     conversational speech as mid-height bars without pegging.
- *   - stop: mic dies FIRST (no more audio enqueues), then CloseStream,
- *     then a 3s safety net in case Deepgram never closes the socket.
- *   - interim_results=false, endpointing=300: his live-tuned params — no
- *     partial hypotheses, finals commit ~300ms after a pause (owner
- *     round 1: live words are distracting and shift the meter; the
- *     meter's width is FIXED while recording).
- *
- * Owner round 2 (2026-09-17, second live test):
- *   - DEFERRED transcript: finals accumulate in a buffer during the run
- *     and flush into the primary input ONCE, when the dictation ends
- *     (click-again/Esc → Deepgram flushes its last finals → socket close
- *     → one joined append). Nothing textual renders while recording —
- *     only the meter. Live output may return as a toggleable setting at
- *     the settings milestone; deferred is the only behavior for now.
- *   - ADAPTIVE meter: the strip's cell count derives from its measured
- *     width (4px pitch, 8–48 cells, ResizeObserver) so narrow rows (the
- *     draft view's tighter column) show fewer bars instead of
- *     overflowing under their neighbors.
- *
- * Owner round 1 (2026-09-17, first live mic test):
- *   - ONE primary transcription input at all times: the pending
- *     quiz/ask question's field while one waits (text mode → the answer
- *     field, select modes → "Your thinking"), else the page's composer.
- *     Implemented as a module-level registry the question form claims on
- *     mount — see useDictationTarget below.
- *   - Click → meter IMMEDIATELY (optimistic): the meter strip renders
- *     from the click, connection + TCC happen behind it. The token mint
- *     and the mic acquisition run CONCURRENTLY (Promise.all) to shrink
- *     the real gap.
- *
- * Meter rendering lives in <DictationBar> (own 60ms timer over the level
- * ref) so the 16-renders/sec never touch the page component — only the
- * tiny bar strip repaints.
- *
- * Start-latency mitigation wave (owner, 2026-09-27 — A+B+C+D, the
- * optimistic meter stays): the old start path serialized [token ∥ mic] →
- * NEW AudioContext → addModule fetch → WSS handshake, and DROPPED every
- * frame that arrived before the socket was OPEN — the first seconds of
- * speech never reached Deepgram. Now:
- *   - QUEUE-DON'T-DROP (A): frames arriving before OPEN buffer (capped,
- *     oldest dropped) and flush in order on open — captured speech is
- *     never lost, wherever in setup it lands.
- *   - PARALLEL HANDSHAKE (B, mic-gated): the handshake starts the moment
- *     the capture graph is live, not after it. Mic-gated, NOT token-gated:
- *     an OS TCC prompt can outlive Deepgram's 10s idle timeout.
- *   - PERSISTENT GRAPH (C): one app-lifetime AudioContext + a memoized
- *     worklet module — per-run contexts paid context creation AND a
- *     worklet-module fetch on every start (through the dev server in dev).
- *   - WARM TOKEN (D): pre-minted at page mount and refreshed after every
- *     run (TTL 3min); the click no longer waits on the remote mint. A
- *     stale-token handshake failure self-heals via the reconnect-once
- *     path, which always mints FRESH.
- *   - The honest floor stays: getUserMedia can't be pre-warmed (the mic
- *     indicator would stay lit) — hence the owner's optimistic meter.
- */
-
-/*
- * Deepgram streaming params (the owner's live-tuned dictate config): nova-3,
- * endpointing=300, no interims. Silence streams too (the worklet never
- * pauses), so the socket never idles — no KeepAlive needed.
- */
-// URL construction lives in the browser-safe core; only language varies.
-
-/** Meter tuning — the owner's tested values, see the file header. */
+// -50..-10 dB shows conversational speech as mid-height bars without pegging.
 const METER_FLOOR_DB = -50;
 const METER_CEILING_DB = -10;
 export const METER_TICK_MS = 60;
-/** Rolling history: 48 cells × 60ms ≈ 2.9s of recent loudness. */
+// 48 cells x 60ms ≈ 2.9s of recent loudness.
 export const METER_CELLS = 48;
 
 export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
@@ -106,7 +23,6 @@ export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
 // Mounted controllers do not claim capture. Only start() acquires the single
 // window-wide owner, synchronously, before settings/mic/token awaits.
 let recordingOwner: symbol | null = null;
-let recordingTarget: ((text: string) => unknown) | null = null;
 const controllers = new Map<symbol, { primary: boolean; toggle: () => void; cancel: () => void }>();
 function toggleGlobalDictation() {
 	for (const controller of controllers.values()) {
@@ -134,7 +50,6 @@ function registerController(id: symbol, controller: { primary: boolean; toggle: 
 	};
 }
 
-/** On-device dictation (plan 6): segments go to the local Whisper worker. */
 async function transcribeSegment(pcm: Int16Array, language: DictationLanguage): Promise<string> {
 	const res = await fetch(`/api/dictation/transcribe?language=${encodeURIComponent(language)}`, {
 		method: "POST",
@@ -146,8 +61,6 @@ async function transcribeSegment(pcm: Int16Array, language: DictationLanguage): 
 	return data.text ?? "";
 }
 
-/** Start the worker and load the model; resolves to a reason dictation
- *  cannot run on this machine, or null. */
 async function warmDictation(language: DictationLanguage): Promise<string | null> {
 	try {
 		const res = await fetch(`/api/dictation/status?language=${encodeURIComponent(language)}`, { method: "POST" });
@@ -159,10 +72,8 @@ async function warmDictation(language: DictationLanguage): Promise<string | null
 	}
 }
 
-/* Persistent capture graph (mitigation C, owner 2026-09-27): one
- * app-lifetime AudioContext + a module-load memo. Created under the
- * click gesture (autoplay policy) and NEVER closed — per-run nodes
- * (source, worklet) disconnect at teardown instead. */
+// One app-lifetime AudioContext, created under the click gesture (autoplay
+// policy) and never closed; only per-run nodes disconnect at teardown.
 let sharedCtx: AudioContext | null = null;
 let workletModule: Promise<void> | null = null;
 
@@ -170,14 +81,13 @@ function ensureAudioGraph(): { ctx: AudioContext; module: Promise<void> } {
 	if (!sharedCtx) sharedCtx = new AudioContext({ sampleRate: 16000 });
 	if (!workletModule) {
 		workletModule = sharedCtx.audioWorklet.addModule("/worklets/pcm-capture.js").catch((e: unknown) => {
-			workletModule = null; // failed load: retry next run
+			workletModule = null; // retry the load next run
 			throw e;
 		});
 	}
 	return { ctx: sharedCtx, module: workletModule };
 }
 
-/** RMS (0..1) → normalized 0..1 across the audible dB window. */
 export function rmsToMeter(rms: number): number {
 	if (rms <= 0) return 0;
 	const db = 20 * Math.log10(rms);
@@ -185,20 +95,12 @@ export function rmsToMeter(rms: number): number {
 	return Math.max(0, Math.min(1, t));
 }
 
-/**
- * The primary-input registry: at most ONE non-composer input can claim the
- * dictation target while mounted — the pending question's answer/thinking
- * field (question-dock.tsx). The page's `append` (the composer) is the
- * fallback when nobody claims. Module-level by design: the claimant is a
- * sibling subtree far from the hook's owner, and there is exactly one
- * window, one pending question, one target at a time.
- */
+// At most one question input claims the dictation target while mounted; the
+// composer is the fallback. Module-level because the claimant is a distant sibling subtree.
 let questionTarget: ((text: string) => void | Promise<void>) | null = null;
 let composerTarget: ((text: string) => void) | null = null;
 
-/** File references use the very same default destination as dictation,
- * including claims whose dock is currently collapsed. A focused editor can
- * insert at its caret instead; callers use this only as the fallback. */
+// A focused editor inserts at its caret instead; callers use this only as the fallback.
 export function appendToPrimaryInput(text: string): boolean {
 	const target = questionTarget ?? composerTarget;
 	if (!target) return false;
@@ -206,25 +108,17 @@ export function appendToPrimaryInput(text: string): boolean {
 	return true;
 }
 
-/* The CORE finisher registry: the pending question's dock needs finish()
- * without a prop bridge. */
 let dictationFinisher: (() => Promise<void>) | null = null;
 
-/** Finish the core page's dictation before continuing (see Dictation.finish). */
 export function finishDictation(): Promise<void> {
 	return dictationFinisher ? dictationFinisher() : Promise.resolve();
 }
 
-/** Join a dictated final onto the current text (shared separator rule). */
 export function joinDictation(current: string, final: string): string {
 	return current ? current.replace(/\s+$/, "") + " " + final : final;
 }
 
-/**
- * Claim the dictation target while mounted (and `claimed` is true). The
- * unmount guard is identity-based so dev-mode double-invoked effects
- * can't clear another claimant.
- */
+// The unmount guard is identity-based so double-invoked dev effects can't clear another claimant.
 export function useDictationTarget(append: (text: string) => void, claimed: boolean) {
 	useEffect(() => {
 		if (!claimed) return;
@@ -241,46 +135,33 @@ export interface DictationDestination { id: string; append: (text: string) => vo
 
 export type Dictation = {
 	phase: DictationPhase;
-	/** One shared recorder; an explicit side destination never claims the main input. */
+	// One shared recorder; an explicit side destination never claims the main input.
 	destinationId: string;
 	blocked?: boolean;
 	toggleFor: (destination: DictationDestination) => void;
 	finishFor: (destinationId: string) => Promise<void>;
-	/** Terminal-state explanation, shown inside the wide button (cleared on the next start). */
+	// Shown inside the wide button; cleared on the next start.
 	error: string | null;
-	/** Latest observed RMS, 0..1 — sampled by the meter's own tick, never reset. */
+	// Latest RMS, 0..1. Never reset, so a tick without fresh audio repeats the last level.
 	levelRef: { current: number };
-	/** Not idle — from the click until the stop completes (the optimistic window). */
+	// True from the click until the stop completes (the meter shows optimistically).
 	active: boolean;
-	/** End + KEEP the transcript: flush the deferred buffer into the primary
-	 *  input (the Stop pill and ⌘D). */
+	// Ends the run and flushes the buffered transcript into the target.
 	toggle: () => void;
 	stop: () => void;
-	/** FINISH, THEN CONTINUE (owner, 2026-10-01 "nothing gets lost" round):
-	 *  if a run is live, stop it and resolve only when the run has fully
-	 *  ended — Deepgram's last finals have landed in the target field. A
-	 *  submit path awaits this before building its payload, so a learner
-	 *  who forgets to stop dictation before Enter never loses the spoken
-	 *  reasoning. Idle → resolves immediately (the common no-run submit
-	 *  pays nothing). Every terminal path runs cleanup(), and cleanup()
-	 *  settles the waiters. Cancel (Esc) normally resolves after discarding
-	 *  buffered speech; cancel/dispose during asynchronous transcript delivery
-	 *  rejects instead, so a waiting submit cannot send stale text. */
+	// Stops a live run and resolves once its transcript has landed, so a submit
+	// can await it without losing speech. Resolves immediately when idle.
+	// Rejects if cancel/dispose interrupts an async transcript delivery, so a
+	// waiting submit cannot send stale text.
 	finish: () => Promise<void>;
-	/** End + DISCARD the transcript: no flush, immediate teardown. The Esc
-	 *  semantics (owner, 2026-09-17 round 3): Esc is a cancel, not a stop —
-	 *  before, it flushed exactly like the toggle did. */
+	// Ends the run and discards the transcript (Esc).
 	cancel: () => void;
-	/** Clear the terminal error without starting a run (zero-keys wave):
-	 * the keyless click leaves for Settings and the surface must come
-	 * back clean. */
+	// Clears the error without starting a run, e.g. after leaving for Settings.
 	clearError: () => void;
 };
 
-/**
- * Shared capture engine with one synchronous window-wide recording owner.
- * Each run captures its main/question or explicit side destination.
- */
+// One window-wide recording owner, acquired synchronously in start(). Each run
+// keeps the destination it started with.
 export function useDictation({ append }: { append: (text: string) => void }): Dictation {
 	const owner = useRef(Symbol("dictation")).current;
 	const { getLanguage } = useDictationLanguage();
@@ -293,9 +174,8 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 	const [destinationId, setDestinationId] = useState("main");
 	const destinationRef = useRef<DictationDestination | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	/** Latest RMS from the worklet — the meter samples this (dictate pattern). */
 	const levelRef = useRef(0);
-	/** Fresh fallback for the next start; a live run retains its own target. */
+	// Fresh fallback for the next start; a live run retains its own target.
 	const appendRef = useRef(append);
 	appendRef.current = append;
 	useEffect(() => {
@@ -306,31 +186,23 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 		};
 	}, []);
 
-	// Live machinery (non-render values). The MediaStream tracks stop and
-	// the per-run nodes disconnect on teardown; the socket is recreated per
-	// run; the AudioContext is app-lifetime (mitigation C).
 	const streamRef = useRef<MediaStream | null>(null);
-	/** Per-run graph nodes — the CONTEXT outlives runs (mitigation C). */
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
 	const workletRef = useRef<AudioWorkletNode | null>(null);
-	/** Cuts the run's audio at pauses; each segment is transcribed while
-	 *  recording continues, in order, so stopping only waits for the tail. */
+	// Segments are transcribed in order while recording continues, so stopping only waits for the tail.
 	const segmenterRef = useRef<Segmenter | null>(null);
 	const chainRef = useRef<Promise<void>>(Promise.resolve());
 	const languageRef = useRef<DictationLanguage>("multi");
-	const genRef = useRef(0); // stale-handler guard (dictate pattern)
+	const genRef = useRef(0); // bumped on every start/stop; stale async handlers no-op
 	const safetyRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	/** The deferred transcript (owner round 2): finals land here during the
-	 *  run and flush into the primary input once, at teardown. */
+	// Finals collect here and flush into the target once, at teardown.
 	const bufferRef = useRef<string[]>([]);
-	/** Resolvers waiting for the run to fully end (finish(), owner
-	 *  2026-10-01): released by cleanup() — every terminal path runs it. */
+	// Released by cleanup(), which every terminal path runs.
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
 
-	/** Flush into this run's fixed destination. Called exactly once at cleanup; the
-	 *  buffer clears itself so double-cleanup is a no-op. */
+	// Called once at cleanup; the buffer clears itself so a second cleanup is a no-op.
 	const flush = useCallback((): unknown => {
 		if (bufferRef.current.length === 0) return;
 		const text = bufferRef.current.join(" ");
@@ -338,7 +210,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 		return (destinationRef.current?.append ?? appendRef.current)(text);
 	}, []);
 
-	/** Full teardown of one run's machinery. Idempotent; generation-guarded by callers. */
 	const cleanup = useCallback((warmNext = true) => {
 		const endGen = ++genRef.current;
 		let appended: unknown;
@@ -364,7 +235,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 		sourceRef.current = null;
 		workletRef.current?.disconnect();
 		workletRef.current = null;
-		// The AudioContext is app-lifetime (mitigation C) — nodes die, it stays.
 		const complete = (failed: { error: unknown } | null) => {
 			if (endGen !== genRef.current) return;
 			appendPendingRef.current = false;
@@ -372,7 +242,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 			if (failed) setError(failed.error instanceof Error ? failed.error.message : "Dictation transcript could not be applied");
 			if (recordingOwner === owner) {
 				recordingOwner = null;
-				recordingTarget = null;
 				setDictationActive(false);
 			}
 			setPhase("idle");
@@ -392,8 +261,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 		} else complete(failure);
 	}, [flush, owner, setPhase]);
 
-	/** Transcribe one segment after the ones before it; its text joins the
-	 *  run's buffer (flushed once, at the end). `gen` guards staleness. */
 	const enqueue = useCallback((gen: number, pcm: Int16Array) => {
 		const language = languageRef.current;
 		chainRef.current = chainRef.current.then(async () => {
@@ -417,12 +284,11 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 		destinationRef.current = target;
 		setDestinationId(target.id);
 		recordingOwner = owner;
-		recordingTarget = target.append;
 		setDictationActive(true);
 		setError(null);
 		appendFailureRef.current = null;
 		setPhase("connecting");
-		bufferRef.current = []; // fresh run, fresh buffer (round 2)
+		bufferRef.current = [];
 		segmenterRef.current = new Segmenter();
 		chainRef.current = Promise.resolve();
 		const gen = ++genRef.current;
@@ -448,12 +314,7 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 			return;
 		}
 
-		// Mitigation D: the warm token (pre-minted at mount / after the last
-		// run) resolves ~instantly; a cold/keyless mint surfaces below. The
-		// mic is the long pole (macOS HAL + APM init) and gates everything —
-		// the token runs concurrently with it. 127.0.0.1 is a secure
-		// context, so getUserMedia works without TLS; macOS TCC prompts on
-		// first use.
+		// 127.0.0.1 is a secure context, so getUserMedia works without TLS.
 		const micPromise = navigator.mediaDevices.getUserMedia({
 			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
 		});
@@ -466,8 +327,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 			}
 			streamRef.current = stream;
 
-			// Mitigation C: app-lifetime context + memoized worklet module —
-			// per-run costs (context creation, module fetch) are gone.
 			const { ctx, module } = ensureAudioGraph();
 			await module;
 			if (ctx.state === "suspended") await ctx.resume();
@@ -479,7 +338,7 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 				if (gen !== genRef.current) return;
 				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
 				if (msg.type === "level") {
-					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
+					levelRef.current = msg.rms ?? 0; // never reset to zero
 				} else if (msg.type === "audio") {
 					const segment = segmenterRef.current?.push(new Int16Array(msg.buffer!));
 					if (segment) enqueue(gen, segment);
@@ -512,8 +371,7 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 		if (phaseRef.current !== "recording" && phaseRef.current !== "connecting") return;
 		setPhase("stopping");
 
-		// Mic dies FIRST — no more audio enqueues (dictate pattern). The
-		// per-run nodes die with it; the AudioContext stays (mitigation C).
+		// Mic dies first so no more audio enqueues.
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = null;
 		sourceRef.current?.disconnect();
@@ -554,7 +412,7 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 				return;
 			}
 			waitersRef.current.push({ resolve, reject });
-			// "stopping" is already ending — the waiter just rides to cleanup.
+			// "stopping" is already ending; the waiter rides along to cleanup.
 			if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
 		});
 	}, [stop]);
@@ -562,8 +420,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 	// A main submission must not stop or wait for side-input recording.
 	const finish = useCallback(() => finishFor("main"), [finishFor]);
 
-	// Publish finish() for the sibling subtrees (the pending question's
-	// dock) — registered for as long as this page owns the hook.
 	useEffect(() => {
 		dictationFinisher = finish;
 		return () => {
@@ -574,14 +430,10 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 	const toggleFor = useCallback((destination?: DictationDestination) => {
 		if (phaseRef.current === "idle") void start(destination);
 		else if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
-		// Focus chooses where to START. An active run always stops into its
-		// original destination, even after focus moves to a different field.
+		// An active run always stops into its original destination, even after focus moves.
 	}, [start, stop]);
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
 
-	// One shared pair of shortcut listeners, regardless of widget count:
-	// the primary controller toggles; Esc always
-	// cancels the actual recording owner rather than the focused widget.
 	useEffect(() => {
 		return () => {
 			// Navigation cancels capture: invalidate every pending await before
@@ -608,18 +460,6 @@ export function useDictation({ append }: { append: (text: string) => void }): Di
 	};
 }
 
-/**
- * The stats-bar dictation slot (owner placement, round 1): the row's middle
- * is one strip that is always the full free width —
- *
- *   idle      a wide, quiet "Dictate" button (mic + label, grayed out — the
- *             whole middle is the affordance, per the owner).
- *   active    optimistic from the CLICK: red stop pill + the fixed-width
- *             meter (no interim text ever shifts it). Spinner while
- *             Whisper transcribes the last segment.
- *   error     the wide button again, label swapped for the failure reason
- *             (full text in the tooltip), cleared on the next click.
- */
 export function DictationBar({ dictation }: { dictation: Dictation }) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked } = dictation;
 	const { open: openSettings } = useSettingsDialog();
@@ -628,18 +468,13 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
 	const setupLabel = setup?.kind === "failed" ? "Setup failed · Retry" : setup?.kind === "progress" ? `Setting up… (${setup.percent}%)` : null;
 	const { pending: retrying, retry } = useRetry();
 	const { pending: requesting, request } = useRequestFeature("dictation");
-	/** When this machine cannot run on-device dictation, the errored button
-	 *  opens Settings → Dictation (which says why); any other error retries. */
+	// Unavailable on this machine: the button opens Settings → Dictation, which says why.
 	const unavailable = !!error && error.startsWith("On-device dictation");
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
-	/** Adaptive cell count (owner round 2): derived from the meter's
-	 *  measured width — narrow rows show fewer bars instead of
-	 *  overflowing under neighbors. */
 	const [cellCount, setCellCount] = useState(METER_CELLS);
 	const meterRef = useRef<HTMLDivElement | null>(null);
 
-	// The meter's own heartbeat — 60ms samples of the level ref into a
-	// rolling ring. Only THIS strip re-renders; the page never does.
+	// The meter has its own 60ms tick so only this strip re-renders, not the page.
 	useEffect(() => {
 		if (!active) return;
 		setLevels(new Array(METER_CELLS).fill(0));
@@ -653,11 +488,7 @@ export function DictationBar({ dictation }: { dictation: Dictation }) {
 		return () => clearInterval(id);
 	}, [active, levelRef]);
 
-	// Fit the cell count to the available width (4px pitch per cell:
-	// 2px bar + 2px gap, clamped 8..48). The meter div's width is set by
-	// the row's free space — cells carry no minimum width — so measuring
-	// it once per activation + on resize keeps the strip honest in the
-	// draft/home rows where the slider leaves little middle.
+	// 4px per cell (2px bar + 2px gap), clamped 8..48, so narrow rows show fewer bars.
 	useEffect(() => {
 		if (!active) return;
 		const el = meterRef.current;

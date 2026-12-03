@@ -8,9 +8,6 @@ import { SetupFailed, useRequestFeature, useRuntimeStatus } from "@/components/r
 import type { RuntimeStatus } from "@/src/core";
 import { SettingsRow } from "./controls";
 
-/** Settings → Tools: every download the app needs, each downloaded or pointed at your own copy
- *  (checked before it's used). */
-
 const INPUT = "h-7 min-w-0 flex-1 rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50";
 
 /** The rows, refetched when setup changes (a download lands, a check fails). */

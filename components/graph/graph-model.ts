@@ -1,8 +1,6 @@
 import type { GraphSnapshot } from "@/src/core";
 
-/** One proposition as the graph view sees it. `group` is the path the view
- *  clusters and zooms by: the lesson for now, [discipline, subdiscipline]
- *  once fields land. */
+/** `group` is the path the view clusters and zooms by. */
 export type Claim = {
 	id: string;
 	name: string;

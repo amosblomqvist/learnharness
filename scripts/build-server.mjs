@@ -1,14 +1,5 @@
-/**
- * build-server.mjs — curate the Electron shell's server payload.
- *
- * `next build` (output: "standalone") produces .next/standalone/ with
- * server.js + the traced node_modules subset, but leaves two pieces
- * outside that the docs require us to copy: public/ and .next/static/.
- * This script finishes the job and sanity-checks the result — including
- * the exclusion that keeps the repo's real data/ OUT of the bundle
- * (see next.config.ts outputFileTracingExcludes). It also removes exact
- * build-only paths the tracer sweeps in: old installers and the development Electron runtime. Broad trace exclusions break externals.
- */
+// Standalone output leaves out public/ and .next/static, so copy them, then
+// refuse any payload that carries data, secrets or .git.
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -26,7 +17,6 @@ if (!exists(path.join(STANDALONE, "server.js"))) {
 	process.exit(1);
 }
 
-// 1) Static assets: public/ → standalone/public, .next/static → standalone/.next/static
 const staticFrom = path.join(ROOT, ".next", "static");
 const staticTo = path.join(STANDALONE, ".next", "static");
 if (!exists(staticFrom)) {
@@ -38,7 +28,6 @@ if (exists(path.join(ROOT, "public"))) {
 	copyTree(path.join(ROOT, "public"), path.join(STANDALONE, "public"));
 }
 
-// 2) Safety: the repo's real data/ must NEVER ride along in the bundle.
 const leakedData = path.join(STANDALONE, "data");
 if (exists(leakedData)) {
 	console.error("[build-server] REFUSING: standalone contains a data/ directory — repo session data would ship in the app.");
@@ -46,11 +35,7 @@ if (exists(leakedData)) {
 	process.exit(1);
 }
 
-// 2b) Safety: the repo's dev SECRETS must never ride along either — the
-// same trace sweep that catches data/ shipped the repo-root auth.json
-// (the DEV BYOK key store, 0600) byte-identical into the DMG (caught in
-// the 2026-10-08 payload audit; excluded in next.config.ts — this guard
-// makes a regression loud instead of silent).
+// next.config.ts excludes these too; this makes a regression loud.
 const subscriptionSecrets = fs.readdirSync(STANDALONE).filter((name) => /^(chatgpt|github-copilot|xai)-credentials\.json/.test(name));
 for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]) {
 	if (exists(path.join(STANDALONE, secret))) {
@@ -60,8 +45,7 @@ for (const secret of ["auth.json", ...subscriptionSecrets, ".env", ".env.local"]
 	}
 }
 
-// 2d) Safety: git metadata (history, packfiles) must never ride along; it also
-// breaks codesign on read-only pack files. Checked at any depth.
+// .git also breaks codesign on read-only pack files.
 const findGit = (dir) => {
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
 		const full = path.join(dir, entry.name);
@@ -80,14 +64,9 @@ if (leakedGit) {
 	process.exit(1);
 }
 
-// 2c) Payload curation (2026-10-11): the trace sweep can copy repo-root
-// dist/ (previous installers) and the development Electron
-// runtime (the demo helper's dev-only require). Neither belongs in the
-// server: packaged helpers use process.execPath, the app's own binary.
-// Remove ONLY these standalone-root paths AFTER tracing — excluding a
-// generic dist/** earlier broke pi-ai / pi-agent-core's runtime dist/.
-// Never touch ROOT/dist or ROOT/node_modules/electron (the running app
-// and the build runtime); native canvas/resvg packages stay untouched.
+// The tracer sweeps in old installers (dist/) and the dev Electron runtime;
+// packaged helpers use the app's own binary. Removed here, after tracing,
+// because a dist/** trace exclude also strips dependencies' dist/.
 for (const extra of ["dist", path.join("node_modules", "electron")]) {
 	const target = path.join(STANDALONE, extra);
 	if (exists(target)) {
@@ -96,8 +75,7 @@ for (const extra of ["dist", path.join("node_modules", "electron")]) {
 	}
 }
 
-// 3) Sanity: the runtime-read prompt assets must be present (the teacher
-//    agent reads them from disk at request time).
+// Prompts and Python assets are read from disk at run time, not imported.
 for (const asset of [
 	path.join("src", "agent", "system-prompt.md"),
 	path.join("src", "agent", "prompts", "teacher", "20-teaching.md"),
@@ -110,8 +88,6 @@ for (const asset of [
 	}
 }
 
-// 4) Sanity: the self-contained runtime reads video_utils and the pinned env
-//    locks from disk (render + installer), so the trace must carry them.
 for (const asset of [
 	path.join("python", "video_utils", "manim_helpers.py"),
 	path.join("python", "video-requirements.lock"),

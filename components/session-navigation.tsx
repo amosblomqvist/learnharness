@@ -14,32 +14,20 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
 	const main = context?.scrollRef.current;
 	if (main?.contains(node)) context!.stopScroll();
 	for (let element = node.parentElement; element && scope.contains(element); element = element.parentElement) {
-		const view = element.ownerDocument.defaultView;
-		const style = typeof view?.getComputedStyle === "function" ? view.getComputedStyle(element) : null;
-		if (element !== main && (!style || !/(auto|scroll)/.test(style.overflowY) || element.scrollHeight <= element.clientHeight)) continue;
+		const style = getComputedStyle(element);
+		if (element !== main && (!/(auto|scroll)/.test(style.overflowY) || element.scrollHeight <= element.clientHeight)) continue;
 		const rect = target.getBoundingClientRect();
 		const container = element.getBoundingClientRect();
 		element.scrollTo({ top: element.scrollTop + rect.top - container.top - 16, behavior: "instant" });
 	}
 }
 
-/** React owns message markup; this controller adds no messages or content.
- * Arrival on a full load is the browser's own hash scroll; this watcher owns
- * SPA arrivals (graph links) and later hash changes. The mount path polls on
- * a short interval ON PURPOSE: the transcript scroller's ref is attached by a
- * LATER SIBLING (StickToBottom.Content), hydration orderings vary, and a
- * frame-chained rAF proved cancellable mid-flight in dev (the owner's
- * every-link-lands-at-bottom report, 2026-10-13) — a synchronous tick that
- * retries until both elements exist has no cancellation window. */
+/** On a full load the browser scrolls to the hash; this handles SPA arrivals and later hash changes.
+ * Mount polls on an interval on purpose: the scroller's ref is attached by a later sibling, and a rAF chain could be cancelled mid-flight. */
 export function SessionMessageNavigation() {
 	const context = useStickToBottomContext();
-	// ABSORB IDENTITY CHURN (the 2026-10-13 heisenbug): use-stick-to-bottom
-	// re-creates stopScroll (and thus this context) while its initial scroll
-	// settles. Reading it through a ref keeps `jump`'s identity STABLE, so the
-	// effects below run once — a dep-churned cleanup used to cancel the queued
-	// jump / strip the flash mid-flight, which is exactly the owner's
-	// every-link-lands-at-bottom report (it only reproduced WITHOUT debug
-	// logging shifting the timing).
+	// use-stick-to-bottom re-creates stopScroll while its initial scroll settles. Reading it through a ref keeps
+	// `jump` stable, so the effects run once and a cleanup can't cancel a queued jump.
 	const contextRef = useRef(context);
 	contextRef.current = context;
 	const lastJump = useRef<{ hash: string; target: HTMLElement } | null>(null);
@@ -50,9 +38,7 @@ export function SessionMessageNavigation() {
 		flash.current.target.classList.remove("lh-source-highlight");
 		flash.current = null;
 	}, []);
-	/** Synchronous arrival: release the bottom-follow lock, scroll every
-	 * session container so the passage sits near the top, flash it. Returns
-	 * true when this hash is (now) jumped-to. */
+	/** Returns true when this hash is (now) jumped to. */
 	const jump = useCallback((): boolean => {
 		const { scrollRef, stopScroll } = contextRef.current;
 		const hash = window.location.hash;
@@ -70,21 +56,13 @@ export function SessionMessageNavigation() {
 		return true;
 	}, [clearFlash]);
 
-	// Arrival on mount (a graph link opened this session, or a full load
-	// carried the hash): retry on a short interval until the scroller and the
-	// anchor both exist, then stop. The ~4s watchdog covers a never-arriving
-	// anchor (a deleted message) — the session simply opens where it opens.
+	// Retry until the scroller and anchor exist; a never-arriving anchor (a deleted message) gives up.
 	useEffect(() => {
 		if (!window.location.hash) return;
 		let ticks = 0;
 		const id = window.setInterval(() => {
-			// Keep watching PAST the first success: hydration / record adoption
-			// can REPLACE the node that was just jumped to (observed on cold
-			// dev loads, 2026-10-13) — jump() re-targets the fresh node and
-			// re-flashes it, while steady-state ticks are no-ops via the
-			// lastJump guard. ~20s watchdog covers a cold compile (observed
-			// 6.8s SSR flush) or slow first load; a deleted-message anchor
-			// gives up and the session opens as-is.
+			// Keep watching past the first success: hydration can replace the jumped-to node, and jump() re-targets it.
+			// ~20s covers a cold compile.
 			if (++ticks > 300) window.clearInterval(id);
 			else jump();
 		}, 64);
@@ -99,8 +77,7 @@ export function SessionMessageNavigation() {
 		};
 		window.addEventListener("hashchange", onHash);
 		window.addEventListener("popstate", onHash);
-		// Cleanup removes LISTENERS ONLY: never clearFlash/lastJump here — a
-	// dep-churned re-run must not strip a live flash (see the note above).
+		// Remove listeners only: a re-run must not strip a live flash.
 		return () => {
 			window.removeEventListener("hashchange", onHash);
 			window.removeEventListener("popstate", onHash);

@@ -24,7 +24,6 @@ import {
 	setJobRespawn,
 	setTurnRunner,
 	settleSteers,
-	steerLiveChat,
 	unregisterLiveAgent,
 } from "./jobs.ts";
 import { runPiTurn } from "./pi/ui-stream.ts";
@@ -42,11 +41,11 @@ import {
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
-import { sideChats, type SideChatService } from "./side-chat.ts";
+import { sideChats } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerCheckExtraction, triggerLessonSwitchExtraction, TurnPersistenceError } from "./turn-service.ts";
@@ -71,27 +70,7 @@ import {
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
 
-/**
- * One chat turn over the server-owned native record. Framework-free (plain
- * Request/Response) so tests can drive it directly with a scripted faux
- * engine — the Next route handler in app/api/chat is a one-line wrapper.
- *
- * THE INPUT-EVENTS CONTRACT (Wave B, owner ruling 2026-09-26): POST /api/chat
- * carries {chatId, input} — one explicit event (text / answer / verdict /
- * continue), never a client transcript. The server owns the record; this
- * module is the TURN COMPOSITION ROOT: it turns the event into native
- * record appends (core/input-events.ts), builds the agent from the record
- * (the record IS the agent state — state.messages = record.messages,
- * continue()), and runs the turn as a background object (pi/ui-stream.ts).
- * Wake-pipeline steers ride the same composition (TurnInput's steer kind).
- *
- * THE SAME COMPOSITION serves both entry points: client requests and the
- * wake pipeline's server-side steers (src/server/jobs.ts) — one code path
- * for write-ahead persistence, turn liveness, and the turn services.
- */
-
-/** Fresh check only at new background-run admission; never cancel a run
- * already in progress when the opt-in is switched off. */
+// Checked only when a background run is admitted; switching the opt-in off never cancels a running one.
 function connectionBackgroundAllowed(provider: string): boolean {
 	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
 }
@@ -104,81 +83,44 @@ const jobRunner = createJobRunner({
 	chatStore: stores.chatStore,
 	jobStore: stores.jobStore,
 	deliver: deliverJobResult,
-	// BYOK (owner, 2026-09-22): job engines resolve the chain — role
-	// override → slot → NOTHING — read FRESH per job (a settings PUT
-	// between dispatch and spawn lands); an empty chain flows through as
-	// undefined and the runner refuses the spawn honestly.
+	// Resolved per job so a settings change between dispatch and spawn applies.
 	engineFor: (role) =>
 		resolveEngine(role),
-	// Key-presence gate (provider-key interlude, 2026-09-25): the runner
-	// reads the resolved engine's provider and asks THIS check (the agent
-	// layer may not read the key store); a missing key refuses the spawn
-	// with the 503-envelope family instead of dying mid-run.
+	// The agent layer may not read the key store, so the key check is injected here.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
-	// Search port wave (2026-09-20): the researcher's web_search runs on the
-	// injected port — resolved FRESH per job (key rotations land immediately).
-	// null = honestly unavailable; the dispatch-level drop (below) uses the
-	// same signal so keyless servers never see the research tool at all.
 	searchProvider,
 });
-/** The app's ONE extraction pipeline instance — both front doors share it:
- *  quiz-triggered session runs (turn-service) and notes imports
- *  (/api/graph/import) hit the same single-flight registry. */
+// Shared by turn-triggered runs and notes imports so both hit the same single-flight registry.
 export const extraction = createExtractionPipeline({
 	...stores,
-	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
-	// role override → slot → NOTHING — read FRESH per stage call; an empty
-	// chain flows through as undefined and the pipeline refuses the run
-	// with the typed ModelsNotConfiguredError. Direct test values still win.
 	engineFor: (role) =>
 		resolveEngine(role),
-	// Key-presence gate (provider-key interlude, 2026-09-25): same check
-	// the job runner gets — a stage engine whose provider key is gone
-	// refuses BEFORE any batch runs (the typed throw), never mid-run.
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
 });
 
-
-// Wake-pipeline wiring (contracts.ts "THE ASYNC PROTOCOL" §4): the pipeline
-// delivers its steers through THIS composition root (one event: the steer
-// marker, appended natively under the turn claim), and crash recovery
-// re-spawns orphaned sub-agent loops through THIS runner.
 setTurnRunner(async (chatId, input) => {
 	const res = await handleChatInput(chatId, input);
-	// Drive the stream to completion server-side — nobody else will read it,
-	// and onFinish (persist, extraction, endTurn) only runs when it drains.
+	// Nobody else reads this stream, and onFinish only runs once it drains.
 	await res.arrayBuffer().catch(() => undefined);
 	return res.status;
 });
-/** The settings-resolved engine for one role — BYOK (owner, 2026-09-22):
- *  the chain (role override → slot → NOTHING) may end empty, and undefined
- *  flows through to the per-need refusal gates (runner/extraction), read
- *  FRESH so a settings PUT between dispatch and spawn lands. */
+// Undefined when no model is configured; callers refuse per need.
 function resolveEngine(role: ModelRole): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
 }
 
-/** Slot policy is independent of model overrides. Read fresh per operation,
- * including parked conversations, background loops and compaction. */
+// Slot policy is independent of model overrides; read fresh per operation.
 function retentionForSlot(slot: ModelSlotName) {
 	return () => stores.settingsStore.readSettings()?.models?.[slot]?.cacheRetention;
 }
 
 setJobRespawn((jobId) => void jobRunner.runJob(jobId));
-// The learner-filesystem policy (file-access wave): every tool registry is
-// built in this composition root, so the seam is installed here — the
-// tools read it fresh per call (allowed folders + the app's private paths).
 setFileAccessPolicy(fileAccessPolicy);
 
-/** The route-facing entry: parse {chatId, input} and run one turn. */
-export async function handleChatRequest(
-	req: Request,
-	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
-	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
-): Promise<Response> {
+export async function handleChatRequest(req: Request): Promise<Response> {
 	let body: { chatId?: unknown; input?: unknown };
 	try {
 		body = await req.json();
@@ -196,20 +138,10 @@ export async function handleChatRequest(
 		}
 		throw err;
 	}
-	return handleChatInput(chatId, input, buildAgent, sideContext);
+	return handleChatInput(chatId, input);
 }
 
-/**
- * The turn composition: one input event → native record appends → one
- * agent turn as a background object. Also the wake pipeline's entry
- * (TurnInput's steer kind appends the marker under the same claim).
- */
-export async function handleChatInput(
-	chatId: string,
-	input: TurnInput,
-	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
-	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
-): Promise<Response> {
+export async function handleChatInput(chatId: string, input: TurnInput): Promise<Response> {
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
@@ -245,14 +177,7 @@ export async function handleChatInput(
 		}
 	}
 
-	// THE UNIVERSAL TURN GATE (BYOK, owner, 2026-09-22): a turn needs the
-	// CONVERSATION chain — the chat's own model override over the strong
-	// slot — and there is no factory floor; when both are empty the turn
-	// refuses honestly with the machine-readable 503 envelope (new sessions
-	// and continuing ones alike — wake-pipeline turns ride this same path).
-	// Placement is deliberate: BEFORE beginTurn (no liveness effects), the
-	// write-ahead persist (nothing durable changes), and every downstream
-	// resolution (jobs/extraction gate per-need on their own tiers).
+	// Model and key gates run before beginTurn and the write-ahead persist so a refusal has no effects.
 	const effective = effectiveSettings();
 	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
 	if (!conversation) {
@@ -261,15 +186,7 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
-	// THE KEY-PRESENCE GATE (provider-key interlude, owner, 2026-09-25): a
-	// pinned model is not enough — its PROVIDER's key must be present, or
-	// the turn dies mid-stream masked to a generic error. Truth is env-first
-	// (providerKeyPresent reads what pi-ai would read at request time), so
-	// an env-shadowed key passes. Same placement discipline as the models
-	// gate: BEFORE beginTurn (no liveness effects) and the write-ahead
-	// persist (nothing durable changes); wake-pipeline turns ride the same
-	// path. The affected tier is strong — the conversation chain's own tier
-	// (a chat.model override still resolves through it).
+	// Without the provider's key the turn would die mid-stream with a generic error.
 	if (isSubscriptionProvider(conversation.provider)) {
 		await refreshConnectionCatalog(conversation.provider);
 		if (input.type === "steers" && !connectionBackgroundAllowed(conversation.provider)) {
@@ -282,15 +199,8 @@ export async function handleChatInput(
 		return Response.json(envelope, { status: 503 });
 	}
 
-	// THE COMPACTION GATE (owner round 14, 2026-10-05 — the structural
-	// ruling: NOTHING model-facing for this chat interleaves with a
-	// running compaction): await any in-flight compaction (the settle
-	// kick usually finished inside the learner's answer pause), and if
-	// the record is STILL over threshold, compact synchronously — this
-	// request waits. Skipped under tests (the extraction precedent);
-	// placement mirrors the BYOK/key gates — BEFORE appends and
-	// beginTurn, no liveness effects — and the record re-reads after
-	// because compaction appends the marker.
+	// Nothing model-facing may interleave with a running compaction, so this request waits for it
+	// before any appends or beginTurn, then re-reads the record (compaction appends a marker).
 	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
@@ -317,12 +227,9 @@ export async function handleChatInput(
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
-		// Hard admission is not the compaction trigger. CLI capacity comes from
-		// this request's latest matching session report, never catalog placeholders.
-		// Re-resolve at every gate: new responses/compaction can invalidate it.
-		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
-		// history in the metadata-only view so omission cannot revive a report
-		// invalidated by a genuine provider failure. New live responses win.
+		// CLI capacity comes from the latest matching session report, never catalog placeholders,
+		// and is re-resolved at every gate. Saved history is included so Retry's omitted
+		// failures cannot revive a report a real provider failure invalidated.
 		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
@@ -347,7 +254,7 @@ export async function handleChatInput(
 					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends(current, input);
 					const after = [...current.messages, ...next];
 					if (hasUnresolvedQuestion(after)) return current.messages;
-					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
+					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideChats.snapshot(chatId) }, after);
 					if (!updates.length) return current.messages;
 					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
 					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
@@ -363,9 +270,7 @@ export async function handleChatInput(
 	const compactedRecord = stores.chatStore.getChat(chatId);
 	if (!compactedRecord) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	record = compactedRecord;
-	// Final admission seam: every image/preflight await is over. Resolve via
-	// the SAME conversation chain, never a parallel role catalog. No await
-	// may intervene before the save-only write or beginTurn/write below.
+	// All preflight awaits are over. No await may come between here and the writes/beginTurn below.
 	const staleSubmission = () => Response.json({ code: "submission-stale", error: "The submission target or selected model changed. Your input has been kept." }, { status: 412 });
 	const submissionIsCurrent = () => {
 		if (!freshSubmission) return true;
@@ -380,9 +285,8 @@ export async function handleChatInput(
 		return true;
 	};
 	if (!submissionIsCurrent()) return staleSubmission();
-	// Recompute Retry eligibility on current truth, still before beginTurn.
-	// A compaction marker or another writer may have landed during awaits.
-	// These omissions affect ONLY the agent context, never the saved record.
+	// Recheck Retry: a compaction marker or another writer may have landed during the awaits.
+	// These omissions affect only the agent context, never the saved record.
 	let retryOmissions = new Set<string>();
 	if (input.type === "retry") {
 		try {
@@ -393,24 +297,15 @@ export async function handleChatInput(
 		}
 	}
 
-	// The input's native appends (pure; the honest 400 for an answer with no
-	// pending question call). Computed BEFORE beginTurn so a refused input
-	// leaves no liveness effects; read against the CURRENT record. Wave C:
-	// the idle wake carries EVERY queued marker (steerDelivered filters a
-	// re-fire of an already-landed one) - with claimSteers gone, this wake
-	// input is the only steer appender; in-run delivery rides pi's own
-	// follow-up queue and never builds an input event at all.
+	// Computed before beginTurn so a refused input leaves no liveness effects.
 	let turnClaimed = false;
 	let handedOff = false;
 	const releaseOwnership = () => { endTurn(chatId); unregisterTurn(chatId); };
-	// The entire owned region includes persistence and construction.
-	// Every pre-handoff exit closes waiting views and releases its own claim.
+	// Every exit before handoff releases the turn claim (see finally).
 	try {
 	let appends;
 	try {
 		// A competing preflight can start compaction during the awaits above.
-		// No await separates this structural check from ownership or the
-		// save-only sibling branch below.
 		if (compactionInFlight(chatId))
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		appends = input.type === "steers"
@@ -423,16 +318,8 @@ export async function handleChatInput(
 		throw err;
 	}
 
-	// THE PARALLEL-QUESTION GATE (owner, 2026-10-03 — the deepseek parallel
-	// batch incident): an answer that leaves a SIBLING question dangling
-	// defers its wake. The dock advances to the next question (the client's
-	// optimistic result + record-changed carry the view); the LAST answer
-	// fires the one reaction turn with every result ADJACENT to its calling
-	// assistant message — the provider shape law (a tool result appended
-	// after an intervening assistant message is rejected, which stranded
-	// the sibling question permanently pre-fix). Nothing else can generate
-	// while a question dangles (job wakes wait, continuation folds refuse,
-	// the composer gates), so adjacency holds by construction.
+	// An answer that leaves a sibling question unanswered only saves. The last answer runs the turn,
+	// so every tool result stays adjacent to its assistant message, which providers require.
 	if (input.type === "answer" && hasUnresolvedQuestion([...record.messages, ...appends])) {
 		const merged = [...record.messages, ...appends];
 		try { stores.chatStore.saveMessages(chatId, merged); }
@@ -441,12 +328,10 @@ export async function handleChatInput(
 			return new Response("Your input could not be saved. Please try again.", { status: 500 });
 		}
 		emit("record-changed", { chatId });
-		return settledTurnResponse(); // the cheap terminal — no beginTurn, no turn
+		return settledTurnResponse();
 	}
 
-	// One turn per chat, ever. A second request while a turn runs means a
-	// stale/remounted client raced a live one — letting it through would
-	// double-run the teacher and clobber the first turn's persist.
+	// One turn per chat; a second would double-run the teacher and clobber the first turn's persist.
 	if (!beginTurn(chatId)) {
 		console.info(`[chat ${chatId}] turn already in flight — request rejected`);
 		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
@@ -454,16 +339,8 @@ export async function handleChatInput(
 
 	turnClaimed = true;
 
-	// Write-ahead persistence: the input's native appends go on disk BEFORE
-	// the turn starts - the learner's answer is durable the instant the
-	// request arrives, and any remount, second tab, or server crash reads
-	// truth instead of the pre-answer record. (Wave C: the wake's markers
-	// ride this same write-ahead - the pump de-queued them at fire, so this
-	// is the ONLY copy ever appended.)
-	// Prospectively check new exchanges from ALL threads for early automatic
-	// refusal. This snapshot does not authorize the final assembled request;
-	// SDK preparation re-collects live text and validates queued steering too.
-	const sideContextSnapshots = sideContext.snapshot(chatId);
+	// Early refusal check for side-chat exchanges only; the final request is validated again in validateContext.
+	const sideContextSnapshots = sideChats.snapshot(chatId);
 	const afterInput = [...record.messages, ...appends];
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
@@ -471,20 +348,16 @@ export async function handleChatInput(
 	const withSideQuestions = input.type === "answer" || input.type === "retry-question" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
 	const prospective = [...record.messages, ...withSideQuestions].filter((message) => !retryOmissions.has(message.id));
 	const sideContextBlocked = sideQuestions.length > 0 && !fitsSideContext(prospective);
-	// An automatic batch has not been admitted; refuse it without persisting
-	// its markers. Its existing caller retains/restores the queued work.
+	// Refuse an automatic batch without persisting its markers; the caller keeps the queued work.
 	if (sideContextBlocked && isSubscriptionProvider(conversation.provider) && input.type === "steers") {
 		endTurn(chatId);
 		return new Response(sideBudgetError().message, { status: 400 });
 	}
-	// Only the learner/automatic input is write-ahead. Raw exchanges are
-	// already durable in sideChats; their delivery entries join the SDK
-	// request at its preparation boundary, and publish only if admitted.
+	// The input is saved before the turn starts so a remount, second tab or crash sees it.
+	// Side-chat entries are not written here; they join the request only if admitted.
 	const merged = [...record.messages, ...appends];
-	// Retry preserves every persisted attempt. Pi needs a non-assistant
-	// tail to start continue(), so its temporary history omits the trailing
-	// failures only. Count that SAME temporary prefix at settlement, or the
-	// retained failures would make persistTurn skip genuinely new output.
+	// Retry keeps every saved attempt, but pi needs a non-assistant tail to continue(), so the agent
+	// history omits trailing failures. persistTurn must count that same prefix or it skips new output.
 	const agentMessages = input.type === "retry" ? merged.filter((m) => !retryOmissions.has(m.id)) : merged;
 	const stagedAutomatic = isSubscriptionProvider(conversation.provider) && input.type === "steers";
 	let persistBaseCount = stagedAutomatic ? record.messages.length : agentMessages.length;
@@ -494,23 +367,17 @@ export async function handleChatInput(
 		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}
-	// LESSON END (owner, 2026-11-30): a learner submission in another
-	// session — a new lesson or practice — ends the previous lesson; its
-	// teaching no passed check claimed is added to the graph.
-	if (freshSubmission && extractionEnabled(effective.graph) && process.env.NODE_ENV !== "test") {
+	// A submission in another session ends the previous lesson and extracts its unclaimed teaching.
+	if (freshSubmission && extractionEnabled(effective.graph)) {
 		triggerLessonSwitchExtraction(stores, extraction, chatId);
 	}
-	// Visibility bookkeeping is not the canonical save. Its failure must
-	// neither misreport a saved input as lost nor prevent the turn running.
+	// Bookkeeping failure must not report a saved input as lost or stop the turn.
 	try {
 		if (!stagedAutomatic) noteSteersDurable(chatId, merged);
 	} catch (err) {
 		console.error(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
 	}
 
-	// MONEY CHANNEL (wave 4): one collector per request, fed by the agent's
-	// message_end events. Every model call's usage lands in the chat record's
-	// append-only turns log at onFinish — idempotent per turn id.
 	const turnUsageId = crypto.randomUUID();
 	const steps: CallUsage[] = [];
 	const collectUsage = (usage: Usage) => {
@@ -520,35 +387,15 @@ export async function handleChatInput(
 			cacheReadTokens: usage.cacheRead,
 			cacheWriteTokens: usage.cacheWrite,
 			cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
-			// Optional in pi's Usage — persisted as 0, never dropped.
 			reasoningTokens: usage.reasoning ?? 0,
 		});
 	};
 
-	// AGENT CONSTRUCTION BRANCH (docs/archive/probe-teach-split.md §2): the transcript
-	// is the seam — a probe_done call in the record means the probe is
-	// concluded: build the TEACHER (planning + the full toolset). Otherwise
-	// the session is still probing: build the PROBER (quiz/ask + probe_done).
-	// Both share this whole composition (write-ahead persist, liveness,
-	// steers, usage, extraction) — only the agent differs.
+	// A probe_done call in the record means probing is over: build the teacher, else the prober.
 	const teaching = hasProbeDone(agentMessages);
-	// BYOK (owner, 2026-09-22): the conversation chain was resolved by the
-	// turn gate above (chat.model override → strong slot → refused) — the
-	// engine build is pure from here; thinking levels clamp natively.
-	// (Built once above the compaction gate; reused verbatim.)
 	const engine = conversationEngine;
-	// Provider-qualified stamp (model slots wave): matches the price table's
-	// provider:id keys.
+	// provider:id matches the price table's keys.
 	const modelId = `${engine.model.provider}:${engine.model.id}`;
-	// Tests inject a factory: the agent is stateless per turn, so each
-	// request builds a fresh one off the record — the factory mirrors that
-	// seam exactly. Wave B: the record IS the agent state (native messages;
-	// the record's id field strips at the wire in toLlmMessages).
-	// CROSS-STREAM SEAM (P2 reconciliation, 2026-09-19): `toolToggles`
-	// rides the build opts as the user-level DELTA map (absent key =
-	// enabled). The definitive toggleable set is TOGGLEABLE_TOOLS — the
-	// sub-agent JOB tools (research/demo/visual/pdf; adjudicated with the
-	// user: quiz/ask/fs/plan/probe_done are always-on).
 	if (isSubscriptionProvider(conversation.provider)) requestCycle = new SubscriptionRequestCycle({
 		initialMessages: asAgentMessages(agentMessages),
 		staged: stagedAutomatic ? asAgentMessages(appends) : undefined,
@@ -569,15 +416,12 @@ export async function handleChatInput(
 		requestCycle,
 		messages: asAgentMessages(agentMessages),
 		validateContext: (messages) => {
-			// This is the SDK's ACTUAL request, after both prepared references
-			// and already-drained steering have joined it. A pre-queue estimate
-			// cannot authorize this combined payload.
+			// This is the actual request with side-chat entries and drained steering included.
 			preparedSideIds = new Set(messages.map((message) => (message as LhMessage).id).filter((id) => tentativeSideIds.has(id)));
 			if (pendingSideBudgetError || (preparedSideIds.size > 0 && !fitsSideContext(messages as readonly LhMessage[]))) {
 				pendingSideBudgetError = sideBudgetError();
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
-				// Only unadmitted reference entries are withdrawn from transient
-				// loop state. No saved prefix, learner steer or completed tool is removed.
+				// Withdraw only unadmitted side-chat entries from the loop state.
 				constructed.state.messages = constructed.state.messages.filter((message) => !rejected.has((message as LhMessage).id));
 				requestCycle?.rejectLocalRequest(rejected);
 				throw pendingSideBudgetError;
@@ -589,142 +433,81 @@ export async function handleChatInput(
 			const current = stores.chatStore.getChat(chatId);
 			if (!current) return [];
 			const saved = new Set(current.messages.map((message) => message.id));
-			// Only unsaved null-detail SDK acknowledgements are placeholders;
-			// real graded answers and legacy saved null results still resolve.
+			// Null-detail SDK acknowledgements are placeholders, not answers.
 			const live = messages.filter((message) => message.role !== "toolResult" || message.isError || message.details !== null ||
-				saved.has((message as LhMessage).id) || !(QUESTION_TOOLS as readonly string[]).includes(message.toolName)) as LhMessage[];
+				!(QUESTION_TOOLS as readonly string[]).includes(message.toolName)) as LhMessage[];
 			if (hasUnresolvedQuestion(live)) return [];
-			// Include the loop's already-injected entries, but don't fold saved
-			// suffixes twice. Full disk history keeps the pre-compaction ledger.
+			// Include entries the loop already injected, without counting saved ones twice.
 			const pending = live.filter((message) => message.role === "custom" && message.customType === "side-question" && !saved.has(message.id));
 			const history = [...current.messages, ...pending];
-			const updates = sideConversationEntries({ messages: history, sideChats: sideContext.snapshot(chatId) });
+			const updates = sideConversationEntries({ messages: history, sideChats: sideChats.snapshot(chatId) });
 			if (updates.length && !fitsSideContext([...live, ...updates])) {
 				pendingSideBudgetError = sideBudgetError();
-				return []; // no delivery watermark for exchanges the model cannot receive
+				return [];
 			}
 			for (const update of updates) tentativeSideIds.add(update.id);
 			return asAgentMessages(updates);
 		},
 		onUsage: collectUsage,
 		toolToggles: effective.agent.tools,
-		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
-		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
 		chatId,
-		// The prompt-override switches (P2, 2026-09-19): same resolution
-		// point as the tool delta — the agent layer composes the system
-		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 	};
-	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
-	// session builds the practitioner from turn 1 — no prober→teacher
-	// split, no plan/question/job tools; the whole registry is
-	// problem + conclude. buildAgent stays honored (the test seam is
-	// uniform across kinds).
-	const constructed: TeachingAgent = buildAgent
-		? buildAgent({ ...agentOpts, teaching })
-		: record.kind === "practice"
-			? createPracticeAgent(
-					{
+	const constructed: TeachingAgent = record.kind === "practice"
+		? createPracticeAgent(
+				{
+					chatId,
+					chatStore: stores.chatStore,
+					// Targets validate against the whole graph, not just the session's picks.
+					graphNodes: () => stores.graphStore.readNodes(),
+					jobs: {
 						chatId,
-						chatStore: stores.chatStore,
-						// TARGET VALIDATION (owner round 9): the practice tools read the
-						// WHOLE graph fresh per pose — targets validate against every
-						// proposition, not just the session's picks (pickless sessions
-						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
-						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
-						// (same runner/gating as the teacher's — research honestly
-						// absent when no engine is live) and the map readers behind
-						// the SAME settings gate as the prober's.
-						jobs: {
-							chatId,
-							jobStore: stores.jobStore,
-							spawn: (job, input) => void jobRunner.runJob(job.id, input),
-							searchAvailable,
-						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
-					},
-					agentOpts,
-				)
-			: teaching
-			? createTeacherAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						jobStore: stores.jobStore,
-						spawn: (job, input) => void jobRunner.runJob(job.id, input),
-						// The registry drop's signal (2026-09-20): no live engine
-						// = no research tool in the teacher's registry.
-						searchAvailable,
-					},
-					agentOpts,
-				)
-			: createProberAgent(
-					{
-						chatId,
-						chatStore: stores.chatStore,
-						deliver: (steer) => void deliverJobResult(steer),
-						// Fix wave (2026-09-20): the prober carries research + pdf
-						// dispatch (owner ruling — phase-omnipresent), so its ctx
-						// needs the same job wiring as the teacher's.
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
 						searchAvailable,
-						// The map reader (wave 7): the prober reads the learner's
-						// knowledge graph through tools when the gate opens —
-						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
 					},
-					agentOpts,
-				);
-
-	// A test-injected agent gets no usage collector (tests assert the
-	// transcript, not the money channel); when it's ours, usage flows through
-	// the factory's subscription (wired above via onUsage).
+					...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+				},
+				agentOpts,
+			)
+		: teaching
+		? createTeacherAgent(
+				{
+					chatId,
+					chatStore: stores.chatStore,
+					jobStore: stores.jobStore,
+					spawn: (job, input) => void jobRunner.runJob(job.id, input),
+					searchAvailable,
+				},
+				agentOpts,
+			)
+		: createProberAgent(
+				{
+					chatId,
+					chatStore: stores.chatStore,
+					deliver: (steer) => void deliverJobResult(steer),
+					jobStore: stores.jobStore,
+					spawn: (job, input) => void jobRunner.runJob(job.id, input),
+					searchAvailable,
+					...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+				},
+				agentOpts,
+			);
 	try {
-		// THE TURN AS A BACKGROUND OBJECT (owner ruling, 2026-09-25):
-		// runPiTurn executes decoupled from this response — the POST stream
-		// is just the FIRST subscriber (a view). A client disconnect can no
-		// longer abort the turn; the remote kill is the abort channel, and
-		// late views reattach via GET /api/chats/[id]/stream.
-		// Wave C (owner correction, 2026-09-26 — steering): register the live
-		// agent BEFORE runPiTurn — the loop's start steering-poll drains the
-		// queue SYNCHRONOUSLY inside that call, so a later registration would
-		// miss it. Registration also steers any pending registry markers into
-		// this run: a marker parked behind a just-answered quiz rides THIS
-		// run's first LLM call (the native replacement for continuation
-		// coalescing). Settlement still cannot beat the flow below: it needs
-		// a streamed response, which never happens inside the constructor.
+		// Register before runPiTurn: the loop drains the steering queue synchronously inside that call.
 		registerLiveAgent(chatId, constructed, input.type !== "steers" && input.type !== "continue",
 			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined);
-		// Debug recorder run marker (owner, 2026-10-04): correlates the
-		// JSONL event stream with the record's turns; no-op unless
-		// LH_PROVIDER_EVENTS=1.
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
 		const handle = runPiTurn({
 			agent: constructed,
 			requestCycle,
-			// The next-turn SDK hook covers internal calls. The steering poll
-			// supplies the same fresh cargo on the first/recovery call, with
-			// normal lifecycle events and no extra provider request.
+			// Covers the first call; the SDK's next-turn hook covers later ones.
 			beforeCycle: () => {
 				for (const message of agentOpts.contextUpdates!(constructed.state.messages)) constructed.steer(message);
 			},
-			// The coalescing window seam (COMPACTION LAW, 2026-10-09): tests
-			// tighten it via LH_UPDATE_FLUSH_MS; production rides the 100ms
-			// default in ui-stream.
-			...(process.env.LH_UPDATE_FLUSH_MS ? { updateFlushMs: Number(process.env.LH_UPDATE_FLUSH_MS) } : {}),
-			// THE LACAN FIX (2026-10-04): seed the uniquifier with every
-			// tool-call id the record already holds — a provider that resets
-			// ids per response (DeepSeek) then gets fresh unique ids for this
-			// turn's calls at the wire boundary, on the wire, in the record,
-			// and in the next turn's context alike.
+			// Some providers (DeepSeek) reuse tool-call ids across responses; seed with every id already used.
 			usedToolCallIds: new Set(collectToolCallIds(merged)),
-			// Stream-level failures are provider/transport internals — masked,
-			// like the SDK defaults. Tool-input validation messages never
-			// route through here: they ride the error-result path and reach the
-			// transcript directly (the retry context the model saw).
+			// Stream failures are masked; tool-input validation errors never come through here.
 			onError: (error) => {
 				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error));
 				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error));
@@ -733,30 +516,21 @@ export async function handleChatInput(
 			},
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
-				// POST only acknowledges acceptance; the submitter may attach
-				// after this turn has already failed and left the registry.
+				// The submitter may attach after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
 				try { applyParkedDismissal(stores.chatStore, chatId); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
 				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
-				// The canonical save may have succeeded before later bookkeeping
-				// threw. Reconcile against actual durability, never replay input
-				// merely because usage/extraction/other settlement work failed.
+				// The save may have succeeded before later bookkeeping threw; reconcile against disk.
 				const persisted = stores.chatStore.getChat(chatId)?.messages ?? [];
 				reconcileUserSteers(chatId, persisted);
 				settleSteers(chatId, persisted, true, constructed);
 			},
 			onFinish: (turnMessages, isAborted) => {
-				// Wave B: append only messages past the temporary agent prefix.
-				// Retry's saved record still includes its earlier failed attempts.
-				// Unadmitted reference entries cannot become delivery watermarks
-				// merely because a local/provider refusal settled the running turn.
+				// Unadmitted side-chat entries must not become delivery watermarks.
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
-				// usage log append (idempotent per turn id) — the stats bar
-				// refolds this on the client after the turn settles. The
-				// provenance message is the turn's FIRST new assistant message.
 				const response = stamped.find((m) => (m as { role?: string }).role === "assistant");
 				if (response && steps.length > 0) {
 					stores.chatStore.appendTurnUsage(chatId, {
@@ -767,53 +541,20 @@ export async function handleChatInput(
 						steps,
 					});
 				}
-				// GRAPH GATE (settings-storage wave, 2026-09-19): the write channel —
-				// extraction, its auditor — dies with the master switch.
-				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
-				// no extraction, no graph, no coverage (v1: the session itself
-				// is the deliverable).
-				// THE GRAPH FOLLOWS THE PLAN (owner, 2026-11-30): a turn carrying a
-				// check answer (or the teacher's pass_step) adds each passed step's prose (and the turn that
-				// first passes the goal ends the lesson — this turn's answers sit
-				// after the pre-turn record's last assistant message, siblings
-				// saved without a turn included). Skipped under tests: scripted
-				// chats are fixtures, not knowledge (the triggers are tested directly).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph) && (input.type === "answer" || stamped.some((m) => m.role === "toolResult" && m.toolName === "pass_step")) && process.env.NODE_ENV !== "test") {
+				// Practice sessions never write to the graph. The index starts after the pre-turn
+				// record's last assistant message so answers saved without a turn are included.
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph) && (input.type === "answer" || stamped.some((m) => m.role === "toolResult" && m.toolName === "pass_step"))) {
 					triggerCheckExtraction(stores, extraction, chatId, record.messages.findLastIndex((m) => m.role === "assistant") + 1);
 				}
-				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
-				// mid-turn was parked by the dismiss route (202); now that
-				// persistTurn has landed the turn's messages, apply it against
-				// real truth — BEFORE endTurn, so "turn-settled" guarantees a
-				// subsequent fetch reads the dismissal already in the record
-				// (the same ordering law as persistTurn itself).
+				// Apply a dismissal parked mid-turn before endTurn, so a fetch after "turn-settled" sees it.
 				applyParkedDismissal(stores.chatStore, chatId);
-				// Any helper activity after the last model call stays pending;
-				// settlement never injects it behind the agent's context.
-				// LAST: a poller that sees not-in-flight must read an already-persisted
-				// record — endTurn only after persistTurn has done its job.
+				// After persistTurn: a poller that sees not-in-flight must read the persisted record.
 				releaseOwnership();
-				// Wave C steer settlement: the live agent is dead (no more
-				// followUp handoffs) - reconcile the steer registry against
-				// what this run actually persisted (in-run injections
-				// resolve; stranded markers return to pending), then let
-				// the pump take any stragglers down the idle wake.
 				unregisterLiveAgent(chatId);
 				settleSteers(chatId, stamped, false, constructed);
-				// Composer steers (2026-10-03): delivered ids dropped, stranded
-				// ones stay parked for the chat's next run (the registry is the
-				// stranding safety net — the agent's undrained copy died above).
 				reconcileUserSteers(chatId, stamped);
-				// THE SETTLE KICK (owner round 14): the turn settled — if the
-				// projection is now over threshold, the summary starts in the
-				// background, INSIDE the learner's reading/answering pause
-				// (question/problem poses end runs, so this moment is always a
-				// between-runs window). The next turn's ensureCompacted gate
-				// awaits whatever this leaves running; a lost engine or a
-				// beneath-threshold record is a silent no-op. Skipped under
-				// tests (the extraction precedent — scripted chats are
-				// fixtures; the service itself is pinned directly).
-				if (process.env.NODE_ENV !== "test" && !pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
+				// Start compaction now so it runs during the learner's pause; the next turn awaits it.
+				if (!pendingSideBudgetError && (!requestCycle || requestCycle.dispatched))
 					kickCompaction(() => {
 						const fresh = effectiveSettings();
 						const spec = resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, fresh.models.strong);
@@ -839,21 +580,11 @@ export async function handleChatInput(
 					}, chatId);
 			},
 		});
-		// The turn is now a live background object: register it so any view
-		// can reattach (GET /api/chats/[id]/stream) or remotely abort it
-		// (POST /api/activity/abort, kind "turn"). Registration after the
-		// runPiTurn call is race-free: the agent loop only ticks in later
-		// microtasks, so settle (and thus unregister) cannot beat us here.
+		// Race-free after runPiTurn: the loop only ticks in later microtasks, so settle cannot run first.
 		registerTurn(chatId, handle);
 		handedOff = true;
-		// CONNECTION DIET B (owner, 2026-10-10 — the parallel-session freeze
-		// postmortem): the POST no longer holds the turn's SSE stream open for
-		// its whole duration. It acknowledges acceptance and CLOSES; the
-		// submitter attaches through GET /api/chats/[id]/stream — the same
-		// universal reattach wire a returning visitor uses. The browser's
-		// 6-connections-per-origin pool is the scarce resource. The
-		// turn itself is a server-side process (ruling 2026-09-25) — it never
-		// needed this connection, only a view did.
+		// The POST closes right away; the client attaches via the stream route. Holding it open
+		// would use up the browser's six connections per origin.
 		if (stagedAutomatic && requestCycle && !(await requestCycle.admission)) return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		return Response.json({ ok: true });
 	} catch (err) {

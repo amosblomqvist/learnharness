@@ -1,25 +1,9 @@
 /**
- * The layout engine — d3-force, everywhere (DECIDED 2026-09-13).
- *
- * One engine owns the equilibrium: the merge-time incremental settle AND
- * the live drag physics run the SAME force set (links as springs, charge
- * repulsion, weak gravity), so the positions ledger and the transient
- * simulation agree on what "resting" means. (FA2 was replaced after a
- * research round: it has no annealing/pinning/settle model and mixing it
- * with a different live engine visibly re-flows the graph on every drag.)
- *
- * Layout EVOLVES instead of reshuffling (Option A): each settle warm-starts
- * from the positions ledger and spring-ties every previously-positioned
- * node toward its anchor (a per-node anchor force). New nodes seed near
- * their positioned neighbors; orphans seed on the rim OUTSIDE the core and
- * are anchored there, so they read as "not yet connected knowledge".
- *
- * Design constraints (kept deliberately, for live physics):
- *  - PURE: no fs, no server types — this module runs server-side (the
- *    merge settle) and in the browser (the live simulation, via the core
- *    barrel). A pinned node is just fx/fy; an anchored node is a spring.
- *  - DETERMINISTIC: seeds derive from node id; d3-force ticks are
- *    deterministic — same inputs, same layout.
+ * The merge-time settle and the live drag physics run the same force set, so the
+ * positions ledger and the live simulation agree on what "resting" means. Each settle
+ * warm-starts from the ledger and ties previously positioned nodes to their anchors,
+ * so the layout evolves instead of reshuffling. Runs on server and client; deterministic
+ * (seeds derive from node id).
  */
 
 import {
@@ -32,47 +16,35 @@ import {
 	type SimulationLinkDatum,
 	type SimulationNodeDatum,
 } from "d3-force";
-import type { GraphEdge, GraphNode, Position } from "./contracts.ts";
+import type { GraphNode, Position } from "./contracts.ts";
 import { seededRandom } from "./question-core.ts";
 
-/** A node the d3 simulation mutates (x/y/vx/vy; fx/fy = pinned). */
+// fx/fy = pinned.
 export interface LayoutNode extends SimulationNodeDatum {
 	id: string;
 }
 
-/** A link as d3 sees it (id strings resolve to node refs on init). */
 type SimLink = SimulationLinkDatum<LayoutNode>;
 
-/** How the inference rank is expressed spatially (playground, 2026-09-13):
- *  the graph's `follows`/`supports` edges encode derivation (premise →
- *  conclusion), so depth-0 nodes (no incoming edges — the fundamentals)
- *  can anchor a shared baseline and every derivation level rises from it.
- *  `vertical`: levels are horizontal rows, arrows point up.
- *  `radial`: levels are concentric rings, foundations at the center, the
- *  outer boundary IS the edge of the user's knowledge.
- *  `off`: today's free layout. */
+/** Edges encode derivation (premise → conclusion), so depth-0 nodes anchor a baseline.
+ *  `vertical`: levels are rows, arrows point up. `radial`: concentric rings,
+ *  foundations at the center. */
 export type DepthAnchorMode = "off" | "vertical" | "radial";
 
 export interface DepthAnchor {
 	mode: DepthAnchorMode;
-	/** Anchor pull toward the level (same units as clusterPull). */
 	strength: number;
-	/** Distance between consecutive inference levels (world units). */
+	/** World units. */
 	spacing: number;
-	/** Baseline point: vertical mode uses .y as the depth-0 line; radial
-	 *  mode uses the full point as the ring center. Default (0,0). */
+	/** Vertical mode uses .y as the depth-0 line; radial uses the point as the ring center. Default (0,0). */
 	center?: { x: number; y: number };
-	/** Inner ring radius (radial only; depth-0 nodes sit at this ring). */
+	/** Radial only: depth-0 nodes sit at this ring. */
 	baseRadius?: number;
 }
 
-/** Inference depth per node: the longest chain of directed edges from a
- * base node. CYCLE-SAFE (2026-09-13, user requirement — the DAG property
- * is typical, not guaranteed): Tarjan SCC condensation collapses each
- * strongly connected component to one super-node, ranks the (always
- * acyclic) condensation, and every cycle member shares its component's
- * depth — mutual support reads as equal footing. Iterative Tarjan (no
- * recursion depth limits), O(V+E), deterministic. */
+/** Longest chain of directed edges from a base node. Cycle-safe: the graph is usually
+ *  but not always a DAG, so Tarjan SCC condensation gives every cycle member its
+ *  component's depth. Iterative (no recursion limit), deterministic. */
 export function inferenceDepths(
 	nodes: ReadonlyArray<Pick<GraphNode, "id">>,
 	edges: ReadonlyArray<LayoutEdge>,
@@ -86,7 +58,6 @@ export function inferenceDepths(
 		list.push(e.to);
 	}
 
-	// Iterative Tarjan SCC.
 	const num = new Map<string, number>();
 	const low = new Map<string, number>();
 	const onStack = new Set<string>();
@@ -139,8 +110,7 @@ export function inferenceDepths(
 		}
 	}
 
-	// Condensation predecessors, then longest path. Tarjan emits sinks
-	// first, so descending comp index = topological order (sources first).
+	// Tarjan emits sinks first, so descending component index is topological order.
 	const preds: Set<number>[] = Array.from({ length: compCount }, () => new Set<number>());
 	for (const e of edges) {
 		const a = comp.get(e.from);
@@ -160,108 +130,74 @@ export function inferenceDepths(
 }
 
 export interface SimOptions {
-	/** Link spring rest length (world units). */
+	/** World units. */
 	linkDistance?: number;
-	/** Link spring stiffness MULTIPLIER (1 = d3's default
-	 *  1/min(degree) stiffness). */
+	/** Multiplier on d3's default 1/min(degree) stiffness. */
 	linkStrength?: number;
-	/** Many-body repulsion strength (negative). */
+	/** Negative. */
 	chargeStrength?: number;
-	/** Center-of-mass gravity: pulls loose components inward. Weak —
-	 *  anchors, not gravity, hold the evolved layout's frame. */
+	/** Weak: anchors, not gravity, hold the evolved layout's frame. */
 	gravity?: { x: number; y: number; strength: number };
-	/** Alpha decay per tick — higher = snappier settle. The merge settle
-	 *  uses d3's default 0.0228 (~300 ticks); the live sim passes ~0.05. */
+	/** The merge settle uses d3's default 0.0228 (~300 ticks); the live sim passes ~0.05. */
 	alphaDecay?: number;
-	/** Velocity damping per tick (d3 default 0.4). Higher = more friction. */
 	velocityDecay?: number;
-	/** Inference-depth anchoring (see DepthAnchor). Off by default. */
+	/** Off by default. */
 	depthAnchor?: DepthAnchor;
-	/** The LOGICAL edge list (proposition→conclusion, imp hops
-	 *  contracted) for the depth machinery — orphan detection AND the
-	 *  rank pass (owner, 2026-09-30). Absent = `edges` (legacy
-	 *  behavior). Springs ALWAYS run over `edges` — the drawn arrows. */
-	logicalEdges?: ReadonlyArray<LayoutEdge>;
-	/** The derived imp nodes' chain linkage (id + members), straight
-	 *  from deriveView. Drives the IMP MIDPOINT ANCHOR (owner,
-	 *  2026-09-30): an implication node's depth is the average of the
-	 *  HIGHEST premise row and the conclusion's row — strictly above
-	 *  every premise, strictly below the conclusion, uniform in vertical
-	 *  (a row) and radial (a ring) modes. Absent = imp nodes keep the
-	 *  legacy orphan exemption (never depth-anchored). */
-	impLinks?: ReadonlyArray<ImpLink>;
-	/** Cluster centroid pull (the "virtual node" without the node):
-	 *  members of each cluster accelerate toward their own cluster's
-	 *  centroid. Two O(n) passes per tick — cheaper than a real virtual
-	 *  node (which would need one extra link spring per member plus a
-	 *  maintained position). Strength 0 or absent = force off.
-	 *  Callers supply the partition (Louvain output shape). */
+	/** Proposition→conclusion with imp hops contracted; drives orphan detection and
+	 *  ranks. Springs always run over `edges` (the drawn arrows). */
+	logicalEdges: ReadonlyArray<LayoutEdge>;
+	/** An implication node's depth is the average of its highest premise row and the
+	 *  conclusion's row: strictly between them, in both vertical and radial modes. */
+	impLinks: ReadonlyArray<ImpLink>;
+	/** Members accelerate toward their own cluster's centroid; two O(n) passes per tick,
+	 *  cheaper than a real virtual node. Strength 0 or absent = off. */
 	clusterPull?: {
 		clusters: ReadonlyArray<{ members: ReadonlyArray<string> }>;
 		strength: number;
 	};
 }
 
-/** Link input: edges are undirected for layout purposes. */
+// Undirected for layout purposes.
 export interface LayoutEdge {
 	from: string;
 	to: string;
 }
 
-/** A derived implication node's chain linkage — what the depth pass needs
- *  to anchor the junction between its premises and their conclusion. */
 export interface ImpLink {
-	/** The imp node's id (arg_-prefixed — the stored chain's id). */
+	/** arg_-prefixed: the stored chain's id. */
 	id: string;
 	premises: ReadonlyArray<string>;
 	conclusion: string;
 }
 
 export const LINK_DISTANCE = 40;
-/** Implication-node id prefix (the mint law lives in core/graph.ts's
- *  newGraphChainId). Layout-side: links TOUCHING an imp node get HALF
- *  the base rest length — the argument's geometry (a converging point)
- *  sits tight against its premises/conclusion instead of spread like a
- *  real proposition citizen (owner ruling, rendering arc 2026-09-30). */
+// Links touching an implication node get half the rest length, so the argument
+// sits tight against its premises and conclusion.
 const IMP_ID_PREFIX = "arg_";
 const impLinkId = (v: string | number | { id: string }): string =>
 	typeof v === "object" ? v.id : String(v);
-export const CHARGE_STRENGTH = -240; // 2026-09-17: −120 → −240 (user: repulsion default too weak); the default is shared with render-settings (gm-centered in CHARGE_RANGE).
-/** Per-tick anchor re-blend: fraction of an anchored node's displacement
- *  from its previous position that SURVIVES each tick. 0.85 = gentle
- *  evolution where forces are strong, stillness where they are not —
- *  the exact FA2-era constant. Position-space (alpha-independent), so it
- *  cannot be overpowered by d3's long-range link springs the way a force-
- *  space anchor can (forceLink is a Hooke spring: strength*(d-L)*alpha). */
+export const CHARGE_STRENGTH = -240;
+/** Fraction of an anchored node's per-tick displacement that survives. Position-space
+ *  (alpha-independent), so d3's long-range link springs can't overpower it the way they
+ *  could a force-space anchor. */
 const ANCHOR_RETENTION = 0.85;
-/** Gravity strengths. d3 manyBody repulsion falls off as 1/d, so two
- *  20-node blobs at distance d push with ~n1*n2*|charge|/d; cluster
- *  spacing settles where that equals g*d*n/2 — g=0.03 lands clusters
- *  ~400 world units apart (the FA2-era density), and the anchor re-blend
- *  (position-space, alpha-independent) keeps gravity's transient sag
- *  from ever moving an anchored node at rest. */
+/** d3 repulsion falls off as 1/d, so cluster spacing settles where it equals g*d*n/2;
+ *  g = 0.03 puts clusters ~400 world units apart. The anchor re-blend keeps gravity's
+ *  transient sag from moving an anchored node at rest. */
 const BOOTSTRAP_GRAVITY = 0.2;
-/** Exported: the live sim reuses this so its rest state matches the
- *  server settle's equilibrium (one engine, one rest). */
+/** Shared with the live sim so its rest state matches the server settle. */
 export const INCREMENTAL_GRAVITY = 0.12;
-/** Exported: default cluster-centroid pull strength (tuned by replay —
- *  compact enough to read as blobs, weak enough that cluster shape is
- *  still the edge network's). */
+/** Tuned by replay: compact enough to read as blobs, weak enough that the edge
+ *  network still shapes each cluster. */
 export const CLUSTER_PULL_STRENGTH = 0.15;
 
-/**
- * The one force set. Returns a STOPPED simulation — callers drive it
- * manually (tick-per-frame live, or a bounded tick loop when settling).
- * Deterministic; mutates `nodes` in place (d3 semantics: impure by design,
- * zero per-tick allocation).
- */
+/** Returns a stopped simulation; callers tick it manually. Mutates `nodes` in place. */
 export function createGraphSimulation(
 	nodes: LayoutNode[],
 	edges: ReadonlyArray<LayoutEdge>,
-	options: SimOptions = {},
+	options: SimOptions,
 ): Simulation<LayoutNode, SimLink> {
-	// Link stiffness: d3's default is 1/min(deg) (degree-scaled springs).
-	// linkStrength multiplies it, so 1 = unchanged default behavior.
+	// linkStrength multiplies d3's default 1/min(deg), so 1 = unchanged.
 	const degree = new Map<string, number>();
 	for (const e of edges) {
 		degree.set(e.from, (degree.get(e.from) ?? 0) + 1);
@@ -277,10 +213,7 @@ export function createGraphSimulation(
 				edges.map((e) => ({ source: e.from, target: e.to })),
 			)
 				.id((d) => d.id)
-				// Per-link rest length (rendering arc, owner 2026-09-30): a
-				// link touching an implication node (arg_-prefixed id — the
-				// string form pre-init, the node ref after) gets HALF the
-				// base distance, default or user-tuned alike.
+				// Ids are strings before init and node refs after.
 				.distance(
 					(l) =>
 						impLinkId(l.source).startsWith(IMP_ID_PREFIX) || impLinkId(l.target).startsWith(IMP_ID_PREFIX)
@@ -297,73 +230,49 @@ export function createGraphSimulation(
 		.alphaDecay(options.alphaDecay ?? 0.0228)
 		.velocityDecay(options.velocityDecay ?? 0.4)
 		.stop();
-
-	// Gravity, mode-projected: in vertical mode the depth force OWNS the
-	// y axis, so gravity goes x-only (it would fight the level lines); in
-	// radial mode a center pull is purely radial and would fight the
-	// rings, so it is dropped entirely (rings already bound the radius).
-	// Depth mode projections (DECIDED 2026-09-13), with the ORPHAN RULE
-	// (user-decided, same day): a node with no edges at all has no
-	// dependency structure — depth is a property of inference chains, so
-	// stamping unconnected propositions onto the baseline / base ring
-	// assigns them meaning they don't have. Orphans are exempt from the
-	// depth force and keep the REGULAR view's forces instead (full center
-	// gravity + full cluster pull, unprojected). AMENDED (owner,
-	// 2026-09-30 physics follow-up): in VERTICAL mode the central pole is
-	// a HORIZONTAL force for everyone — structured and orphan/imp alike —
-	// y belongs to the depth rows and to nothing else; the full regular
-	// pull survives only in radial mode (where the rings own the radius).
+	// Vertical mode: the depth rows own y, so gravity is horizontal-only for every node.
+	// Radial mode: the rings own the radius, so structured nodes get no center pull.
+	// Orphans (no edges) have no depth, so they skip the depth force and keep the regular forces.
 	const mode = options.depthAnchor?.mode ?? "off";
-	// The depth machinery reads the LOGICAL edge list when supplied —
-	// structure is inference over propositions, not the drawn geometry.
-	const depthEdges = options.logicalEdges ?? edges;
+	// Depth is inference over propositions, so it reads the logical edges, not the drawn ones.
+	const depthEdges = options.logicalEdges;
 	let orphan: Uint8Array | null = null;
 	let depthsComputed: Map<string, number> | null = null;
 	if (mode !== "off") {
 		const connected = new Set<string>();
 		const valid = new Set(nodes.map((n) => n.id));
 		for (const e of depthEdges) {
-			// Self-loops and dangling endpoints are not a structure (same
-			// guards as inferenceDepths).
 			if (e.from === e.to || !valid.has(e.from) || !valid.has(e.to)) continue;
 			connected.add(e.from);
 			connected.add(e.to);
 		}
-		// Proposition ranks first; then the IMP MIDPOINT ANCHOR (owner,
-		// 2026-09-30): an implication node's depth = (highest premise row
-		// + conclusion row) / 2 — the junction sits strictly above every
-		// premise and strictly below the conclusion (a conclusion is
-		// always ≥ highest premise + 1), uniform in both modes: a row in
-		// vertical, a ring in radial. Imp ids WITHOUT a supplied link
-		// keep the legacy exemption.
+		// Implication node depth = (highest premise row + conclusion row) / 2, strictly between
+		// them. Imp ids without a supplied link stay exempt.
 		depthsComputed = inferenceDepths(
 			nodes.filter((n) => !n.id.startsWith(IMP_ID_PREFIX)),
 			depthEdges,
 		);
 		const anchored = new Set<string>();
-		if (options.impLinks) {
-			for (const link of options.impLinks) {
-				const conclusionDepth = depthsComputed.get(link.conclusion);
-				if (conclusionDepth === undefined || link.premises.length === 0) continue;
-				let highest = -Infinity;
-				let complete = true;
-				for (const premise of link.premises) {
-					const d = depthsComputed.get(premise);
-					if (d === undefined) {
-						complete = false;
-						break;
-					}
-					if (d > highest) highest = d;
+		for (const link of options.impLinks) {
+			const conclusionDepth = depthsComputed.get(link.conclusion);
+			if (conclusionDepth === undefined || link.premises.length === 0) continue;
+			let highest = -Infinity;
+			let complete = true;
+			for (const premise of link.premises) {
+				const d = depthsComputed.get(premise);
+				if (d === undefined) {
+					complete = false;
+					break;
 				}
-				if (!complete) continue;
-				depthsComputed.set(link.id, (highest + conclusionDepth) / 2);
-				anchored.add(link.id);
+				if (d > highest) highest = d;
 			}
+			if (!complete) continue;
+			depthsComputed.set(link.id, (highest + conclusionDepth) / 2);
+			anchored.add(link.id);
 		}
 		orphan = new Uint8Array(nodes.length);
 		nodes.forEach((n, i) => {
-			// IMP nodes with a midpoint anchor are STRUCTURED (they sit on
-			// their half-row); unlinked arg_ ids keep the orphan exemption.
+			// Linked imp nodes sit on their half-row; unlinked arg_ ids are orphans.
 			if (!connected.has(n.id) && !(n.id.startsWith(IMP_ID_PREFIX) && anchored.has(n.id))) orphan![i] = 1;
 		});
 	}
@@ -372,13 +281,7 @@ export function createGraphSimulation(
 		sim.force("x", forceX<LayoutNode>(g.x).strength(g.strength));
 		sim.force("y", forceY<LayoutNode>(g.y).strength(g.strength));
 	} else if (g) {
-		// Mode-projected gravity, EXACTLY d3's forceX/forceY math (restoring
-		// force × strength × alpha). VERTICAL (owner, 2026-09-30 physics
-		// follow-up): the central pole is horizontal-ONLY for EVERY node —
-		// structured (the depth force owns y) and orphan/imp alike (an
-		// unstructured node has no row to sit on and no pole to sag
-		// toward; its y is free). RADIAL: orphans keep the full regular
-		// pull; structured nodes get nothing (the rings own the radius).
+		// Same math as d3's forceX/forceY (restoring force × strength × alpha).
 		const orphanMask = orphan!;
 		sim.force("gravity", (alpha: number) => {
 			for (let i = 0; i < nodes.length; i++) {
@@ -389,14 +292,12 @@ export function createGraphSimulation(
 					n.vx = (n.vx ?? 0) + (g.x - (n.x ?? 0)) * g.strength * alpha;
 					n.vy = (n.vy ?? 0) + (g.y - (n.y ?? 0)) * g.strength * alpha;
 				}
-				// radial + structured: nothing — the rings own the radius.
 			}
 		});
 	}
 
-	// Cluster centroid pull: the membership index is resolved ONCE (nodes
-	// don't change clusters mid-sim); each tick is two allocation-free
-	// O(n) passes (sum, then pull). Singletons (<2 members) skip themselves.
+	// Membership is resolved once (nodes don't change clusters mid-sim); each tick is
+	// two allocation-free O(n) passes. Singletons skip themselves.
 	const cp = options.clusterPull;
 	if (cp && cp.strength > 0 && cp.clusters.length > 0) {
 		const clusterIdx = new Map<string, number>();
@@ -409,11 +310,8 @@ export function createGraphSimulation(
 		const sumY = new Float64Array(k);
 		const cnt = new Float64Array(k);
 		const strength = cp.strength;
-		// The cluster centroid pull also respects the depth mode: vertical
-		// → x-only (the depth force owns y); radial → tangential only
-		// (the radial component would drag members off their rings; the
-		// tangential component still tightens each cluster's angular
-		// spread, which is all clustering needs to do there).
+		// Vertical: x-only. Radial: tangential only, since the radial component would
+		// drag members off their rings.
 		const ringCx = options.depthAnchor?.center?.x ?? 0;
 		const ringCy = options.depthAnchor?.center?.y ?? 0;
 		sim.force("clusterPull", (alpha: number) => {
@@ -437,7 +335,6 @@ export function createGraphSimulation(
 				const ux = sumX[ci]! / cnt[ci]! - px;
 				const uy = sumY[ci]! / cnt[ci]! - py;
 				if (orphan && orphan[i]) {
-					// Orphans: full regular-view pull (see the ORPHAN RULE above).
 					n.vx = (n.vx ?? 0) + ux * strength * alpha;
 					n.vy = (n.vy ?? 0) + uy * strength * alpha;
 				} else if (mode === "vertical") {
@@ -447,7 +344,6 @@ export function createGraphSimulation(
 					const ry = py - ringCy;
 					const r = Math.hypot(rx, ry);
 					if (r > 1e-9) {
-						// Tangential component: u − (u·r̂)r̂
 						const dot = (ux * rx + uy * ry) / (r * r);
 						n.vx = (n.vx ?? 0) + (ux - dot * rx) * strength * alpha;
 						n.vy = (n.vy ?? 0) + (uy - dot * ry) * strength * alpha;
@@ -460,20 +356,15 @@ export function createGraphSimulation(
 		});
 	}
 
-	// ── Inference-depth anchoring ────────────────────────────────────────
-	// The rank is COMPUTED (not simulated): per-node target scalar derived
-	// from inferenceDepths, then one O(n) pull pass per tick. Soft knob —
-	// high strength approaches pinned rows/rings while low strength leaves
-	// organic sag.
+	// Computed rank, then one O(n) pull per tick: high strength approaches pinned rows,
+	// low strength leaves organic sag.
 	const da = options.depthAnchor;
 	if (da && da.mode !== "off" && da.strength > 0) {
-		// The rank map (propositions + imp midpoint anchors) was computed
-		// with the orphan mask above — one pass, shared.
 		const depths = depthsComputed!;
 		const strength = da.strength;
 		const spacing = da.spacing;
 		const c = da.center ?? { x: 0, y: 0 };
-		const orphanMask = orphan; // ORPHAN RULE: depth skips unstructured nodes
+		const orphanMask = orphan;
 		if (da.mode === "vertical") {
 			const baseY = c.y;
 			sim.force("depth", (alpha: number) => {
@@ -494,8 +385,7 @@ export function createGraphSimulation(
 					const n = nodes[i]!;
 				const dx = (n.x ?? 0) - cx0;
 					const dy = (n.y ?? 0) - cy0;
-					// Degenerate direction at the exact ring center: nudge
-					// outward on a deterministic axis.
+					// At the exact ring center: nudge outward on a deterministic axis.
 					const r = Math.hypot(dx, dy);
 					const ux = r > 1e-9 ? dx / r : 1;
 					const uy = r > 1e-9 ? dy / r : 0;
@@ -511,51 +401,39 @@ export function createGraphSimulation(
 }
 
 export interface IncrementalLayoutOptions {
-	/** Manual ticks for the settle (default 300 — d3's anneal to alphaMin). */
+	/** Default 300 (d3's anneal to alphaMin). */
 	ticks?: number;
-	/** Per-tick anchor re-blend (default 0.85; 1 = fully pinned). */
+	/** Default 0.85; 1 = fully pinned. */
 	anchorRetention?: number;
-	/** Center-of-mass gravity strength override (tuning/A-B experiments;
-	 *  defaults to the internal bootstrap/incremental constants). */
+	/** Defaults to the internal bootstrap/incremental constants. */
 	gravityStrength?: number;
-	/** Cluster partition (Louvain output shape). Supplied by callers so
-	 *  this module stays louvain-free (the browser bundle must not carry
-	 *  embedding ledger; absent = no cluster pull. */
+	/** Supplied by callers so this module stays out of the clustering code; absent = no cluster pull. */
 	clusters?: ReadonlyArray<{ members: ReadonlyArray<string> }>;
-	/** Cluster centroid pull strength (default CLUSTER_PULL_STRENGTH). */
+	/** Default CLUSTER_PULL_STRENGTH. */
 	clusterPullStrength?: number;
-	/** Inference-depth anchoring (see DepthAnchor). `center` defaults to
-	 *  the anchored core's centroid. */
+	/** `center` defaults to the anchored core's centroid. */
 	depthAnchor?: DepthAnchor;
-	/** The LOGICAL edge list for the depth pass (see SimOptions). */
-	logicalEdges?: ReadonlyArray<LayoutEdge>;
-	/** The imp chain linkage for the midpoint anchor (see SimOptions). */
-	impLinks?: ReadonlyArray<ImpLink>;
+	logicalEdges: ReadonlyArray<LayoutEdge>;
+	impLinks: ReadonlyArray<ImpLink>;
 }
 
-/**
- * One incremental settle. `nodes`/`edges` describe the CURRENT graph;
- * `previous` is the positions ledger (empty on the very first settle —
- * then this degrades to a seeded-scatter bootstrap). Returns positions
- * for EVERY node in `nodes`.
- */
+/** `previous` is the positions ledger (empty on the first settle, which then
+ *  becomes a seeded scatter). Returns positions for every node. */
 export function incrementalLayout(
 	nodes: ReadonlyArray<Pick<GraphNode, "id">>,
 	edges: ReadonlyArray<LayoutEdge>,
 	previous: ReadonlyMap<string, Position>,
-	options: IncrementalLayoutOptions = {},
+	options: IncrementalLayoutOptions,
 ): Map<string, Position> {
 	const ticks = options.ticks ?? 300;
 	const retention = options.anchorRetention ?? ANCHOR_RETENTION;
 
-	// Anchors: the warm-start set (the previous rest state).
 	const anchors = new Map<string, Position>();
 	for (const node of nodes) {
 		const prev = previous.get(node.id);
 		if (prev) anchors.set(node.id, { x: prev.x, y: prev.y });
 	}
 
-	// The anchored core's bounding box + centroid, for rim seeds.
 	let minX = Infinity;
 	let maxX = -Infinity;
 	let minY = Infinity;
@@ -577,7 +455,6 @@ export function incrementalLayout(
 	}
 	const coreRadius = hasCore ? Math.max(maxX - minX, maxY - minY) / 2 : 1;
 
-	// Adjacency for neighbor seeding (undirected: edges include assertions).
 	const adjacency = new Map<string, string[]>();
 	const linkTo = (a: string, b: string): void => {
 		if (a === b) return;
@@ -590,11 +467,8 @@ export function incrementalLayout(
 		linkTo(e.to, e.from);
 	}
 
-	// The rim radius derives from the CONNECTED core's mean radius — orphans
-	// never inflate it (a max-span-based radius feeds back: each batch's
-	// rim pushes the next batch's rim farther out, and the layout runs
-	// away). 1.7x matches the density the FA2-era settle produced
-	// (orphan mean r ~338 vs connected ~194).
+	// Rim radius comes from the connected core's mean radius: a span-based radius would
+	// push each batch's rim farther out and the layout runs away.
 	let rimRadius = 0;
 	let connectedAnchored = 0;
 	for (const [id, a] of anchors) {
@@ -603,22 +477,19 @@ export function incrementalLayout(
 		rimRadius += Math.hypot(a.x - cx, a.y - cy);
 	}
 	if (connectedAnchored > 0) rimRadius = (rimRadius / connectedAnchored) * 1.7;
-	else if (hasCore) rimRadius = coreRadius * 1.15; // no connected anchors yet: bbox fallback
+	else if (hasCore) rimRadius = coreRadius * 1.15;
 	rimRadius += 4;
 
-	// Seed every node.
 	const simNodes: LayoutNode[] = nodes.map((node) => {
 		const rand = seededRandom(node.id);
 		const anchor = anchors.get(node.id);
 		let x: number;
 		let y: number;
 		if (anchor) {
-			// Warm start: resume from the previous rest position.
 			x = anchor.x;
 			y = anchor.y;
 		} else {
-			// New node: seed near its positioned neighbors (the cluster it
-			// arrived with), else on the rim outside the core, else scatter.
+			// New node: near its positioned neighbors, else on the rim, else scatter.
 			let sx = 0;
 			let sy = 0;
 			let found = 0;
@@ -638,20 +509,14 @@ export function incrementalLayout(
 				const radius = rimRadius + rand() * 8;
 				x = cx + Math.cos(angle) * radius;
 				y = cy + Math.sin(angle) * radius;
-				// An orphan's intended rest spot IS the rim seed: anchor it
-				// there so gravity cannot sink it into the core. (A later
-				// batch linking it to the graph pulls it in naturally —
-				// but then it also has a previous position, and its anchor
-				// becomes that previous position, exactly like any node.)
+				// Anchor an orphan at its rim seed so gravity cannot sink it into the core.
 				anchors.set(node.id, { x, y });
 			} else {
-				// Bootstrap: the classic seeded scatter.
 				x = (rand() - 0.5) * 100;
 				y = (rand() - 0.5) * 100;
 			}
 		}
-		// d3 is fine with coincident seeds (no division), but nudge exact
-		// overlaps of a brand-new node onto its only neighbor anyway.
+		// d3 handles coincident seeds, but nudge a new node off its only neighbor anyway.
 		if (x === 0 && y === 0) x = 0.5;
 		return { id: node.id, x, y };
 	});
@@ -677,13 +542,8 @@ export function incrementalLayout(
 	const byId = new Map(simNodes.map((n) => [n.id, n]));
 	for (let i = 0; i < ticks; i++) {
 		sim.tick();
-		// Anchor re-blend (position space, alpha-independent — see the
-		// ANCHOR_RETENTION note). Pinned nodes (fx/fy) are left to d3.
-		// DEPTH-MODE PROJECTION: the re-blend preserves the user's
-		// arrangement in the FREE dimension only — x in vertical mode, the
-		// angle in radial mode — because the depth force owns the
-		// constrained dimension (a node's level/ring is meaning, not
-		// memory). Off-mode: full 2D blend as before.
+		// The re-blend keeps only the free dimension (x in vertical, angle in radial):
+		// the depth force owns the other. Pinned nodes are left to d3.
 		if (hasCore && retention < 1) {
 			for (const [id, a] of anchors) {
 				const n = byId.get(id);

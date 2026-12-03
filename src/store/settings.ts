@@ -1,21 +1,4 @@
-/**
- * Server-side persistence for THE user settings record (settings-storage
- * wave, 2026-09-19): data/settings.json (config.SETTINGS_FILE), under the
- * LH_DATA_DIR seam — read-modify-write, NOT a ledger. Non-secret product
- * preferences only; secrets stay in auth.json / .env.local.
- *
- * This adapter OWNS the lazy migrations:
- *  1. schema-version bumps (CURRENT_SETTINGS_VERSION) slot in here — the
- *     chain is empty today (v1 is the first shape); pure additions never
- *     bump, so an up-to-date file is always a no-op pass-through.
- *    (The legacy default-settings.json fold died with the chat section —
- *     per-session models, owner 2026-09-28.)
- *
- * Everything off disk is sanitized (core/settings.ts) before it reaches a
- * caller; everything written was already validated by the routes
- * (settings-body.ts) and is sanitized here again — the file can never hold
- * a value that would silently shift a knob.
- */
+// Non-secret preferences only; secrets stay in auth.json. Sanitized on read and on write.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -30,9 +13,7 @@ import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
-/** Separate strict view: the ordinary settings API keeps its historical
- * null/default behavior, but source access must distinguish absent prefs
- * from existing corrupt/unreadable settings. Never expose raw JSON/errors. */
+// Must tell absent preferences from corrupt settings, unlike readSettings. Never expose raw JSON or errors.
 function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: FILE_ACCESS_ERROR };
 	const agent = (raw as Record<string, unknown>).agent;
@@ -47,8 +28,7 @@ function fileAccessFromRecord(raw: unknown): FileAccessSettingsResult {
 	return parsed;
 }
 
-/** ENOENT from a dangling settings/ancestor symlink is NOT first boot.
- * Find the nearest existing entry and verify its directory is usable. */
+// ENOENT from a dangling symlink is not first boot.
 function settingsAreAbsent(): boolean {
 	let candidate = SETTINGS_FILE;
 	for (;;) {
@@ -81,42 +61,33 @@ export function readFileAccessSettings(): FileAccessSettingsResult {
 	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
 }
 
-/** The persisted record, or null when none exists (first boot). Runs the
- *  migration chain on every read — cheap: a no-op file check when current. */
 export function readSettings(): UserSettings | null {
 	let raw: string;
 	try {
 		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
 	} catch {
-		return null; // no settings.json yet — first boot, all factory defaults
+		return null;
 	}
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch {
-		return null; // corrupt → first-boot semantics (all factory defaults)
+		return null; // corrupt reads as first boot
 	}
 	const record = sanitizeUserSettings(parsed);
 	if (!record) return null;
 	if (!fileAccessFromRecord(parsed).ok) {
-		// Unrelated section writes carry this safe placeholder, not a dropped
-		// malformed policy that would silently restore unrestricted reads.
+		// A malformed policy becomes restricted, never silently unrestricted.
 		record.agent = { ...record.agent, fileAccess: { restricted: true, folders: [] } };
 	}
-	// Version chain (empty today): a future v2 migration slots in here —
-	// `if (record.version > CURRENT_SETTINGS_VERSION) …`. Unknown NEWER
-	// versions pass through untouched (the sanitizer preserved unknowns).
 	return record;
 }
 
-/** Persist the record (sanitized). Returns what was written. */
 export function writeSettings(raw: unknown): UserSettings {
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
 	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
-		// A whole-file corruption cannot be carried by readSettings (null).
-		// Saving another preference repairs it into a BLOCKED policy unless
-		// the write explicitly supplies a valid file-access preference.
+		// Saving over a corrupt file repairs it into a restricted policy unless the write supplies one.
 		settings.agent = { ...settings.agent, fileAccess: { restricted: true, folders: [] } };
 	}
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
@@ -124,7 +95,6 @@ export function writeSettings(raw: unknown): UserSettings {
 	return settings;
 }
 
-/** The typed adapter (core/ports.ts SettingsStore), for the composition root. */
 export const settingsStore: SettingsStore = {
 	readSettings,
 	writeSettings,

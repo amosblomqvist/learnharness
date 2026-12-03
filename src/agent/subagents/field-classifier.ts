@@ -3,11 +3,8 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { PiEngine } from "../models.ts";
 import { runSubmitAgent } from "./submit-agent.ts";
 
-/** Files claims under academic fields (Just Learn Things, plan 4): the
- *  backfill for claims extracted before field tagging, and for claims
- *  whose field was removed from the list. One submit call per batch; the
- *  list sits in the system prompt so repeated batches share a cacheable
- *  prefix. */
+// Backfills fields for untagged claims. The field list sits in the system prompt so repeated
+// batches share a cacheable prefix.
 
 export const FIELD_RULE =
 	"THE FIELD LIST below is a fixed vocabulary of academic fields, numbered. For each idea, give the " +
@@ -30,7 +27,7 @@ export type ClaimToClassify = { id: string; name: string; statement: string };
 export async function classifyClaims(opts: {
 	claims: readonly ClaimToClassify[];
 	fieldList: string;
-	engine?: PiEngine;
+	engine: PiEngine;
 	signal?: AbortSignal;
 	onStep?: (usage: Usage, model: string) => void;
 }): Promise<Record<string, string>> {

@@ -1,14 +1,7 @@
 import type { VideoScript } from "./videos.ts";
 
-/**
- * Pronunciations for video narration (Kokoro). Kokoro guesses unknown words
- * and gets many mathematicians' names wrong ("Lipschitz" → "lip-skits",
- * "Wiener" → "weener"). Each entry is the sound in Kokoro's own phoneme
- * letters (misaki: A = "ay", I = "eye", O = "oh", W = "ow", Y = "oy"),
- * checked one by one against Kokoro on 2026-11-29. Names Kokoro already
- * says right (Hessian, Euler, Gauss, Jacobian, Bernoulli…) are left out.
- * The narration step marks each word as `[Word](/sound/)`; captions keep the spelling.
- */
+// Kokoro mispronounces many names ("Lipschitz" → "lip-skits"). Values are in Kokoro's
+// misaki phoneme letters (A = "ay", I = "eye", O = "oh", W = "ow", Y = "oy"), each checked by ear.
 export const BUILTIN_PHONEMES: Readonly<Record<string, string>> = {
 	Banach: "bˈɑnɑk",
 	"Bézier": "bˈɛziˌA",
@@ -41,8 +34,7 @@ export const BUILTIN_PHONEMES: Readonly<Record<string, string>> = {
 const CUE = /\{[A-Z0-9_]+\}/g;
 const hasWord = (text: string, word: string) => new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u").test(text);
 
-/** What the narration step needs: checked sounds for built-in words the script
- *  uses, and the writer's respellings for the rest (built-ins win). */
+// Built-in sounds win over the writer's respellings.
 export function pronunciationsFor(script: Pick<VideoScript, "scenes" | "pronunciations">): { phonemes: Record<string, string>; respell: Record<string, string> } {
 	const text = script.scenes.flatMap((s) => s.segments.map((g) => g.text.replace(CUE, " "))).join(" ");
 	const phonemes: Record<string, string> = {};

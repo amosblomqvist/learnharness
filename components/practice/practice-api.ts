@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { InAppAnswer, PracticeConfig, PracticeFile, PracticeSet, PracticeSummary } from "@/src/core";
 
-/** The practice routes, from the browser. */
-
 export const PRACTICE_CHANGED = "jlt:practice-changed";
 export const notifyPracticeChanged = () => window.dispatchEvent(new Event(PRACTICE_CHANGED));
 
@@ -63,7 +61,6 @@ export const practiceActions = {
 
 const busy = (set: PracticeSet | null) => set?.status === "generating" || set?.status === "grading";
 
-/** A set, polled every 1.5 s while it is generating or grading. */
 export function usePracticeSet(id: string, initial?: SetResponse | null) {
 	const [data, setData] = useState<SetResponse | null>(initial ?? null);
 	const [missing, setMissing] = useState(initial === null);

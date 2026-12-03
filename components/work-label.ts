@@ -1,4 +1,3 @@
-/** What background work is doing, in plain words for the status bar. */
 export type WorkKind = "research" | "pdf" | "demo" | "visual" | "extraction";
 
 const VERB: Record<WorkKind, string> = {

@@ -1,24 +1,6 @@
-/**
- * THE SILENT DISMISSAL ROUTE (owner design 2026-10-03, "A2"): ESC-abort
- * from a pending question writes the dismissed toolResult to the record
- * and wakes NOTHING — no beginTurn, no agent, no tokens. The session
- * enters the derived dismissal pause (endsInDismissal): job deliveries
- * hold in the wake pipeline's steer queue, the continuation fold demands
- * nothing, and the user's next plain message is the wake that carries
- * the dismissal (plus any held deliveries) into the agent's context.
- *
- * Parallel question calls: each dismissal completes exactly its own call
- * (results bind by toolCallId, not position), so the dock advances
- * call-by-call and the composer returns only when nothing dangles.
- *
- * Guards mirror the turn route's honesty: 404 unknown chat, 400 for an
- * input that targets no dangling question call (or isn't a real
- * dismissal). A RUNNING turn no longer refuses (owner, 2026-10-04 — the
- * GLM practice-loop incident): the dismissal is PARKED server-side and
- * the turn's settle path applies it against the persisted record, so
- * ESC-discard now doubles as the turn abort's bookkeeper (the client
- * aborts the turn).
- */
+// Dismissing a pending question only writes its tool result; it starts no
+// turn. The user's next message carries the dismissal to the agent. Results
+// bind by toolCallId, so parallel questions are dismissed one at a time.
 import { ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
 import { getChat, isTurnRunning, parkDismissal, stores } from "@/src/server";
 
@@ -29,8 +11,6 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
 	let input;
 	try {
-		// The POST-family convention: the body is { input } (chatId lives in
-		// the URL here).
 		const body = (await req.json().catch(() => null)) as { input?: unknown } | null;
 		input = parseDismissInput(body?.input ?? null);
 	} catch (err) {
@@ -38,8 +18,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		throw err;
 	}
 
-	// Body parsing yields: validate against current truth, never overwrite
-	// entries appended while this body was arriving.
+	// Re-read: entries may have been appended while the body was arriving.
 	chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
 
@@ -58,9 +37,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 		throw err;
 	}
 
-	// Write-ahead, turn-less: the record is the only state that moves.
-	// No teacher request runs here. Side exchanges remain pending for the
-	// next budget-checked call, never pre-published into compaction history.
+	// Side exchanges stay pending for the next budget-checked call, never
+	// pre-published into compaction history.
 	stores.chatStore.saveMessages(id, [...chat.messages, ...appends]);
 	emit("record-changed", { chatId: id });
 	return Response.json({ ok: true });

@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { VideoFile, VideoRecord, VideoSettings, VideoSummary, VoiceSummary } from "@/src/core";
 
-/** The video routes, from the browser. */
-
 export const VIDEOS_CHANGED = "jlt:videos-changed";
 export const notifyVideosChanged = () => window.dispatchEvent(new Event(VIDEOS_CHANGED));
 
@@ -32,8 +30,6 @@ export async function uploadVideoFile(file: File): Promise<VideoFile> {
 	form.append("file", file, file.name);
 	return (await json<{ file: VideoFile }>(await fetch("/api/videos/uploads", { method: "POST", body: form }))).file;
 }
-
-// ── cloned voices ──
 
 export const VOICES_CHANGED = "jlt:voices-changed";
 const notifyVoicesChanged = () => window.dispatchEvent(new Event(VOICES_CHANGED));
@@ -89,7 +85,6 @@ export const fileUrl = (id: string, name: string, download = false) => `/api/vid
 
 const busy = (v: VideoRecord | undefined) => v?.status === "writing" || v?.status === "queued" || v?.status === "making";
 
-/** A video, polled every 2 s while it's being made. */
 export function useVideo(id: string, initial?: VideoResponse | null) {
 	const [data, setData] = useState<VideoResponse | null>(initial ?? null);
 	const [missing, setMissing] = useState(initial === null);

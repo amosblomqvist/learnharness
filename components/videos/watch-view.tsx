@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatClock, type VideoRecord } from "@/src/core";
+import { formatClock } from "@/src/core";
 import { buildGraphModel } from "@/components/graph/graph-model";
 import { useGraphSnapshot } from "@/components/graph/use-graph-snapshot";
 import { fieldGroupOf, useFieldTags } from "@/components/graph/use-field-tags";
@@ -15,7 +15,6 @@ import { fileUrl, videoActions, type VideoResponse } from "./video-api";
 const quiet = "rounded-sm border border-border px-3 py-1.5 font-ui text-[13px] text-foreground transition-colors hover:bg-jlt-hover";
 const base = (p?: string) => p?.split("/").at(-1) ?? "";
 
-/** Watch: the player, chapters (the scenes), a transcript that follows along, downloads. */
 export function WatchView({ data }: { data: VideoResponse }) {
 	const v = data.video;
 	const router = useRouter();

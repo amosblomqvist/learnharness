@@ -8,7 +8,6 @@ import { useServerResync } from "@/components/server-events";
 import { formatClock, type VideoSummary } from "@/src/core";
 import { VIDEOS_CHANGED, listVideos, videoActions } from "./video-api";
 
-/** The sidebar's right-hand note for a video. Pure, for tests. */
 export function videoRowMeta(v: Pick<VideoSummary, "status" | "durationSeconds">): string {
 	switch (v.status) {
 		case "writing": return "writing";

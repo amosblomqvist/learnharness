@@ -1,5 +1,4 @@
-/** Server-injected private web transport. The agent layer never imports a
- * filesystem owner or server composition root. Desktop IPC remains separate. */
+// Injected by the server so the agent layer never imports it.
 export type SubscriptionRuntimeChannel = "lh:chatgpt" | "lh:subscriptions";
 export type SubscriptionRuntimePacket = Record<string, unknown>;
 interface Runtime {

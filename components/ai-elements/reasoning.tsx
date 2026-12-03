@@ -62,10 +62,7 @@ export const Reasoning = memo(
     children,
     ...props
   }: ReasoningProps) => {
-    // The row starts at the Agent thinking setting (factory: collapsed)
-    // and never auto-opens on streaming (owner, streaming round
-    // 2026-10-01): an auto-open effect re-fought a manual collapse, so
-    // the block "wasn't collapsible until it finished".
+    // Never auto-open on streaming: it would fight a manual collapse.
     const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
     const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
     const isOpen = open ?? ownOpen;
@@ -79,10 +76,8 @@ export const Reasoning = memo(
     const hasEverStreamedRef = useRef(isStreaming);
     const [hasAutoClosed, setHasAutoClosed] = useState(false);
 
-    // Auto-close when streaming ends (once only, and only if it ever
-    // streamed) tidies a row the learner opened by itself. When every row
-    // of the kind is open, by the setting or a shortcut, closing this one
-    // would leave the chat in mixed states, so it stays open.
+    // Auto-close once when streaming ends, unless every thinking row is set open
+    // (closing just this one would leave mixed states).
     useEffect(() => {
       if (
         !kindOpen("agentThinking", expandByDefault) &&
@@ -134,11 +129,6 @@ export type ReasoningTriggerProps = ComponentProps<
   getThinkingMessage?: (isStreaming: boolean) => ReactNode;
 };
 
-/* The settled label (owner round, 2026-10-05): static "Agent's thinking" —
-   the duration was live-turn state that died on remount anyway ("thought
-   for a few seconds"), bookkeeping for information we knowingly lose. The
-   label pairs with the user's collapsed "Your thinking" rows — one
-   language; motion (spinner + shimmer) stays the working signal. */
 const defaultGetThinkingMessage = (isStreaming: boolean) => {
   if (isStreaming) {
     return <Shimmer duration={1}>Thinking...</Shimmer>;
@@ -158,28 +148,15 @@ export const ReasoningTrigger = memo(
     return (
       <CollapsibleTrigger
         className={cn(
-          /* The heading register (owner round 4, 2026-10-05): the small
-             mono caps of the card eyebrows — matching YOUR THINKING, whose
-             rail offsets it by exactly the one-character difference. */
           "flex w-full items-center gap-2 text-muted-foreground text-xs font-medium uppercase tracking-wide transition-colors hover:text-foreground",
           className
         )}
         {...props}
-        /* FOCUS HYGIENE (owner, keyboard round 2026-10-10): a pointer click
-           on the thinking toggle must not leave focus here — the learner's
-           next Enter submits, it must not re-toggle. Radix composes this
-           with its own toggle handler. */
+        // A clicked toggle must not keep focus, or the next Enter re-toggles instead of submitting.
         onClick={(e) => blurAfterPointerClick(e)}
       >
         {children ?? (
           <>
-            {/* The working-state grammar (owner, streaming round
-                2026-10-01): the Braille spinner replaces the brain icon
-                WHILE STREAMING ONLY — motion is the signal, so a finished
-                row carries no icon at all, just text + chevron. Size:
-                the component default (h-3) — IDENTICAL to the placeholder
-                spinner (owner, 2026-10-02): the handoff between the two
-                states must be visually seamless, one size everywhere. */}
             {isStreaming && <BrailleSpinner label="Thinking" />}
             {getThinkingMessage(isStreaming)}
             <ChevronDownIcon
@@ -200,9 +177,6 @@ export type ReasoningContentProps = ComponentProps<
 > & {
   children: string;
 };
-
-// Shares message.tsx's Streamdown config (math delimiters, dark mermaid,
-// remark-breaks) — reasoning renders the same contract as message text.
 
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => (

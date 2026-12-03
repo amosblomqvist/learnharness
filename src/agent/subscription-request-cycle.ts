@@ -57,9 +57,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  get dispatched(): boolean { return this.anyDispatch; }
  get deniedBeforeDispatch(): boolean { return this.denied !== undefined; }
  get locallyRejected(): boolean { return this.localRejection; }
- /** A local context refusal is not provider admission or an authorization
-  * denial. Restore automatic cargo, retain the SDK error/progress, and end
-  * without the background-denial foreground retry. */
+ // A local context refusal is not an authorization denial, so there is no foreground retry.
  rejectLocalRequest(contextIds: ReadonlySet<string> = new Set()): void {
   this.localRejection = true;
   for (const id of contextIds) this.rejectedContextIds.add(id);

@@ -2,10 +2,8 @@
 
 import { useRef, type MouseEvent, type PointerEvent } from "react";
 
-/** A synthesized click may target the backdrop even when a drag began
- * inside the dialog. Require both endpoints of the same primary gesture.
- * Capture observes inside/portaled interactions even if they stop bubbling;
- * it never prevents their own button, menu, or selection behavior. */
+// A click can land on the backdrop after a drag that began inside the dialog, so require
+// press and release on the backdrop. Capture sees portaled interactions that stop bubbling.
 export function useBackdropDismiss(onDismiss: () => void) {
 	const gesture = useRef<{
 		pointerId: number;
@@ -40,7 +38,6 @@ export function useBackdropDismiss(onDismiss: () => void) {
 			gesture.current = null;
 			if (press?.released && press.backdrop === event.currentTarget &&
 				event.button === 0 && event.target === event.currentTarget) {
-				// This render's callback preserves current busy guards and props.
 				onDismiss();
 			}
 		},

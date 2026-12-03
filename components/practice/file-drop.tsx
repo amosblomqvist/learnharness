@@ -8,7 +8,6 @@ import { uploadPracticeFile } from "./practice-api";
 export const NOTES_ACCEPT = ".pdf,.txt,.md,.markdown,.tex,application/pdf,text/plain,text/markdown";
 export const WORK_ACCEPT = ".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg";
 
-/** Any uploaded file the pickers show (practice files and video sources). */
 type Uploaded = { id: string; name: string; kind: string; pages: number };
 
 export function pagesLabel(f: Pick<Uploaded, "kind" | "pages">): string {
@@ -18,7 +17,6 @@ export function pagesLabel(f: Pick<Uploaded, "kind" | "pages">): string {
 	return `${f.pages} ${f.pages === 1 ? "page" : "pages"}`;
 }
 
-/** One attached file: name, pages, and Remove (or Replace). */
 export function FileRow({ file, onRemove, action = "Remove" }: { file: Uploaded; onRemove?: () => void; action?: string }) {
 	const Icon = file.kind === "image" ? ImageIcon : FileTextIcon;
 	return (
@@ -31,7 +29,6 @@ export function FileRow({ file, onRemove, action = "Remove" }: { file: Uploaded;
 	);
 }
 
-/** Pick, drop or paste files; each is uploaded (staged) as it arrives. */
 export function FileDrop<T extends Uploaded = PracticeFile>({
 	accept,
 	multiple = true,
@@ -44,7 +41,6 @@ export function FileDrop<T extends Uploaded = PracticeFile>({
 	accept: string;
 	multiple?: boolean;
 	onAdded: (file: T) => void;
-	/** Where files go (default: practice uploads). */
 	upload?: (file: File) => Promise<T>;
 	label: React.ReactNode;
 	/** Also take images pasted anywhere on the page. */

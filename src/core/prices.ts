@@ -96,8 +96,7 @@ export function jobCost(job: Pick<JobRecord, "usage">, price: CallPricer): numbe
 	if (usage.calls && usage.calls.length === usage.steps) {
 		return turnCost({ model: usage.model, steps: usage.calls }, price);
 	}
-	// An old one-call job is fully reconstructible from its total. For a
-	// multi-call job, the server resolver decides whether aggregate pricing
-	// is safe for this model (tiered models need the lost per-call sizes).
+	// A one-call job is fully reconstructible from its total. For multi-call
+	// jobs the server decides if aggregate pricing is safe (tiered models need per-call sizes).
 	return price(usage, usage.model);
 }

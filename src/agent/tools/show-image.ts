@@ -5,16 +5,8 @@ import { loadLearnerImage } from "./learner-image.ts";
 import type { ShowImageDetails } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 
-/**
- * show_image (issue #363): put one of the learner's image files into the
- * lesson as-is — the instant, model-free twin of `visual` with an image.
- * Teacher only, always on like the learner-filesystem set.
- *
- * The picture lands in the record only (`details` → the tool part's
- * output → ImageCard). The teacher's result is ONE text line (owner
- * decision): the image is never re-sent on later turns; read is how the
- * teacher looks at it.
- */
+// The picture goes only into `details` for the UI; the model gets one text line, so the image is
+// never re-sent on later turns.
 
 const showImageInput = Type.Object({
 	path: Type.String({ minLength: 1, description: "Path to the learner's image file (relative or absolute)" }),

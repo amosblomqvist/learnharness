@@ -1,28 +1,7 @@
-/**
- * Just Learn Things — the Electron shell (wrapper milestone, 2026-09-17).
- *
- * What this process is and is not:
- *   IS:  a thin launcher + security guard around the app's real server —
- *        `next build`'s standalone server.js (Next 16), spawned as a child
- *        on 127.0.0.1 with the BYOK auth file and the LH_DATA_DIR seam.
- *   NOT: a host for any app logic. Everything — teacher turns, extraction,
- *        the graph — runs in the Next server, unchanged.
- *
- * Pattern (fact-checked 2026-09-17 against current Electron 44 / Next 16
- * docs — see .memory release-strategy + electron-wrapper notes):
- *   - spawn via process.execPath + ELECTRON_RUN_AS_NODE=1 (Electron's
- *     bundled Node 24; the runAsNode fuse must stay enabled);
- *   - the server dir ships UNPACKED via extraResources (asar archives are
- *     read-only and native .node/dylib can't dlopen from one);
- *   - all mutable state under userData (never inside the .app bundle —
- *     translocated apps are read-only);
- *   - keys ride the child's ENV, never argv; auth.json (BYOK) is a flat
- *     {VAR: value} JSON map, plaintext, mode 0600 — server-managed since
- *     the auth-keys wave (2026-09-19): the child reads/writes it DIRECTLY
- *     (LH_AUTH_FILE below) and reflects values into its own env. The old
- *     spawn-time env injection retired with that wave — a copy made here
- *     would shadow every settings-page key change until restart.
- */
+// No app logic lives here: this spawns the Next standalone server on 127.0.0.1
+// and guards the window. The child runs under ELECTRON_RUN_AS_NODE, so the
+// runAsNode fuse must stay enabled. The server ships unpacked because native
+// modules can't dlopen from an asar; all mutable state lives in userData.
 
 const { app, BrowserWindow, Menu, ipcMain, session, shell, dialog } = require("electron");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
@@ -39,46 +18,24 @@ const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
 
-// Mirrors SIDEBAR_AUTOCLOSE in components/sidebar.tsx — keep in sync (the
-// renderer owns the number; this is the IPC widen target).
-const SIDEBAR_AUTOCLOSE = 928;
-
 const PRODUCT_NAME = "Just Learn Things";
 
-// APP NAME → userData: the Application Support dir is exactly
-// "Just Learn Things" in dev AND packaged, fully separate from LearnHarness. Packaged Electron would
-// otherwise derive it from package.json "name" (now lowercase
-// "learnharness"), and productName metadata alone doesn't reach app.name.
-// Must run before the LH_DEV_URL suffix below — dev becomes
-// "Just Learn Things-dev".
+// Names the userData dir; packaged Electron would otherwise use package.json
+// "name". Must run before the LH_DEV_URL "-dev" suffix below.
 app.setName(PRODUCT_NAME);
 const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
-/** The packaged standalone server (extraResources → Resources/server).
- *  In dev LH_DEV_URL short-circuits everything: no spawn, no packaging —
- *  the window points at the running `next dev` server (full HMR). */
 function serverEntry() {
-	// extraResources ships the whole .next payload under server/standalone/
-	// (copied from .next with an explicit filter — see electron-builder.yml).
 	return path.join(process.resourcesPath, "server", "standalone", "server.js");
 }
 
-// ─── Single instance: two instances would fight over the data dir ─────────
-// ─── Browser-service helper (Wave E stage 3, owner 2026-10-10) ────────
-// The render engines for agent jobs: PDFs and SVGs rasterize natively
-// (pdfjs+Skia, resvg — no browser); DEMOS execute JS and need one. The
-// app's own Chromium serves that via this helper — the server spawns
-//   <this binary> --browser-service
-// and connects over CDP (system Chrome stays the fallback). Handshake:
-// the helper prints "BROWSER_SERVICE_CDP <port>" on stdout once the CDP
-// endpoint listens. Lifetime: parent IPC disconnect/death = quit.
-// MUST run before the single-instance lock — a helper is a second
-// instance of this very binary, and before the LH_DEV_URL redirect — the
-// helper owns no user data at all.
+// The server spawns this binary with --browser-service to drive demos over CDP;
+// it prints "BROWSER_SERVICE_CDP <port>" once ready and quits when the parent
+// IPC disconnects. A helper is a second instance of this binary, so it must
+// branch off before the single-instance lock.
 if (process.argv.includes("--browser-service")) {
 	const { waitForBrowserService } = require("./browser-service-readiness.cjs");
-	// Own the helper's entire startup lifetime, including the readiness wait.
 	const lifetime = new AbortController();
 	const parentClosed = () => {
 		lifetime.abort(new Error("browser-service parent IPC disconnected"));
@@ -99,8 +56,7 @@ if (process.argv.includes("--browser-service")) {
 			// platform (no window-all-closed handler is installed here).
 			const win = new BrowserWindow({ show: false });
 			await win.loadURL("about:blank");
-			// Window load is not a DevTools HTTP readiness barrier. Confirm the
-			// endpoint before both production and smoke clients see the handshake.
+			// Window load doesn't mean the DevTools endpoint answers yet.
 			await waitForBrowserService(port, { signal: lifetime.signal });
 			if (!lifetime.signal.aborted) console.log(`BROWSER_SERVICE_CDP ${port}`);
 		} catch (err) {
@@ -110,17 +66,12 @@ if (process.argv.includes("--browser-service")) {
 		}
 	})();
 } else {
-	// Dev shell (LH_DEV_URL) runs BESIDE the packaged app, not instead of it:
-	// its own userData so (a) the single-instance lock — checked below — doesn't
-	// silently kill it, and (b) it never reads/writes the real app's
-	// localStorage, auth.json, or logs. Must run before the lock check.
+	// The dev shell gets its own userData so it runs beside the packaged app
+	// without hitting its lock or touching its data. Must run before the lock.
 	if (process.env.LH_DEV_URL) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
 
-	// The whole normal boot — lock included — lives in this else: a helper is
-	// a SECOND instance of this very binary on purpose (the running app owns
-	// the lock), so it must never reach this check.
 	if (!app.requestSingleInstanceLock()) {
 		app.quit();
 	} else {
@@ -145,9 +96,7 @@ let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
 
-// A GUI shell must never die to a stray exception (EPIPE dialogs, a race
-// in an event handler): the window + child server are the product, and
-// anything main-side is recoverable by logging it. Log-and-continue.
+// The shell must not die to a stray main-side exception (EPIPE, handler races).
 process.on("uncaughtException", (err) => {
 	try {
 		log(`uncaught: ${err?.stack ?? err}`);
@@ -156,9 +105,6 @@ process.on("uncaughtException", (err) => {
 	}
 });
 
-/** A free TCP port (listen(0) → the kernel assigns one). The close→spawn
- *  race is theoretical; localhost ports are rarely contended, and a failed
- *  spawn surfaces in the health check with the child's stderr in the log. */
 function freePort() {
 	return new Promise((resolve, reject) => {
 		const srv = net.createServer();
@@ -170,26 +116,14 @@ function freePort() {
 	});
 }
 
-/** BYOK keys: auth.json in userData, flat {VAR: value} map, 0600 —
- *  SERVER-MANAGED since the auth-keys wave (2026-09-19). This shell no
- *  longer reads or injects it: the child gets LH_AUTH_FILE below and does
- *  its own read/reflect/write, so a key saved in the settings page takes
- *  effect on the next model call — no restart. Real environment variables
- *  still win over the file inside the child (its documented rule). */
-
 function log(line) {
 	const stamp = new Date().toISOString();
-	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
-	// app launched with a consumer-owned pipe (a launcher that exits, a
-	// piped run) must not die on its next log line when the pipe breaks.
-	// The file below stays the durable channel.
+	// stdout may be a broken pipe once the launcher exits; don't die on it.
 	try {
 		console.log(`[lh ${stamp}] ${line}`);
 	} catch {
 		/* stdout gone — userData/logs/main.log still carries it */
 	}
-	// Belt and braces: also append to userData/logs so a misbehaving child
-	// can be diagnosed after the window is gone. Best effort only.
 	try {
 		const dir = path.join(app.getPath("userData"), "logs");
 		fs.mkdirSync(dir, { recursive: true });
@@ -218,9 +152,8 @@ function startServer(port) {
 					HOSTNAME: "127.0.0.1", // the server defaults to 0.0.0.0 — never
 					LH_DATA_DIR: DATA_DIR(),
 					LH_RUNTIME_DIR: path.join(app.getPath("userData"), "runtime"),
-					// The auth/keys store — the child reads AND writes this file itself
-					// (no env injection anymore: a spawn-time copy would shadow every
-					// settings-page key change until restart; env wins over file).
+					// Pass the path, not the keys: a spawn-time copy would shadow key changes
+					// made in settings until restart.
 					LH_AUTH_FILE: AUTH_FILE(),
 					LH_DESKTOP_SERVER: "1",
 					LH_DESKTOP_API_SECRET: desktopAPISecret,
@@ -248,7 +181,7 @@ function startServer(port) {
 	});
 }
 
-/** No "ready" event exists — poll until the server answers (docs-confirmed). */
+// The standalone server has no ready event, so poll.
 function waitUntilUp(url, tries = 150) {
 	return new Promise((resolve, reject) => {
 		const attempt = (n) => {
@@ -281,10 +214,8 @@ function killServer() {
 	}, 3000);
 }
 
-/** Links leaving the app window may open only in a browser or mail client:
- *  the same schemes chat markdown makes clickable. Other schemes (smb:,
- *  file:, search-ms:, any app's custom handler) are dropped, and only the
- *  scheme is logged. */
+// Only browser and mail schemes may open externally (not smb:, file:, custom
+// handlers). Log only the scheme.
 const EXTERNAL_LINK_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 function openExternalLink(target) {
 	let scheme = "unparseable";
@@ -298,38 +229,20 @@ function openExternalLink(target) {
 	log(`external link blocked (scheme ${scheme.slice(0, 40)})`);
 }
 
-/** Security posture (all defaults asserted explicitly; the guards are the
- *  checklist's own recommendations for localhost-app shells):
- *  - deny-by-default permission handler allowing only our loopback origin
- *    (groundwork for the mic/STT milestone — Electron auto-approves by
- *    default, we do not);
- *  - will-navigate pinned to the app origin; window.open always denied —
- *    external links go to the real browser via shell.openExternal, for
- *    http, https and mailto only (openExternalLink). */
 function createWindow(url) {
 	const win = new BrowserWindow({
 		width: 1440,
 		height: 900,
 		title: PRODUCT_NAME,
-		// Merged chrome (owner, 2026-09-17): the system title bar is gone;
-		// the app's own 60px header bands ARE the title bar. The traffic
-		// lights float over the sidebar's LH wordmark band, vertically
-		// Aligned to the PHASE PILL's drawn box, not the band's geometric
-		// center (owner ask, 2026-09-17): macOS centers each 12px circle at
-		// y+6.75, and the pill box center measures 29.25 in the running app
-		// (band 0–59.5, pill box 19–39.5) — y 22.5 lands the circles at
-		// 29.25, exactly on the pill. Wordmark gutter: components/sidebar.tsx.
-		// Dragging comes from the renderer's .lh-drag bands (app/globals.css).
+		// The app's 60px header bands are the title bar; y 22.5 centers the lights
+		// on the header controls rather than the band.
 		...(process.platform === "darwin"
 			? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22.5 } }
 			: {
 				titleBarStyle: "hidden",
-				// Native min/max/close on the right, at the OS's compact default
-				// height. Do not force the zoom-invariant native overlay to match
-				// the renderer's 60 CSS px bar: zooming out would cover its border.
-				// The renderer reserves the actual width via env(titlebar-area-*).
+				// Don't size the overlay to the 60px bar: it doesn't zoom, so zooming out
+				// would cover the bar's border.
 				titleBarOverlay: { color: "#2b2622", symbolColor: "#e5e5e5" },
-				// Keep the custom bar alone; Alt reveals the native menu.
 				autoHideMenuBar: true,
 			}),
 		webPreferences: {
@@ -339,22 +252,9 @@ function createWindow(url) {
 			...(process.env.LH_DEV_URL ? { additionalArguments: ["--lh-web-subscriptions"] } : {}),
 			preload: path.join(__dirname, "preload.cjs"),
 		},
-		// Live-resize + first-paint flash (owner, 2026-09-17): during a resize
-		// the native window surface changes size before Chromium's compositor
-		// has a frame at the new size, and the gap shows the window's NATIVE
-		// background — Electron's default is white, glaring on a dark app.
-		// The app's background (app/globals.css --background) fills the lag
-		// instead. `show: false` + ready-to-show is the same treatment
-		// for first paint: the window appears only once the page has
-		// actually rendered.
+		// Matches --background so live resize and first paint don't flash white.
 		backgroundColor: "#2b2622",
 		show: false,
-		// Narrow-window behavior (owner, 2026-09-17): 640px is the floor —
-		// below it even a wrapped chrome row gets cramped and the chat header
-		// (lights gutter 92 + toggle + title) runs out of room. The sidebar
-		// auto-closes below 928 = 640 + 288 (sidebar) in the renderer
-		// (components/sidebar.tsx, SIDEBAR_AUTOCLOSE); its "lh:expand-window"
-		// IPC widens the window back to that threshold.
 		minWidth: 640,
 		minHeight: 600,
 	});
@@ -362,14 +262,8 @@ function createWindow(url) {
 	trustedAppWindows.add(win);
 	win.once("closed", () => trustedAppWindows.delete(win));
 	const allowedOrigin = () => new URL(url).origin;
-	// Deny-by-default; the ONLY grants are media (mic/STT groundwork) and
-	// clipboard-sanitized-write — the copy affordances in the transcript
-	// (md-blocks copy corners) call navigator.clipboard.writeText(), which
-	// Chromium only honors with that permission (chrome-melt tweaks wave,
-	// 2026-09-19; before this grant every copy silently rejected). Still
-	// loopback-origin only — Electron's default is auto-approve-everything,
-	// and we do not ship that.
-	// "local-fonts": the appearance section's reading-font picker (2026-09-26).
+	// Electron approves every permission by default. clipboard-sanitized-write is
+	// needed for navigator.clipboard.writeText; local-fonts for the font picker.
 	const allowedPermissions = new Set(["media", "clipboard-sanitized-write", "local-fonts"]);
 	const fromOwnOrigin = (origin, permission) =>
 		origin === allowedOrigin() && allowedPermissions.has(permission);
@@ -393,11 +287,8 @@ function createWindow(url) {
 	});
 
 	void win.loadURL(url);
-	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
-	// renderer's --lh-zoom must never go stale. The fallback catcher below
-	// covers ⌘= / layout variants the menu's ⌘Plus may not claim — menu-
-	// claimed keys never reach before-input-event, so exactly one of the
-	// two applies any given zoom keypress.
+	// Resend the factor on every load. The key handler catches ⌘= and layout
+	// variants the menu's ⌘Plus misses; menu-claimed keys never reach it.
 	win.webContents.on("did-finish-load", () => {
 		win.webContents.send("lh:zoom", win.webContents.getZoomFactor());
 	});
@@ -414,21 +305,9 @@ function createWindow(url) {
 	return win;
 }
 
-/* ── Zoom (owner round 7, 2026-10-05): ⌘±/⌘0 as an OWNED ladder ──────────
- * The stock zoomIn/zoomOut roles change zoomLevel silently — the renderer
- * never learns the factor, and the native traffic lights (physical-fixed,
- * hiddenInset) drift out of relation to the scaled chrome: the graph
- * button rides away from them zoomed in, content slides under them
- * zoomed out. Here zoom is explicit: a factor ladder, applied through
- * setZoomFactor, and broadcast to the renderer ("lh:zoom" — it publishes
- * --lh-zoom so gutter lengths can divide by it and stay PHYSICAL-
- * constant). The traffic lights themselves stay at their construction
- * position ({x:16, y:22.5} — Electron 44 has NO runtime setter, only
- * the BrowserWindow option), which is HIG-correct anyway: native lights
- * hug the window corner while the web chrome compensates around them.
- * Vertical note: at large factors the taller bands' content centers
- * drift below the fixed lights — accepted (the alternative, moving the
- * lights, is impossible without rebuilding the window). */
+// Zoom is handled here instead of by the stock roles, which change it silently:
+// the renderer needs the factor to keep its gutters clear of the traffic
+// lights, which never move.
 const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
 function zoomStep(win, dir) {
@@ -441,13 +320,12 @@ function zoomStep(win, dir) {
 }
 
 function applyZoom(win, factor) {
-	factor = Math.min(2, Math.max(0.75, factor)); // ladder clamps; ⌘0 = 1
+	factor = Math.min(2, Math.max(0.75, factor));
 	win.webContents.setZoomFactor(factor);
 	win.webContents.send("lh:zoom", factor);
 }
 
-/** macOS needs an application menu with the Edit roles — without one,
- *  Cmd+C/V/A do nothing in the renderer. Everything else stays minimal. */
+// Without the Edit roles, Cmd+C/V/A do nothing in the renderer on macOS.
 function installMenu() {
 	const template = [
 		{
@@ -467,10 +345,6 @@ function installMenu() {
 				{ role: "reload" },
 				{ role: "toggleDevTools" },
 				{ type: "separator" },
-				// OWNED zoom (see applyZoom): the roles change zoomLevel
-				// silently; these broadcast the factor and re-seat the
-				// traffic lights. The renderer's --lh-zoom depends on
-				// hearing every change.
 				{
 					label: "Actual Size",
 					accelerator: "CommandOrControl+0",
@@ -499,20 +373,15 @@ async function main() {
 	app.on("window-all-closed", () => {
 		chatgpt?.pause();
 		subscriptions?.pause();
-		// macOS convention: the app stays resident, reactivated from the Dock.
 		if (process.platform !== "darwin") app.quit();
 	});
 
-	// The child must not outlive us — cover every quit path.
 	app.on("before-quit", killServer);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
 	await app.whenReady();
 
-	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
-	// spawn, no packaging, full HMR. The rest of this shell still applies
-	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
 	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
 	if (!devUrl) {
@@ -596,19 +465,13 @@ async function main() {
 
 	installMenu();
 
-	// Sidebar-at-narrow-window (owner, 2026-09-17): the renderer auto-closes
-	// the sidebar below SIDEBAR_AUTOCLOSE (928px); opening it again at that
-	// width asks the window to widen instead — the layout never has to
-	// accommodate a narrow window + open sidebar. Top-left stays fixed, the
-	// window grows right. No-op when already wide.
-	// The renderer's first paint can race did-finish-load — it asks for
-	// the current factor itself (mirrors "lh:zoom" pushes).
+	// The renderer's first paint can race did-finish-load, so it can also ask.
 	ipcMain.handle("lh:zoom:get", (event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
-	ipcMain.on("lh:expand-window", (event) => {
+	ipcMain.on("lh:expand-window", (event, target) => {
+		if (typeof target !== "number" || !Number.isFinite(target) || target <= 0) return;
 		const win = BrowserWindow.fromWebContents(event.sender);
 		if (!win) return;
 		const { x, y, width, height } = win.getBounds();
-		const target = SIDEBAR_AUTOCLOSE;
 		if (width < target) win.setBounds({ x, y, width: target, height });
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };

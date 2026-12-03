@@ -7,6 +7,5 @@ export interface ClaudeCodeStatus {
 	minimumVersion: string;
 }
 
-// --permission-prompts none was added in 2.1.259. This is not an official
-// minimum-version/stability contract for claudecode/toolUseId; admission fails closed.
+// --permission-prompts none was added in 2.1.259. Not an official stability guarantee, so admission fails closed.
 export const CLAUDE_CODE_MINIMUM_VERSION = "2.1.259";

@@ -1,58 +1,6 @@
 "use client";
 
-/**
- * THE CHAIN TABLE (chains overlay; owner refinements round 2, 2026-09-29):
- * every reasoning chain of the graph in one FULL-BLEED surface — the blur
- * + translucent background IS the surface, no inner card. The top bar is
- * THE shared TopBar (standardization ruling: one element, every surface —
- * h-15, lh-drag with carve-outs, select-none, sidebar reopen, traffic-
- * light gutter; born from this overlay's hand-rolled bar breaking every
- * rule at once). The overlay (z-40) covers home's floating header while
- * open, so the TopBar's own SidebarToggle is the reopen path.
- *
- * HIERARCHY (three levels, one click each): CLUSTER (the birth session —
- * a chat or a notes file; a chain lives where its CONCLUSION was born,
- * owner ruling) → REASONING CHAIN → PROPOSITION STATEMENTS. Expanding a
- * chain reveals its members' statement text directly — names live in the
- * chain line, never twice; a singleton reveals its one statement in one
- * click. Everything starts collapsed. PROMINENT indentation carries the
- * structure (owner ruling: chains deep under folders, statements deeper)
- * — the ONLY lines are the horizontal separators between cluster groups
- * (vertical column hairlines removed with them, owner ruling: "anything
- * else is better without them").
- *
- * THE CHAIN LINE: every proposition name is a faint-outlined CHIP
- * with the LOGIC as the connectives (owner rulings, 2026-09-30):
- * premises join with the LaTeX LAND (∧) and the conclusion separates
- * by the LaTeX IMPLICATION (⟹) — `A ∧ B ⟹ C`, never the misleading
- * `A → B → C`. The glyphs are REAL KaTeX renders (components/
- * latex-glyph.tsx — the app's math engine, never SVGs), PROMINENT in
- * the theme foreground (white), not dim gray. A lonely chip (no
- * premises) carries no glyph — it reads as a standalone proposition;
- * "(no premises)" survives only as the row's aria-label.
- *
- * SORTING: all three columns sortable (owner ruling — "consistency is
- * key"): Name (A→Z), Props (largest-first), Created (newest-first);
- * click toggles asc/desc; a SMALL chevron marks the active header. Sort
- * orders cluster rows AND chains within.
- *
- * SELECTION never shifts layout (owner ruling): a floating bottom bar —
- * the Google-Photos pattern — appears only when something is selected,
- * showing the agents' ACTUAL input (chainsForSelection over the flat
- * node-id selection: a premise without its conclusion counts as the
- * singleton it becomes) + Clear. DELETE (owner,
- * 2026-09-29 night: "this is really the view deletion should be done
- * in") rides the same bar FENCED at the right end — divider + the
- * destructive red pair — and opens the SAME full-death confirm dialog
- * the canvas uses (multi-selections list their names + the unioned
- * impact); this ends the overlay's read-only stance: it is the graph's
- * MANAGEMENT surface now. The fuzzy
- * search (names, aliases, statements) filters chains grouped +
- * auto-expanded under their clusters (non-matching clusters hide; the
- * collapsed view returns on clear).
- *
- * Read-only toward the graph.
- */
+// A chain is grouped under the session where its conclusion was born.
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -62,7 +10,6 @@ import {
 	BookOpenIcon,
 	FolderPlusIcon,
 	Trash2Icon,
-	ListTreeIcon,
 	XIcon,
 } from "lucide-react";
 import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
@@ -78,16 +25,13 @@ import { LatexGlyph } from "@/components/latex-glyph";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { TreeCell, TreeCheckbox, TreeDisclosure, TreeGuide, TreeHeader, TreeSelectionSpacer, TreeSeparator, treeBranchLayout, treeColumnLayout, treeRowLayout } from "./tree-presentation";
 
-/** The sortable columns (owner ruling: all three — consistency). */
 export type ChainSortCol = "name" | "props" | "created";
 export interface ChainSort {
 	col: ChainSortCol;
-	/** 1 = ascending (A→Z, oldest-first, smallest-first), -1 = descending. */
+	// 1 = ascending (A→Z, oldest-first, smallest-first).
 	dir: 1 | -1;
 }
 
-/** A cluster's chains share the conclusion's birth (owner ruling). This
- *  record is assembled per render from the visible chains. */
 interface ClusterGroup {
 	key: string;
 	birth: string | null;
@@ -98,9 +42,6 @@ interface ClusterGroup {
 	newestCreatedAt: string;
 }
 
-/** The table's pure body — exported for SSR pins (the render-suite
- *  discipline). All state (query, sort, selection, expansion) arrives
- *  via props; the overlay wrapper below owns it. */
 export function ChainTableBody({
 	nodes,
 	chains: storedChains,
@@ -153,16 +94,12 @@ export function ChainTableBody({
 	expandedChains: ReadonlySet<string>;
 	onToggleCluster: (key: string) => void;
 	onToggleChain: (id: string) => void;
-	/** Selection is ALWAYS a flat node-id set — cluster, chain, and single
-	 *  proposition checks all reduce to this. */
+	// Cluster, chain and proposition checks all reduce to a flat node-id set.
 	onToggleNodes: (ids: string[], next: boolean) => void;
 	onClear: () => void;
-	/** Opens the full-death confirm dialog (owner, 2026-09-29 night). */
 	onDelete: () => void;
 	onClose: () => void;
-	/** PRACTICE SELECT (2026-10-04): the floating bar's confirm becomes
-	 *  "Practice these" — no delete fence; the caller owns what the
-	 *  selection becomes. */
+	// The floating bar confirms a selection instead of offering delete.
 	selectMode?: boolean;
 	onSelect?: () => void;
 }) {
@@ -170,8 +107,7 @@ export function ChainTableBody({
 	const tableRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const navigation = useChainNavigation(tableRef, searchRef, keyboardActive);
-	// Searches still expand sources/folders by default, but explicit keyboard
-	// or pointer collapses remain effective until the search changes.
+	// A search expands everything, but manual collapses hold until the query changes.
 	const [searchFolds, setSearchFolds] = useState({ query, ids: new Set<string>() });
 	useEffect(() => { setSearchFolds({ query, ids: new Set() }); }, [query]);
 	const foldedClusters = searchFolds.query === query ? searchFolds.ids : new Set<string>();
@@ -191,8 +127,7 @@ export function ChainTableBody({
 		sourceRecords.get(birth)?.label ?? sessions[birth] ?? (fileSources[birth] === undefined ? null : sourceFileLabel(fileSources[birth])), query),
 	[directory, sourceRecords, sessions, fileSources, query]);
 	const chains = useMemo(() => chainsForSelection(nodes, storedChains), [nodes, storedChains]);
-	// Filter source groups, not global nodes: shared premises remain visible
-	// in teaching/notes groups. Keep the graph-wide header and pick set intact.
+	// Filter source groups, not nodes, so shared premises stay visible in other groups.
 	const sourceChains = useMemo(() => chains.filter((chain) =>
 		!hiddenSourceIds.has(byId.get(chain.conclusion)?.provenance[0]?.chatId ?? "")), [chains, byId, hiddenSourceIds]);
 	const searching = query.trim() !== "";
@@ -208,8 +143,6 @@ export function ChainTableBody({
 		return membership;
 	}, [sourceChains, byId]);
 
-	// The fuzzy filter: a chain is visible when ANY member matches on
-	// name, aliases, or statement; chains rank by best member score.
 	const visibleChains = useMemo(() => {
 		if (!searching) return sourceChains;
 		const scored = sourceChains
@@ -231,11 +164,8 @@ export function ChainTableBody({
 			.map(({ chain }) => chain);
 	}, [sourceChains, byId, query, searching, matchesSource]);
 
-	// Group the visible chains by their CONCLUSION's birth (owner ruling).
-	// Unlabeled births (provenance gone / never named) form one honest
-	// muted group, sorted last under name-sort.
+	// Births with no provenance form one group, sorted last by name.
 	const groups = useMemo(() => {
-		// Session kinds must arrive before provenance-only source rows can render.
 		if (sourceInventoryPending) return [];
 		const map = new Map<string, ClusterGroup>();
 		for (const source of directory?.sources ?? []) {
@@ -267,10 +197,8 @@ export function ChainTableBody({
 		// Existing graph groups retain their newest-member date. Inventory-only
 		// rows fall back to record dates; a re-import must not redraft old dates.
 		for (const group of list) if (!group.newestCreatedAt && group.birth) group.newestCreatedAt = sourceRecords.get(group.birth)?.createdAt ?? "";
-		// Sort law (owner ruling: all three columns sortable — consistency):
-		// the active column orders BOTH cluster rows and chains within; name
-		// is the universal tiebreak (asc). Unlabeled clusters sort last under
-		// name-sort (￿ sentinel).
+		// The active column orders both cluster rows and the chains within; name is the tiebreak.
+		// Unlabeled clusters sort last by name (￿ sentinel).
 		const nameKey = (g: ClusterGroup) => g.label ?? "\uffff";
 		const cmpName = (a: ClusterGroup, b: ClusterGroup) => collator.compare(nameKey(a), nameKey(b)) * (sort.col === "name" ? sort.dir : 1);
 		const cmpProps = (a: ClusterGroup, b: ClusterGroup) =>
@@ -296,7 +224,6 @@ export function ChainTableBody({
 		return list;
 	}, [visibleChains, byId, sessions, fileSources, sort, directory, sourceRecords, searching, matchesSource, sourceInventoryPending]);
 
-	// The derived shape under the floating bar (the agents' ACTUAL input).
 	const derived = useMemo(() => {
 		const selectedNodes = [...selection].map((id) => byId.get(id)).filter((n): n is GraphNode => n !== undefined);
 		return chainsForSelection(selectedNodes, storedChains);
@@ -310,13 +237,7 @@ export function ChainTableBody({
 
 	return (
 		<div ref={tableRef} tabIndex={-1} data-testid="chain-table" className="relative flex h-full min-h-0 flex-col outline-none [&_[data-chain-nav-active=true]]:bg-accent/50 [&_[data-chain-nav-row]]:outline-none [&_[data-chain-nav-row]]:scroll-mt-8 [&_[data-chain-nav-row]]:scroll-mb-16">
-			{/* THE shared top bar (standardization ruling): drag mechanics,
-			    sidebar reopen, traffic-light gutter — the same element as every
-			    chat surface. NO TITLE (owner round 11, 2026-10-05): the serif
-			    title register is RESERVED — it always names a session; the
-			    chain table names nothing, so its bar carries counts + search +
-			    close only. Search + close carve out with lh-no-drag (the mask
-			    law: later in the DOM). */}
+			{/* No title: the serif title always names a session. Search and close carve out with lh-no-drag. */}
 			<TopBar sidebarToggle={!pickerChrome}>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
 					{chains.length} {chains.length === 1 ? "chain" : "chains"} · {nodes.length} {nodes.length === 1 ? "node" : "nodes"}
@@ -345,15 +266,7 @@ export function ChainTableBody({
 				</button>
 			</TopBar>
 
-			{/* The list: NO per-row lines (owner ruling) — the ONLY horizontal
-			    separators sit between cluster groups; the ALIGNMENT STAIRCASE
-			    carries the hierarchy (owner round 4, "double the indentation":
-			    two-column steps — chains pl-12 aligned with the folder icon,
-			    statements pl-21 where a chain icon would sit).
-			    All three columns sort, small chevron on active. */}
 			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-				{/* The TOP rule (owner round 5: the table is framed — a line under
-			    the header, a line under the last group, lines between groups). */}
 				<TreeHeader sticky>
 					<button
 						type="button"
@@ -409,22 +322,14 @@ export function ChainTableBody({
 						<div
 							key={group.key}
 							data-testid={`cluster-group-${group.key}`}
-							// The horizontal rules (owner rulings, rounds 2 + 5): between
-							// cluster groups AND under the last one — the table is framed
-							// top (header) and bottom. Never on individual rows.
+							// Rules only between cluster groups and under the last one, never on individual rows.
 							{...treeBranchLayout({ depth, className: "border-b border-transparent", style: { marginLeft: depth * 36 } })}
 						>
-							{/* The TREE THREAD (owner rounds 5–6): a vertical guide at the
-							    expander arrow's column (center 37px: pl-3 + checkbox 14 +
-							    gap 4 + half the 14px expander), BRACKETED by checkbox
-							    bottom edges — it starts at the cluster row's own checkbox
-							    bottom (top-[23px], leaving the arrow's stroke a visible
-							    gap, live-measured) and terminates exactly at the LAST
-							    checkbox bottom (bottom-[8px] = 9px from the border box minus the 1px group rule, measured). */}
+							{/* The guide runs from this row's checkbox bottom (top-[23px]) to the last checkbox bottom
+							    (bottom-[8px]: 9px from the border box minus the 1px group rule), measured live. */}
 							{open && group.chains.length > 0 && (
 								<TreeGuide selectionColumn depth={0} data-testid={`cluster-thread-${group.key}`} />
 							)}
-							{/* The cluster row: birth-session group header. */}
 							<SourceDragRow {...chainRow(["source", group.key], depth, open)} kind="source" id={group.key} name={group.label ?? "unlabeled"} enabled={Boolean(onOrganizationChange && group.birth)} {...treeRowLayout()}>
 								<RowCheckbox
 									disabled={selectMode ? group.nodeIds.length === 0 : !directory?.sources.some((s) => s.id === group.birth)}
@@ -451,9 +356,6 @@ export function ChainTableBody({
 								</TreeCell>
 							</SourceDragRow>
 
-							{/* The chain rows — clearly indented under the folder
-							    (owner ruling); visible only when the cluster is open
-							    (searching auto-expands). */}
 							{open &&
 								group.chains.map((chain) => {
 									const memberIds = [...chain.premises, chain.conclusion];
@@ -461,11 +363,7 @@ export function ChainTableBody({
 									const selectedInChain = memberIds.filter((id) => selection.has(id)).length;
 									return (
 										<div key={chain.id} data-testid={`chain-block-${chain.id}`} {...treeBranchLayout()}>
-												{/* The chain's own thread (owner rounds 5–6): the same
-												    bracket law one level down — at the chain arrow's column
-												    (center 73px), from the chain row's checkbox bottom
-												    (top-[22px]) to the LAST statement row's checkbox bottom
-												    (bottom-[8px]) — live-measured anchors. */}
+												{/* Same guide one level down: top-[22px] to the last statement row's checkbox bottom (bottom-[8px]). */}
 												{chainOpen && memberIds.length > 0 && (
 													<TreeGuide selectionColumn depth={1} variant="compact" data-testid={`chain-thread-${chain.id}`} />
 												)}
@@ -483,16 +381,8 @@ export function ChainTableBody({
 													label={`Select chain ${nameOf(chain.conclusion)}`}
 												/> : <TreeSelectionSpacer />}
 												<Expander open={chainOpen} onClick={() => onToggleChain(chain.id)} testid={`chain-toggle-${chain.id}`} label={`Expand chain ${nameOf(chain.conclusion)}`} />
-												{/* The chain line: proposition names as faint-outlined
-												    chips. THE LOGIC IS THE PAYLOAD (owner rulings,
-												    2026-09-30): premises join with the LaTeX LAND (∧),
-												    the conclusion separates by the LaTeX IMPLICATION
-												    (⟹) — `A ∧ B ⟹ C`, never the misleading `A → B →
-												    C` — the glyphs render through KaTeX (the app's
-												    math engine), PROMINENT in the theme foreground
-												    (white), not the old dim gray. A lonely chip reads
-												    as a standalone proposition (no glyphs at all);
-												    the row's aria-label keeps the plain-text form. */}
+												{/* Premises join with ∧ and the conclusion follows ⟹ (`A ∧ B ⟹ C`, never the misleading `A → B → C`).
+												    A lone chip is a standalone proposition. The aria-label keeps the plain-text form. */}
 												<span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0.5 gap-y-1 text-[13px] leading-tight">
 													{memberIds.map((id, i) => {
 														const isConclusion = i === memberIds.length - 1;
@@ -529,11 +419,6 @@ export function ChainTableBody({
 												</TreeCell>
 											</div>
 
-											{/* The propositions — their STATEMENT text directly (owner
-											    ruling: names live in the line; a singleton reveals its
-											    one statement in one click). PLAIN rows: the derivation
-											    is already encoded in the chain line — no conclusion
-											    marker down here. Deepest indent. */}
 											{chainOpen &&
 												memberIds.map((id) => {
 													const node = byId.get(id);
@@ -572,9 +457,6 @@ export function ChainTableBody({
 				}} />
 			</div>
 
-			{/* The floating selection bar (owner ruling: never shifts layout —
-			    the Google-Photos pattern). Appears only when something is
-			    selected; floats over the table's bottom edge. */}
 			{(selectMode ? selection.size > 0 : selectedSources.size > 0 || fullySelectedFolders.size > 0) && (
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-4">
 					<div
@@ -605,10 +487,6 @@ export function ChainTableBody({
 							</button>
 						) : (
 							<>
-							{/* The danger fence (owner ruling): a divider quarantines
-								    the destructive action at the bar's right end — the
-								    safe actions and the kill switch never blend. The
-								    full-death confirm dialog catches the misclick. */}
 							<span data-testid="chain-danger-divider" aria-hidden="true" className="h-4 w-px bg-border/70" />
 							<button
 								type="button"
@@ -629,14 +507,11 @@ export function ChainTableBody({
 	);
 }
 
-/** The rotating chevron — collapsed points right, expanded rotates down
- *  (owner ruling: the affordance must read on every expandable row). */
 function Expander({ open, onClick, testid, label }: { open: boolean; onClick: () => void; testid: string; label: string }) {
 	return <TreeDisclosure open={open} onClick={onClick} data-testid={testid} aria-label={label} />;
 }
 
-/** The checkbox — checked/indeterminate (partial chains/clusters); DOM
- *  property set via ref (React does not expose `indeterminate`). */
+/** `indeterminate` is set via ref: React doesn't expose it. */
 function RowCheckbox({
 	checked,
 	disabled = false,
@@ -658,11 +533,7 @@ function RowCheckbox({
 	);
 }
 
-/** The graph view's overlay wrapper: owns query + sort + selection +
- *  expansion; mounts ABSOLUTE INSIDE the
- *  graph area, full-bleed (owner ruling: the translucent blurred surface
- *  IS the overlay — no inner card). Esc + the top-bar X dismiss (there
- *  is no backdrop margin to click anymore). Read-only toward the graph. */
+/** Mounts absolute inside the graph area. Read-only toward the graph. */
 export function ChainTableOverlay({
 	open,
 	nodes,
@@ -670,12 +541,8 @@ export function ChainTableOverlay({
 	sessions,
 	fileSources,
 	onClose,
-	/** PRACTICE SELECT (owner vision, 2026-10-04): the selection is
-	 *  PERSISTENT and caller-owned — when these props are present the
-	 *  table is CONTROLLED (every check/clear/delete-prune reports up
-	 *  immediately; the composer-side chip reflects it live). selectMode
-	 *  only changes the floating bar: Done instead of the delete fence
-	 *  (deleting while picking is a footgun). */
+	/** When present the selection is caller-owned and every change reports up. selectMode swaps the
+	 *  delete fence for Done, since deleting while picking is a footgun. */
 	selectMode,
 	controlledSelection,
 	onSelectionChange,
@@ -778,8 +645,6 @@ export function ChainTableOverlay({
 		if (visibleDirectory) setEntrySelection((previous) => toggleSourceEntries(visibleDirectory, previous, kind, id, checked));
 	};
 
-	// Controlled when the caller lifts the selection (the practice pick
-	// set); internal (uncontrolled) otherwise — the delete flow's own.
 	const selection = controlledSelection ?? internalSelection;
 	const applySelection = (next: ReadonlySet<string>) => {
 		if (onSelectionChange) onSelectionChange(next);

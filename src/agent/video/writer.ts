@@ -10,11 +10,6 @@ import {
 	type GatheredSources, type LegendColor, type ScenePart, type VideoKind, type VideoScript, type VideoSegment, type VideoSettings,
 } from "../../core/videos.ts";
 
-/** The script writer (videos, project 3): the narration rules, one submit
- *  with the plan (parts, each scene's visual, the colour legend), narration,
- *  the beats keyed to its cues, and the Python check. */
-
-
 export function writerSystem(kind: VideoKind): string {
 	const base = promptFor("writer.md", kind);
 	// The rule that matters most goes last, so the visual rules never bury it.
@@ -28,7 +23,7 @@ export interface WriterInput {
 	settings: VideoSettings;
 	sources: GatheredSources;
 	target: number;
-	/** "Ask for changes". */
+	// From "Ask for changes".
 	feedback?: string;
 	/** The current script, when revising; edited segments are kept. */
 	previous?: VideoScript;
@@ -59,16 +54,12 @@ export function writerPrompt(i: WriterInput): string {
 	return parts.join("\n\n");
 }
 
-/** Put the owner's edited segments back, word for word, wherever the rewrite left their keys:
- *  the text with the beats it had (or an older script's on-screen note). */
+// Restores the learner's edited segments word for word, with their beats, wherever the rewrite kept their keys.
 export function keepEdits(next: VideoScript, previous: VideoScript | undefined): VideoScript {
 	if (!previous) return next;
 	const edited = new Map(previous.scenes.flatMap((sc) => sc.segments.filter((sg) => sg.edited).map((sg) => [sg.key, sg] as const)));
 	if (edited.size === 0) return next;
-	const kept = (sg: VideoSegment, old: VideoSegment): VideoSegment => {
-		const { beats: _beats, onScreen: _onScreen, ...rest } = sg;
-		return { ...rest, text: old.text, ...(old.beats ? { beats: old.beats } : {}), ...(old.onScreen !== undefined ? { onScreen: old.onScreen } : {}), edited: true };
-	};
+	const kept = (sg: VideoSegment, old: VideoSegment): VideoSegment => ({ ...sg, text: old.text, beats: old.beats, edited: true });
 	return {
 		...next,
 		scenes: next.scenes.map((sc) => ({ ...sc, segments: sc.segments.map((sg) => (edited.has(sg.key) ? kept(sg, edited.get(sg.key)!) : sg)) })),

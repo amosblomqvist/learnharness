@@ -10,8 +10,6 @@ export type GraphStageApi = {
 	fit: () => void;
 };
 
-/** The canvas + label layer. The renderer owns everything imperative;
- *  this component only forwards props and callbacks. */
 export function GraphStage({
 	model,
 	selected = null,

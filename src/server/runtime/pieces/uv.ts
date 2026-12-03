@@ -3,8 +3,6 @@ import * as path from "node:path";
 import type { Piece } from "../manifest.ts";
 import { type Download, moveIntoPlace, output } from "./common.ts";
 
-/** uv: the standalone binary that installs Python and builds the envs. */
-
 export type UvPin = Download & { version: string };
 
 export function uvPiece(pin: UvPin): Piece {

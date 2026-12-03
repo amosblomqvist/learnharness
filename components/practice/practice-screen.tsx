@@ -28,7 +28,6 @@ export function costLabel(cost: number | null): string | null {
 	return cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`;
 }
 
-/** The exam clock in the title bar: "52:14 left", then "Time's up". */
 function ExamTimer({ set }: { set: PracticeSet }) {
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {

@@ -23,7 +23,6 @@ import type { RuntimeStatus } from "@/src/core";
 const label = "mt-6 mb-2 flex items-baseline justify-between font-ui text-[13px] text-jlt-strong";
 const optional = <span className="text-xs text-jlt-faint">Optional</span>;
 
-/** Pure: can Generate run, and if not, why. */
 export function generateBlocker(config: Pick<PracticeConfig, "types" | "topics" | "scope">): string | null {
 	if (config.types.length === 0) return "Pick at least one";
 	if (config.topics.length === 0 && config.scope.length === 0) return "Add a topic or notes";

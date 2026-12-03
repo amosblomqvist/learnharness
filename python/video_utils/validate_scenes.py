@@ -23,7 +23,7 @@ import numpy as np
 from manim import *
 from manim.mobject.types.image_mobject import AbstractImageMobject
 
-# Share the profile (landscape / vertical) set by the scene file via vertical()
+# The scene file sets the profile (landscape / vertical) on this shared module.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
     from video_utils.manim_helpers import safe_bounds, PROFILE
@@ -36,19 +36,15 @@ FRAME_W = config.frame_width
 FRAME_H = config.frame_height
 HALF_W = FRAME_W / 2
 HALF_H = FRAME_H / 2
-# Safe bounds come from safe_bounds() at check time (profile-aware)
 OOB_TOL = 0.1
 OVERLAP_AREA_THRESHOLD = 0.10  # >10% area overlap of smaller element
 
-# Structural types to IGNORE for text-vs-text overlap checks
 STRUCTURAL_TYPES = (
     NumberPlane, Axes, NumberLine, Arrow, Line, DashedLine, DashedVMobject,
     Dot, Circle, Rectangle, RoundedRectangle, Square, Triangle, Polygon,
     Ellipse, Annulus, Sector, SurroundingRectangle, Cross,
 )
-# Readable types to CHECK for overlaps
 READABLE_TYPES = (Text, MathTex, Tex, Paragraph)
-# Line-like types that should NOT cross through text
 LINE_TYPES = (Arrow, Line, DashedLine, FunctionGraph)
 
 
@@ -218,8 +214,8 @@ def _visible(mob):
 
 
 def _snapshot(scene, label):
-    # Freeze copies: checks run after render, and live references would report where each
-    # mobject ends up at the END of the scene (a later move would leak into this snapshot).
+    # Copies, because checks run after render and live objects would report their
+    # final positions.
     frozen = [m.copy() for m in _content(scene)]
     readables = get_all_readable(frozen)
     all_mobs = get_all_mobjects(frozen)
@@ -282,7 +278,6 @@ def _make_validating_cls(scene_cls):
     return type(f"V_{scene_cls.__name__}", (_Validator, scene_cls), {"_beat_scene_name": scene_cls.__name__})
 
 
-# ── beat scenes: sync ────────────────────────────────────────────────────────
 _LOADED = {"module": None}
 
 
@@ -368,7 +363,6 @@ def sync_issues(name, scene, bm, timing):
     return out
 
 
-# ── layout messages: zones and the smallest fix ─────────────────────────────
 def _zone(mob, fb):
     bm = _beats()
     z = bm.zone_of(to_screen(mob.get_center(), fb)) if bm is not None else None
@@ -413,7 +407,6 @@ def validate_scene_class(scene_cls, verbose=False):
     seen = set()
 
     def add(msg, key):
-        # One line per problem: the same problem in later snapshots is not repeated.
         if key not in seen:
             seen.add(key)
             issues.append(msg)
@@ -429,19 +422,16 @@ def validate_scene_class(scene_cls, verbose=False):
         return [f"CRASH: {e}"]
 
     for snap_label, readables, all_mobs, lines, fb in scene._snapshots:
-        # OOB check on ALL mobjects (against the camera frame when it has moved or zoomed)
+        # Against the camera frame, which may have moved or zoomed.
         for mob in all_mobs:
             bb = bbox(mob)
             if is_oob(bb, fb):
                 body = f"{mob_label(mob)}  bbox=({bb[0]:.2f},{bb[1]:.2f})->({bb[2]:.2f},{bb[3]:.2f})"
                 add(f"[OOB] {snap_label}: {body}", ("OOB", body))
 
-        # Text-exceeds-container check: text whose center is inside a shape
-        # but whose bbox extends beyond the shape boundary.
-        # Check BOTH within VGroups AND globally (text and container may not be grouped).
+        # Checked globally: text and its container may not be grouped.
         CONTAINER_TYPES = (Circle, Rectangle, RoundedRectangle, Square, Ellipse)
 
-        # Collect all container shapes from the scene (recursively)
         containers = []
         def _collect_containers(mob):
             if isinstance(mob, CONTAINER_TYPES):
@@ -453,7 +443,6 @@ def validate_scene_class(scene_cls, verbose=False):
         for mob in scene._original_mobjects if hasattr(scene, '_original_mobjects') else all_mobs:
             _collect_containers(mob)
 
-        # Check every readable text against every container
         for container in containers:
             cbb = bbox(container)
             c_w = cbb[2] - cbb[0]
@@ -461,19 +450,15 @@ def validate_scene_class(scene_cls, verbose=False):
             for txt in readables:
                 tbb = bbox(txt)
                 tc = txt.get_center()
-                # Check if text overlaps with container significantly
-                # (center inside OR >30% of text area overlaps the container)
                 oa = overlap_area(tbb, cbb)
                 ta = box_area(tbb)
                 center_inside = (cbb[0] <= tc[0] <= cbb[2] and cbb[1] <= tc[1] <= cbb[3])
                 significant_overlap = ta > 0 and (oa / ta) > 0.3
                 if not (center_inside or significant_overlap):
                     continue
-                # Check horizontal overflow
                 exceed_left = max(0, cbb[0] - tbb[0])
                 exceed_right = max(0, tbb[2] - cbb[2])
                 exceed_x = exceed_left + exceed_right
-                # Check vertical overflow
                 exceed_top = max(0, tbb[3] - cbb[3])
                 exceed_bottom = max(0, cbb[1] - tbb[1])
                 exceed_y = exceed_top + exceed_bottom
@@ -485,7 +470,6 @@ def validate_scene_class(scene_cls, verbose=False):
                             f"{_overflow_fix(tbb, cbb)}")
                     add(f"[TEXT-OVERFLOW] {snap_label}: {body}", ("OVERFLOW", body))
 
-        # Overlap check only on READABLE pairs (Text vs Text)
         for m1, m2 in combinations(readables, 2):
             bb1, bb2 = bbox(m1), bbox(m2)
             oa = overlap_area(bb1, bb2)
@@ -503,9 +487,8 @@ def validate_scene_class(scene_cls, verbose=False):
                         f"move {mob_label(mover)} {way} {dist:.2f}")
                 add(f"[OVERLAP {pct:.0%}] {snap_label}: {body}", ("OVERLAP", body))
 
-        # Line-vs-text collision: arrows, lines, curves crossing through text.
-        # Uses points sampled along the actual path, not the line's bounding box (a diagonal
-        # line's bbox is a big rectangle that would flag every nearby label).
+        # Samples points along the path: a diagonal line's bounding box would flag
+        # every nearby label.
         for line_mob in lines:
             if line_mob.get_stroke_opacity() < 0.2:      # dimmed / faded-out lines are intentional
                 continue
@@ -600,7 +583,7 @@ def capture_segment_screenshots(filepath, scene_name=None):
                 self._saved = []
 
             def play(self, *args, **kwargs):
-                # Capture BEFORE any FadeOut(Group(*)) call
+                # Capture before FadeOut(Group(*)) clears the scene.
                 is_fadeout_all = (
                     not beat_scene
                     and len(args) == 1
@@ -660,7 +643,6 @@ def render_contact_sheets(filepath, scene_name=None):
     if scene_name:
         scenes = {scene_name: scenes[scene_name]}
 
-    # Derive video number from filename
     vid_num = path.stem.replace("video", "")
     review_dir = path.resolve().parents[1] / "review" / f"video{vid_num}"
     review_dir.mkdir(parents=True, exist_ok=True)
@@ -679,11 +661,9 @@ def render_contact_sheets(filepath, scene_name=None):
             print(f"    RENDER FAILED:\n{result.stderr[-500:]}")
             continue
 
-        # Find rendered video
         media_dir = proj_root.parent / "media" / "videos" / path.stem / "480p15"
         vid_file = media_dir / f"{name}.mp4"
         if not vid_file.exists():
-            # Try alternate paths
             for p in media_dir.parent.rglob(f"{name}.mp4"):
                 vid_file = p
                 break
@@ -692,16 +672,13 @@ def render_contact_sheets(filepath, scene_name=None):
             print(f"    Could not find rendered video for {name}")
             continue
 
-        # Extract 8 frames and tile into contact sheet
         sheet = review_dir / f"{name}.png"
-        # Get duration
         probe = subprocess.run(
             ["ffprobe", "-v", "quiet", "-show_entries", "format=duration",
              "-of", "csv=p=0", str(vid_file)],
             capture_output=True, text=True
         )
         duration = float(probe.stdout.strip())
-        # Extract 8 frames at even intervals
         interval = duration / 8
         filter_str = f"select='lt(mod(t\\,{interval:.2f})\\,0.1)',scale=640:360,tile=4x2"
         subprocess.run(

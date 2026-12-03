@@ -3,13 +3,11 @@ import { parsePracticeConfig } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
-/** Every quiz and exam, newest activity first. */
 export async function GET(request: Request) {
 	if (new URL(request.url).searchParams.has("usage")) return Response.json({ usage: practiceUsage() });
 	return Response.json({ sets: listPractice() });
 }
 
-/** Generate a quiz or exam from the create form. */
 export async function POST(request: Request) {
 	let body: unknown;
 	try { body = await request.json(); } catch { body = null; }

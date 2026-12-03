@@ -1,7 +1,7 @@
 "use strict";
 
 // Just Learn Things-owned public-client OAuth. Never import pi's bundled login.
-// This module is main-process-only; dependencies are injectable for scratch tests.
+// This module is main-process-only; dependencies are injectable.
 const crypto = require("node:crypto");
 const http = require("node:http");
 const fs = require("node:fs/promises");
@@ -99,7 +99,7 @@ function allowedAuthEndpoint(value) {
 	} catch { return false; }
 }
 
-function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch, onChange = () => {}, timeoutMs = 180000 }) {
+function createChatGPT({ store, openExternal, onChange = () => {} }) {
 	let state;
 	let init;
 	let queue = Promise.resolve();
@@ -213,7 +213,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	}
 	async function json(url, options = {}) {
 		try {
-			const response = await request(url, { ...options, redirect: "error", signal: options.signal ?? AbortSignal.timeout(15000) });
+			const response = await fetch(url, { ...options, redirect: "error", signal: options.signal ?? AbortSignal.timeout(15000) });
 			if (!response.ok) {
 				const body = await response.json().catch(() => ({}));
 				const oauthCode = typeof body.error === "string" ? body.error : body.error?.code;
@@ -343,7 +343,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				} catch (err) { if (!abort.signal.aborted) lastError = publicError(err); }
 				finally { if (pending?.abort === abort) pending = null; finish(); notify(); }
 			});
-			timer = setTimeout(() => cancel("timeout"), timeoutMs);
+			timer = setTimeout(() => cancel("timeout"), 180000);
 			const url = new URL(AUTHORIZE);
 			url.search = new URLSearchParams({
 				client_id: selected?.clientId ?? "dynamic_agent_client",
@@ -501,7 +501,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				for (let attempt = 0; attempt < 2; attempt++) {
 					if (attempt) await new Promise((resolve) => setTimeout(resolve, 200));
 					try {
-						const response = await request(config.revocation_endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000), headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: account.tokens.refreshToken, token_type_hint: "refresh_token", client_id: account.clientId }) });
+						const response = await fetch(config.revocation_endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5000), headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: account.tokens.refreshToken, token_type_hint: "refresh_token", client_id: account.clientId }) });
 						revoked = response.status === 200;
 						if (revoked || response.status < 500) break;
 					} catch { /* retry only while the refresh token is still in memory */ }

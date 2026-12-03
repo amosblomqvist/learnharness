@@ -1,9 +1,6 @@
-/** What each piece downloads, pinned: its own module, so lookups that name a pinned
- *  model folder (own-tools.ts) need not load the pieces. */
+// Its own module so own-tools.ts can name pinned model folders without loading the pieces.
 
-/** Every download, pinned. Re-pin by changing a version here together with its
- *  URL, SHA-256 and size (TinyTeX and uv publish SHA-256 digests with each
- *  release; ffmpeg's builder publishes a .sha256 next to each zip). */
+// Re-pin by changing a version together with its URL, SHA-256 and size.
 export const PINS = {
 	tex: {
 		version: "2026.11",
@@ -70,8 +67,7 @@ export const PINS = {
 	},
 } as const;
 
-/** tlmgr packages beyond TinyTeX's own: practice's preamble (fontenc and
- *  inputenc are LaTeX's base), Manim's TeX templates and the caption font. */
+// Beyond TinyTeX's own (fontenc and inputenc are LaTeX's base).
 export const TEX_PACKAGES: string[] = [
 	// practice
 	"latexmk", "geometry", "amsmath", "amscls", "amsfonts", "mathtools", "tools", "lm", "enumitem", "cm-super",

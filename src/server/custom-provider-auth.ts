@@ -1,5 +1,4 @@
-/** Custom-only credential composition. File credentials and their authorization
- * are read from the same atomic record, never a stale fill-gapped env copy. */
+// Key and authorization come from one atomic record, never a stale env copy.
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { authEnvRecord } from "../core/auth-env.ts";
 import { customBindingMatches, type CustomAuthBinding } from "../core/custom-provider-auth.ts";
@@ -13,8 +12,7 @@ export interface CustomAuthState {
 	fileKey?: string;
 	source: "env" | "file" | "none";
 }
-/** requiredConfig prevents even credential resolution until startup/runtime
- * authorization matches. Explicit UI inspection/probe authorization omits it. */
+// With requiredConfig, no credential is resolved until the authorization matches it.
 export function customAuthState(inspectKey = false, requiredConfig?: CustomProviderSettings): CustomAuthState {
 	try {
 		const snapshot = readCustomAuth();
@@ -31,8 +29,7 @@ export function customAuthState(inspectKey = false, requiredConfig?: CustomProvi
 export function customKeyAuthorized(cp: CustomProviderSettings | undefined, state: CustomAuthState): boolean {
 	return cp?.authMode === "apiKey" && state.readable && customBindingMatches(cp, state.binding) && Boolean(state.key) && (state.source === "env" || state.binding?.fileKeyBaseUrl === cp?.baseUrl);
 }
-/** Reflect only after the atomic pair is committed. Runtime file resolution
- * does not rely on this compatibility mirror, including after a failed write. */
+// Call only after the pair is committed. Runtime resolution never relies on this env mirror.
 export function persistCustomAuth(binding: CustomAuthBinding | undefined, fileKey: string | undefined): void {
 	writeCustomAuth(binding, fileKey);
 	const record = authEnvRecord();

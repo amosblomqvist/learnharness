@@ -7,8 +7,7 @@ import { MAX_VOICE_UPLOAD_BYTES, addVoice, deleteVoice, useVoices } from "@/comp
 import type { VoiceSummary } from "@/src/core";
 import { SettingsGroup, SettingsRow } from "./controls";
 
-/** Settings → Voice: cloned voices for video narration (ZONOS3-Mini). The tools download only
- *  when asked; then each voice is a name and a clip, of which only the fingerprint is kept. */
+/** The voice tools download only when asked; of each clip only the fingerprint is kept. */
 
 type RuntimeStatus = NonNullable<ReturnType<typeof useRuntimeStatus>>;
 const MAX_VOICES = 4;

@@ -5,24 +5,17 @@ import * as path from "node:path";
 import { emit } from "../../core/events.ts";
 import { writeFileAtomicSync } from "../../store/atomic-write.ts";
 import { classifyFailure, releaseLock, runPieces } from "./engine.ts";
-import { PIECES, withLegacyState, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
-import { runtimePaths, runtimeRoot, runtimeSupported, type RuntimePaths } from "./paths.ts";
+import { PIECES, type Piece, type PieceId, type PieceStatus } from "./manifest.ts";
+import { runtimePaths, runtimeSupported, type RuntimePaths } from "./paths.ts";
 import { ownPieces, refreshOwnChecks } from "../own-tools.ts";
 
-/**
- * The one setup job per process: installs the pieces of the features that are
- * wanted, in the background, and keeps a status the UI reads. Practice is
- * always wanted; videos, dictation and voice once requested (`requested.json`) or
- * once one of their own pieces is installed. A piece the user's own copy stands
- * in for (own-tools.ts) is never installed. State lives on globalThis so dev
- * hot reloads and Next's separate module graphs share one job (and so one
- * download).
- */
+// Practice is always wanted; other features once requested or once one of their own pieces is installed.
+// State lives on globalThis so hot reloads and Next's separate module graphs share one job and one download.
 
 
 
 
-/** What each feature downloads. Videos also need TeX, which practice brings. */
+// Videos also need TeX, which practice brings.
 const FEATURES: Record<Feature, PieceId[]> = {
 	practice: ["tex"],
 	videos: ["uv", "python", "video-env", "kokoro", "ffmpeg"],
@@ -31,8 +24,7 @@ const FEATURES: Record<Feature, PieceId[]> = {
 	// downloads with the Dictation Python, so a Mac without dictation gets that too.
 	voice: ["uv", "python", "ffmpeg", "whisper-env", "zonos-env", "zonos-model", "whisper-model"],
 };
-/** Installed pieces that mean a feature was asked for: its own, not the shared uv and Python,
- *  nor ffmpeg and the Whisper model, which voice installs too. */
+// Excludes shared pieces (uv, Python, ffmpeg, the Whisper model), which other features install too.
 const IMPLIED_BY: Record<Feature, PieceId[]> = {
 	practice: [],
 	videos: ["video-env", "kokoro"],
@@ -41,15 +33,12 @@ const IMPLIED_BY: Record<Feature, PieceId[]> = {
 };
 const REQUESTABLE = ["videos", "dictation", "voice"] as const;
 export type RequestableFeature = (typeof REQUESTABLE)[number];
-/** The envs uv and Python build for a feature. */
 const ENVS_OF: Partial<Record<Feature, PieceId[]>> = { videos: ["video-env"], dictation: ["whisper-env"], voice: ["whisper-env", "zonos-env"] };
 const BUILDERS: PieceId[] = ["uv", "python"];
 
-/** Pieces own copies stand in for, each with why its copy failed its check (null: it works). */
 type OwnPieces = ReadonlyMap<PieceId, string | null>;
 
-/** Why `p` can't be installed now: a piece it needs is an own copy that failed its check
- *  (a model downloads with its feature's Python). Null when nothing stands in its way. */
+// A model downloads with its feature's Python, so a failed own Python blocks it.
 function blockedBy(p: Piece, own: OwnPieces): string | null {
 	for (const need of p.needs) {
 		const reason = own.get(need);
@@ -58,50 +47,29 @@ function blockedBy(p: Piece, own: OwnPieces): string | null {
 	return null;
 }
 
-/** What a feature needs: uv and Python only while one of its envs is built for the user rather than their own copy. */
+// uv and Python only while one of its envs is built rather than an own copy.
 function featurePieces(feature: Feature, own: OwnPieces): PieceId[] {
 	const built = (ENVS_OF[feature] ?? []).some((env) => !own.has(env));
 	return FEATURES[feature].filter((id) => !BUILDERS.includes(id) || built);
 }
 
-export type SetupOptions = {
-	env?: NodeJS.ProcessEnv;
-	pieces?: Piece[];
-	/** Test seam: pretend to be (un)supported hardware. */
-	supported?: boolean;
-	/** Test seam: the engine's pause between tries. */
-	retryDelaysMs?: number[];
-	/** Test seam: how often a job waiting on another process's lock looks again. */
-	lockPollMs?: number;
-	/** Test seam: free bytes on the runtime's volume. */
-	freeBytes?: (dir: string) => number;
-	/** Test seam: the pieces the user's own copies stand in for, with their failed check's reason. */
-	ownCopies?: () => OwnPieces;
-	/** Test seam: checks every own copy again (Retry waits for it). */
-	recheckOwn?: () => Promise<unknown>;
-};
+// Bump whenever Job's fields change, so a job left by a hot reload of older code is replaced.
+const JOB_SHAPE = 2;
 
 type Job = {
+	shape: number;
 	supported: boolean;
 	skip: boolean;
 	pieces: Piece[];
 	paths: RuntimePaths;
 	statuses: PieceStatus[];
-	/** Whether a background check was started (or a job ran) yet. */
 	computed: boolean;
-	/** Every wanted piece's state is known. */
 	checked: boolean;
 	running: Promise<void> | null;
-	/** The pieces the running job installs. */
 	runningFor: Set<PieceId>;
-	/** A feature was requested mid-run: run once more when this one ends. */
+	// A feature was requested mid-run: run once more when this one ends.
 	again: boolean;
 	abort: AbortController | null;
-	retryDelaysMs?: number[];
-	lockPollMs?: number;
-	freeBytes?: (dir: string) => number;
-	ownPieces: () => OwnPieces;
-	recheckOwn: () => Promise<unknown>;
 };
 
 const g = globalThis as typeof globalThis & { __jltRuntime?: Job; __jltRuntimeSignals?: Set<NodeJS.Signals> };
@@ -113,28 +81,22 @@ const ownStatus = (p: Piece, reason: string | null = null): PieceStatus =>
 		? { id: p.id, label: p.label, state: "failed", doneBytes: 0, totalBytes: 0, own: true, error: reason, reason }
 		: { id: p.id, label: p.label, state: "ready", doneBytes: 0, totalBytes: 0, own: true };
 
-function job(o: SetupOptions = {}): Job {
-	// A job left by a hot reload of older code lacks `recheckOwn`: start a fresh one (the lock keeps them apart).
-	if (g.__jltRuntime?.recheckOwn) return g.__jltRuntime;
-	const env = o.env ?? process.env;
-	const pieces = o.pieces ?? PIECES;
+function job(): Job {
+	// The install lock keeps an old job and a fresh one apart.
+	if (g.__jltRuntime?.shape === JOB_SHAPE) return g.__jltRuntime;
 	return (g.__jltRuntime = {
-		supported: o.supported ?? runtimeSupported(),
-		skip: Boolean(env.CI) || (env.NODE_ENV === "test" && !o.pieces),
-		pieces,
-		paths: runtimePaths(runtimeRoot(env)),
-		statuses: pieces.map(missingStatus),
+		shape: JOB_SHAPE,
+		supported: runtimeSupported(),
+		skip: Boolean(process.env.CI),
+		pieces: PIECES,
+		paths: runtimePaths(),
+		statuses: PIECES.map(missingStatus),
 		computed: false,
 		checked: false,
 		running: null,
 		runningFor: new Set(),
 		again: false,
 		abort: null,
-		retryDelaysMs: o.retryDelaysMs,
-		lockPollMs: o.lockPollMs,
-		freeBytes: o.freeBytes,
-		ownPieces: o.ownCopies ?? ownPieces,
-		recheckOwn: o.recheckOwn ?? refreshOwnChecks,
 	});
 }
 
@@ -153,23 +115,19 @@ function readState(file: string): Record<string, unknown> {
 
 const requestedFile = (p: RuntimePaths) => path.join(p.root, "requested.json");
 
-/** `requested.json`: `{"features": [...]}`; anything else reads as no requests. */
 function readRequested(p: RuntimePaths): Set<RequestableFeature> {
 	const value = readJson(requestedFile(p));
 	const list = value && typeof value === "object" ? (value as { features?: unknown }).features : null;
 	return new Set(Array.isArray(list) ? REQUESTABLE.filter((f) => list.includes(f)) : []);
 }
 
-/** Which features are wanted and the pieces they need (`ids`), for the status: requested, or
- *  implied by an installed piece or an own copy of one of theirs. Which pieces to install
- *  (`pieces`): only for features requested or implied by an installed piece, since an own copy
- *  never starts a download (R-A7); never own copies, nor pieces behind an own copy that failed its check. */
+// An own copy makes a feature wanted for the status, but never starts a download.
 function wantedNow(j: Job): { features: Record<Feature, boolean>; ids: Set<PieceId>; pieces: Piece[]; own: OwnPieces } {
-	const own = j.ownPieces();
+	const own = ownPieces();
 	const features: Record<Feature, boolean> = { practice: false, videos: false, dictation: false, voice: false };
 	const downloads: Record<Feature, boolean> = { ...features };
 	if (j.supported) {
-		const state = withLegacyState(readState(j.paths.state), j.pieces);
+		const state = readState(j.paths.state);
 		const requested = readRequested(j.paths);
 		features.practice = downloads.practice = true;
 		for (const f of REQUESTABLE) {
@@ -189,8 +147,7 @@ function set(j: Job, statuses: PieceStatus[], checked = j.checked): void {
 	emit("runtime-changed", {});
 }
 
-/** Takes in the engine's statuses for its pieces. While the engine is still
- *  checking, a piece already known ready stays ready instead of flickering. */
+// While the engine is still checking, a piece known ready stays ready instead of flickering.
 function merge(j: Job, from: PieceStatus[], checked: boolean): void {
 	const byId = new Map(from.map((s) => [s.id, s]));
 	const next = j.statuses.map((old) => {
@@ -201,10 +158,8 @@ function merge(j: Job, from: PieceStatus[], checked: boolean): void {
 	set(j, next, j.checked || checked);
 }
 
-/** Detached children (tlmgr, uv) ignore the terminal's Ctrl-C, so abort them
- *  ourselves and release the lock (the process may be gone before the job's
- *  own cleanup runs), then let the signal's default behavior go on. Hooked once
- *  per process, for whichever job is current. */
+// Detached children (tlmgr, uv) ignore Ctrl-C, so abort them and release the lock here; the process
+// may be gone before the job's own cleanup runs.
 function hookSignals(): void {
 	const hooked = (g.__jltRuntimeSignals ??= new Set());
 	for (const sig of ["SIGINT", "SIGTERM"] as const) {
@@ -231,7 +186,7 @@ function run(j: Job): void {
 	hookSignals();
 	j.runningFor = ids;
 	j.running = runPieces(pieces, {
-		paths: j.paths, signal: abort.signal, retryDelaysMs: j.retryDelaysMs, lockPollMs: j.lockPollMs, freeBytes: j.freeBytes,
+		paths: j.paths, signal: abort.signal,
 		onStatus: (s, checked) => merge(j, s, checked),
 	})
 		.then((s) => merge(j, s, true))
@@ -253,8 +208,7 @@ function run(j: Job): void {
 		});
 }
 
-/** `run`, but a throw is logged and shown as failed pieces. What is wanted may be
- *  the thing that failed to read, so every piece not ready (and not an own copy) fails. */
+// What is wanted may be the thing that failed to read, so every piece not ready fails.
 function safeRun(j: Job, what: string): void {
 	try {
 		run(j);
@@ -268,23 +222,20 @@ function safeRun(j: Job, what: string): void {
 	}
 }
 
-export function startRuntimeSetup(o: SetupOptions = {}): void {
+export function startRuntimeSetup(): void {
 	try {
-		safeRun(job(o), "start setup");
+		safeRun(job(), "start setup");
 	} catch (err) {
 		console.error("[runtime] could not start setup:", err);
 	}
 }
 
-/** Records that the user wants `feature` (kept across restarts) and installs its
- *  pieces: now, or right after the running job, in this same process. Does
- *  nothing where setup never runs (unsupported, CI, tests). */
 export function requestFeature(feature: Feature): void {
 	try {
 		const j = job();
 		if (!j.supported || j.skip) return;
 		const requested = readRequested(j.paths);
-		// Practice is always wanted: nothing to record, but what it lacks is installed (an own LaTeX switched back to the download).
+		// Practice is always wanted, but may lack pieces (an own LaTeX switched back to the download).
 		if (feature !== "practice" && !requested.has(feature)) {
 			requested.add(feature);
 			fs.mkdirSync(j.paths.root, { recursive: true });
@@ -292,35 +243,28 @@ export function requestFeature(feature: Feature): void {
 		}
 		if (!j.running) safeRun(j, "start the requested setup");
 		else if (wantedNow(j).pieces.some((p) => !j.runningFor.has(p.id))) j.again = true;
-		emit("runtime-changed", {}); // `wanted` changed
+		emit("runtime-changed", {});
 	} catch (err) {
 		console.error("[runtime] could not request setup:", err);
 	}
 }
 
-/** Checks the user's own copies again, then restarts the job for the wanted pieces (the engine
- *  skips pieces that are already ready), so a fixed copy unblocks its pieces in one Retry. */
+// Rechecks own copies first, so a fixed copy unblocks its pieces in one Retry.
 export async function retryRuntimeSetup(): Promise<void> {
 	try {
 		const j = job();
-		await j.recheckOwn().catch((err: unknown) => console.error("[runtime] could not check own copies:", err));
+		await refreshOwnChecks().catch((err: unknown) => console.error("[runtime] could not check own copies:", err));
 		safeRun(j, "retry setup");
 	} catch (err) {
 		console.error("[runtime] could not retry setup:", err);
 	}
 }
 
-/** Resolves when no job is running (tests, shutdown). */
-export async function runtimeSetupIdle(): Promise<void> {
-	while (g.__jltRuntime?.running) await g.__jltRuntime.running;
-}
-
-/** Reads state.json and verifies each wanted piece; installs nothing. Skipped
- *  while a job runs (its own statuses are fresher) and on unsupported machines. */
+// Skipped while a job runs, since its statuses are fresher.
 export async function refreshRuntimeStatus(): Promise<RuntimeStatus> {
 	const j = job();
 	if (j.supported && !j.running) {
-		const state = withLegacyState(readState(j.paths.state), j.pieces);
+		const state = readState(j.paths.state);
 		const { pieces, own } = wantedNow(j);
 		const next = j.pieces.map((p) => (own.has(p.id) ? ownStatus(p, own.get(p.id)) : missingStatus(p)));
 		if (pieces.length === 0) set(j, next, true);
@@ -337,9 +281,7 @@ export async function refreshRuntimeStatus(): Promise<RuntimeStatus> {
 	return summarize(j);
 }
 
-/** Cheap and synchronous: the cached statuses. The first call with no job also
- *  kicks off one background check (verify spawns processes), which emits
- *  `runtime-changed` when it lands. */
+// The first call with no job also starts one background check (verify spawns processes).
 export function runtimeStatus(): RuntimeStatus {
 	const j = job();
 	if (!j.computed && !j.running && j.supported) {

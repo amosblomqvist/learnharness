@@ -1,13 +1,7 @@
 import { createTextSelector, findCitationText, type TextSelector } from "@/src/core";
 
-/**
- * TUTOR TEXT SELECTION (2026-10-31; rules follow T3 Code's assistant text
- * selection, MIT): one source unit is one native tutor message — every
- * element carrying its `data-source-message-id`, in DOM order. The message
- * text is a stable model of what the learner sees: controls and hidden
- * nodes are skipped, block boundaries become one "\n", and a KaTeX formula
- * is one atomic chunk reading as its TeX source.
- */
+// Rules follow T3 Code's assistant text selection (MIT). The text models what the learner sees: controls and
+// hidden nodes are skipped, block boundaries become one "\n", and a KaTeX formula is one chunk reading as its TeX.
 
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
 
@@ -15,7 +9,6 @@ const EXCLUDED = "button, input, textarea, select, [role=button], [contenteditab
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
 
-/** A run of the message text: a text node, or an atomic formula element. */
 export interface TextChunk {
 	node: Node;
 	start: number;
@@ -97,7 +90,6 @@ function rawOffset(chunks: readonly TextChunk[], point: BoundaryPoint, side: "st
 	return null;
 }
 
-/** The selector for a selection already tightened to text/formula boundaries. */
 export function selectorFromBoundaries(text: string, chunks: readonly TextChunk[], start: BoundaryPoint, end: BoundaryPoint): TextSelector | null {
 	const rawStart = rawOffset(chunks, start, "start");
 	const rawEnd = rawOffset(chunks, end, "end");
@@ -134,8 +126,6 @@ export function chunkPoint(chunks: readonly TextChunk[], offset: number, side: "
 	if (chunk.atomic) return { node: chunk.node, offset: 0, atomic: chunk.node };
 	return { node: chunk.node, offset: Math.min(chunk.end - chunk.start, offset - chunk.start) };
 }
-
-// ─── browser-only: live selections and ranges ────────────────────────────────
 
 export interface CapturedSelection {
 	messageId: string;

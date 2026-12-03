@@ -4,10 +4,6 @@ import { toolPaths } from "../../own-tools.ts";
 import type { Piece } from "../manifest.ts";
 import { type HfModel, hfSnapshot, installSnapshot } from "./common.ts";
 
-/** Kokoro-82M, the narration voice, at a pinned commit in the runtime's
- *  Hugging Face cache (misaki's spaCy model comes with the video env).
- *  Downloaded with whichever Video Python is in use: the runtime's, or the user's own. */
-
 export function kokoroPiece(model: HfModel): Piece {
 	return {
 		id: "kokoro",

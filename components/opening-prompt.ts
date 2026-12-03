@@ -1,9 +1,4 @@
-/**
- * Same-tab handover of a new session's full opening text. Never put the
- * message in the navigation URL: long query payloads can be rejected before
- * the chat page loads. Storage is required for automatic delivery, not an
- * optional best-effort side effect of navigating away from the source draft.
- */
+// Never put the message in the URL: long query payloads can be rejected before the chat page loads.
 export const OPENING_PROMPT_FAILURE = "Couldn’t open the session. Your message is still here. Try sending again.";
 
 export interface OpeningPrompt {
@@ -43,17 +38,12 @@ export function readOpeningPromptEntry(id: string): OpeningPrompt | undefined {
 	}
 }
 
-export function readOpeningPrompt(id: string): string | undefined {
-	return readOpeningPromptEntry(id)?.text;
-}
-
 export function clearOpeningPrompt(id: string): boolean {
 	try {
 		globalThis.sessionStorage.removeItem(keyFor(id));
 		return true;
 	} catch {
-		// Canonical conversation/acknowledgment remains the truth. A later
-		// mount with real conversation can try cleanup again; never crash it.
+		// The conversation is the truth; a later mount can retry cleanup. Never crash it.
 		return false;
 	}
 }

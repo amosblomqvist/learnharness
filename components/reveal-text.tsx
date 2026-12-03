@@ -4,13 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStickToBottomContext } from "use-stick-to-bottom";
 import { MessageResponse } from "@/components/ai-elements/message";
 
-/**
- * A teacher message that arrives while you watch eases in instead of
- * landing whole (Just Learn Things): it fades in and reveals at a quick
- * reading pace, and the view follows it only until its first line reaches
- * the top, so you read from the start instead of being dropped at its end.
- * A click or any key shows everything at once. History renders as is.
- */
+// The view follows only until the message's first line reaches the top, so you read from the start. History renders as is.
 
 export const REVEAL = {
 	/** Characters per second at the steady pace (about 80 words a second). */
@@ -22,9 +16,7 @@ export const REVEAL = {
 	topMarginPx: 24,
 };
 
-/** How far to show: at least `want` characters, moved to the end of a word
- *  and never inside `$…$` or `$$…$$` math (half a formula can't render).
- *  Pure, for tests. */
+/** At least `want` characters, moved to the end of a word and never inside `$…$` or `$$…$$` math (half a formula can't render). */
 export function revealCut(text: string, want: number): number {
 	if (want >= text.length) return text.length;
 	let cut = Math.max(0, want);
@@ -53,14 +45,13 @@ export function revealCut(text: string, want: number): number {
 	return text.length; // unclosed math: show it all rather than a broken half
 }
 
-/** Characters to add per tick for a message of this length. Pure, for tests. */
 export function revealStep(length: number): number {
 	const steady = (REVEAL.charsPerSecond * REVEAL.tickMs) / 1000;
 	const capped = (length * REVEAL.tickMs) / REVEAL.maxMs;
 	return Math.max(1, Math.ceil(Math.max(steady, capped)));
 }
 
-const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export function RevealText({ text, animate }: { text: string; animate: boolean }) {
 	const live = animate && !reducedMotion();
@@ -78,7 +69,6 @@ export function RevealText({ text, animate }: { text: string; animate: boolean }
 		return () => window.clearTimeout(t);
 	}, [shown, text, done]);
 
-	// Click or any key: show everything.
 	useEffect(() => {
 		if (done || !live) return;
 		const finish = () => setDone(true);
@@ -90,9 +80,7 @@ export function RevealText({ text, animate }: { text: string; animate: boolean }
 		};
 	}, [done, live]);
 
-	// Follow the new message only while you were already at the bottom, and
-	// only until its first line reaches the top of the view.
-	// Read once, at arrival: were you at the bottom when it came in?
+	// Read once, at arrival: follow only if you were at the bottom, and only until the first line reaches the top.
 	const arrival = useRef(false);
 	useLayoutEffect(() => {
 		if (arrival.current) return;

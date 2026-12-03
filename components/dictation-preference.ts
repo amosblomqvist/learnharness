@@ -9,10 +9,8 @@ import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-sign
 
 const INITIAL = { language: undefined as DictationLanguage | undefined, saving: false, error: null as string | null };
 
-/** One confirmed preference and one write in flight, shared by every surface.
- * The factory keeps transport tests isolated without a second persistence path.
- */
-export function createDictationLanguageStore(request: typeof fetch, saved: () => void = () => {}) {
+/** One confirmed preference and one write in flight, shared by every surface. */
+export function createDictationLanguageStore(saved: () => void = () => {}) {
 	let snapshot = INITIAL;
 	let reading: Promise<DictationLanguage> | null = null;
 	let writing: Promise<boolean> | null = null;
@@ -32,7 +30,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		needsRead = true;
 		reading = Promise.resolve().then(async () => {
 			try {
-				const res = await request("/api/settings");
+				const res = await fetch("/api/settings");
 				if (!res.ok) throw new Error();
 				const body = await res.json() as { settings: UserSettings | null };
 				if (!("settings" in body)) throw new Error();
@@ -62,7 +60,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 		reading = null;
 		writing = Promise.resolve().then(async () => {
 			try {
-				const res = await request("/api/settings/dictation", {
+				const res = await fetch("/api/settings/dictation", {
 					method: "PUT", headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({ language }),
 				});
@@ -104,9 +102,8 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 }
 
 let announcingSave = false;
-const store = createDictationLanguageStore((...args) => fetch(...args), () => {
-	// All our readers already received the confirmed PUT response. Keep the
-	// repo's notification contract without depending on a redundant GET.
+const store = createDictationLanguageStore(() => {
+	// Readers already have the PUT response; announce without a redundant refetch.
 	announcingSave = true;
 	try { notifySettingsSaved("dictation"); } finally { announcingSave = false; }
 });
@@ -119,8 +116,7 @@ function subscribe(listener: () => void) {
 		stopSignals = onSettingsSaved((section) => {
 			if (section === "dictation" && !announcingSave) void store.load(true).catch(() => {});
 		});
-		// A confirmed preference lives for the window, not the page. Navigation
-		// and reopening Settings must not add a new network failure point.
+		// Cached for the window's lifetime so navigation and reopening Settings don't refetch.
 		void store.getLanguage().catch(() => {});
 	}
 	return () => { off(); if (--readers === 0) { stopSignals?.(); stopSignals = undefined; } };

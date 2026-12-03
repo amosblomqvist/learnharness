@@ -1,27 +1,5 @@
-/*
- * Preload (2026-09-17, narrow-window wave): the ONLY bridge between the
- * sandboxed renderer and the main process. contextIsolation + sandbox are
- * on (electron/main.cjs), so this file is the renderer's entire access to
- * Electron — keep it a minimal, explicit API surface.
- *
- *   window.lh.platform — read-only OS identity for native window-control
- *   gutters (darwin: left traffic lights; win32/linux: right overlay).
- *
- *   window.lh.expandWindow() — widen the window to the sidebar auto-close
- *   threshold (928px) when the sidebar is opened below it. The main
- *   process clamps: no-op if the window is already wide enough.
- *
- *   window.lh.onZoom(cb) / window.lh.getZoom() — the zoom truth (owner
- *   round 7, 2026-10-05): every ⌘±/⌘0 change arrives as "lh:zoom" with
- *   the new factor; getZoom covers the first-paint race. The renderer
- *   publishes it as --lh-zoom so physical-constant lengths (the traffic-
- *   light gutter) can divide by it.
- *
- *   window.lh.onOpenSettings(cb) — menu navigation, buffered until React
- *   subscribes after a window is reopened. Browser builds have no bridge.
- *
- * Channel names are mirrored in electron/main.cjs — keep them in sync.
- */
+// The renderer's only access to Electron (it is sandboxed), so keep this API
+// minimal. Channel names must match electron/main.cjs.
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 let openSettingsListener = null;
@@ -33,8 +11,7 @@ ipcRenderer.on("lh:open-settings", (_event, section) => {
 
 contextBridge.exposeInMainWorld("lh", {
 	platform: process.platform,
-	// Resolve only a renderer-supplied, OS-backed File. No filesystem API,
-	// uploads, copies, or DOM File IPC to main; sandbox/isolation stay on.
+	// Only resolves an OS-backed File; no filesystem API is exposed.
 	getPathForFile: (file) => webUtils.getPathForFile(file),
 	chooseAttachmentFolder: () => ipcRenderer.invoke("lh:attachment:pick", "folder"),
 	...(process.argv?.includes("--lh-web-subscriptions") ? {
@@ -70,7 +47,7 @@ contextBridge.exposeInMainWorld("lh", {
 			return () => ipcRenderer.removeListener("lh:subscriptions:changed", listener);
 		},
 	},
-	expandWindow: () => ipcRenderer.send("lh:expand-window"),
+	expandWindow: (width) => ipcRenderer.send("lh:expand-window", width),
 	onZoom: (cb) => {
 		const listener = (_event, factor) => cb(factor);
 		ipcRenderer.on("lh:zoom", listener);

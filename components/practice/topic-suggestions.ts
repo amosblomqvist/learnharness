@@ -10,8 +10,6 @@ export type TopicSuggestion = { label: string; meta: string; claimIds: string[] 
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** Suggestions from the graph: fields and subfields (with claim counts),
- *  lessons, and single claims. Pure, for tests. */
 export function topicSuggestions(model: GraphModel): TopicSuggestion[] {
 	const out: TopicSuggestion[] = [];
 	for (const g of model.groups) {
@@ -30,7 +28,6 @@ export function topicSuggestions(model: GraphModel): TopicSuggestion[] {
 	return out;
 }
 
-/** Up to `limit` suggestions matching the query, skipping chosen labels. */
 export function matchSuggestions(all: readonly TopicSuggestion[], query: string, chosen: readonly string[], limit = 5): TopicSuggestion[] {
 	const q = query.trim().toLowerCase();
 	if (!q) return [];

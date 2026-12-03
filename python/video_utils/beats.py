@@ -45,7 +45,6 @@ __all__ = [
     "highlight", "focus", "unfocus", "link", "rearrange", "label", "park_result", "backstroke", "sweep",
 ]
 
-# ── Colour: the 3b1b palette ─────────────────────────────────────────────────
 BLUE = ManimColor("#58C4DD")
 TEAL = ManimColor("#5CD0B3")
 GREEN = ManimColor("#83C167")
@@ -90,7 +89,6 @@ def load_legend(path) -> dict:
     return out
 
 
-# ── Timing ───────────────────────────────────────────────────────────────────
 LEAD = 0.2           # a beat starts this long before its cue word
 LATE_TOL = 0.3       # a beat starting more than this after its planned start is late
 OVERRUN_TOL = 0.5    # a segment ending more than this after its narration overruns
@@ -196,7 +194,6 @@ class BeatMixin:
         super().__init__(*args, **kwargs)
         self._beats_state()
 
-    # ── state ──
     def _beats_state(self) -> dict:
         st = self.__dict__.get("_beat_state")
         if st is None:
@@ -249,7 +246,6 @@ class BeatMixin:
             st["scene"] = own = info.scene
         return info.scene != own
 
-    # ── public timing API ──
     def pace(self) -> float:
         """The default beat run time: 1.5 s in a full video, 0.8 s in a short."""
         return PACE_SHORT if PROFILE.get("name") == "vertical" else PACE_FULL
@@ -378,7 +374,7 @@ class BeatMixin:
         self._shoot(self._beats_state()["pending"], to=self._now())
         super().tear_down()
 
-    # ── screenshot mode (the validator's --screenshots) ──
+    # Screenshot mode (the validator's --screenshots).
     def _grab(self):
         """The current picture: redraws every mobject (renderer.update_frame ignores skipping),
         so it is right after self.add/remove too, not just after a play()."""
@@ -423,7 +419,7 @@ class BeatThreeDScene(BeatMixin, ThreeDScene):
     pass
 
 
-# ── Zones (unzoomed camera coordinates) ──────────────────────────────────────
+# Zones are in unzoomed camera coordinates.
 class Box(NamedTuple):
     x0: float
     x1: float
@@ -516,7 +512,6 @@ def zone_of(point):
     return best[0] if best else None
 
 
-# ── 3b1b idioms ──────────────────────────────────────────────────────────────
 def highlight(m, color=HIGHLIGHT, buff=SMALL_BUFF, **kw):
     """A yellow box around m (stroke 2): draw it with Create, remove it when it's done its job."""
     kw.setdefault("stroke_width", 2)

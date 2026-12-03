@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CONFIDENCE_LABEL, confidenceChoiceOf } from "@/components/confidence-choice";
-import { SubmittedImages } from "./submitted-images";
 import { ThinkingBlock } from "@/components/thinking-block";
 import { PathText } from "@/components/file-path-chip";
 import { cn } from "@/lib/utils";
@@ -20,7 +19,6 @@ import {
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 
-/** The nearest scrolling ancestor (the transcript), for "near the screen". */
 function scrollParent(el: HTMLElement): HTMLElement | null {
 	for (let p = el.parentElement; p; p = p.parentElement) {
 		if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) return p;
@@ -28,35 +26,20 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
-/**
- * Static rendering of an answered question (tool part in `output-available`).
- *
- * Quiz answers are GRADED: ✓/✗ marks, the correct answers, and the
- * explanation. Ask answers are NOT graded — a plain record of what was said.
- * (The v1 bug this pins: ask answers must never get quiz grading UI.)
- * Explain answers are graded by the MODEL in its next reply, not by the
- * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
- */
+// Only quiz answers are graded here. Ask answers must never show grading; explain answers
+// are graded by the model in its next reply, so they get no verdict.
 export function AnsweredCard({ answer: savedAnswer, input, toolCallId, animate = false }: {
 	answer: QuestionAnswerData;
 	input?: unknown;
 	toolCallId?: string;
-	/** Just answered while you watch: the grading plays in (the marks pop,
-	 *  the other options fade, the verdict and explanation follow).
-	 *  History renders still. */
+	// Play the grading in; history renders still.
 	animate?: boolean;
 }) {
 	const answer = answerForPresentation(savedAnswer, input);
-	const optionLetters = answeredOptionLetters(savedAnswer, input);
+	const optionLetters = answeredOptionLetters(savedAnswer);
 
-	// ADAPT QUESTION LAYOUT on the record (owner, session-appearance-layout):
-	// an answered question gets two columns exactly when its question card
-	// did — the same solver, measured on a stand-in of the question card
-	// (questionCardStandIn) built from this card's own rendered markdown,
-	// at the same reference width. The card stays full transcript width:
-	// the answer column keeps the question card's width, the question takes
-	// the rest. Measured once, the first time the card nears the screen.
+	// Two columns exactly when the live question card had them: the same solver runs on a
+	// stand-in of that card, measured once the card first nears the screen.
 	const { appearance } = useAppearance();
 	const cardRef = useRef<HTMLDivElement>(null);
 	const questionColRef = useRef<HTMLDivElement>(null);
@@ -80,8 +63,6 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, animate =
 	useEffect(() => {
 		const card = cardRef.current;
 		if (!adaptable || !near || !card) return;
-		// The card's inner width (its padding included, borders not) is the
-		// question card's budget in the dock: the same transcript width.
 		const measure = () => {
 			setCardInner(card.clientWidth);
 			setRem(rootRem(card.ownerDocument));
@@ -141,19 +122,16 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, animate =
 	const isExplain = answer.kind === "explain";
 	const selectedIdx = new Set(answer.answers.map((a) => a.index));
 	const correctIdx = new Set(answer.correctIndices ?? []);
-	// The question's own context rides the ORIGINAL CALL, not the answer
-	// snapshot: the details line and ask-option descriptions re-render from
-	// the persisted arguments.
+	// Details and option descriptions come from the original call, not the answer snapshot.
 	const askInput = answer.kind === "ask" ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
 	const verdict = !isQuiz ? null : answer.dontKnow ? "dontknow" : answer.correct ? "correct" : "incorrect";
-	const note = answer.thinking ?? answer.note;
 
 	return (
 		<>
-		{(answer.readingThinking || answer.images?.readingThinking?.length) && (
-			<ThinkingBlock testId="reading-thinking-block" label="Your thinking" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
+		{answer.readingThinking && (
+			<ThinkingBlock testId="reading-thinking-block" label="Your thinking" text={answer.readingThinking} />
 		)}
 		<div
 			ref={cardRef}
@@ -233,7 +211,6 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, animate =
 					<div className="lh-prose whitespace-pre-wrap rounded-md border border-border bg-background px-3 py-2"><PathText text={answer.text} /></div>
 				</div>
 			)}
-			<SubmittedImages images={answer.images?.answer} />
 			{isExplain && answer.committed && (
 				<div className="mt-3">
 					<div className="mb-1 font-ui text-xs text-jlt-mute">Reference answer</div>
@@ -264,12 +241,11 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId, animate =
 				</div>
 			)}
 
-			{(note || answer.images?.thinking?.length) && (
+			{answer.thinking && (
 				<ThinkingBlock
 					testId="your-thinking"
 					label="Your note"
-					text={note ?? ""}
-					images={answer.images?.thinking}
+					text={answer.thinking}
 					inCard
 				/>
 			)}
