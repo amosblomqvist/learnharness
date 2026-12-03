@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import dns from "node:dns";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -11,6 +11,7 @@ import { PLUGIN_ID_PATTERN, parsePluginManifest, type PluginInfo, type PluginMod
 import { resolveSettings } from "../core/settings-resolution.ts";
 import { isBlockedPluginSourceHost, normalizeAndValidatePluginSourceUrl, type PluginSourceRepo } from "../core/settings.ts";
 import { settingsStore } from "../store/settings.ts";
+import { resolveNpmCommand, withoutServerSettings } from "./npm-command.ts";
 import { isPluginHostError } from "./plugin-host.ts";
 import { getPluginHost, pluginDirectory } from "./plugins.ts";
 
@@ -461,10 +462,18 @@ function validateTarEntryName(name: string): void {
 	}
 }
 
+/** Windows ships bsdtar; a GNU tar earlier in PATH would read "C:\\..." as a remote host. */
+function tarCommand(): string {
+	const root = process.platform === "win32" ? process.env.SystemRoot : undefined;
+	const system = root && path.join(/* turbopackIgnore: true */ root, "System32", "tar.exe");
+	return system && fs.existsSync(system) ? system : "tar";
+}
+
 async function inspectAndExtractTarGz(archivePath: string, extractDir: string): Promise<void> {
+	const tar = tarCommand();
 	const [{ stdout: listOut }, { stdout: verboseOut }] = await Promise.all([
-		execFileAsync("tar", ["-tzf", archivePath], { maxBuffer: 16 * 1024 * 1024 }),
-		execFileAsync("tar", ["-tvzf", archivePath], { maxBuffer: 16 * 1024 * 1024 }),
+		execFileAsync(tar, ["-tzf", archivePath], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }),
+		execFileAsync(tar, ["-tvzf", archivePath], { maxBuffer: 16 * 1024 * 1024, windowsHide: true }),
 	]);
 
 	for (const line of listOut.split(/\r?\n/)) {
@@ -480,7 +489,7 @@ async function inspectAndExtractTarGz(archivePath: string, extractDir: string): 
 		}
 	}
 
-	await execFileAsync("tar", ["-xzf", archivePath, "-C", extractDir, "--no-same-owner", "--no-same-permissions"]);
+	await execFileAsync(tar, ["-xzf", archivePath, "-C", extractDir, "--no-same-owner", "--no-same-permissions"], { windowsHide: true });
 }
 
 function locatePluginDirInExtracted(extractDir: string, pluginRelativePath: string): { repoRoot: string; pluginDir: string } {
@@ -511,14 +520,36 @@ function locatePluginDirInExtracted(extractDir: string, pluginRelativePath: stri
 
 /** Plugin install scripts are third-party code: no stored keys or app-server settings. */
 function npmEnv(): NodeJS.ProcessEnv {
-	const env = externalCliEnv();
-	// Windows environment names are case-insensitive.
-	const hidden = new RegExp("^(NODE_ENV$|PORT$|HOSTNAME$|ELECTRON_|LH_|__NEXT_)", process.platform === "win32" ? "i" : "");
-	for (const name of Object.keys(env)) {
-		if (hidden.test(name)) delete env[name];
-	}
-	return env;
+	return withoutServerSettings(externalCliEnv(), process.platform);
 }
+
+function isFile(filePath: string): boolean {
+	try {
+		return fs.statSync(/* turbopackIgnore: true */ filePath).isFile();
+	} catch {
+		return false;
+	}
+}
+
+/** Kill npm together with the scripts it started. */
+async function killProcessTree(child: ChildProcess): Promise<void> {
+	if (!child.pid) return;
+	try {
+		if (process.platform === "win32") {
+			const root = process.env.SystemRoot;
+			const taskkill = root ? path.join(/* turbopackIgnore: true */ root, "System32", "taskkill.exe") : "taskkill";
+			await execFileAsync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+		} else {
+			process.kill(-child.pid, "SIGKILL");
+		}
+	} catch {
+		try {
+			child.kill("SIGKILL");
+		} catch {}
+	}
+}
+
+const NPM_MISSING_MESSAGE = "Node.js and npm are required to install plugins, but npm was not found in PATH";
 
 function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
@@ -526,40 +557,38 @@ function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promi
 			reject(new PluginStoreError(499, "Plugin build aborted"));
 			return;
 		}
-		const child = spawn("npm", args, {
+		const env = npmEnv();
+		const npm = resolveNpmCommand({ env, platform: process.platform, isFile });
+		if (!npm) {
+			reject(new PluginStoreError(502, NPM_MISSING_MESSAGE));
+			return;
+		}
+		const child = spawn(npm.command, [...npm.prefixArgs, ...args], {
 			cwd,
-			detached: true,
+			// POSIX: own process group for the tree kill. Windows: detaching would give
+			// every script its own visible console.
+			detached: process.platform !== "win32",
+			windowsHide: true,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: npmEnv(),
+			env,
 		});
 
 		let stderr = "";
 		let settled = false;
-		const killGroup = () => {
-			if (child.pid) {
-				try {
-					process.kill(-child.pid, "SIGKILL");
-				} catch {
-					try {
-						child.kill("SIGKILL");
-					} catch {}
-				}
-			}
-		};
-
 		const timer = setTimeout(() => {
 			if (settled) return;
 			settled = true;
-			killGroup();
-			reject(new PluginStoreError(502, `npm ${args[0]} timed out after ${BUILD_TIMEOUT_MS / 1000}s`));
+			signal?.removeEventListener("abort", onAbort);
+			// Reject after the kill: Windows cannot remove a directory still in use.
+			void killProcessTree(child).then(() =>
+				reject(new PluginStoreError(502, `npm ${args[0]} timed out after ${BUILD_TIMEOUT_MS / 1000}s`)));
 		}, BUILD_TIMEOUT_MS);
 
 		const onAbort = () => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			killGroup();
-			reject(new PluginStoreError(499, "Plugin build aborted"));
+			void killProcessTree(child).then(() => reject(new PluginStoreError(499, "Plugin build aborted")));
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
 
@@ -571,13 +600,7 @@ function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promi
 			settled = true;
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", onAbort);
-			let message = `Failed to run npm ${args[0]}: ${err.message}`;
-			if (err.code === "ENOENT") {
-				// On Windows spawn() cannot resolve npm.cmd, so ENOENT does not mean npm is missing.
-				message = process.platform === "win32"
-					? "Installing plugins from source is not supported on Windows yet: npm.cmd cannot be launched"
-					: "Node.js and npm are required to install plugins, but npm was not found in PATH";
-			}
+			const message = err.code === "ENOENT" ? NPM_MISSING_MESSAGE : `Failed to run npm ${args[0]}: ${err.message}`;
 			reject(new PluginStoreError(502, message));
 		});
 		child.on("close", (code) => {
@@ -627,6 +650,30 @@ function assertCleanTargetDirectory(targetDir: string, expectedKind: "directory"
 		throw new PluginStoreError(400, `Refusing unsafe target path: ${targetDir}`);
 	}
 	return true;
+}
+
+/** Windows virus scanners and indexers briefly lock files that were just written. */
+function renameWithRetry(from: string, to: string): void {
+	for (let attempt = 1; ; attempt++) {
+		try {
+			fs.renameSync(from, to);
+			return;
+		} catch (error) {
+			const { code } = error as NodeJS.ErrnoException;
+			const locked = code === "EPERM" || code === "EACCES" || code === "EBUSY";
+			if (process.platform !== "win32" || !locked || attempt === 10) throw error;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 50);
+		}
+	}
+}
+
+/** Best effort: a locked leftover must not replace the install's own result. */
+function removeTemporary(dir: string): void {
+	try {
+		fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+	} catch (error) {
+		console.warn(`Could not remove temporary plugin directory ${dir}:`, error);
+	}
 }
 
 function installDistAtomically(sourceDistDir: string, pluginsDir: string, pluginId: string, appVersion: string): void {
@@ -680,15 +727,15 @@ function installDistAtomically(sourceDistDir: string, pluginsDir: string, plugin
 			fs.copyFileSync(file, out);
 		}
 		if (hadDist) {
-			fs.renameSync(destDist, previous);
+			renameWithRetry(destDist, previous);
 			movedOld = true;
 		}
-		fs.renameSync(next, destDist);
+		renameWithRetry(next, destDist);
 		installed = true;
 	} catch (error) {
 		if (movedOld && !installed) {
 			try {
-				fs.renameSync(previous, destDist);
+				renameWithRetry(previous, destDist);
 			} catch (rollbackError) {
 				keepBackup = true;
 				throw new PluginStoreError(
@@ -700,7 +747,7 @@ function installDistAtomically(sourceDistDir: string, pluginsDir: string, plugin
 		throw error;
 	} finally {
 		if (!keepBackup) {
-			fs.rmSync(stage, { recursive: true, force: true });
+			removeTemporary(stage);
 		}
 	}
 }
@@ -1019,7 +1066,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 				conflicts: host.conflicts(),
 			};
 		} finally {
-			fs.rmSync(tempDir, { recursive: true, force: true });
+			removeTemporary(tempDir);
 		}
 	}
 
