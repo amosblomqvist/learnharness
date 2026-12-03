@@ -68,6 +68,8 @@ const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
 const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
 const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
+// Let markdown's own scrollers contain wide content rather than widening the row.
+const QC_OPTION_LABEL = "min-w-0";
 const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
@@ -131,7 +133,7 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 		const icon = mark(!c.multiSelect);
 		const letter = c.optionLetters?.[i];
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
-		list.append(el("button", QC_OPTION_ROW, icon, el("span", "", ...contents(option))));
+		list.append(el("button", QC_OPTION_ROW, icon, el("span", QC_OPTION_LABEL, ...contents(option))));
 	}
 	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
@@ -944,7 +946,7 @@ function QuestionDockForm({
 									</span>
 								)}
 							</span>
-							<span className="min-w-0">
+							<span className={QC_OPTION_LABEL}>
 								<ToolContentResponse>{opt.label}</ToolContentResponse>
 								{kind !== "quiz" && opt.description && (
 									// Option subtext renders in Source Sans 3 (owner's mockup);
