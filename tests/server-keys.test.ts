@@ -13,7 +13,7 @@
  */
 
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
@@ -40,8 +40,12 @@ for (const varName of [
 }
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lh-server-keys-"));
-const AUTH = path.join(TMP, "auth.json");
+const AUTH_DIR = path.join(TMP, "credentials");
+fs.mkdirSync(AUTH_DIR);
+const AUTH = path.join(AUTH_DIR, "auth.json");
 process.env.LH_AUTH_FILE = AUTH;
+// The route test below imports the server barrel; keep its data dir here too.
+process.env.LH_DATA_DIR = TMP;
 
 // The file BEFORE first boot: a shadowed OpenRouter (env will differ) + an
 // unknown var that must survive every write and surface as a generic row.
@@ -72,6 +76,7 @@ after(() => {
 	delete process.env.OPENROUTER_API_KEY;
 	delete process.env.DEEPGRAM_API_KEY;
 	delete process.env.OPENAI_API_KEY;
+	delete process.env.TAVILY_API_KEY;
 	fs.rmSync(TMP, { recursive: true, force: true });
 });
 
@@ -266,5 +271,101 @@ describe("resolveKeyStatuses (pure projection)", () => {
 		assert.ok(row, "the curated id is always in the projection");
 		assert.equal(row.source, "env");
 		assert.ok(!row.shadowedByEnv, "same value both places: redundant, not shadowed");
+	});
+});
+
+// Issue #523: one typo in auth.json must not let a save wipe the other keys.
+describe("corrupt auth.json: saves and deletes fail, nothing changes", () => {
+	const value = "d".repeat(40); // throwaway, ≥ Deepgram floor
+	const repaired = JSON.stringify({ DEEPGRAM_API_KEY: value, FUTURE_PLANS_TOKEN: "opaque-plans-token" });
+	const damaged = '{\n\t"DEEPGRAM_API_KEY": "' + value + '",\n\t"FUTURE_PLANS_TOKEN": "opaque-plans-token",\n}\n';
+	const params = (id: string) => ({ params: Promise.resolve({ id }) });
+	const putRequest = () => new Request("http://localhost/api/keys/TAVILY_API_KEY", { method: "PUT", body: JSON.stringify({ value: "tvly-throwaway-0123456789" }) });
+	const deleteRequest = () => new Request("http://localhost/api/keys/DEEPGRAM_API_KEY", { method: "DELETE" });
+
+	it("saveKey / deleteKey throw; file bytes and env copy are kept", () => {
+		fs.writeFileSync(AUTH, repaired);
+		assert.ok(saveKey("DEEPGRAM_API_KEY", value).ok);
+		fs.writeFileSync(AUTH, damaged);
+		assert.throws(() => saveKey("TAVILY_API_KEY", "tvly-throwaway-0123456789"), /storage unavailable/);
+		assert.equal(process.env.TAVILY_API_KEY, undefined, "a failed save is not reflected");
+		assert.throws(() => deleteKey("DEEPGRAM_API_KEY"), /storage unavailable/);
+		assert.equal(process.env.DEEPGRAM_API_KEY, value, "a failed delete keeps the live key");
+		assert.equal(fs.readFileSync(AUTH, "utf8"), damaged);
+	});
+
+	it("PUT / DELETE /api/keys/:id answer 500 and succeed on retry after repair", async () => {
+		const route = await import("../app/api/keys/[id]/route.ts");
+		fs.writeFileSync(AUTH, repaired);
+		assert.ok(saveKey("DEEPGRAM_API_KEY", value).ok);
+		fs.writeFileSync(AUTH, damaged);
+		const put = await route.PUT(putRequest(), params("TAVILY_API_KEY"));
+		assert.equal(put.status, 500);
+		assert.deepEqual(await put.json(), { error: "Authorization storage is unavailable. No changes were saved." });
+		const del = await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"));
+		assert.equal(del.status, 500);
+		assert.deepEqual(await del.json(), { error: "Authorization storage is unavailable. No changes were saved." });
+		assert.equal(fs.readFileSync(AUTH, "utf8"), damaged);
+		assert.equal(process.env.DEEPGRAM_API_KEY, value);
+		assert.equal(process.env.TAVILY_API_KEY, undefined);
+
+		fs.writeFileSync(AUTH, repaired);
+		assert.equal((await route.PUT(putRequest(), params("TAVILY_API_KEY"))).status, 200);
+		assert.equal((await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))).status, 200);
+		assert.equal(process.env.DEEPGRAM_API_KEY, undefined);
+		assert.equal(process.env.TAVILY_API_KEY, "tvly-throwaway-0123456789");
+		assert.deepEqual(authStore.authVars(), { FUTURE_PLANS_TOKEN: "opaque-plans-token", TAVILY_API_KEY: "tvly-throwaway-0123456789" });
+		deleteKey("TAVILY_API_KEY");
+	});
+
+	it("failed atomic replacement returns the same nonsecret error before changing live keys", async (t) => {
+		const route = await import("../app/api/keys/[id]/route.ts");
+		fs.writeFileSync(AUTH, repaired);
+		assert.ok(saveKey("DEEPGRAM_API_KEY", value).ok);
+		const before = fs.readFileSync(AUTH, "utf8");
+		t.mock.method(fs, "renameSync", () => { throw Object.assign(new Error("fixture private path"), { code: "EIO" }); });
+		for (const response of [await route.PUT(putRequest(), params("TAVILY_API_KEY")), await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))]) {
+			assert.equal(response.status, 500);
+			assert.deepEqual(await response.json(), { error: "Authorization storage is unavailable. No changes were saved." });
+		}
+		t.mock.restoreAll();
+		assert.equal(fs.readFileSync(AUTH, "utf8"), before);
+		assert.equal(process.env.DEEPGRAM_API_KEY, value);
+		assert.equal(process.env.TAVILY_API_KEY, undefined);
+	});
+
+	it("unavailable parent directory refuses both mutations without changing live keys", async (t) => {
+		const route = await import("../app/api/keys/[id]/route.ts");
+		fs.writeFileSync(AUTH, repaired);
+		assert.ok(saveKey("DEEPGRAM_API_KEY", value).ok);
+		const before = fs.readFileSync(AUTH, "utf8");
+		const savedDir = path.join(TMP, "saved-credentials");
+		const missing = path.join(TMP, "unavailable-credentials");
+		fs.renameSync(AUTH_DIR, savedDir);
+		try {
+			try { fs.symlinkSync(missing, AUTH_DIR, "dir"); }
+			catch { t.skip("symlinks need extra rights on this machine"); return; }
+			try {
+				for (const response of [await route.PUT(putRequest(), params("TAVILY_API_KEY")), await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))]) {
+					assert.equal(response.status, 500);
+					assert.deepEqual(await response.json(), { error: "Authorization storage is unavailable. No changes were saved." });
+				}
+				assert.equal(fs.readFileSync(path.join(savedDir, "auth.json"), "utf8"), before);
+				assert.equal(fs.readlinkSync(AUTH_DIR), missing);
+				assert.equal(fs.existsSync(missing), false);
+				assert.equal(process.env.DEEPGRAM_API_KEY, value);
+				assert.equal(process.env.TAVILY_API_KEY, undefined);
+			} finally { fs.unlinkSync(AUTH_DIR); }
+		} finally { fs.renameSync(savedDir, AUTH_DIR); }
+	});
+
+	it("genuinely missing parent directory still permits first save", async () => {
+		const route = await import("../app/api/keys/[id]/route.ts");
+		fs.unlinkSync(AUTH);
+		fs.rmdirSync(AUTH_DIR);
+		assert.equal((await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))).status, 200);
+		assert.equal(fs.existsSync(AUTH_DIR), false, "delete initializes nothing");
+		assert.equal((await route.PUT(putRequest(), params("TAVILY_API_KEY"))).status, 200);
+		assert.deepEqual(authStore.authVars(), { TAVILY_API_KEY: "tvly-throwaway-0123456789" });
 	});
 });
