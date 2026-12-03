@@ -3083,6 +3083,20 @@ export function DockOverlay({
 	// The pending question's attachments (owner 2026-12-02): their side, or
 	// null when it carries none. Both flanks have the same width.
 	const attachmentSide = pending && hasQuestionAttachments(pending.input) ? readQuestionAttachments(pending.input).side : null;
+	// The flank figures' rendered width (their list shrinks to its content),
+	// tracked live: images load late and scale with the flank.
+	const attachmentFlankRef = useRef<HTMLDivElement>(null);
+	const [figuresW, setFiguresW] = useState(0);
+	const attachmentFlankKey = pending && attachmentSide ? pending.toolCallId : null;
+	useIsoLayoutEffect(() => {
+		const list = attachmentFlankRef.current?.firstElementChild;
+		if (!(list instanceof HTMLElement)) { setFiguresW(0); return; }
+		const measure = () => setFiguresW(Math.round(list.offsetWidth));
+		measure();
+		const ro = new ResizeObserver(measure);
+		ro.observe(list);
+		return () => ro.disconnect();
+	}, [attachmentFlankKey]);
 	const flankFits = expanded && flankW >= MARGIN_MIN_W;
 	// SIDE BY SIDE (owner, 2026-12-04): hiding the plan is for giving a
 	// question's figures room. With the plan tucked away, the card moves to
@@ -3091,7 +3105,15 @@ export function DockOverlay({
 	// Folding the question or showing the plan again recentres the card.
 	const wideFlankW = 2 * flankW + 2 * MARGIN_GAP;
 	const sideBySide = planHidden && !!attachmentSide && expanded && flankW > -2 * MARGIN_GAP && wideFlankW >= MARGIN_MIN_W;
-	const dockShift = sideBySide ? (attachmentSide === "left" ? 1 : -1) * (flankW + 2 * MARGIN_GAP) : 0;
+	// CENTRED PAIR (owner, 2026-12-04): figures narrower than the wide flank
+	// left its far end empty — card at one edge, figures mid-band. The flank
+	// keeps its full-width box (the figures' max width, so their measured
+	// width never depends on the centring) and the pair — card, figures,
+	// plan button — slides back by half the unused width.
+	const flankDir = attachmentSide === "left" ? 1 : -1;
+	const flankShift = sideBySide ? flankDir * (flankW + 2 * MARGIN_GAP) : 0;
+	const pairShift = sideBySide ? -flankDir * Math.max(0, wideFlankW - figuresW) / 2 : 0;
+	const dockShift = flankShift + pairShift;
 	const attachmentsFit = sideBySide || flankFits;
 	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
@@ -3483,11 +3505,16 @@ export function DockOverlay({
 					<div
 						data-testid="question-attachments-flank"
 						data-side={attachmentSide}
-						// dockShift follows the card when it moves aside (side by side).
-						style={attachmentSide === "left"
-							? { right: `calc(50% + ${dockW / 2 + MARGIN_GAP - dockShift}px)` }
-							: { left: `calc(50% + ${dockW / 2 + MARGIN_GAP + dockShift}px)` }}
-						className={`absolute bottom-5 top-0 flex flex-col justify-end transition-[filter,opacity,left,right] duration-300 ease-out ${
+						ref={attachmentFlankRef}
+						// flankShift: the box reaches the card's far-side position
+						// (side by side); pairShift then centres it with the card.
+						style={{
+							...(attachmentSide === "left"
+								? { right: `calc(50% + ${dockW / 2 + MARGIN_GAP - flankShift}px)` }
+								: { left: `calc(50% + ${dockW / 2 + MARGIN_GAP + flankShift}px)` }),
+							translate: `${pairShift}px`,
+						}}
+						className={`absolute bottom-5 top-0 flex flex-col justify-end transition-[filter,opacity,left,right,translate] duration-300 ease-out ${
 							attachmentSide === "left" ? "left-4 items-end" : "right-4 items-start"
 						} ${attachmentsFit ? "pointer-events-auto opacity-100 blur-0" : "pointer-events-none opacity-0 blur-md"}`}
 					>
@@ -3532,7 +3559,9 @@ export function DockOverlay({
 									data-testid="plan-marginalia-toggle"
 									aria-label={planHidden ? "Show the plan" : "Hide the plan"}
 									onClick={() => setPlanHidden(!planHidden)}
-									className={`absolute right-0 ${sideBySide ? "bottom-full mb-1" : "top-0"} flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-[opacity,color,background-color] duration-200 hover:bg-accent hover:text-foreground focus-visible:opacity-100 ${
+									// pairShift: stays over the card's corner when the pair centres.
+									style={{ translate: `${pairShift}px` }}
+									className={`absolute right-0 ${sideBySide ? "bottom-full mb-1" : "top-0"} flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-[opacity,color,background-color,translate] duration-200 hover:bg-accent hover:text-foreground focus-visible:opacity-100 ${
 										planHidden ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover/plan:opacity-100"
 									} ${flankShown ? "pointer-events-auto" : "pointer-events-none"}`}
 								>
