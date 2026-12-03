@@ -2,24 +2,19 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { ModelCatalogEntry, ModelCatalogResponse } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
-import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { captureFocus, focusComposer, focusLost } from "@/components/focus-return";
 import { Hint } from "@/components/ui/hint";
-import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
-import { readChatSettings, readSettings } from "@/components/settings-read";
-import { useNewestWins } from "@/components/newest-wins";
-import { useOptionalServerEvent, useOptionalServerResync } from "@/components/server-events";
 import { ChatGPTSpeedIndicator } from "@/components/settings/chatgpt-connection";
-import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
-import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+import { useSessionModelSettings } from "@/components/use-session-model-settings";
+import { populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
@@ -46,105 +41,27 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * no-factory-fallback language: the UI never presents a default model).
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
-	const { catalog, refresh } = useModelCatalog();
-	const [models, setModels] = useState<ModelsSettings | undefined>();
-	// A successful read with no settings is a legacy session; undefined
-	// means no session record is known yet, not permission to inherit Strong.
-	// The session's settings race between this view's reads and saves and
-	// other windows' writes: newest-wins (components/newest-wins.ts), with a
-	// reconcile read after every confirmed save.
-	const readSession = useCallback(async (): Promise<{ settings?: ChatSettings }> => {
-		return { settings: (await readChatSettings(chatId!)).settings };
-	}, [chatId]);
-	const { value: session, refresh: refreshSession, beginSave: beginSessionSave } =
-		useNewestWins<{ settings?: ChatSettings } | undefined>(undefined, readSession);
-	const sessionRef = useRef(session);
-	sessionRef.current = session;
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
-	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
-	const recordRevision = useRef(0);
-	const writeQueue = useRef(Promise.resolve());
-	const enqueueWrite = useCallback((write: () => Promise<void>) => {
-		return writeQueue.current = writeQueue.current.then(write, write);
-	}, []);
-
-	// The record read — BOTH mount and the cross-surface signal land
-	// here (fix wave: another surface's models write re-reads into the
-	// pill live; own writes also notify, and the refetch is idempotent).
-	// Dual-bound: chat mode reads BOTH the session record (the source of
-	// truth) and the models section (the display fallback for a legacy
-	// unstamped session — exactly what the engine resolves); draft mode
-	// reads the models section alone.
-	const readRecord = useCallback(() => {
-		const revision = ++recordRevision.current;
-		// A failed session read keeps the read-only posture (same as a
-		// models-section failure).
-		if (chatId) void refreshSession();
-		readSettings()
-			.then((body) => { if (revision === recordRevision.current) setModels(body.settings?.models ?? undefined); })
-			.catch(() => {
-				/* the record fetch failing leaves the control read-only
-				   ("—" triggers, closed menus) — same posture as a
-				   catalog failure */
-			});
-	}, [chatId, refreshSession]);
-
-	useEffect(() => {
-		readRecord();
-		return () => { recordRevision.current++; };
-	}, [readRecord]);
-
-	useSettingsSaved((section) => {
-		if (section === "models") readRecord();
+	const {
+		catalog,
+		refresh,
+		error,
+		setError,
+		effectiveId,
+		effectiveProvider,
+		storedLevel,
+		entry,
+		levels,
+		effectiveLevel,
+		apply,
+		applyLevel,
+	} = useSessionModelSettings({
+		chatId,
+		onModelChange,
+		onSaved: useCallback(() => setOpen(null), []),
 	});
-	// Another window changed THIS session's model or level: re-read it (the
-	// stale pill would otherwise write its old model back). A reconnect
-	// re-reads everything it may have missed.
-	useOptionalServerEvent("chat-settings-changed", (p) => {
-		if (chatId && p.chatId === chatId) void refreshSession();
-	});
-	useOptionalServerResync(readRecord);
-	// A read that failed while the network was down never retries on its own,
-	// and a network-only drop may not break the events channel.
-	useEffect(() => {
-		const onOnline = () => {
-			readRecord();
-			refresh();
-		};
-		window.addEventListener("online", onOnline);
-		return () => window.removeEventListener("online", onOnline);
-	}, [readRecord, refresh]);
-
-	// Dual-bound truth: chat mode displays the session's own record,
-	// falling back to Strong only for a successfully read legacy unstamped
-	// session — EXACTLY what resolveConversationSpec runs. An unresolved or
-	// failed record read must not report a provisional global preference as
-	// this session's identity (including to the Send guard). Draft mode is
-	// the strong slot itself.
-	const strong = models?.strong;
-	const override: ChatSettings | undefined = chatId
-		? session ? {
-				model: session.settings?.model ?? strong?.model,
-				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
-			} : undefined
-		: strong;
-	const effectiveId = override?.model?.id;
-	const effectiveProvider = override?.model?.provider;
-	useEffect(() => {
-		onModelChange?.(effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined);
-	}, [effectiveProvider, effectiveId, onModelChange]);
-	const storedLevel = override?.thinkingLevel;
-	const entry = catalog?.models.find(
-		(m) => m.id === effectiveId && m.provider === effectiveProvider,
-	);
-	const levels = entry?.supportedLevels ?? [];
-	// Legacy display (chunk 2 item 4, owner): a record with a model but no
-	// stored level shows the RESOLVED level — the ordering's first supported
-	// — because that is exactly what the engine build would run. Display-
-	// only: the record stays unset until a fresh pick populates it.
-	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -167,101 +84,6 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		};
 	}, [open]);
 	usePopoverDismiss(containerRef, open !== null, useCallback(() => setOpen(null), []), { inside: "[data-lh-menu]" });
-
-	// One write seam: composeSlotModel preserves the cheap/vision siblings
-	// (replace-whole-section discipline) and the per-field independence of
-	// model + thinkingLevel within the strong slot.
-	const save = useCallback(
-		(next: ModelsSettings) => enqueueWrite(async () => {
-			recordRevision.current++;
-			setError(null);
-			try {
-				const res = await fetch("/api/settings/models", {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(next),
-				});
-				if (!res.ok) {
-					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
-					return;
-				}
-				// Server truth, never the request body (fix wave): a pick
-				// that rides an unsupported level lands CLAMPED in the record
-				// — the pill must show the stored value in this interaction.
-				const stored = (
-					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
-				)?.settings?.models;
-				recordRevision.current++;
-				setModels(stored ?? next);
-				setOpen(null);
-				notifySettingsSaved("models");
-			} catch {
-				setError("Could not reach the server — try again.");
-			}
-		}),
-		[enqueueWrite],
-	);
-
-	// The session write seam (chat mode): PUT the per-chat settings route
-	// — validated + level-clamped server-side; the response is the stored
-	// truth (a pick riding an unsupported level lands CLAMPED — the pill
-	// shows the stored value). No notifySettingsSaved: the write touches
-	// one session's record, not the slots — no other surface reads it.
-	const saveChat = useCallback(
-		(next: ChatSettings) => enqueueWrite(async () => {
-			recordRevision.current++;
-			setError(null);
-			const apply = beginSessionSave();
-			try {
-				const res = await fetch(`/api/chats/${chatId}/settings`, {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(next),
-				});
-				if (!res.ok) {
-					const body = (await res.json().catch(() => ({}))) as { error?: string };
-					setError(body.error ?? `settings rejected (${res.status})`);
-					return;
-				}
-				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				recordRevision.current++;
-				apply({ settings: stored?.settings ?? { ...sessionRef.current?.settings, ...next } });
-				setOpen(null);
-			} catch {
-				setError("Could not reach the server — try again.");
-			}
-		}),
-		[chatId, enqueueWrite, beginSessionSave],
-	);
-
-	// One apply seam over both write paths: a pick names provider + id +
-	// level; chat mode writes the session's own record (any pick pins it),
-	// draft mode composes the strong slot (siblings preserved,
-	// replace-whole-section discipline).
-	const apply = useCallback(
-		(provider: string, id: string, level: ThinkingLevel | undefined) => {
-			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
-			} else {
-				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
-			}
-		},
-		[chatId, models, save, saveChat],
-	);
-
-	// A level change alone: chat mode sends ONLY { thinkingLevel } — the
-	// route applies it to the session's CURRENT model, so a pill showing an
-	// older model can never write that model back; draft mode composes the
-	// strong slot as before.
-	const applyLevel = useCallback(
-		(level: ThinkingLevel) => {
-			if (chatId) void saveChat({ thinkingLevel: level });
-			else apply(effectiveProvider ?? "", effectiveId ?? "", level);
-		},
-		[chatId, saveChat, apply, effectiveProvider, effectiveId],
-	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
 	// universal command convention); Shift+Tab cycles the thinking level

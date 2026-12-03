@@ -73,7 +73,7 @@ import {
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanPopup, latestTree } from "@/components/plan-block";
-import { PlanMarginalia, planExists } from "@/components/plan-window";
+import { planExists } from "@/components/plan-window";
 import { MermaidOverlay, SessionOverlayContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
@@ -89,8 +89,9 @@ import { CramToggle, useLessonCram } from "@/components/cram-toggle";
 import { PLAN_ACCEPT_TEXT, PlanAcceptBar, awaitingPlanReply, offersPlanAccept } from "@/components/plan-accept";
 import { recordSyncVerdict } from "@/components/record-sync";
 import { QuestionTypeChip, showsQuestionTypeChip, useLessonQuestionType } from "@/components/question-type-chip";
-import { LessonTrackerCard, LessonTrackerChip, lessonTrackerRoom, useLessonTrackerShown } from "@/components/lesson-tracker";
-import { PinnedVisualContext, usePinnedVisual } from "@/components/pinned-visual";
+import { LessonTrackerCard, LessonTrackerChip } from "@/components/lesson-tracker";
+import { PinnedVisualContext, type usePinnedVisual } from "@/components/pinned-visual";
+import { useForkSessionChrome } from "@/components/fork-session-chrome";
 import { CoverageRing } from "@/components/extraction-coverage";
 import { Button } from "@/components/ui/button";
 import {
@@ -1225,7 +1226,6 @@ export function Chat({
 	// never in cram or practice). The chip shows while any section exists.
 	const planProgress = useMemo(() => lessonPlanProgress(planTree, messages, { cram, practice: kind === "practice" }), [planTree, messages, cram, kind]);
 	const hasTracking = hasLessonTracking(tracking) || planProgress !== null;
-	const trackerCard = useLessonTrackerShown();
 	// "Practice weak spots": the card's button opens a new practice session in
 	// this lesson's project, seeded with its weak spots.
 	const router = useRouter();
@@ -1251,34 +1251,28 @@ export function Chat({
 	// A docked pinned demo/diagram takes the progress card's column; the
 	// PROGRESS chip then shows the card over it (progressOverPin, reset per pin).
 	const getTranscriptScroller = useCallback(() => scrollContextRef.current?.scrollRef.current ?? null, []);
-	const pinned = usePinnedVisual({ messages, tutorPin, areaRef: sessionFindScopeRef, bottomReserve: dockBlockH ?? Math.max(0, dockReserve - GRADIENT_H), getScroller: getTranscriptScroller });
-	pinEscRef.current = pinned;
-	const [progressOverPin, setProgressOverPin] = useState(false);
-	const pinnedJob = pinned.target?.jobId ?? null;
-	useEffect(() => setProgressOverPin(false), [pinnedJob]);
-	// An open pin drawer covers the card's corner: the card steps aside until
-	// the drawer closes, and the PROGRESS chip closes the drawer and shows it.
-	const drawerOpen = pinned.escState.drawer === "open";
-	// The side tutor narrows the area so the card would cover the transcript:
-	// it hides while the tutor is open, and the PROGRESS chip shows it on demand.
-	const tutorOpen = sideTutor !== null;
-	const [progressOverTutor, setProgressOverTutor] = useState(false);
-	useEffect(() => setProgressOverTutor(false), [tutorOpen]);
-	const trackerShown = pinned.docked ? progressOverPin : !drawerOpen && (tutorOpen ? progressOverTutor : trackerCard.shown);
-	// The plan diagram goes under the card's plan list when the card has room
-	// for it, else to the dock band's flank — never both; a docked pin hides it.
-	const [planInCard, setPlanInCard] = useState(false);
-	const planDiagram = hasPlan && !(pinned.docked && !progressOverPin) ? <PlanMarginalia messages={messages} /> : undefined;
-	const toggleTracker = pinned.docked ? () => setProgressOverPin((v) => !v) : drawerOpen ? () => { pinned.toggleDrawer(); if (tutorOpen) setProgressOverTutor(true); else if (!trackerCard.shown) trackerCard.toggle(); } : tutorOpen ? () => setProgressOverTutor((v) => !v) : trackerCard.toggle;
-	// The chip shows what's on screen: a card with no room above the check is
-	// off, and a click (any show) lets it run over the check.
-	const [trackerCramped, setTrackerCramped] = useState(false);
-	const [progressOverCheck, setProgressOverCheck] = useState(false);
-	useEffect(() => { if (!trackerShown) setProgressOverCheck(false); }, [trackerShown]);
-	const toggleTrackerChip = trackerShown && (!trackerCramped || progressOverCheck) ? toggleTracker : () => { setProgressOverCheck(true); if (!trackerShown) toggleTracker(); };
-	// While the card shows on a session area wide enough for both, the
-	// transcript column keeps clear of it.
-	const trackerRoom = lessonTrackerRoom(hasTracking && (tutorOpen ? progressOverTutor : trackerCard.shown) && !pinned.docked);
+	const {
+		pinned,
+		trackerShown,
+		trackerCramped,
+		setTrackerCramped,
+		progressOverCheck,
+		planInCard,
+		setPlanInCard,
+		planDiagram,
+		toggleTrackerChip,
+		trackerRoom,
+	} = useForkSessionChrome({
+		messages,
+		tutorPin,
+		areaRef: sessionFindScopeRef,
+		bottomReserve: dockBlockH ?? Math.max(0, dockReserve - GRADIENT_H),
+		getScroller: getTranscriptScroller,
+		pinEscRef,
+		sideTutorOpen: sideTutor !== null,
+		hasTracking,
+		hasPlan,
+	});
 
 	// ── Session usage (the stats bar) ──
 	// The record's turns log and the server's read-time pricing projection.

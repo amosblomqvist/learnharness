@@ -1,4 +1,4 @@
-import { projectInstructions } from "./projects.ts";
+import { resolveForkProjectContext, resolveForkTurnQuestionPolicy } from "./fork-turn-context.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	createPracticeAgent,
@@ -14,7 +14,6 @@ import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
 import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
-import { modelInstructionsFor } from "../core/model-instructions.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
@@ -60,8 +59,6 @@ import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.t
 import { persistSettledTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
-import { withTeachingStyle } from "../core/cram.ts";
-import { effectiveQuestionType } from "../core/question-type.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
@@ -82,7 +79,7 @@ import {
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
-import type { QuestionType, RequestFingerprint, TurnStepUsage } from "../core/contracts.ts";
+import type { RequestFingerprint, TurnStepUsage } from "../core/contracts.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -366,10 +363,7 @@ export async function handleChatInput(
 	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	// Optional per-model tutor instructions ride with the project context,
 	// so every tutor agent of this turn gets them (core/model-instructions.ts).
-	const projectContext = [
-		await projectInstructions(record.projectId),
-		modelInstructionsFor(effective.agent.modelInstructions, conversation),
-	].filter(Boolean).join("\n\n");
+	const projectContext = await resolveForkProjectContext(record.projectId, effective.agent.modelInstructions, conversation);
 	const capturedPolicy = submissionImagePolicyKey(conversationEngine);
 	const capturedConversation = JSON.stringify(conversation);
 	try {
@@ -707,24 +701,7 @@ export async function handleChatInput(
 		},
 		restoreAutomatic: (automaticIds, retainedIds) => restoreUncommittedAutomatic(chatId, constructed, automaticIds, retainedIds),
 	});
-	// The lesson's question type (core/question-type.ts):
-	// the chat's own choice, else Mixed for cram, else the app-wide mechanic.
-	// Read off the record every run, so a change applies from the next
-	// request. Teacher only: the prober keeps the app mechanic, practice
-	// never quizzes.
-	const cramLesson = record.style === "cram";
-	const questionType = record.kind === "practice"
-		? undefined
-		: effectiveQuestionType(record.settings?.questionType, cramLesson, effective.agent.tools);
-	const styleFor = (type: QuestionType | undefined) =>
-		withTeachingStyle(projectContext, { ...record, messages: agentMessages }, effective.general.cramShortProbe, type);
-	// …and re-resolved before every model call of the run (a change applies
-	// from the tutor's next question, not its next run). The run's cram style
-	// stays fixed; only the type moves.
-	const liveQuestionType = record.kind === "practice" ? undefined : {
-		current: () => effectiveQuestionType(stores.chatStore.getChat(chatId)?.settings?.questionType, cramLesson, effectiveSettings().agent.tools),
-		projectContextFor: styleFor,
-	};
+	const forkTurn = resolveForkTurnQuestionPolicy({ chatId, record, agentMessages, projectContext, effective });
 	let pendingSideBudgetError: Error | undefined;
 	const agentOpts: AgentBuildOptions = {
 		pluginContributions,
@@ -774,10 +751,10 @@ export async function handleChatInput(
 		} : {}),
 		onUsage: collectUsage,
 		toolToggles: effective.agent.tools,
-		questionType,
-		...(liveQuestionType ? { liveQuestionType } : {}),
+		questionType: forkTurn.questionType,
+		...(forkTurn.liveQuestionType ? { liveQuestionType: forkTurn.liveQuestionType } : {}),
 		// The cram teacher's problem-set tools (core/lesson-tracking.ts).
-		cram: record.style === "cram" && record.kind !== "practice",
+		cram: forkTurn.cram,
 		// Debug: teacher/prober raw provider events under
 		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
 		chatId,
@@ -785,7 +762,7 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
-		projectContext: styleFor(questionType),
+		projectContext: forkTurn.projectContext,
 		// SHARED HANDOFF PREFIX (opt-in experiment, Settings → General): the
 		// teacher keeps the prober's request prefix (agent/shared-handoff.ts),
 		// rebuilt from the record every run — the prober's registry and its
@@ -793,7 +770,7 @@ export async function handleChatInput(
 		...(teaching && record.kind !== "practice" && effective.general.sharedHandoffPrefix
 			? { sharedHandoff: {
 					proberTools: Object.values(createProberTools(proberContext(), effective.agent.tools)),
-					proberProjectContext: withTeachingStyle(projectContext, { ...record, messages: [] }, effective.general.cramShortProbe),
+					proberProjectContext: forkTurn.proberProjectContext,
 				} }
 			: {}),
 	};
