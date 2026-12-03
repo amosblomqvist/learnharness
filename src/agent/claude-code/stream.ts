@@ -322,15 +322,25 @@ class ClaudeTurn {
 		this.contentIndexes.set(index, contentIndex);
 
 		switch (block.type) {
-			case "text":
-				this.output.content.push({ type: "text", text: "" });
+			case "text": {
+				const initialText = block.text ?? "";
+				this.output.content.push({ type: "text", text: initialText });
 				this.stream.push({ type: "text_start", contentIndex, partial: this.output });
+				if (initialText.length > 0) {
+					this.stream.push({ type: "text_delta", contentIndex, delta: initialText, partial: this.output });
+				}
 				return;
+			}
 
-			case "thinking":
-				this.output.content.push({ type: "thinking", thinking: "" });
+			case "thinking": {
+				const initialThinking = block.thinking ?? "";
+				this.output.content.push({ type: "thinking", thinking: initialThinking });
 				this.stream.push({ type: "thinking_start", contentIndex, partial: this.output });
+				if (initialThinking.length > 0) {
+					this.stream.push({ type: "thinking_delta", contentIndex, delta: initialThinking, partial: this.output });
+				}
 				return;
+			}
 
 			case "toolUse":
 				if (!block.name.startsWith(`mcp__${BRIDGE_SERVER_NAME}__`)) {
