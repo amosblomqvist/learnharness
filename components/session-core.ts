@@ -47,6 +47,7 @@ import {
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
+import { draftImage, imagesOf, type DraftImage } from "./pasted-images.ts";
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
@@ -60,6 +61,8 @@ export interface QuestionAsideRequest {
 	key: string;
 	toolCallId: string;
 	text: string;
+	/** The ask box's pasted images, sent with the message (text may then be empty). */
+	images?: readonly DraftImage[];
 	/** Whether he had opened the question (false: still behind its reveal). */
 	opened: boolean;
 	/** His unsubmitted reasoning or draft answer. */
@@ -121,7 +124,11 @@ export interface SessionRecordReadOptions {
 	/** Preserve reattach's existing non-OK-record replay fallback. */
 	tolerateHttpFailure?: boolean;
 }
-export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
+export interface PluginQuestionDraft {
+	answer: PluginQuestionAnswerState; thinking: string; readingThinking: string;
+	/** Images pasted into the host's thinking field (absent: none). */
+	thinkingImages?: readonly DraftImage[];
+}
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
@@ -972,7 +979,7 @@ export class SessionModel {
 		const expectedKey = questionKey ?? (targetsQuestion && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
 		// The stash belongs to the aside that made it; any other input retires it.
 		if (input.type !== "question-aside" && input.type !== "continue" && input.type !== "retry") this.asideStash = null;
-		const imageBearing = input.type === "text" || input.type === "thinking" ? !!input.images?.length
+		const imageBearing = input.type === "text" || input.type === "thinking" || input.type === "question-aside" ? !!input.images?.length
 			: input.type === "answer" ? Object.values(input.answer.images ?? {}).some(images => images?.length)
 				: (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && Object.values(input.images ?? {}).some(images => images?.length);
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
@@ -1188,9 +1195,13 @@ export class SessionModel {
 				// The turn settled with a question open: plain text would be
 				// refused. His words move into that question's ask box instead.
 				const open = pendingQuestionOf(this.nativeHistory());
-				if (this.asksDuringQuestion && open && !images?.length) {
-					const held = this.questionDrafts.get(open.key)?.ask?.trim();
-					this.saveQuestionDraft(open.key, { ask: held ? `${held}\n\n${t}` : t });
+				if (this.asksDuringQuestion && open) {
+					const draft = this.questionDrafts.get(open.key);
+					const held = draft?.ask?.trim();
+					this.saveQuestionDraft(open.key, {
+						ask: held && t ? `${held}\n\n${t}` : held || t,
+						...(images?.length ? { askImages: [...(draft?.askImages ?? []), ...images.map((image) => draftImage({ ...image }))] } : {}),
+					});
 					onAccepted?.(); settleDelivery(); this.onChange?.();
 					return true;
 				}
@@ -1295,8 +1306,9 @@ export class SessionModel {
 	 */
 	async askAboutQuestion(req: QuestionAsideRequest, onAccepted?: () => void): Promise<boolean> {
 		const text = req.text.trim();
+		const images = req.images ?? [];
 		const subject = pendingQuestionOf(this.nativeHistory());
-		if (!text || !subject || subject.key !== req.key || subject.toolCallId !== req.toolCallId) return false;
+		if ((!text && images.length === 0) || !subject || subject.key !== req.key || subject.toolCallId !== req.toolCallId) return false;
 		const form: AsideFormStash = req.form ?? { values: [], dontKnow: false, otherSelected: false, other: "", text: "", thinking: "" };
 		this.saveQuestionDraft(req.key, {
 			ask: req.boxText ?? req.text,
@@ -1308,9 +1320,16 @@ export class SessionModel {
 		this.asideAdopted = null;
 		const accepted = await this.send({
 			type: "question-aside", toolCallId: req.toolCallId, text, opened: req.opened,
+			...(images.length > 0 ? { images: imagesOf(images) } : {}),
 			...(req.working?.trim() ? { working: req.working } : {}),
 			...(req.readingThinking?.trim() ? { readingThinking: req.readingThinking } : {}),
-		}, () => { this.saveQuestionDraft(req.key, { ask: undefined }); onAccepted?.(); }, req.key);
+		}, () => {
+			// Images pasted into the box since the click stay there.
+			const sent = new Set(images.map((entry) => entry.id));
+			const left = (this.questionDrafts.get(req.key)?.askImages ?? []).filter((entry) => !sent.has(entry.id));
+			this.saveQuestionDraft(req.key, { ask: undefined, askImages: left.length > 0 ? left : undefined });
+			onAccepted?.();
+		}, req.key);
 		if (!accepted) this.asideStash = null;
 		return accepted;
 	}

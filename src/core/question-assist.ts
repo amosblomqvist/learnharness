@@ -6,8 +6,8 @@
  *  - PAUSE it with a message to the teacher (the `question-aside` input).
  *    The question's call is closed with a paused result (never an answer:
  *    no selection, confidence, key or verdict), every other open question
- *    of the same batch is closed with it, and his message follows as an
- *    ordinary user message. The teacher (the prober before probe_done)
+ *    of the same batch is closed with it, and his message (text, pasted
+ *    images, or both) follows as an ordinary user message. The teacher (the prober before probe_done)
  *    answers, then decides whether to re-pose, pose another or teach on.
  *  - ask the question HELPER for a minimal hint (core/contracts QuestionAssistEntry).
  *    Hints are saved on the session and ride the answer, the dismissal or
@@ -36,7 +36,7 @@ import type { AnswerAssist, ChallengeAttempt, QuestionAssistAnswer, QuestionAssi
 import {
 	asideAnswer, coerceCorrectAnswer, CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX, displayedOptionLetter,
 	normalizeQuizType, questionDisplayOptions,
-	type DockSelection, type QuestionAnswerData, type QuestionFormDraft,
+	type DockSelection, type DraftImage, type QuestionAnswerData, type QuestionFormDraft,
 } from "./question-core.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
 import { toolQuestionKind } from "./pending.ts";
@@ -76,7 +76,7 @@ export function questionAsideAppends(
 			: asideAnswer(kind, call.tool, parsed.question, "batch");
 		return newAnswerResult(call.toolCallId, call.tool, answer);
 	});
-	return [...results, newUserMessage(input.text)];
+	return [...results, newUserMessage(input.text, input.images)];
 }
 
 // ─── hints on the answer ────────────────────────────────────────────────────
@@ -225,6 +225,9 @@ export interface AsideFormStash {
 	text: string;
 	thinking: string;
 	confidence?: number;
+	/** Images pasted into the card's answer or thinking field. */
+	answerImages?: readonly DraftImage[];
+	thinkingImages?: readonly DraftImage[];
 }
 
 /** The stash as a form draft on the question as the NEW call shows it:
@@ -250,7 +253,11 @@ export function remapDraftByValue(stash: AsideFormStash, tool: string, input: un
 			if (distance < best) { best = distance; confidenceIndex = i; }
 		});
 	}
-	return { selection, thinking: stash.thinking, other: stash.other, text: stash.text, confidenceIndex };
+	return {
+		selection, thinking: stash.thinking, other: stash.other, text: stash.text, confidenceIndex,
+		...(stash.answerImages?.length ? { answerImages: stash.answerImages } : {}),
+		...(stash.thinkingImages?.length ? { thinkingImages: stash.thinkingImages } : {}),
+	};
 }
 
 // ─── the hint ───────────────────────────────────────────────────────────────

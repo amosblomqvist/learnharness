@@ -69,8 +69,9 @@ export type ChatInput =
 	 *  the question closes with a paused result (no selection, confidence,
 	 *  key or verdict), siblings in its batch close with it, and `text`
 	 *  follows as his message. `opened`, `working` and `readingThinking`
-	 *  tell the teacher what he had done on the question. Text only. */
-	| { type: "question-aside"; toolCallId: string; text: string; opened?: boolean; working?: string; readingThinking?: string }
+	 *  tell the teacher what he had done on the question. The message may
+	 *  carry pasted images, or be images alone. */
+	| { type: "question-aside"; toolCallId: string; text: string; images?: ImageContent[]; opened?: boolean; working?: string; readingThinking?: string }
 	| { type: "continue" }
 	/** The failed-turn retry (issue #110): the banner's Retry button. */
 	| { type: "retry" }
@@ -270,14 +271,15 @@ export function parseChatInput(input: unknown): ChatInput {
 		}
 		case "question-aside": {
 			if (typeof i.toolCallId !== "string" || i.toolCallId.length === 0) throw new ChatInputError("question-aside input requires toolCallId");
-			if (typeof i.text !== "string" || !i.text.trim()) throw new ChatInputError("question-aside input requires non-empty text");
-			if (i.images !== undefined) throw new ChatInputError("question-aside input is text only");
+			const images = parseImages(i.images);
+			if (typeof i.text !== "string" || (!i.text.trim() && !images)) throw new ChatInputError("question-aside input requires non-empty text or images");
 			for (const key of ["working", "readingThinking"] as const) {
 				if (i[key] !== undefined && typeof i[key] !== "string") throw new ChatInputError(`question-aside ${key} must be text`);
 			}
 			if (i.opened !== undefined && typeof i.opened !== "boolean") throw new ChatInputError("question-aside opened must be true or false");
 			return {
 				type: "question-aside", toolCallId: i.toolCallId, text: i.text,
+				...(images ? { images } : {}),
 				...(i.opened !== undefined ? { opened: i.opened as boolean } : {}),
 				...(typeof i.working === "string" && i.working.trim() ? { working: i.working } : {}),
 				...(typeof i.readingThinking === "string" && i.readingThinking.trim() ? { readingThinking: i.readingThinking } : {}),

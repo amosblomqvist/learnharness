@@ -8,6 +8,9 @@ import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import type { PlanNodeComment } from "@/src/core";
+import { DraftImageStrip } from "@/components/draft-images";
+import type { DraftImage } from "@/components/pasted-images";
+import type { ImageContent } from "@earendil-works/pi-ai";
 
 /**
  * THE PLAN APPROVAL CARD (owner, 2026-12-02 — modeled on Claude's plan
@@ -31,6 +34,9 @@ export function PlanApprovalCard({
 	onStart,
 	onRevise,
 	sendAllowed,
+	images,
+	onPasteImages,
+	onRemoveImage,
 }: {
 	value: string;
 	revision: number;
@@ -47,6 +53,10 @@ export function PlanApprovalCard({
 	onRevise: () => void;
 	/** The composer's own send gate (setup, sync, compaction). */
 	sendAllowed: boolean;
+	/** The composer draft's pasted images: they ride the Revise message. */
+	images?: readonly DraftImage[];
+	onPasteImages?: (images: ImageContent[]) => void;
+	onRemoveImage?: (id: string) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [draft, setDraft] = useState(value);
@@ -55,7 +65,7 @@ export function PlanApprovalCard({
 		setDraft(next);
 		onChange(next);
 	}, [onChange]);
-	const hasRevision = draft.trim().length > 0 || comments.length > 0;
+	const hasRevision = draft.trim().length > 0 || comments.length > 0 || (images?.length ?? 0) > 0;
 	const canRevise = sendAllowed && hasRevision;
 	const canStart = sendAllowed && !hasRevision;
 	return (
@@ -101,10 +111,12 @@ export function PlanApprovalCard({
 				</ul>
 			)}
 			<div className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50">
+				{images && onRemoveImage && <DraftImageStrip images={images} onRemove={onRemoveImage} className="px-2.5 pt-2" />}
 				<PathInput
 					ref={inputRef}
 					value={draft}
 					onValueChange={applyDraft}
+					onPasteImages={onPasteImages}
 					onKeyDown={(e) => {
 						if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 						if (e.key === "Escape" && onEscape) {

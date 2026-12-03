@@ -2075,6 +2075,35 @@ describe("asking about the open question", () => {
 		assert.equal(m.questionDraft("q1")?.ask, undefined, "the box clears on acceptance");
 	});
 
+	it("sends the box's pasted images with the message (alone too), shows them at once and clears only what it sent", async () => {
+		const image = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
+		const sentImage = { id: "draft-a", image }, pastedLater = { id: "draft-b", image };
+		const sent: ChatInput[] = [];
+		const m = model({ initialMessages: [question], fetch: async (url, init) => {
+			if (String(url) === "/api/chat") { sent.push(JSON.parse(String(init?.body)).input); return Response.json({ ok: true }); }
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return Response.json({ messages: [question], turnInFlight: false });
+		} });
+		assert.equal(await m.askAboutQuestion(request({ text: "   " })), false, "nothing to ask");
+		m.saveQuestionDraft("q1", { askImages: [sentImage, pastedLater] });
+		const pending = m.askAboutQuestion(request({ text: "", images: [sentImage] }));
+		const optimistic = m.getState().nativeMessages;
+		assert.deepEqual(optimistic.map((message) => message.role), ["assistant", "toolResult", "user"]);
+		assert.deepEqual((optimistic[2] as { content: unknown }).content, [image], "his message is the image");
+		assert.equal(await pending, true);
+		assert.deepEqual(sent, [{ type: "question-aside", toolCallId: "q1", text: "", opened: true, images: [image], working: "maybe Beta", readingThinking: "reading notes" }]);
+		assert.deepEqual(m.questionDraft("q1")?.askImages, [pastedLater], "an image pasted after the click stays");
+	});
+
+	it("keeps the box's images when the pause is refused", async () => {
+		const pasted = [{ id: "draft-a", image: { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" } }];
+		const m = model({ initialMessages: [question], fetch: async () => Response.json({ error: "The selected model does not support images. Your input has been kept." }, { status: 400 }) });
+		m.saveQuestionDraft("q1", { askImages: pasted });
+		assert.equal(await m.askAboutQuestion(request({ images: pasted })), false);
+		assert.deepEqual(m.questionDraft("q1")?.askImages, pasted);
+		assert.equal(m.questionDraft("q1")?.ask, "What does closest mean?");
+	});
+
 	it("rolls the optimistic messages back on a 400 and gives every field back", async () => {
 		const m = model({ initialMessages: [question], fetch: async () => Response.json({ error: "This question is no longer pending. Sync the saved session before trying again." }, { status: 400 }) });
 		const accepted = await m.askAboutQuestion(request());

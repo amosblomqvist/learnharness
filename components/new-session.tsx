@@ -18,6 +18,9 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { useDraftImages } from "@/components/draft-images";
+import type { DraftImage } from "@/components/pasted-images";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { useProject } from "@/components/project-context";
 import { projectFetch } from "@/components/project-fetch";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
@@ -55,9 +58,10 @@ export async function startDraftSession(
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
 	projectId?: string,
+	images: readonly DraftImage[] = [],
 ): Promise<string | null> {
 	const t = text.trim();
-	if (!t) return null;
+	if (!t && images.length === 0) return null;
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
@@ -69,6 +73,7 @@ export async function startDraftSession(
 			: mode === "intake" ? { title: t, ...project, kind: "intake" } : { title: t, ...project },
 		fetchLike,
 		settingsIdentity,
+		images,
 	);
 }
 
@@ -89,11 +94,18 @@ export function DraftShell({
 	onOpenPicker,
 	onClearPicks,
 	overlay,
+	images,
+	onPasteImages,
+	onRemoveImage,
 }: {
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
+	/** Images pasted into the draft: the opening message carries them. */
+	images?: readonly DraftImage[];
+	onPasteImages?: (images: ImageContent[]) => void;
+	onRemoveImage?: (id: string) => void;
 	startError?: boolean;
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
@@ -138,7 +150,7 @@ export function DraftShell({
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
+	const canSend = text.trim().length > 0 || dictation.active || (images?.length ?? 0) > 0;
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -221,6 +233,9 @@ export function DraftShell({
 										// started yet, so the composer must not read like one is in
 										// flight.
 										placeholder={SESSION_MODE_PLACEHOLDER[mode]}
+										images={images}
+										onPasteImages={onPasteImages}
+										onRemoveImage={onRemoveImage}
 									/>
 								</div>
 								<StatsBar
@@ -259,6 +274,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		textRef.current = v;
 		setText(v);
 	};
+	const draftImages = useDraftImages();
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
@@ -313,7 +329,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
-		if (!draft || startingRef.current) return;
+		const images = draftImages.read();
+		if ((!draft && images.length === 0) || startingRef.current) return;
 		if (!configured) {
 			setSetupOpen(true);
 			return;
@@ -337,7 +354,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		setBusy(true);
 		setStartError(false);
 		void startDraftSession(draft, fetch, mode === "teach" ? undefined : mode, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong), projectId)
+			starterRef.current, JSON.stringify(catalog?.slots.strong), projectId, images)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -347,7 +364,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, projectId]);
+	}, [router, configured, zeroKeys, catalog, mode, projectId, draftImages.read]);
 
 	return (
 		<>
@@ -357,6 +374,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				text={text}
 				onChange={applyText}
 				onSend={send}
+				images={draftImages.images}
+				onPasteImages={draftImages.add}
+				onRemoveImage={draftImages.remove}
 				mode={mode}
 				picks={picks}
 				onOpenPicker={openPicker}

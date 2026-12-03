@@ -9,6 +9,8 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput, pathInputClassName } from "@/components/path-input";
+import { DraftImageStrip, useDraftImages } from "@/components/draft-images";
+import { imagesOf } from "@/components/pasted-images";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
@@ -213,6 +215,9 @@ export interface QuestionDockProps {
 	/** The learner's current unsubmitted working (thinking, or the typed
 	 *  answer in text mode), kept current for the side thread's nudges. */
 	workingRef?: { current: string };
+	/** The images pasted into the card and not submitted yet, kept current
+	 *  for a pause to ask the teacher (an identical re-pose takes them back). */
+	pastedImagesRef?: { current: Pick<QuestionFormDraft, "answerImages" | "thinkingImages"> };
 	/** The keyboard machine (wave B) is armed only while the dock is
 	 *  expanded — the collapsed bar keeps its native Enter-to-expand. */
 	active?: boolean;
@@ -266,6 +271,7 @@ export function QuestionDock({
 	dictationClaim = true,
 	compactionRunning = false,
 	workingRef,
+	pastedImagesRef,
 	layoutRequest,
 	onLayout,
 	assistSlot,
@@ -324,6 +330,7 @@ export function QuestionDock({
 					onSaveDraft={onSaveDraft}
 					onEscape={onEscape}
 					workingRef={workingRef}
+					pastedImagesRef={pastedImagesRef}
 					dictationClaim={dictationClaim}
 					compactionRunning={compactionRunning}
 					layoutRequest={layoutRequest}
@@ -427,6 +434,7 @@ function QuestionDockForm({
 	dictationClaim = true,
 	compactionRunning = false,
 	workingRef,
+	pastedImagesRef,
 	layoutRequest,
 	onLayout,
 	assistSlot,
@@ -522,6 +530,20 @@ function QuestionDockForm({
 	 * in time — submit reads these, kept current at every write site. */
 	const thinkingTextRef = useRef(initialDraft?.thinking ?? "");
 	const answerTextRef = useRef(initialDraft?.text ?? "");
+	/* PASTED IMAGES: the card's one multiline field takes them. On a text
+	 * question that field is "Your answer" (the answer's images: an answer
+	 * may be images alone); otherwise it is "Your thinking". The one-line
+	 * fields (Other, a numeric answer) take none. */
+	const imageChannel = qd.mode === "text" && !numeric ? "answer" : "thinking";
+	const pastedImages = useDraftImages(imageChannel === "answer" ? initialDraft?.answerImages : initialDraft?.thinkingImages);
+	const pastedImagesDraft = (): Pick<QuestionFormDraft, "answerImages" | "thinkingImages"> => {
+		const images = pastedImages.read();
+		return images.length === 0 ? {} : imageChannel === "answer" ? { answerImages: images } : { thinkingImages: images };
+	};
+	useEffect(() => {
+		if (pastedImagesRef) pastedImagesRef.current = pastedImagesDraft();
+	});
+	useEffect(() => () => { if (pastedImagesRef) pastedImagesRef.current = {}; }, [pastedImagesRef]);
 	// Confidence (owner, 2026-10-01): an index into CONFIDENCE_STOPS,
 	// resting at 50 — a real coin flip by definition, untouched or
 	// deliberate (the same number, the same meaning). The dock unmounts
@@ -568,9 +590,10 @@ function QuestionDockForm({
 
 	// A checked answer needs its own: typed text or a selection (drawing-pad
 	// ink alone does not do), and after a wrong typed attempt a changed text.
+	// A plain text answer may be pasted images alone.
 	const canSubmit = ladder.mode !== "none"
 		? nativeCanSubmit && !(qd.mode === "text" && unchangedSinceAttempt(text, ladder.lastAttemptText))
-		: nativeCanSubmit || hasPendingInput?.(qd) === true;
+		: nativeCanSubmit || (imageChannel === "answer" && pastedImages.images.length > 0) || hasPendingInput?.(qd) === true;
 	// The helper must see the question (posing turn saved) and be free.
 	const assistHeld = ladder.mode !== "none" && (checking || !answerAssist?.ready || answerAssist.busy);
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
@@ -598,7 +621,7 @@ function QuestionDockForm({
 			return;
 		}
 		if (onPrepareSubmission) {
-			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest });
+			onPrepareSubmission({ question: qd, isCurrent: () => mounted.current && currentQuestion.current === qd && isInteractionScopeEligible(rootRef.current, controller), capture: captureRequest, captureImages });
 			return;
 		}
 		/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while
@@ -633,8 +656,13 @@ function QuestionDockForm({
 			other,
 			text: answerTextRef.current,
 			confidenceIndex: confIdx,
+			...pastedImagesDraft(),
 		});
 		return req;
+	};
+	const captureImages = () => {
+		const images = imagesOf(pastedImages.read());
+		return imageChannel === "answer" ? { answer: images, thinking: [] } : { answer: [], thinking: images };
 	};
 	const doSubmit = () => {
 		if (!canSubmit) return;
@@ -657,7 +685,7 @@ function QuestionDockForm({
 			onSubmit(applyAssist(buildAnswer(qd, assist.gaveUp ? { thinking: frozen.thinking } : frozen, toolName), assist));
 			return;
 		}
-		onPrepareSubmission({ question: qd, isCurrent, capture: () => { captureRequest(); return frozen; }, assist });
+		onPrepareSubmission({ question: qd, isCurrent, capture: () => { captureRequest(); return frozen; }, captureImages, assist });
 	};
 	// By call id, not object identity: a record sync re-copies the question's
 	// input (a new qd) while the same question is still being checked.
@@ -1308,6 +1336,7 @@ function QuestionDockForm({
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{qd.mode === "text" && !numeric ? "Your answer" : "Your thinking"}
 					</div>
+					<DraftImageStrip images={pastedImages.images} onRemove={pastedImages.remove} className="px-2.5 pt-1.5" />
 					{qd.mode === "text" && !numeric ? (
 						<PathInput
 							readOnly={checking}
@@ -1335,6 +1364,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
+							onPasteImages={pastedImages.add}
 							placeholder="Type your answer…"
 							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
@@ -1367,6 +1397,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
+							onPasteImages={pastedImages.add}
 							placeholder="Why this answer? Whatever comes to mind."
 							className={cn(
 								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",

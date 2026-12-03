@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -38,7 +38,10 @@ import { ChatSessionComposer } from "@/components/composer";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
-import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { clearOpeningPrompt, readOpeningImages, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { useDraftImages } from "@/components/draft-images";
+import { draftImage, imagesOf, type DraftImage } from "@/components/pasted-images";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
@@ -713,6 +716,9 @@ export function Chat({
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
 	}, []);
+	// Images pasted into the composer (or the plan card's note, the same
+	// draft): they ride the next message and leave once it is accepted.
+	const composerImages = useDraftImages();
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
@@ -728,6 +734,9 @@ export function Chat({
 	 *  opens recovery with no replay. */
 	const draftRef = useRef<string | null>(null);
 	const openingDraftRef = useRef<string | null>(null);
+	/** The opening's pasted images put back into the composer (an interrupted
+	 *  or refused start): cleared with the recovered draft, never newer work. */
+	const openingImagesRef = useRef<readonly DraftImage[]>([]);
 	const [openingError, setOpeningError] = useState(false);
 	const openingMountedRef = useRef(false);
 	useEffect(() => {
@@ -742,16 +751,17 @@ export function Chat({
 			question: { ...toClientQuestion(question), occurrence: { messageId: pending.messageId, contentIndex: pending.contentIndex, toolCallId: pending.toolCallId, toolName: pending.tool }, ...(question.questionType ? { questionType: question.questionType } : {}) },
 		};
 	};
-	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent, assist: helped }: BuiltinSubmissionCapture) => {
+	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, captureImages, isCurrent, assist: helped }: BuiltinSubmissionCapture) => {
 		const target = builtinTarget(question), original = pending;
 		if (!target || !original || busyRef.current || compacting) return;
 		void runSubmission(target, () => {
 			const raw = capture();
+			const pasted = captureImages?.();
 			return { type: "answer", answer: {
 				...(raw.dontKnow !== undefined ? { dontKnow: raw.dontKnow } : {}), ...(raw.values !== undefined ? { values: raw.values } : {}),
 				...(raw.other !== undefined ? { other: raw.other } : {}), ...(raw.text !== undefined ? { text: raw.text } : {}),
-				...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}), images: [],
-			}, thinking: { text: raw.thinking ?? "", images: [] }, readingThinking: { text: "", images: [] } };
+				...(raw.confidence !== undefined ? { confidence: raw.confidence } : {}), images: [...(pasted?.answer ?? [])],
+			}, thinking: { text: raw.thinking ?? "", images: [...(pasted?.thinking ?? [])] }, readingThinking: { text: "", images: [] } };
 		}, () => {
 			const now = pendingQuestionOf(submissionLive.current.nativeMessages);
 			return isCurrent() && !busyRef.current && now?.messageId === original.messageId && now.contentIndex === original.contentIndex && now.toolCallId === original.toolCallId && now.tool === original.tool;
@@ -771,11 +781,11 @@ export function Chat({
 		if (!surfaceTarget || !activeProblem || activeProblem.pluginProblem || !occurrence) return;
 		return { type: "thinking", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"], problem: { occurrence, statement: (activeProblem.input as { statement: string }).statement } };
 	};
-	const prepareThinking: PrepareThinkingSubmission = (capture, clear) => {
+	const prepareThinking: PrepareThinkingSubmission = (capture, clear, captureImages) => {
 		const target = thinkingTarget();
 		if (!target || busyRef.current || compacting) return;
 		let captured = "";
-		void runSubmission(target, () => ({ type: "thinking", content: { text: captured = capture(), images: [] } }), () => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence), async (prepared, attempt) => {
+		void runSubmission(target, () => ({ type: "thinking", content: { text: captured = capture(), images: [...(captureImages?.() ?? [])] } }), () => !busyRef.current && JSON.stringify(activeProblemOccurrenceOf(submissionLive.current.nativeMessages)) === JSON.stringify(target.problem.occurrence), async (prepared, attempt) => {
 			if (prepared.type !== "thinking") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Thinking text or images are required. Your input has been kept.");
 			attempt.deliver();
@@ -817,7 +827,8 @@ export function Chat({
 		const original = pendingPlugin;
 		return runSubmission(target, () => {
 			const raw = capture();
-			return { type: "plugin-question-answer", answer: raw.answer, answerImages: [], thinking: { text: raw.thinking ?? "", images: [] }, readingThinking: { text: "", images: [] } };
+			// The host's thinking field takes pasted images; the answer is the plugin's own.
+			return { type: "plugin-question-answer", answer: raw.answer, answerImages: [], thinking: { text: raw.thinking ?? "", images: [...(raw.images?.thinking ?? [])] }, readingThinking: { text: "", images: [] } };
 		}, () => isCurrent() && !busyRef.current && pendingPluginQuestionOf(submissionLive.current.nativeMessages)?.questionId === original.questionId, async (prepared, attempt) => {
 			if (prepared.type !== "plugin-question-answer") return false;
 			const images = submissionImages(prepared, target.channels);
@@ -827,31 +838,47 @@ export function Chat({
 			}, attempt.accepted, undefined, attempt.refused);
 		});
 	};
-	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean) => {
+	/** `supplied` text goes instead of the composer's; the composer's pasted
+	 *  images go with the composer's own text, `suppliedImages` with any. */
+	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string, images: readonly DraftImage[]) => boolean, suppliedImages?: readonly DraftImage[]) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
 		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
-		let captured = "", capturedRevision = 0;
-		return runSubmission(target, () => { capturedRevision = composerEditRevision.current; return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: [] } }; }, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
+		let captured = "", capturedRevision = 0, sentImages: readonly DraftImage[] = [];
+		return runSubmission(target, () => {
+			capturedRevision = composerEditRevision.current;
+			sentImages = suppliedImages ?? (supplied === undefined ? composerImages.read() : []);
+			return { type: "text", content: { text: captured = supplied ?? textRef.current.trim(), images: imagesOf(sentImages) } };
+		}, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
 			if (prepared.type !== "text") return false;
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
-			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
+			if (beforePost && !beforePost(captured, sentImages)) { attempt.cancel(); return false; }
 			draftRef.current = captured;
-			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };
+			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); composerImages.removeSent(sentImages); openingAccepted?.(); attempt.accepted(); };
 			attempt.deliver();
 			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
 			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
 		});
 	};
 
-	const deliverOpeningPrompt = (prompt: string, captureNative = false) => {
+	/** `images`: the opening's pasted images on the automatic first send; a
+	 *  resend from the composer (captureNative) takes the composer's own. */
+	const deliverOpeningPrompt = (prompt: string, captureNative = false, images: readonly DraftImage[] = []) => {
 		let submitted = prompt;
 		openingDraftRef.current = prompt;
+		const openingImages = captureNative ? composerImages.read() : images;
+		// Not sent from the composer: a start that does not go out puts them there.
+		const restoreImages = () => {
+			if (captureNative || openingImages.length === 0 || composerImages.read().length > 0) return;
+			openingImagesRef.current = openingImages;
+			composerImages.replace(openingImages);
+		};
 		// Persist uncertainty BEFORE the POST: another mount must restore,
 		// not race the still-arriving request. No storage means no auto-send.
-		if (!stashOpeningPrompt(chatId, prompt, true)) {
+		if (!stashOpeningPrompt(chatId, prompt, true, openingImages)) {
 			applyText(prompt);
+			restoreImages();
 			setOpeningError(true);
 			return;
 		}
@@ -860,15 +887,17 @@ export function Chat({
 		void prepareText(captureNative ? undefined : prompt, () => {
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
+			openingImagesRef.current = [];
 			if (draftRef.current === submitted) draftRef.current = null;
-		}, captured => {
+		}, (captured, capturedImages) => {
 			submitted = captured; openingDraftRef.current = captured;
-			const saved = stashOpeningPrompt(chatId, captured, true);
+			const saved = stashOpeningPrompt(chatId, captured, true, capturedImages);
 			if (!saved) setOpeningError(true);
 			return saved;
-		}).then(accepted => {
+		}, captureNative ? undefined : openingImages).then(accepted => {
 			if (!accepted && openingMountedRef.current && openingDraftRef.current === prompt && !textRef.current) {
 				applyText(prompt);
+				restoreImages();
 			}
 		});
 	};
@@ -881,17 +910,23 @@ export function Chat({
 			() => {
 				sentInitial.current = true;
 				const entry = readOpeningPromptEntry(chatId);
-				const prompt = initialPrompt || entry?.text; // Legacy links still work.
-				if (!initialPromptOwed(initialMessages, prompt)) {
-					if (initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
+				const prompt = initialPrompt || entry?.text || ""; // Legacy links still work.
+				// Pasted images wait in memory; a reload since the start lost them.
+				const images = readOpeningImages(chatId);
+				if (!initialPromptOwed(initialMessages, prompt, images.length > 0)) {
+					// Answered already, or an image-only opening whose images are gone.
+					if (!prompt || initialMessages.some(m => m.role === "user" || m.role === "assistant")) clearOpeningPrompt(chatId);
 					return;
 				}
-				openingDraftRef.current = prompt!;
-				if (entry?.attempted || initiallyInFlight) {
-					applyText(prompt!); // Interrupted start: the learner explicitly resends.
+				openingDraftRef.current = prompt;
+				// Some of its images are gone: never send the rest on its own.
+				const imagesLost = (entry?.images ?? 0) > images.length;
+				if (entry?.attempted || initiallyInFlight || imagesLost) {
+					applyText(prompt); // Interrupted start: the learner explicitly resends.
+					if (images.length > 0) { openingImagesRef.current = images; composerImages.replace(images); }
 					return;
 				}
-				deliverOpeningPrompt(prompt!);
+				deliverOpeningPrompt(prompt, false, images);
 			},
 		);
 	}, [chatId, initialPrompt, initialMessages, initiallyInFlight, surfaceTarget, deliverOpeningPrompt, applyText]);
@@ -905,6 +940,8 @@ export function Chat({
 		if (opening !== null && textRef.current === opening) applyText("");
 		if (draftRef.current === opening) draftRef.current = null;
 		openingDraftRef.current = null;
+		composerImages.removeSent(openingImagesRef.current);
+		openingImagesRef.current = [];
 		setOpeningError(false);
 	}, [chatId, hasConfirmedConversation, applyText]);
 
@@ -1194,17 +1231,20 @@ export function Chat({
 		// 6.10); a question found on load leaves the composer's draft alone,
 		// and so does a send already on its way (the steer fallback moves
 		// that one if the server turns it away).
+		// Images he had pasted there move with them (or on their own).
 		const typed = textRef.current.trim();
-		if (!sameQuestion && !seeded && !posingSaved && typed && !submissionRunner.occupied && !steerQueue.some((steer) => steer.text.trim() === typed)) {
-			seeded = textRef.current;
+		const pasted = composerImages.read();
+		if (!sameQuestion && !seeded && !posingSaved && (typed || pasted.length > 0) && !submissionRunner.occupied && !steerQueue.some((steer) => steer.text.trim() === typed)) {
+			seeded = typed ? textRef.current : "";
 			moved = true;
-			saveQuestionDraft(pending.key, { ask: seeded });
+			saveQuestionDraft(pending.key, { ask: seeded, ...(pasted.length > 0 ? { askImages: [...(questionDraft(pending.key)?.askImages ?? []), ...pasted] } : {}) });
 			applyText("");
+			composerImages.replace([]);
 		}
 		askShownRef.current = { key: pending.key, text: seeded };
-		// Text that reached the box from elsewhere takes focus: moved in from
+		// What reached the box from elsewhere takes focus: moved in from
 		// the composer, or (on THIS question) by the steer fallback.
-		const focus = !!seeded && (moved || sameQuestion);
+		const focus = moved || (!!seeded && sameQuestion);
 		setAskSeed((previous) => ({ questionId: pending.key, value: seeded, revision: previous.revision + 1, focusToken: focus ? previous.focusToken + 1 : previous.focusToken }));
 	});
 	const setAskText = useCallback((value: string) => {
@@ -1220,6 +1260,23 @@ export function Chat({
 		saveQuestionDraft(key, { ask: undefined });
 		setAskSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, [saveQuestionDraft]);
+	// The box's pasted images live in the question's draft beside its text;
+	// the draft store does not notify, so their edits re-render from here.
+	const askImages = (pending && questionDraft(pending.key)?.askImages) || NO_DRAFT_IMAGES;
+	const [, renderAskImages] = useReducer((count: number) => count + 1, 0);
+	const addAskImages = useCallback((images: ImageContent[]) => {
+		const key = pendingRef.current?.key;
+		if (!key || images.length === 0) return;
+		saveQuestionDraft(key, { askImages: [...(questionDraft(key)?.askImages ?? []), ...images.map(draftImage)] });
+		renderAskImages();
+	}, [questionDraft, saveQuestionDraft]);
+	const removeAskImage = useCallback((id: string) => {
+		const key = pendingRef.current?.key;
+		if (!key) return;
+		const left = (questionDraft(key)?.askImages ?? []).filter((entry) => entry.id !== id);
+		saveQuestionDraft(key, { askImages: left.length > 0 ? left : undefined });
+		renderAskImages();
+	}, [questionDraft, saveQuestionDraft]);
 	const askContextRef = useRef<{ opened: boolean; form(): AsideFormStash | undefined } | null>(null);
 	const assistRef = useRef<QuestionAssistView>(assist);
 	assistRef.current = assist;
@@ -1246,17 +1303,21 @@ export function Chat({
 		if (!live || live.key !== asked.key) return false;
 		const box = askShownRef.current.key === live.key ? askShownRef.current.text : "";
 		const text = (override ?? box).trim();
-		if (!text) return false;
+		// The box's pasted images go with the box's own text; a highlight
+		// Ask (override) is its quote and question only.
+		const images = override === undefined ? questionDraft(live.key)?.askImages ?? [] : [];
+		if (!text && images.length === 0) return false;
 		const context = askContextRef.current;
 		const form = context?.form();
 		return askAboutQuestion({
 			key: live.key, toolCallId: live.toolCallId, text, opened: context?.opened ?? true,
+			...(images.length > 0 ? { images } : {}),
 			...(workingRef.current ? { working: workingRef.current } : {}),
 			...(form ? { form } : {}),
 			// A refused pause gives the box back what it held.
 			...(override !== undefined ? { boxText: box } : {}),
 		}, onAccepted);
-	}, [askAboutQuestion]);
+	}, [askAboutQuestion, questionDraft]);
 	// The last hint asked for on the open question: Retry sends it again.
 	const lastHintRef = useRef<{ key: string; request?: string; focus?: HintArgs["focus"] } | null>(null);
 	const sendHint = useCallback(async (key: string, args: Pick<HintArgs, "request" | "focus">): Promise<boolean> => {
@@ -1439,10 +1500,11 @@ export function Chat({
 		if (planCommentsRef.current.length === 0) { onSend(); return; }
 		void finishDictation().then(() => {
 			const note = textRef.current;
+			// The note's pasted images go with the revision (accepting it clears them).
 			void prepareText(planRevisionMessage(planCommentsRef.current, note), () => {
 				setPlanComments([]);
 				if (textRef.current === note) applyText("");
-			});
+			}, undefined, composerImages.read());
 		});
 	};
 	// The coverage ring's refresh chain (extraction-UX redesign): bumped at
@@ -2301,7 +2363,7 @@ export function Chat({
 					workingRef={workingRef}
 					ask={asksHere && pending ? {
 						value: askSeed.questionId === pending.key ? askSeed.value : draftAsk, revision: askSeed.revision, focusToken: askSeed.focusToken,
-						onChange: setAskText, assist, canHint, settled: posingSaved,
+						onChange: setAskText, images: askImages, onPasteImages: addAskImages, onRemoveImage: removeAskImage, assist, canHint, settled: posingSaved,
 						askDisabledReason, onAsk: () => { void askTeacher(); }, onHint: hintNow, onRetryHint: retryHint, contextRef: askContextRef,
 					} : undefined}
 					restoredOpened={adoptedAside?.opened}
@@ -2362,6 +2424,9 @@ export function Chat({
 							onStart={startTeaching}
 							onRevise={revisePlan}
 							sendAllowed={sendAllowed}
+							images={composerImages.images}
+							onPasteImages={composerImages.add}
+							onRemoveImage={composerImages.remove}
 						/>
 					) : (
 						<ChatSessionComposer
@@ -2372,6 +2437,9 @@ export function Chat({
 							busy={busy}
 							value={textRef.current}
 							pendingInput={pendingTextInput}
+							images={composerImages.images}
+							onPasteImages={composerImages.add}
+							onRemoveImage={composerImages.remove}
 							revision={composerDraftRevision}
 							onChange={recordComposerText}
 							inputRef={composerInputRef}
@@ -2562,8 +2630,10 @@ export type EscAbortTarget = "side-thread" | "mermaid" | "plan" | "setup" | "que
  * (owner report, 2026-10-04: the turn went dead behind it — the old
  * `length === 0` check saw the marker and refused to fire).
  */
-export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined): boolean {
-	if (!prompt) return false;
+const NO_DRAFT_IMAGES: readonly DraftImage[] = [];
+
+export function initialPromptOwed(messages: readonly { role: string }[], prompt: string | undefined, hasImages = false): boolean {
+	if (!prompt && !hasImages) return false;
 	return !messages.some((m) => m.role === "user" || m.role === "assistant");
 }
 
@@ -2651,6 +2721,10 @@ export interface DockAsk {
 	revision: number;
 	focusToken: number;
 	onChange: (value: string) => void;
+	/** The box's pasted images: sent with Ask teacher, never with a hint. */
+	images: readonly DraftImage[];
+	onPasteImages: (images: ImageContent[]) => void;
+	onRemoveImage: (id: string) => void;
 	/** The question's hints and the request in flight. */
 	assist: QuestionAssistView;
 	/** The question takes hints at all (graded, not a prediction). */
@@ -2821,9 +2895,11 @@ export function DockOverlay({
 	// What an aside needs from the card at click time: was it opened, and the
 	// learner's form (by option value, so an identical re-pose can take it back).
 	const askContextRef = ask?.contextRef;
+	// The card's pasted images, for the same pause (the form reader has text only).
+	const pastedQuestionImages = useRef<Pick<QuestionFormDraft, "answerImages" | "thinkingImages">>({});
 	useLayoutEffect(() => {
 		if (!askContextRef || !pending) return;
-		askContextRef.current = { opened: !revealPending, form: () => { const draft = nativeViewReader.current?.()?.draft; return draft && { ...draft, values: [...draft.values] }; } };
+		askContextRef.current = { opened: !revealPending, form: () => { const draft = nativeViewReader.current?.()?.draft; return draft && { ...draft, values: [...draft.values], ...pastedQuestionImages.current }; } };
 		return () => { askContextRef.current = null; };
 	}, [askContextRef, pending, revealPending, nativeViewReader]);
 	// Hint needs the card open (a hint on a question he has not seen is no
@@ -3290,6 +3366,7 @@ export function DockOverlay({
 									initialDraft={initialQuestionDraft}
 									onSaveDraft={onSaveQuestionDraft}
 									workingRef={workingRef}
+									pastedImagesRef={pastedQuestionImages}
 									onEscape={dictationCancel}
 									dictationClaim={!revealPending && !askFocused}
 									compactionRunning={compactionRunning}
@@ -3305,6 +3382,9 @@ export function DockOverlay({
 										revision={ask.revision}
 										focusToken={ask.focusToken}
 										onChange={ask.onChange}
+										images={ask.images}
+										onPasteImages={ask.onPasteImages}
+										onRemoveImage={ask.onRemoveImage}
 										canHint={ask.canHint}
 										hintEnabled={hintEnabled}
 										hintPending={ask.assist.pendingHint}

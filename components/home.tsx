@@ -21,6 +21,7 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { DraftImageStrip, useDraftImages } from "@/components/draft-images";
 import { SessionStarter } from "@/components/start-session";
 import { useProject } from "@/components/project-context";
 import type { TurnUsage } from "@/src/core";
@@ -58,6 +59,8 @@ export function Home({
 	 * dictation flush lands via setState, invisible to a closure that
 	 * waited through `await finish()`. Kept current at every write. */
 	const topicRef = useRef("");
+	// Images pasted into the topic field: the opening message carries them.
+	const topicImages = useDraftImages();
 	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
 	// start until the user has picked all three slots — no defaults for
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
@@ -153,7 +156,8 @@ export function Home({
 	};
 	const begin = async () => {
 		const t = topicRef.current.trim();
-		if (!t || startingRef.current) return;
+		const images = topicImages.read();
+		if ((!t && images.length === 0) || startingRef.current) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -192,7 +196,7 @@ export function Home({
 				// An intake is about the learner, not a set of propositions:
 				// a pick left over from another mode does not ride it.
 				...(mode !== "intake" && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong));
+			}, fetch, JSON.stringify(catalog?.slots.strong), images);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
@@ -292,14 +296,17 @@ export function Home({
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					<form
 						data-attachment-composer=""
-						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
+						className="rounded-2xl border bg-card p-1.5 shadow-lg"
 					onSubmit={(e) => {
 						e.preventDefault();
 						void start();
 					}}
 				>
+					<DraftImageStrip images={topicImages.images} onRemove={topicImages.remove} className="px-1 pt-0.5 pb-1.5" />
+					<div className="flex items-end gap-1.5">
 					<PathInput
 						ref={topicInputRef}
+						onPasteImages={topicImages.add}
 						value={topic}
 						onValueChange={(value) => {
 							topicRef.current = value;
@@ -333,11 +340,12 @@ export function Home({
 					<button
 						type="submit"
 						aria-label="Start session"
-						disabled={(!topic.trim() && !dictation.active) || busy}
+						disabled={(!topic.trim() && !dictation.active && topicImages.images.length === 0) || busy}
 						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
 						<CornerDownLeftIcon className="size-5" />
 					</button>
+					</div>
 					</form>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)

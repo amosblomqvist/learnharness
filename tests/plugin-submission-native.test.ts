@@ -141,6 +141,29 @@ test("text-only effective model refuses fresh images without persistence or agen
 	assert.equal(isTurnRunning(chat.id), false);
 });
 
+test("a question-aside's pasted images take the same admission: refused on a text-only model, normalized on a vision one", async () => {
+	const aside = () => ({ type: "question-aside" as const, toolCallId: "call", text: "", images: [image()] });
+	const refused = stores.chatStore.createChat("Synthetic aside refusal");
+	stores.chatStore.saveSettings(refused.id, { model: { provider, id: "text" } });
+	stores.chatStore.saveMessages(refused.id, [builtinPose()]);
+	const no = await handleChatInput(refused.id, aside(), () => { throw new Error("must not construct"); });
+	assert.equal(no.status, 400); assert.match(await no.text(), /does not support images/);
+	assert.equal(stores.chatStore.getChat(refused.id)!.messages.length, 1, "the question stays open");
+
+	const chat = stores.chatStore.createChat("Synthetic aside");
+	stores.chatStore.saveMessages(chat.id, [builtinPose()]);
+	contexts = [];
+	faux.setResponses([fauxAssistantMessage("Offline response")]);
+	const response = await handleChatInput(chat.id, aside(), options => createProberAgent({ chatId: chat.id } as never, { ...options, engine: { ...options.engine!, streamFn: stream } }));
+	assert.equal(response.status, 200, await response.clone().text()); await drain(chat.id, response);
+	const [, paused, message] = stores.chatStore.getChat(chat.id)!.messages;
+	assert.equal(paused!.role, "toolResult");
+	assert.equal(message!.role, "user");
+	const accepted = (message!.content as ImageContent[])[0]!;
+	assert.deepEqual(dimensions(accepted), [2, 1]);
+	assert(JSON.stringify(contexts).includes(accepted.data), "the teacher sees the pasted image");
+});
+
 test("save-only parallel answers normalize all channels before persistence without starting a model", async () => {
 	const chat = stores.chatStore.createChat("Synthetic sibling questions");
 	stores.chatStore.saveMessages(chat.id, [builtinPose("pose", true)]);

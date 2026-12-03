@@ -44,10 +44,12 @@ describe("parseChatInput — question-aside", () => {
 		assert.deepEqual(parsed, { type: "question-aside", toolCallId: "c1", text: "hi", opened: false, working: " draft ", readingThinking: "notes" });
 		assert.deepEqual(parseChatInput({ type: "question-aside", toolCallId: "c1", text: "hi", working: "  " }), { type: "question-aside", toolCallId: "c1", text: "hi" });
 	});
-	it("rejects empty text, a missing target, images and mistyped fields", () => {
+	// Pasted images may ride the message (tests/paste-images.test.tsx).
+	it("rejects empty text with no images, a missing target, malformed images and mistyped fields", () => {
 		for (const body of [
 			{ toolCallId: "c1", text: "   " }, { text: "hi" }, { toolCallId: "", text: "hi" },
-			{ toolCallId: "c1", text: "hi", images: [] }, { toolCallId: "c1", text: "hi", working: 3 }, { toolCallId: "c1", text: "hi", opened: "yes" },
+			{ toolCallId: "c1", text: "hi", images: "one" }, { toolCallId: "c1", text: "hi", images: [{ type: "image" }] },
+			{ toolCallId: "c1", text: "hi", working: 3 }, { toolCallId: "c1", text: "hi", opened: "yes" },
 		]) assert.throws(() => parseChatInput({ type: "question-aside", ...body }), ChatInputError, JSON.stringify(body));
 	});
 });

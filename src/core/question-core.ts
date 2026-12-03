@@ -20,6 +20,7 @@
 import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
 import { expandCitationsForModel } from "./citations.ts";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages } from "./plugin-submissions.ts";
 import { questionAttachmentFields } from "./question-attachments.ts";
 import type { AnswerAssist, ChallengeAttempt, QuestionHintSnapshot } from "./contracts/chat.ts";
@@ -579,6 +580,13 @@ export interface DockSelection {
 
 export const emptyDockSelection = (): DockSelection => ({ selected: new Set(), otherSelected: false, dontKnow: false });
 
+/** One pasted image waiting in an input, not sent yet: the native block and
+ * a local id (list key; which ones a send took). Memory only. */
+export interface DraftImage {
+	id: string;
+	image: ImageContent;
+}
+
 /** In-memory submission snapshot: survives the question form's optimistic
  * unmount, never written to storage. Indices use the call's stable shuffle. */
 export interface QuestionFormDraft {
@@ -587,6 +595,9 @@ export interface QuestionFormDraft {
 	other: string;
 	text: string;
 	confidenceIndex: number;
+	/** Images pasted into "Your answer" (text questions) and "Your thinking". */
+	answerImages?: readonly DraftImage[];
+	thinkingImages?: readonly DraftImage[];
 }
 
 export interface QuestionDraft {
@@ -594,6 +605,8 @@ export interface QuestionDraft {
 	readingThinking?: string;
 	/** The ask-the-teacher box's unsent text for this question. */
 	ask?: string;
+	/** The ask-the-teacher box's unsent pasted images. */
+	askImages?: readonly DraftImage[];
 }
 
 /**

@@ -8,6 +8,8 @@ import type { QuestionRendererRegistration } from "./plugin-manager";
 import { usePlugins } from "./plugins";
 import { QuestionDockBar } from "./question-dock";
 import { PathInput } from "./path-input";
+import { DraftImageStrip } from "./draft-images";
+import { draftImage, imagesOf } from "./pasted-images";
 import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from "./dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -98,6 +100,8 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 				if (!valid() || now.draft.answer.status !== "ready") throw new Error("Question is no longer ready");
 				return { type: "plugin-question-answer", questionId: now.snapshot.questionId, occurrence: now.snapshot.occurrence, answer: now.draft.answer.value,
 					...(now.snapshot.showThinking ? { thinking: now.draft.thinking } : {}),
+					// Images pasted into the host's thinking field ride its channel.
+					...(now.snapshot.showThinking && now.draft.thinkingImages?.length ? { images: { thinking: imagesOf(now.draft.thinkingImages) } } : {}),
 				};
 			};
 			if (prepareSubmission) await prepareSubmission(capture, valid);
@@ -157,7 +161,9 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 					className={snapshot.showThinking ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>
-						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
+						<DraftImageStrip images={draft.thinkingImages ?? []} onRemove={id => { draft.thinkingImages = (draft.thinkingImages ?? []).filter(entry => entry.id !== id); render(); }} className="px-2.5 pt-1.5" />
+						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }}
+							onPasteImages={images => { draft.thinkingImages = [...(draft.thinkingImages ?? []), ...images.map(draftImage)]; render(); }} onKeyDown={event => {
 							if (composingQuestionKey(event) || pluginQuestionKeySuppressed(event)) return;
 							if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
 							if (event.key === "Enter" && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }

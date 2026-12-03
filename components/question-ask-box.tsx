@@ -5,6 +5,9 @@ import { LightbulbIcon, MessageCircleQuestionIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
 import { PathInput } from "@/components/path-input";
+import { DraftImageStrip } from "@/components/draft-images";
+import type { DraftImage } from "@/components/pasted-images";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -17,9 +20,11 @@ const ASK_BOX_IDLE_HINT = "↵ ask · ⇧↵ newline";
  * answering. It sits as the last row of the dock shell, under the question
  * card (or its invitation / scroll-folded bar), and offers two things:
  *
- *   Ask teacher  pauses the question and sends the text as a normal message.
+ *   Ask teacher  pauses the question and sends the text as a normal message,
+ *                with any images pasted into the box (images alone will do).
  *   Hint         asks the cheap helper for a small nudge; the box text, if
  *                any, tells it what he wants. Only when the card is open.
+ *                The helper reads text only: pasted images stay in the box.
  *
  * Enter asks (Shift+Enter is a newline), and EVERY Enter here is claimed, so
  * the answer is never submitted from this field. Esc is claimed too: it stops
@@ -41,6 +46,9 @@ export function QuestionAskBox({
 	onEscape,
 	onFocusChange,
 	inputRef,
+	images,
+	onPasteImages,
+	onRemoveImage,
 }: {
 	/** The draft text and a revision that bumps when the page replaces it. */
 	value: string;
@@ -62,6 +70,10 @@ export function QuestionAskBox({
 	onEscape?: () => void;
 	onFocusChange?: (focused: boolean) => void;
 	inputRef?: RefObject<HTMLDivElement | null>;
+	/** The box's pasted images (the page owns them); absent: it takes none. */
+	images?: readonly DraftImage[];
+	onPasteImages?: (images: ImageContent[]) => void;
+	onRemoveImage?: (id: string) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const [draft, setDraft] = useState(value);
@@ -90,17 +102,19 @@ export function QuestionAskBox({
 		if (isInteractionScopeEligible(fieldRef.current, controller)) fieldRef.current?.focus();
 	}, [focusToken, fieldRef, controller]);
 
-	const canAsk = askDisabledReason === null && draft.trim().length > 0;
+	const canAsk = askDisabledReason === null && (draft.trim().length > 0 || (images?.length ?? 0) > 0);
 	// Pressing a button must not move focus out of the box: the dictation
 	// claim and the caret stay where the learner was typing.
 	const keepFocus = (event: { preventDefault(): void }) => event.preventDefault();
 	return (
 		<div data-testid="question-ask-box" className="border-t border-border/60 p-1.5">
 			<div className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50">
+				{images && onRemoveImage && <DraftImageStrip images={images} onRemove={onRemoveImage} className="px-2.5 pt-2" />}
 				<PathInput
 					ref={fieldRef}
 					value={draft}
 					onValueChange={apply}
+					onPasteImages={onPasteImages}
 					onFocus={() => setFocused(true)}
 					onBlur={() => setFocused(false)}
 					onKeyDown={(e) => {

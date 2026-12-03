@@ -12,7 +12,13 @@ Frontend interceptors prepare actual learner content; they do not provide native
 steer methods, mutable agents, backend hook registration or generic model-context events.
 Existing action placements launch UI. Only explicit native image data is an image: paths
 retain their ordinary text/attachment behavior. There is no image store, native file-picker/
-clipboard/drop importer, editable drawing format or new export-asset service.
+clipboard/drop importer, editable drawing format or new export-asset service for plugins.
+
+The host's own editors take pasted images (a screenshot, a copied image) as that explicit
+native image data. They reach an interceptor already in the submission: `content.images`
+of a `text` or `thinking` submission, `answer.images` of a builtin text answer, and
+`thinking.images` of a builtin or plugin question. Append to them; do not assume they
+are empty.
 
 The host owns routing, exact occurrences, derived builtin grading, acceptance and model
 capability. Plugins own external input, intentional transformations, UI and persistence.

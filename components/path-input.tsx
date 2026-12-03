@@ -6,6 +6,8 @@ import { FilePathChip } from "./file-path-chip";
 import { CitationChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { ATTACHMENT_NOTICE_EVENT, classifyPastedFiles, fileToImageContent, PASTE_NOTICE } from "./pasted-images";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
 	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readPathInput, readPathSelection, renderPathInput,
@@ -35,6 +37,9 @@ export type PathInputProps = Omit<React.HTMLAttributes<HTMLDivElement>, "childre
 	singleLine?: boolean;
 	/** Not editable for now (the text stays, and still follows `value`). */
 	readOnly?: boolean;
+	/** Pasted images that have no local path (a screenshot, a copied image),
+	 *  in clipboard order. Absent: this editor takes no images. */
+	onPasteImages?: (images: ImageContent[]) => void;
 };
 
 type Controller = {
@@ -54,12 +59,12 @@ export function pathInputClassName(singleLine: boolean): string {
 
 export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(function PathInput({
 	value, onValueChange, placeholder, autoFocus, defaultDropTarget = false, fileInsertion = true, singleLine = false, readOnly = false, className,
-	onKeyDown, onFocus, onBlur, onInput, onPaste, onCopy, onCut,
+	onPasteImages, onKeyDown, onFocus, onBlur, onInput, onPaste, onCopy, onCut,
 	onCompositionStart, onCompositionEnd, ...props
 }, forwardedRef) {
 	const rootRef = React.useRef<HTMLDivElement>(null);
 	const controllerRef = React.useRef<Controller | null>(null);
-	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion });
+	const callbacks = React.useRef({ onValueChange, singleLine, fileInsertion, readOnly, onPasteImages });
 	const composing = React.useRef(false);
 	const [chips, setChips] = React.useState<ChipHost[]>([]);
 	// Keep this text child immutable: SSR/hydration gets the complete draft,
@@ -67,7 +72,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 	const initial = React.useRef({ value: normalizePathInputValue(value, singleLine), autoFocus, singleLine });
 
 	React.useImperativeHandle(forwardedRef, () => rootRef.current!, []);
-	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion }; }, [onValueChange, singleLine, fileInsertion]);
+	React.useLayoutEffect(() => { callbacks.current = { onValueChange, singleLine, fileInsertion, readOnly, onPasteImages }; }, [onValueChange, singleLine, fileInsertion, readOnly, onPasteImages]);
 
 	React.useLayoutEffect(() => {
 		const root = rootRef.current!;
@@ -235,10 +240,42 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			if (event.defaultPrevented) return;
 			event.preventDefault();
 			const text = event.clipboardData?.getData("text/plain") ?? "";
-			// Image/file/HTML-only clipboard contents are not text replacement.
-			if (text === "") return;
+			// Text wins: a clipboard that carries text and a picture of it (a
+			// spreadsheet cell, a slide) pastes the text only.
+			if (text === "") { pasteFiles(event.clipboardData); return; }
 			if (composing.current) pendingPaste.push(text);
 			else replace(text);
+		}
+		function notice(message: string) {
+			root.dispatchEvent(new window.CustomEvent(ATTACHMENT_NOTICE_EVENT, { bubbles: true, detail: message }));
+		}
+		/** Files and images with no text beside them: a file with a local
+		 *  path becomes a chip, a pathless image goes to the owner, and the
+		 *  rest is refused with a notice. HTML-only clipboards stay a no-op. */
+		function pasteFiles(data: DataTransfer | null) {
+			const files = Array.from(data?.files ?? []);
+			const { fileInsertion: acceptsPaths, onPasteImages: takeImages, readOnly: locked } = callbacks.current;
+			if (files.length === 0 || locked || (!acceptsPaths && !takeImages)) return;
+			// Read the clipboard now: it is gone once the event returns.
+			const entries = Array.from(data?.items ?? []).filter((item) => item.kind === "file");
+			const pasted = classifyPastedFiles(files, {
+				resolvePath: document.defaultView?.lh?.getPathForFile,
+				isDirectory: (index) => {
+					try { return entries[index]?.webkitGetAsEntry?.()?.isDirectory === true; }
+					catch { return false; } // Unknown type stays unmarked, not guessed.
+				},
+				acceptsPaths,
+				acceptsImages: !!takeImages,
+			});
+			if (pasted.paths.length > 0) stage(pasted.paths);
+			if (pasted.notices.length > 0) notice(pasted.notices.join(" "));
+			if (pasted.images.length === 0) return;
+			void Promise.all(pasted.images.map((file) => fileToImageContent(file).catch(() => null))).then((read) => {
+				if (!mounted) return;
+				const images = read.filter((image): image is ImageContent => image !== null);
+				if (images.length > 0) callbacks.current.onPasteImages?.(images);
+				if (images.length < read.length) notice(PASTE_NOTICE.unreadable);
+			});
 		}
 		function copy(event: ClipboardEvent) {
 			if (event.defaultPrevented) return;
