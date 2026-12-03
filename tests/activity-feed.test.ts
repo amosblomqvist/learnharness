@@ -15,7 +15,7 @@ import { jobStore } from "../src/store/jobs.ts";
 import { PATHS } from "../config.ts";
 import { activityFeed } from "../src/server/observability.ts";
 
-test("activityFeed: running jobs across ALL chats, running-only, title-joined, oldest first", () => {
+test("activityFeed: running jobs across ALL chats, running-only, title-joined, oldest first", (t) => {
 	const chatA = chatStore.createChat("feed chat A");
 	const chatB = chatStore.createChat("feed chat B");
 	// job ids tracked as created — the finally cleanup stays scoped to them even
@@ -31,11 +31,16 @@ test("activityFeed: running jobs across ALL chats, running-only, title-joined, o
 		jobStore.updateJob(jobDone.id, { status: "done" });
 		const jobB2 = jobStore.createJob({ kind: "research", chatId: chatB.id, toolCallId: "tc_b2" });
 		createdJobs.push(jobB2.id);
+		const incompleteId = `${jobB2.id}_incomplete`;
+		fs.writeFileSync(path.join(PATHS.data, "jobs", `${incompleteId}.json`), JSON.stringify({ chatId: "unrelated" }));
+		createdJobs.push(incompleteId);
 		// make jobB2 the MOST recently active → should still sort AFTER jobA/jobB (oldest-first).
 		// Explicit later timestamp: the real bump can land in the same ms as creation.
 		jobStore.updateJob(jobB2.id, { activity: "second step", updatedAt: new Date(Date.now() + 10).toISOString() });
 
+		const read = t.mock.method(jobStore, "listJobs");
 		const feed = activityFeed();
+		assert.deepEqual(read.mock.calls.map((call) => call.arguments[0]), [undefined], "the feed scans the job files once globally");
 		const feedJobs = feed.jobs.filter((j) => [jobA.id, jobB.id, jobB2.id].includes(j.id));
 		assert.equal(feedJobs.length, 3); // done job filtered out
 		for (const j of feedJobs) {

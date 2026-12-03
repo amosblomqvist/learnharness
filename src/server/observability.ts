@@ -92,31 +92,27 @@ export function activityFeed(): {
 	extractions: ActivityExtraction[];
 	graphRevision: number;
 } {
-	const chats = chatStore.listChats();
-	const limits = catalogContextLimits();
+	const chats = new Map(chatStore.listChats().map((chat) => [chat.id, chat]));
+	let limits: ReturnType<typeof catalogContextLimits> | undefined;
+	const contextLimit = (job: Pick<JobRecord, "usage">) => job.usage
+		? ((limits ??= catalogContextLimits()).get(job.usage.model) ?? null)
+		: null;
 	const jobs: ActivityJob[] = [];
-	for (const chat of chats) {
-		for (const job of listJobs(chat.id)) {
-			if (job.status === "running") {
-				jobs.push({
-					...job,
-					costUsd: jobCost(job),
-					title: chat.title ?? chat.id,
-					contextLimit: job.usage ? (limits.get(job.usage.model) ?? null) : null,
-				});
-			}
-		}
+	for (const job of chats.size ? listJobs() : []) {
+		const chat = chats.get(job.chatId);
+		if (!chat || job.status !== "running") continue;
+		jobs.push({ ...job, costUsd: jobCost(job), title: chat.title ?? chat.id, contextLimit: contextLimit(job) });
 	}
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
-		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
+		...(run.kind === "chat" && chats.has(run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the chat store's title, or the bare id for notes
 		// sources, plus the chunk suffix when the source fanned out.
 		title:
-			(run.label ?? chatStore.getChat(run.chatId)?.title ?? run.chatId) +
+			(run.label ?? chats.get(run.chatId)?.title ?? run.chatId) +
 			(run.part ? ` · ${run.part.i}/${run.part.n}` : ""),
 		phase: run.phase,
 		startedAt: run.startedAt,
@@ -128,8 +124,7 @@ export function activityFeed(): {
 		? [`${job.plugin.pluginId}:${job.plugin.taskId}`] : []));
 	const pluginWorkers: ActivityPluginWorker[] = pluginWorkerActivities()
 		.filter(task => !linked.has(task.id))
-		.map(task => ({ ...task, costUsd: jobCost(task),
-			contextLimit: task.usage ? (limits.get(task.usage.model) ?? null) : null }))
+		.map(task => ({ ...task, costUsd: jobCost(task), contextLimit: contextLimit(task) }))
 		.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 	// oldest-first on last activity: the stable blob order (ISO strings sort chronologically)
 	jobs.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
