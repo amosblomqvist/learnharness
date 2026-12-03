@@ -3351,7 +3351,11 @@ export function DockOverlay({
 			<div style={{ height: gradientH }} className="bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} data-dock-side={sideBySide ? (attachmentSide === "left" ? "right" : "left") : undefined}
-					className={`${DOCK} transition-[translate] duration-300 ease-out`}
+					// relative z-[1]: `translate` makes the dock a stacking context,
+					// so its popovers (session stats) can no longer out-rank the
+					// flanks by their own z-index — the dock itself must sit above
+					// the flanks that follow it in the DOM.
+					className={`${DOCK} relative z-[1] transition-[translate] duration-300 ease-out`}
 					style={{ ...(adaptedW ? { maxWidth: adaptedW } : null), translate: `${dockShift}px` }}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
