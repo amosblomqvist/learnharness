@@ -26,6 +26,8 @@ import { studyDuration, type StudySpan } from "../core/study-activity.ts";
 import { deleteStudySpans, readStudyActivity } from "./study-activity.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import { CHAT_ORGANIZATION_FILE, createChatOrganizationStore, withOrganization } from "./chat-organization.ts"; // FORK: pin/archive/project live outside the record
+import { copyRecord, createChatRecordCache, RECORD_CACHE_BYTES, writtenRecord } from "./chat-record-cache.ts";
+import { fileStatSignature } from "./stat-signature.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -67,11 +69,11 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 function writeChat(record: ChatRecord): void {
 	const file = chatFile(record.id);
 	const stamped = { ...withOrganization(record, organization.entry(record.id)), version: CURRENT_CHAT_VERSION }; // FORK: the record keeps current flags for older builds
-	const previous = recordCache.get(record.id)?.record;
+	const previous = recordCache.peekRaw(record.id);
 	// FORK: a cached chat with big (image) messages reuses their bytes; the file's bytes are the same (store/chat-json.ts).
 	const reused = previous && Array.isArray(previous.messages) ? serializeChat(stamped, previous.messages) : undefined;
 	const json = reused ? "" : JSON.stringify(stamped, null, "\t");
-	forgetRecord(record.id);
+	recordCache.forget(record.id);
 	writeFileAtomicSync(file, reused ?? json, { allowInPlaceFallback: true });
 	let stat: fs.Stats;
 	try {
@@ -80,83 +82,10 @@ function writeChat(record: ChatRecord): void {
 		return; // the next getChat reads the file
 	}
 	if (stat.size > RECORD_CACHE_BYTES) return;
-	rememberRecord(record.id, signatureOf(stat), stat.size, writtenRecord(stamped, json, previous));
+	recordCache.remember(record.id, fileStatSignature(stat), stat.size, writtenRecord(stamped, json, previous));
 }
 
-/** What a fresh parse of the file writeChat just wrote returns, without
- *  parsing it: values the previous cached record already holds are cache-
- *  owned and reused as they are; every other value goes through JSON, so
- *  the cache shares nothing the caller still holds and keeps nothing JSON
- *  drops or transforms (undefined, Dates). */
-function writtenRecord(stamped: ChatRecord, json: string, previous: ChatRecord | undefined): ChatRecord {
-	if (!previous) return JSON.parse(json) as ChatRecord;
-	const owned = new Set<unknown>();
-	for (const value of Object.values(previous)) {
-		if (Array.isArray(value)) for (const item of value) owned.add(item);
-		else owned.add(value);
-	}
-	const viaJson = (value: unknown): unknown => {
-		if (owned.has(value)) return value;
-		const text = JSON.stringify(value);
-		return text === undefined ? undefined : JSON.parse(text);
-	};
-	const record: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(stamped)) {
-		const copy = Array.isArray(value) ? Array.from(value, (item) => viaJson(item) ?? null) : viaJson(value);
-		if (copy !== undefined) record[key] = copy;
-	}
-	return record as unknown as ChatRecord;
-}
-
-/** Parsed records keyed by id, valid while the file's stat signature holds
- *  (the same signature as the summary cache below). Only successful reads
- *  and writes are cached; least recently used records go first once the files they
- *  came from pass RECORD_CACHE_BYTES. Callers get a fresh top level and
- *  fresh top-level arrays, so they can replace fields and push or splice
- *  freely; everything deeper is shared and must be copied before it is
- *  changed. Tests deep-freeze the cached copy so a deep change fails loudly. */
-const recordCache = new Map<string, { signature: string; bytes: number; record: ChatRecord }>();
-// 128 MiB: a chat with many pasted images passes 32 MiB, and one that does not fit is parsed again on
-// every read (measured: ~72 ms per read of a 33 MB chat, several reads per message; 0 ms once cached).
-const RECORD_CACHE_BYTES = 128 * 1024 * 1024;
-const FREEZE_CACHED_RECORDS = process.env.NODE_ENV === "test";
-let recordCacheBytes = 0;
-
-function signatureOf(stat: fs.Stats): string {
-	return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
-}
-
-function forgetRecord(id: string): void {
-	const cached = recordCache.get(id);
-	if (!cached) return;
-	recordCache.delete(id);
-	recordCacheBytes -= cached.bytes;
-}
-
-function rememberRecord(id: string, signature: string, bytes: number, record: ChatRecord): void {
-	forgetRecord(id);
-	if (bytes > RECORD_CACHE_BYTES) return;
-	if (FREEZE_CACHED_RECORDS) deepFreeze(record);
-	recordCache.set(id, { signature, bytes, record });
-	recordCacheBytes += bytes;
-	for (const [oldest, entry] of recordCache) {
-		if (recordCacheBytes <= RECORD_CACHE_BYTES) break;
-		recordCache.delete(oldest);
-		recordCacheBytes -= entry.bytes;
-	}
-}
-
-function deepFreeze(value: unknown): void {
-	if (value === null || typeof value !== "object" || Object.isFrozen(value)) return;
-	Object.freeze(value);
-	for (const child of Object.values(value)) deepFreeze(child);
-}
-
-function copyRecord(record: ChatRecord): ChatRecord {
-	const copy: Record<string, unknown> = { ...record };
-	for (const [key, value] of Object.entries(copy)) if (Array.isArray(value)) copy[key] = [...value];
-	return copy as unknown as ChatRecord;
-}
+const recordCache = createChatRecordCache(RECORD_CACHE_BYTES);
 
 function getChat(id: string): ChatRecord | null {
 	let stat: fs.Stats | undefined;
@@ -165,20 +94,39 @@ function getChat(id: string): ChatRecord | null {
 	} catch {
 		// Missing or unstattable: the uncached read below decides.
 	}
-	const signature = stat && signatureOf(stat);
-	const cached = recordCache.get(id);
-	if (signature && cached?.signature === signature) {
-		recordCache.delete(id); // most recently used goes last
-		recordCache.set(id, cached);
-		return copyRecord(cached.record);
+	const signature = stat && fileStatSignature(stat);
+	if (signature) {
+		const hit = recordCache.get(id, signature);
+		if (hit) return hit;
 	}
 	const record = readChat(id);
 	if (!record || !stat || !signature) {
-		forgetRecord(id);
+		recordCache.forget(id);
 		return record;
 	}
-	rememberRecord(id, signature, stat.size, record);
+	recordCache.remember(id, signature, stat.size, record);
 	return copyRecord(record);
+}
+
+/** Non-evicting scan read for background sweeps (study-progress, learning-history):
+ *  checks `hasSignature` first so callers with their own summary cache skip JSON.parse,
+ *  and falls back to reading from disk without evicting active chats from recordCache. */
+export function readChatForScan(
+	id: string,
+	hasSignature?: (signature: string) => boolean,
+): { signature: string; record: ChatRecord } | "cached" | null {
+	let stat: fs.Stats;
+	try {
+		stat = fs.statSync(chatFile(id));
+	} catch {
+		return null;
+	}
+	const signature = fileStatSignature(stat);
+	if (hasSignature?.(signature)) return "cached";
+	const cached = recordCache.get(id, signature, false);
+	if (cached) return { signature, record: withOrganization(cached, organization.entry(id)) };
+	const record = readChat(id);
+	return record ? { signature, record: withOrganization(record, organization.entry(id)) } : null;
 }
 
 function readChat(id: string): ChatRecord | null {
@@ -205,7 +153,7 @@ function summaryOf(id: string): { summary: ChatSummary; estimatedSpans: StudySpa
 	if (!record) return null;
 	// Archived chats are listed, not kept in memory: they are rarely opened,
 	// and a cold list would otherwise hold every one of them parsed.
-	if (organization.entry(id)?.archived ?? record.archived) forgetRecord(id); // FORK: the organization file decides
+	if (organization.entry(id)?.archived ?? record.archived) recordCache.forget(id); // FORK: the organization file decides
 	const { messages, tree, turns, extractions, learningEvents, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary } = record;
 	// Per-record isolation (Wave B): a record whose messages fail the
 	// projection (e.g. pre-Wave-B UIMessage-format scratch — the
@@ -272,7 +220,7 @@ function listChats(): ChatSummary[] {
 			let signature: string;
 			try {
 				const stat = fs.statSync(path.join(PATHS.chats, file));
-				signature = signatureOf(stat);
+				signature = fileStatSignature(stat);
 			} catch {
 				summaryCache.delete(file);
 				continue;
@@ -306,7 +254,11 @@ function saveMessages(id: string, messages: LhMessage[], usage?: TurnUsage): voi
 	if (!record) throw new Error(`Chat not found: ${id}`);
 	// Side-delivery watermarks are part of the appended native entries,
 	// so input + updates commit together without mutating thread history.
-	const previous = mergeLearningEvents(record.learningEvents, record.messages);
+	// When `messages` appends onto `record.messages` (the common turn-save path),
+	// one merge pass covers every message; only rewrites/truncations need a prior pass.
+	const isPrefix = messages.length >= record.messages.length
+		&& record.messages.every((m, i) => typeof m.id === "string" && m.id === messages[i]?.id);
+	const previous = isPrefix ? record.learningEvents : mergeLearningEvents(record.learningEvents, record.messages);
 	record.learningEvents = mergeLearningEvents(previous, messages);
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
@@ -399,7 +351,7 @@ function renameChat(id: string, title: string): ChatRecord {
  *  choreography (core/graph-deletion.ts), not the store's. */
 function deleteChat(id: string): boolean {
 	try {
-		forgetRecord(id);
+		recordCache.forget(id);
 		fs.unlinkSync(chatFile(id));
 		removeLeftoverTemps(chatFile(id));
 		try {
@@ -473,13 +425,12 @@ function organizedChat(id: string): ChatRecord | null {
 
 /** Hanson's fork: title, archive state and cram style for the open chat's light
  *  re-checks (every chats-changed event triggers them), from the list's summary
- *  cache. A re-check never parses the record again: a 33 MB record costs ~75 ms
- *  per parse and is too big for the record cache. Falls back to the record when
- *  its summary cannot be projected. */
+ *  cache so a re-check never reparses a cold record. Falls back to the record
+ *  when its summary cannot be projected. */
 export function chatHeader(id: string): { title: string; archived: boolean; style: "cram" | null } | null {
 	let signature: string;
 	try {
-		signature = signatureOf(fs.statSync(chatFile(id)));
+		signature = fileStatSignature(fs.statSync(chatFile(id)));
 	} catch {
 		return null;
 	}
@@ -522,12 +473,12 @@ export function setChatOrganization(id: string, updates: { pinned?: boolean; arc
 		writeChat(record);
 	}
 	// Archived chats are not kept in memory (summaryOf).
-	const cached = recordCache.get(id);
-	if (cached && (organization.entry(id)?.archived ?? cached.record.archived)) forgetRecord(id);
+	const cached = recordCache.peekRaw(id);
+	if (cached && (organization.entry(id)?.archived ?? cached.archived)) recordCache.forget(id);
 	emit("chats-changed", {});
 }
 
 /** Whether a chat's parsed record is held in memory (tests). */
 export function isChatCached(id: string): boolean {
-	return recordCache.has(id);
+	return recordCache.peekRaw(id) !== undefined;
 }

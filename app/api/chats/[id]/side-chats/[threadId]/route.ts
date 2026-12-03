@@ -2,12 +2,13 @@
  * One durable side conversation. GET attaches to its current answer (also
  * after reload); PATCH changes window visibility. Closing never deletes it.
  */
-import { parseSideOpenInput, SideChatInputError } from "@/src/core";
+import { parseSideOpenInput, SideChatInputError, sideQuestionsEnabled } from "@/src/core";
 import { sideChats } from "@/src/server";
 
 type Ctx = { params: Promise<{ id: string; threadId: string }> };
 
 export async function PATCH(request: Request, ctx: Ctx): Promise<Response> {
+	if (!sideQuestionsEnabled) return Response.json({ error: "Side questions are disabled" }, { status: 404 });
 	const { id, threadId } = await ctx.params;
 	let open: boolean;
 	try {

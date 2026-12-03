@@ -86,10 +86,24 @@ function ProjectBody({ initial, onGone }: { initial: ProjectView; onGone: () => 
 			document.title = APP_TITLE; // not the mount-time title: the server set it to this project's
 		};
 	}, [project.name]);
-	useServerEvent("chats-changed", refresh);
-	useServerEvent("turn-started", refresh);
-	useServerEvent("turn-settled", refresh);
-	useServerResync(refresh);
+	const refreshRef = useRef(refresh);
+	refreshRef.current = refresh;
+	const eventTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const scheduleRefresh = () => {
+		if (eventTimer.current) clearTimeout(eventTimer.current);
+		eventTimer.current = setTimeout(() => {
+			eventTimer.current = null;
+			void refreshRef.current();
+		}, 250);
+	};
+	useEffect(() => () => { if (eventTimer.current) clearTimeout(eventTimer.current); }, []);
+	useServerEvent("chats-changed", scheduleRefresh);
+	useServerEvent("turn-started", scheduleRefresh);
+	useServerEvent("turn-settled", scheduleRefresh);
+	useServerResync(() => {
+		if (eventTimer.current) { clearTimeout(eventTimer.current); eventTimer.current = null; }
+		void refreshRef.current();
+	});
 	// Unsaved instructions survive leaving the page, like the composer's draft.
 	const draftKey = "project-instructions:" + initial.id;
 	useLayoutEffect(() => {

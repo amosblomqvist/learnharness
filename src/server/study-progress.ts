@@ -1,7 +1,7 @@
 import { mergeLearningEvents } from "../core/learning-history.ts";
 import { estimatedLessonSpans } from "../core/lesson-time.ts";
 import { studyDuration, unionStudySpans, type StudySpan } from "../core/study-activity.ts";
-import { chatStore } from "../store/chats.ts";
+import { chatExists, chatStore, readChatForScan } from "../store/chats.ts";
 import { readStudyActivity, saveStudySpans } from "../store/study-activity.ts";
 
 const TIMEZONE = "America/New_York";
@@ -18,9 +18,42 @@ function midnight(utcDate: number): number {
 }
 
 export function recordStudyActivity(chatId: string, spans: StudySpan[]): boolean {
-	if (!chatStore.getChat(chatId)) return false;
+	if (!chatExists(chatId)) return false;
 	if (spans.length) saveStudySpans(chatId, spans);
 	return true;
+}
+
+interface ChatProgressStats {
+	signature: string;
+	estimated: StudySpan[];
+	questionAnswers: number[];
+	completedProblems: number[];
+}
+
+const progressCache = new Map<string, ChatProgressStats>();
+
+function chatProgressStats(chatId: string): ChatProgressStats | null {
+	const scanned = readChatForScan(chatId, (signature) => {
+		const hit = progressCache.get(chatId);
+		return hit?.signature === signature;
+	});
+	if (scanned === "cached") return progressCache.get(chatId) ?? null;
+	if (!scanned) {
+		progressCache.delete(chatId);
+		return null;
+	}
+	const { signature, record } = scanned;
+	const estimated = estimatedLessonSpans(record.messages);
+	const questionAnswers: number[] = [];
+	const completedProblems: number[] = [];
+	for (const event of mergeLearningEvents(record.learningEvents, record.messages)) {
+		const at = event.at ? Date.parse(event.at) : NaN;
+		if (event.kind === "question-answered" && event.outcome !== "dismissed") questionAnswers.push(at);
+		if (event.kind === "practice-concluded") completedProblems.push(at);
+	}
+	const entry: ChatProgressStats = { signature, estimated, questionAnswers, completedProblems };
+	progressCache.set(chatId, entry);
+	return entry;
 }
 
 export function studyProgress(now = Date.now()) {
@@ -36,16 +69,17 @@ export function studyProgress(now = Date.now()) {
 	const questionAnswers: number[] = [];
 	const completedProblems: number[] = [];
 
-	for (const summary of chatStore.listChats()) {
-		const chat = chatStore.getChat(summary.id);
-		if (!chat) continue;
-		if (Object.hasOwn(activity.lessons, chat.id)) activeSpans.push(...activity.lessons[chat.id]!);
-		estimateSpans.push(...estimatedLessonSpans(chat.messages));
-		for (const event of mergeLearningEvents(chat.learningEvents, chat.messages)) {
-			const at = event.at ? Date.parse(event.at) : NaN;
-			if (event.kind === "question-answered" && event.outcome !== "dismissed") questionAnswers.push(at);
-			if (event.kind === "practice-concluded") completedProblems.push(at);
-		}
+	const listed = chatStore.listChats();
+	const liveIds = new Set(listed.map((s) => s.id));
+	for (const cachedId of progressCache.keys()) if (!liveIds.has(cachedId)) progressCache.delete(cachedId);
+
+	for (const summary of listed) {
+		const stats = chatProgressStats(summary.id);
+		if (!stats) continue;
+		if (Object.hasOwn(activity.lessons, summary.id)) activeSpans.push(...activity.lessons[summary.id]!);
+		estimateSpans.push(...stats.estimated);
+		questionAnswers.push(...stats.questionAnswers);
+		completedProblems.push(...stats.completedProblems);
 	}
 
 	const active = unionStudySpans(activeSpans);

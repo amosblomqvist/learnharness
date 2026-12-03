@@ -6,6 +6,16 @@ import type { ProjectRecord } from "../core/projects.ts";
 import { cleanName } from "../core/contracts.ts";
 import { emit } from "../core/events.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { fileStatSignature } from "./stat-signature.ts";
+
+function copyProject(record: ProjectRecord): ProjectRecord {
+	return {
+		...record,
+		fileIds: [...record.fileIds],
+		folders: [...(record.folders ?? [])],
+	};
+}
+
 export function createProjectStore(root: string) {
 	// Ids are "project_" + a UUID; the length bound keeps an over-long link from
 	// reaching the filesystem (ENAMETOOLONG) instead of reading as not found.
@@ -14,28 +24,47 @@ export function createProjectStore(root: string) {
 		if (!validId(id)) throw new Error("Invalid project id.");
 		return path.join(root, id + ".json");
 	};
+	const cache = new Map<string, { signature: string; record: ProjectRecord }>();
 	const get = (id: string): ProjectRecord | null => {
 		// A malformed id (a bad link) is simply not found.
 		if (!validId(id)) return null;
+		const target = file(id);
 		try {
-			const record = JSON.parse(fs.readFileSync(file(id), "utf8"));
-			return record.id === id && Array.isArray(record.fileIds) ? record : null;
+			const stat = fs.statSync(target);
+			const signature = fileStatSignature(stat);
+			const hit = cache.get(id);
+			if (hit?.signature === signature) return copyProject(hit.record);
+			const record = JSON.parse(fs.readFileSync(target, "utf8"));
+			if (record.id === id && Array.isArray(record.fileIds)) {
+				cache.set(id, { signature, record });
+				return copyProject(record);
+			}
+			cache.delete(id);
+			return null;
 		} catch (error) {
+			cache.delete(id);
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error(`[project ${id}] could not be read:`, error);
 			return null;
 		}
 	};
 	const save = (record: ProjectRecord) => {
 		fs.mkdirSync(root, { recursive: true });
-		writeFileAtomicSync(file(record.id), JSON.stringify(record, null, 2), { mode: 0o600 });
+		const target = file(record.id);
+		writeFileAtomicSync(target, JSON.stringify(record, null, 2), { mode: 0o600 });
+		try {
+			cache.set(record.id, { signature: fileStatSignature(fs.statSync(target)), record: copyProject(record) });
+		} catch {
+			cache.delete(record.id);
+		}
 		emit("chats-changed", {});
 		return record;
 	};
 	const list = (): ProjectRecord[] => {
 		try {
-			return fs
-				.readdirSync(root)
-				.filter((f) => f.endsWith(".json"))
+			const files = fs.readdirSync(root).filter((f) => f.endsWith(".json"));
+			const live = new Set(files.map((f) => f.slice(0, -5)));
+			for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
+			return files
 				.map((f) => get(f.slice(0, -5)))
 				.filter((p): p is ProjectRecord => !!p)
 				.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -67,6 +96,7 @@ export function createProjectStore(root: string) {
 			} catch {
 				return false;
 			}
+			cache.delete(id);
 			removeLeftoverTemps(target);
 			emit("chats-changed", {});
 			return true;

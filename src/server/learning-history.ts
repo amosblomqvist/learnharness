@@ -1,11 +1,16 @@
-import { chatStore, captureChatLearningHistory } from "../store/chats.ts";
+import { chatStore, captureChatLearningHistory, readChatForScan } from "../store/chats.ts";
 import { graphStore } from "../store/graph.ts";
 import { getGraph } from "../core/graph.ts";
 import { mergeLearningEvents } from "../core/learning-history.ts";
 
 /** Portable raw history, separate from future scheduling policy. */
 export function learningHistory(chatId?: string | null) {
-	const records = chatId ? [chatStore.getChat(chatId)] : chatStore.listChats().map((chat) => chatStore.getChat(chat.id));
+	const records = chatId
+		? [chatStore.getChat(chatId)]
+		: chatStore.listChats().map((chat) => {
+				const scanned = readChatForScan(chat.id);
+				return scanned && scanned !== "cached" ? scanned.record : null;
+			});
 	if (chatId && !records[0]) return null;
 	return {
 		version: 1,

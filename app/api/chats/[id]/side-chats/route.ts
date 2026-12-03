@@ -12,7 +12,7 @@
  * Thin wrapper over the server barrel (the import law); tests drive
  * createSideChatService directly.
  */
-import { parseSideAskInput, SideChatInputError } from "@/src/core";
+import { parseSideAskInput, SideChatInputError, sideQuestionsEnabled } from "@/src/core";
 import { sideChats } from "@/src/server";
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
@@ -23,6 +23,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 }
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
+	if (!sideQuestionsEnabled) return Response.json({ error: "Side questions are disabled" }, { status: 404 });
 	const { id } = await ctx.params;
 	let input;
 	try {

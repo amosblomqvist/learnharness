@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import katex from "katex";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
@@ -320,23 +320,38 @@ export function QuestionDock({
 	);
 }
 
+const TEASER_KATEX_MAX = 500;
+const teaserKatexCache = new Map<string, string>();
+function renderTeaserMath(tex: string): string {
+	const hit = teaserKatexCache.get(tex);
+	if (hit !== undefined) {
+		teaserKatexCache.delete(tex);
+		teaserKatexCache.set(tex, hit);
+		return hit;
+	}
+	const html = katex.renderToString(tex, { throwOnError: false });
+	if (teaserKatexCache.size >= TEASER_KATEX_MAX) teaserKatexCache.delete(teaserKatexCache.keys().next().value!);
+	teaserKatexCache.set(tex, html);
+	return html;
+}
+
 /** The collapsed bar's one-line teaser: prose as text, math rendered inline
  *  by KaTeX (display math too — the bar is one truncated line). */
-export function QuestionTeaser({ question }: { question: string }) {
+export const QuestionTeaser = memo(function QuestionTeaser({ question }: { question: string }) {
 	const text = repairMathForDisplay(question).replace(/\s+/g, " ").trim();
 	const math = /\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]|\$\$([\s\S]*?)\$\$|(?<!\\)\$((?:\\.|[^$\\])+)\$/g;
 	const out: React.ReactNode[] = [];
 	let at = 0;
 	for (const m of text.matchAll(math)) {
 		if (m.index > at) out.push(text.slice(at, m.index));
-		const html = katex.renderToString((m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim(), { throwOnError: false });
+		const html = renderTeaserMath((m[1] ?? m[2] ?? m[3] ?? m[4] ?? "").trim());
 		// katex.renderToString is the library's own trusted output (latex-glyph.tsx).
 		out.push(<span key={m.index} dangerouslySetInnerHTML={{ __html: html }} />);
 		at = m.index + m[0].length;
 	}
 	if (at < text.length) out.push(text.slice(at));
 	return <>{out}</>;
-}
+});
 
 /** The collapsed strip. "collapsed" is the scroll minimization (kind chip +
  *  one-liner + Answer ↓); "reveal" is the teach-check invitation, a more
