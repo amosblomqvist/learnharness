@@ -48,7 +48,7 @@ export {
 	localSttRemoveResponse,
 	localSttTranscribeResponse,
 } from "./local-stt/http.ts";
-export { authStore } from "../store/auth.ts";
+export { authStore, AuthStorageError } from "../store/auth.ts";
 export * from "./settings-body.ts";
 export { fileAccessConfigurationError } from "./file-access.ts";
 export * from "./turn-liveness.ts";
