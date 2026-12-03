@@ -17,6 +17,7 @@ import { reconstructRequestCause, type LhMessage } from "../core/native-messages
 import { PROVIDER_KEY_MISSING_CODE } from "../core/settings.ts";
 import { antigravityStore } from "../store/antigravity.ts";
 import { antigravityAvailable, antigravityEnabled, antigravityFollowUpsAllowed, antigravityInstalled, mergeModels } from "./antigravity-config.ts";
+import { antigravityProviderAvailable } from "./model-picker-config.ts"; // FORK
 import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 
@@ -230,7 +231,7 @@ function replyOwed(messages: readonly LhMessage[]): boolean {
 	return !(last?.role === "assistant" && (last.stopReason === "stop" || last.stopReason === "length"));
 }
 
-export function antigravityTurnRefusal(inputType: string, messages: readonly LhMessage[]): Response | null {
+export function antigravityTurnRefusal(inputType: string, messages: readonly LhMessage[], provider: string = ANTIGRAVITY_PROVIDER): Response | null {
 	const learner = Object.hasOwn(LEARNER_INPUT, inputType) && LEARNER_INPUT[inputType as TurnInput["type"]];
 	// Automatic follow-ups (any wake-pipeline steer for the chat, and the background continue after it).
 	// While unavailable they get the 403 (kept queued), not the 503.
@@ -241,8 +242,8 @@ export function antigravityTurnRefusal(inputType: string, messages: readonly LhM
 	if (!learner && !owedContinue && !steer) {
 		return Response.json({ error: BACKGROUND_REFUSAL }, { status: 403 });
 	}
-	if (!antigravityAvailable()) {
-		return Response.json({ error: ANTIGRAVITY_UNAVAILABLE, code: PROVIDER_KEY_MISSING_CODE, provider: ANTIGRAVITY_PROVIDER, slots: ["strong"] }, { status: 503 });
+	if (!antigravityProviderAvailable(provider)) {
+		return Response.json({ error: ANTIGRAVITY_UNAVAILABLE, code: PROVIDER_KEY_MISSING_CODE, provider, slots: ["strong"] }, { status: 503 });
 	}
 	initAuthEnv(); // provenance first, so the agent's env never carries file-only keys
 	return null;

@@ -41,6 +41,7 @@ import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblem
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { ANTIGRAVITY_PROVIDER, antigravityTurnRefusal } from "./antigravity.ts"; // FORK
+import { isAntigravityProvider, isChatGPTProvider, isClaudeCodeProvider } from "../core/model-picker-config.ts"; // FORK
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import {
 	extractionEnabled,
@@ -103,7 +104,7 @@ import type { RequestFingerprint, TurnStepUsage } from "../core/contracts.ts";
 /** Fresh check only at new background-run admission; never cancel a run
  * already in progress when the opt-in is switched off. */
 function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
+	return subscriptionBackgroundAllowed(provider) && (!isClaudeCodeProvider(provider) || providerKeyPresent(provider));
 }
 
 function settlementErrorText(error: unknown): string {
@@ -329,7 +330,7 @@ export async function handleChatInput(
 			return Response.json({ error: "Background use is off for this connection. Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		}
 	}
-	if (conversation.provider === ANTIGRAVITY_PROVIDER) { const refusal = antigravityTurnRefusal(input.type, record.messages); if (refusal) return refusal; } // FORK: lessons the learner starts, only while available (docs/antigravity.md)
+	if (isAntigravityProvider(conversation.provider)) { const refusal = antigravityTurnRefusal(input.type, record.messages, conversation.provider); if (refusal) return refusal; } // FORK: lessons the learner starts, only while available (docs/antigravity.md)
 	else if (!providerKeyPresent(conversation.provider)) {
 		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
@@ -360,7 +361,7 @@ export async function handleChatInput(
 		conversationEngine = piEngineForSpec(conversation, () => callPurpose.background, lifecycle, retentionForSlot("strong"));
 		compactionEngine = piEngineForSpec(conversation, true, undefined, retentionForSlot("strong"));
 	}
-	catch { return Response.json({ error: conversation.provider === "chatgpt" ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
+	catch { return Response.json({ error: isChatGPTProvider(conversation.provider) ? chatGPTStreamError("model catalog") : isSubscriptionProvider(conversation.provider) ? nativeSubscriptionError(conversation.provider, "model catalog") : "The selected model is unavailable." }, { status: 503 }); }
 	// Optional per-model tutor instructions ride with the project context,
 	// so every tutor agent of this turn gets them (core/model-instructions.ts).
 	const projectContext = await resolveForkProjectContext(record.projectId, effective.agent.modelInstructions, conversation);
@@ -398,7 +399,7 @@ export async function handleChatInput(
 		// Retry's transient SDK prefix omits ALL tail failures. Keep the saved
 		// history in the metadata-only view so omission cannot revive a report
 		// invalidated by a genuine provider failure. New live responses win.
-		const saved = conversation.provider === CLAUDE_CODE_PROVIDER ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
+		const saved = isClaudeCodeProvider(conversation.provider) ? stores.chatStore.getChat(chatId)?.messages ?? [] : [];
 		const savedIds = new Set(saved.map((message) => message.id));
 		const reportHistory = saved.length ? [...saved, ...live.filter((message) => !savedIds.has(message.id))] : live;
 		const window = sideContextWindow(reportHistory, conversationEngine.model, contextWindow, input.type === "retry");
@@ -861,7 +862,7 @@ export async function handleChatInput(
 			// route through here: they ride the error-result path and reach the
 			// transcript directly (the retry context the model saw).
 			onError: (error) => {
-				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error));
+				if (isChatGPTProvider(conversation.provider)) return chatGPTStreamError(String(error));
 				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error));
 				console.error(`[chat ${chatId}] turn error:`, error);
 				return "An error occurred.";

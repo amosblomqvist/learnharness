@@ -40,6 +40,7 @@ import { returnSettingsMenuFocus, SettingsGroup } from "./controls.tsx";
 import { SubscriptionConnections } from "./subscription-connections.tsx";
 import { ClaudeCodeInstallationStatus } from "./claude-code-status.tsx";
 import { AntigravityProviderStatus } from "./antigravity-status.tsx"; // FORK
+import { ModelPickerSettingsSection } from "./model-picker-settings.tsx"; // FORK
 import { ProviderMenuList } from "./model-menu.tsx";
 import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
@@ -650,6 +651,8 @@ export function KeysSection({
 				<ClaudeCodeInstallationStatus />
 				<AntigravityProviderStatus /* FORK: renders nothing while the server switch is off */ />
 			</SettingsGroup>
+
+			<ModelPickerSettingsSection /* FORK: T3-style accounts, model visibility, order & favorites */ />
 
 			{(["Dictation", "Search"] as const).map((label) => <SettingsGroup key={label} label={label} testid={label === "Dictation" ? "group-dictation" : "group-search"}>
 				{toolRows.filter((status) => label === "Dictation" ? status.id === "DEEPGRAM_API_KEY" : status.id !== "DEEPGRAM_API_KEY").map((status) => (

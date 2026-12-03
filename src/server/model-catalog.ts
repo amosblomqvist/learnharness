@@ -22,7 +22,9 @@ import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
-import { chatGPTConnected, chatGPTModel, chatGPTModels, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
+import { chatGPTAllModels, chatGPTModelForProvider, chatGPTModels, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
+import { isAntigravityProvider, isChatGPTProvider, isClaudeCodeProvider } from "../core/model-picker-config.ts"; // FORK
+import { antigravityProviderAvailable, buildProviderMeta, chatGPTCatalogRows, claudeCodeProviderAvailable, extraAccountCatalogRows, modelPickerSnapshot } from "./model-picker-config.ts"; // FORK
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
 
@@ -32,7 +34,7 @@ const refreshChatGPT = () =>
 
 export async function refreshConnectionCatalog(provider?: string): Promise<void> {
 	await Promise.all([
-		!provider || provider === "chatgpt" ? refreshChatGPT() : Promise.resolve(),
+		!provider || isChatGPTProvider(provider) ? refreshChatGPT() : Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
 	]);
 }
@@ -42,7 +44,7 @@ export async function refreshConnectionCatalog(provider?: string): Promise<void>
  *  OpenAI round trip cost ~0.5 s); wait only when no list is loaded yet.
  *  Other subscriptions refresh from their local owner and are awaited. */
 export async function prepareConnectionCatalog(provider?: string): Promise<void> {
-	const chatgpt = !provider || provider === "chatgpt";
+	const chatgpt = !provider || isChatGPTProvider(provider);
 	const reuse = chatgpt && chatGPTModels().length > 0;
 	if (reuse) void refreshChatGPT().catch(() => undefined);
 	await Promise.all([
@@ -51,11 +53,11 @@ export async function prepareConnectionCatalog(provider?: string): Promise<void>
 	]);
 }
 function connectionModel(provider: string, id: string): Model<Api> | undefined {
-	if (provider === CLAUDE_CODE_PROVIDER && !claudeCodeAvailable()) return undefined;
-	if (provider === ANTIGRAVITY_PROVIDER && !antigravityAvailable()) return undefined; // FORK
-	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
+	if (isClaudeCodeProvider(provider) && !claudeCodeProviderAvailable(provider)) return undefined;
+	if (isAntigravityProvider(provider) && !antigravityProviderAvailable(provider)) return undefined; // FORK
+	return isChatGPTProvider(provider) ? chatGPTModelForProvider(provider, id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
 }
-function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
+function connectionProviderIds(): string[] { return [...new Set([...piModels().getProviders().map((p) => p.id), "chatgpt", ...chatGPTCatalogRows().map((p) => p.id), ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)])]; }
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
@@ -173,9 +175,10 @@ export function catalogProviders(): CatalogProvider[] {
 		envVar: p.envVar,
 		keyPresent: providerKeyPresent(p.id),
 	})).concat([
-		{ id: "chatgpt", envVar: "", keyPresent: chatGPTConnected() },
+		...chatGPTCatalogRows(), // FORK: multi-account ChatGPT
 		{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: claudeCodeAvailable() },
 		...antigravityCatalogRows(), // FORK: a row only while the server switch is on
+		...extraAccountCatalogRows(), // FORK: additional Claude Code & Antigravity accounts
 		...NATIVE_SUBSCRIPTIONS.map((p) => ({ id: p.logicalId, envVar: "", keyPresent: nativeSubscriptionConnected(p.providerId) })),
 		// The custom endpoint: a row only when usable (base URL set). keyPresent
 		// reflects usability, not key presence (keyless local servers are allowed).
@@ -194,7 +197,8 @@ function keyedProviderIds(): Set<string> {
 
 /** Project one catalog model to the client DTO. */
 export function toModelDto(model: Model<Api>): ModelDto {
-	if (model.provider === ANTIGRAVITY_PROVIDER) return { ...toModelDto({ ...model, provider: CLAUDE_CODE_PROVIDER }), provider: model.provider }; // FORK: no invented price or limits, like Claude Code
+	if (isAntigravityProvider(model.provider)) return { ...toModelDto({ ...model, provider: CLAUDE_CODE_PROVIDER }), provider: model.provider }; // FORK: no invented price or limits, like Claude Code
+	const isClaudeCode = isClaudeCodeProvider(model.provider);
 	return {
 		id: model.id,
 		name: model.name,
@@ -202,14 +206,14 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+		cost: isClaudeCode || model.provider === CUSTOM_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.maxTokens <= 0 ? null : model.maxTokens,
+		contextWindow: isClaudeCode ? null : model.contextWindow,
+		maxTokens: isClaudeCode || model.maxTokens <= 0 ? null : model.maxTokens,
 	};
 }
 
@@ -225,12 +229,12 @@ export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
 	for (const provider of piModels().getProviders()) {
-		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER) continue;
+		if (!keyed.has(provider.id) || isClaudeCodeProvider(provider.id)) continue;
 		for (const model of piModels().getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}
 	}
-	for (const model of [...chatGPTModels(), ...nativeSubscriptionModels()]) index.set(`${model.provider}:${model.id}`, model.contextWindow);
+	for (const model of [...chatGPTAllModels(), ...nativeSubscriptionModels()]) index.set(`${model.provider}:${model.id}`, model.contextWindow);
 	return index;
 }
 
@@ -246,14 +250,22 @@ export function modelCatalog(): ModelCatalogResponse {
 		.flatMap((p) => piModels().getModels(p.id))
 		.map(toModelDto)
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
-		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
+		.concat([...chatGPTAllModels(), ...nativeSubscriptionModels()].map(toModelDto));
+	const providers = catalogProviders();
+	const picker = modelPickerSnapshot().config;
 	return {
 		models,
 		defaults: catalogDefaults(),
 		rolePins: catalogRolePins(),
 		slots: catalogSlots(),
-		providers: catalogProviders(),
-	};
+		providers,
+		picker: {
+			favorites: picker.favorites,
+			hiddenModels: picker.hiddenModels,
+			modelOrder: picker.modelOrder,
+			providerMeta: buildProviderMeta(providers),
+		},
+	} as ModelCatalogResponse;
 }
 
 /** One validated outcome for a settings write. */

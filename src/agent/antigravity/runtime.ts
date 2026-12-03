@@ -544,6 +544,8 @@ export interface RuntimeOptions {
 	appVersion?: string;
 	/** The server's environment; externalCliEnv() is always applied to it. */
 	env?: () => NodeJS.ProcessEnv;
+	/** Optional isolated --app-data-dir for multi-account Antigravity. */
+	appDataDir?: string;
 }
 
 export class AntigravityRuntime {
@@ -552,12 +554,14 @@ export class AntigravityRuntime {
 	readonly tempBase: string;
 	private readonly appVersion: string;
 	private readonly env: () => NodeJS.ProcessEnv;
+	readonly appDataDir?: string;
 
 	constructor(options: RuntimeOptions = {}) {
 		this.launch = options.launch ?? createAgentLauncher();
 		this.tempBase = options.tempBase ?? join(tmpdir(), TEMP_FOLDER);
 		this.appVersion = options.appVersion ?? packageMetadata.version;
 		this.env = options.env ?? (() => process.env);
+		this.appDataDir = options.appDataDir;
 	}
 
 	/** The shared, handshaken process. Concurrent first callers share one start. */
@@ -645,7 +649,9 @@ export class AntigravityRuntime {
 		try {
 			mkdirSync(workspace);
 			mkdirSync(tempDir);
-			child = this.launch(["acp", "--sandbox"], { cwd: workspace, env: agentEnv(externalCliEnv(this.env()), tempDir) });
+			if (this.appDataDir) mkdirSync(this.appDataDir, { recursive: true, mode: 0o700 });
+			const args = ["acp", "--sandbox", ...(this.appDataDir ? ["--app-data-dir", this.appDataDir] : [])];
+			child = this.launch(args, { cwd: workspace, env: agentEnv(externalCliEnv(this.env()), tempDir) });
 		} catch (error) {
 			rmSync(root, { recursive: true, force: true });
 			throw error;
@@ -659,10 +665,36 @@ export class AntigravityRuntime {
 }
 
 const RUNTIME_KEY = Symbol.for("lh.antigravity.runtime");
+const ACCOUNT_RUNTIMES_KEY = Symbol.for("lh.antigravity.accountRuntimes");
 
 /** The process-wide runtime; survives module re-evaluation. */
 export function antigravityRuntime(): AntigravityRuntime {
 	const g = globalThis as Record<symbol, AntigravityRuntime | undefined>;
 	g[RUNTIME_KEY] ??= new AntigravityRuntime();
 	return g[RUNTIME_KEY];
+}
+
+/** Per-account Antigravity runtime pool keyed by accountId (isolated --app-data-dir). */
+function accountRuntimeMap(): Map<string, AntigravityRuntime> {
+	const g = globalThis as Record<symbol, Map<string, AntigravityRuntime> | undefined>;
+	g[ACCOUNT_RUNTIMES_KEY] ??= new Map();
+	return g[ACCOUNT_RUNTIMES_KEY];
+}
+
+export function antigravityRuntimeForAccount(accountId: string, appDataDir: string): AntigravityRuntime {
+	const map = accountRuntimeMap();
+	const existing = map.get(accountId);
+	if (existing && existing.appDataDir === appDataDir) return existing;
+	existing?.stopWhenUnused();
+	const created = new AntigravityRuntime({ appDataDir });
+	map.set(accountId, created);
+	return created;
+}
+
+export function stopAntigravityAccountRuntime(accountId: string): void {
+	const map = accountRuntimeMap();
+	const existing = map.get(accountId);
+	if (!existing) return;
+	existing.stopWhenUnused();
+	map.delete(accountId);
 }

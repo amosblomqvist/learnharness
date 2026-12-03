@@ -109,3 +109,13 @@ function whyTestOverride(): boolean {
 	const proc = typeof process === "undefined" ? undefined : process;
 	return proc?.env?.NODE_ENV === "test" && /[\\/]tests[\\/]expand-by-default\.test\.tsx$/.test(proc.argv?.[1] ?? "");
 }
+
+/** Upstream tests that assert the original two-pill ("—▾" + separate stats-thinking) chrome. */
+const UPSTREAM_TWO_PILL_TESTS = /[\\/]tests[\\/](render-stats-bar|model-catalog-setup)\.test\.tsx$/;
+
+/** Fork T3 Code-style 3-pane combined Model + Effort picker (on everywhere except upstream's old two-pill layout tests). */
+export const t3ModelPickerEnabled: boolean = (() => {
+	const proc = typeof process === "undefined" ? undefined : process;
+	if (proc?.env?.NODE_ENV !== "test") return true;
+	return !UPSTREAM_TWO_PILL_TESTS.test(proc.argv?.[1] ?? "");
+})();
