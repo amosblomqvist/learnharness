@@ -102,7 +102,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
 		const install = `${dialog} [aria-label="Install Synthetic"]`;
-		const gate = '[aria-label="Allow community plugins"]';
+		const gate = () => [...document.querySelectorAll("button")].find(button => /^(Exit|Turn on) restricted mode$/.test(button.textContent ?? ""))!;
+		const toggleMode = async () => { await act(async () => { gate().click(); }); };
 		const key = async (name: string, shiftKey = false) => {
 			const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 			Object.assign(event, { key: name, shiftKey });
@@ -111,6 +112,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		(document.querySelector(browse) as HTMLElement).focus();
 		await click(browse);
 		assert.equal(document.activeElement, document.querySelector(search));
+		assert.equal(document.querySelector(search)?.getAttribute("aria-label"), "Search plugins");
+		assert.equal(document.querySelector(search)?.getAttribute("placeholder"), "Search plugins…");
+		assert.equal(document.querySelector(search)?.previousElementSibling?.getAttribute("aria-hidden"), "true");
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(install));
 		await key("Tab"); assert.equal(document.activeElement?.textContent, "Source");
 		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(install));
@@ -121,22 +125,20 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await new Promise(resolve => setTimeout(resolve, 5));
 		assert.equal(document.activeElement, document.querySelector(browse));
 		assert.match(page()!.textContent!, /Installing Synthetic/);
-		await click(gate);
+		await toggleMode();
 		assert.equal(communityEnabled, false); assert.match(page()!.textContent!, /Installing Synthetic/);
 		await act(async () => { replyToInstall(Response.json({ error: "Community plugins are off." }, { status: 409 })); });
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
 		const optIn = '[data-testid="community-opt-in-dialog"]';
 		assert.equal(document.querySelector(optIn), null);
-		await click(gate);
-		assert.equal(communityEnabled, false, "opt-in waits for confirmation");
-		assert.match(document.querySelector(optIn)!.textContent!, /unreviewed third-party code.*resumes any plugins you previously enabled/);
+		await toggleMode();
+		assert.equal(communityEnabled, false, "leaving restricted mode waits for confirmation");
+		assert.match(document.querySelector(optIn)!.textContent!, /Exit restricted mode\?.*unreviewed third-party code.*resumes any plugins you previously enabled/);
 		await click('[data-testid="community-opt-in-cancel"]');
-		assert.equal(document.querySelector(optIn), null); assert.equal(communityEnabled, false, "Cancel leaves community plugins off");
-		await click(gate);
+		assert.equal(document.querySelector(optIn), null); assert.equal(communityEnabled, false, "Cancel stays in restricted mode");
+		await toggleMode();
 		await click('[data-testid="community-opt-in-confirm"]');
 		assert.equal(communityEnabled, true); assert.equal(document.querySelector(optIn), null);
-		assert.match(page()!.textContent!, /unreviewed third-party code/, "the warning stays visible while on");
-		assert.doesNotMatch(page()!.textContent!, /resumes any plugins you previously enabled/);
 		await click(browse);
 		assert.equal(catalogReads, 2);
 		communityEnabled = false;
