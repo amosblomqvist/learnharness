@@ -55,6 +55,27 @@ export interface PluginNotification {
 	topic: string;
 	data?: unknown;
 }
+export interface PluginPdfInfo {
+	pageCount: number;
+	title?: string;
+	maxRenderPixels: number;
+	maxBytes: number;
+}
+export interface PluginPdfRenderOptions {
+	/** 1-based page number (1..pageCount). */
+	page: number;
+	/** Optional render scale factor (0.5..3.0, default 1.5). */
+	scale?: number;
+	signal?: AbortSignal;
+}
+export interface PluginPdfRenderResult {
+	page: number;
+	pageCount: number;
+	width: number;
+	height: number;
+	mimeType: "image/png";
+	dataBase64: string;
+}
 export interface PluginGraphFileData {
 	"nodes.jsonl": GraphNode[];
 	"chains.jsonl": GraphChain[];
@@ -339,6 +360,13 @@ export interface PluginFrontendContext {
 		 * success. Caller cancellation preserves signal.reason while activation is
 		 * live; cancellation is cooperative, not a hard execution deadline. */
 		toMarkdown(file: File, options?: { signal?: AbortSignal }): Promise<{ name: string; markdown: string; notices: string[] }>;
+		/** Inspect a PDF File or Blob without saving it, returning page count, optional
+		 * title, and host render/upload bounds. Rejects on non-PDF, invalid, over-limit,
+		 * or busy requests. */
+		pdfInfo(file: File | Blob, options?: { signal?: AbortSignal }): Promise<PluginPdfInfo>;
+		/** Rasterize a single 1-based page of a PDF File or Blob to PNG without saving it.
+		 * Enforces host pixel/byte limits and shares the single document admission slot. */
+		renderPdfPage(file: File | Blob, options: PluginPdfRenderOptions): Promise<PluginPdfRenderResult>;
 	};
 	/** Observe this plugin's live-only notifications; returns unsubscribe and expires
 	 * with activation. Re-read state on resync; no implied durable replay. */

@@ -458,6 +458,50 @@ export class PluginFrontendManager {
 						return result;
 					} catch (error) { requireCurrent(); throw error; }
 				},
+				pdfInfo: async (file, options) => {
+					const signal = options?.signal ? AbortSignal.any([life.controller.signal, options.signal]) : life.controller.signal;
+					const requireCurrent = () => {
+						if (!this.current(life)) throw new Error("Plugin is no longer active");
+						signal.throwIfAborted();
+					};
+					requireCurrent();
+					if (!(file instanceof Blob)) throw new TypeError("PDF inspection requires a File or Blob");
+					const form = new FormData();
+					form.append("file", file, file instanceof File ? file.name : "document.pdf");
+					try {
+						const result = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/documents/pdf-info`, {
+							method: "POST", body: form, signal,
+						}) as Awaited<ReturnType<PluginFrontendContext["documents"]["pdfInfo"]>>;
+						requireCurrent();
+						return result;
+					} catch (error) { requireCurrent(); throw error; }
+				},
+				renderPdfPage: async (file, options) => {
+					const signal = options?.signal ? AbortSignal.any([life.controller.signal, options.signal]) : life.controller.signal;
+					const requireCurrent = () => {
+						if (!this.current(life)) throw new Error("Plugin is no longer active");
+						signal.throwIfAborted();
+					};
+					requireCurrent();
+					if (!(file instanceof Blob)) throw new TypeError("PDF rendering requires a File or Blob");
+					if (!options || typeof options !== "object" || !Number.isSafeInteger(options.page) || options.page < 1) {
+						throw new TypeError("PDF rendering requires a positive integer page number");
+					}
+					if (options.scale !== undefined && (typeof options.scale !== "number" || !Number.isFinite(options.scale) || options.scale < 0.5 || options.scale > 3.0)) {
+						throw new TypeError("PDF render scale must be a number between 0.5 and 3.0");
+					}
+					const form = new FormData();
+					form.append("file", file, file instanceof File ? file.name : "document.pdf");
+					form.append("page", String(options.page));
+					if (options.scale !== undefined) form.append("scale", String(options.scale));
+					try {
+						const result = await this.json(`/api/plugins/${encodeURIComponent(info.id)}/documents/pdf-page`, {
+							method: "POST", body: form, signal,
+						}) as Awaited<ReturnType<PluginFrontendContext["documents"]["renderPdfPage"]>>;
+						requireCurrent();
+						return result;
+					} catch (error) { requireCurrent(); throw error; }
+				},
 			},
 			onNotification: listener => listen(life.notifications, listener),
 			onAppEvent: listener => listen(life.events, listener),

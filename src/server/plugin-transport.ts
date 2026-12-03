@@ -10,6 +10,8 @@ export interface PluginTransportHost {
 	setEnabled(id: string, enabled: boolean): Promise<void>;
 	call(id: string, operation: string, input: unknown): Promise<unknown>;
 	convertDocument(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
+	pdfInfo(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["pdfInfo"]>;
+	renderPdfPage(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["renderPdfPage"]>;
 	asset(id: string, segments: string[]): { bytes: Uint8Array; contentType: string };
 }
 class InputError extends Error {}
@@ -52,6 +54,8 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 			return json({ result: (await host.call(id, body.operation, body.input)) ?? null });
 		}),
 		convertDocument: (id: string, request: Request) => guarded(async () => json(await (await deps.getHost()).convertDocument(id, request))),
+		pdfInfo: (id: string, request: Request) => guarded(async () => json(await (await deps.getHost()).pdfInfo(id, request))),
+		renderPdfPage: (id: string, request: Request) => guarded(async () => json(await (await deps.getHost()).renderPdfPage(id, request))),
 		asset: (id: string, segments: string[]) => guarded(async () => {
 			const { bytes, contentType } = (await deps.getHost()).asset(id, segments);
 			return new Response(new Uint8Array(bytes), { headers: { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
@@ -59,10 +63,7 @@ export function createPluginTransport(deps: { getHost(): Promise<PluginTransport
 	};
 }
 
-/** This one streamed route must avoid Proxy's silently truncated body clone.
- * Preserve the identical mode-aware API policy before ANY params/body/host
- * work, including unsupported methods and framework-style OPTIONS responses. */
-export function createPluginDocumentRoute(transport: Pick<ReturnType<typeof createPluginTransport>, "convertDocument">) {
+function createStreamedDocumentPostRoute(dispatch: (id: string, request: Request) => Promise<Response>) {
 	const refusal = (request: Request) => {
 		const error = apiRequestRefusal(request);
 		return error ? json({ error }, 403) : undefined;
@@ -72,9 +73,22 @@ export function createPluginDocumentRoute(transport: Pick<ReturnType<typeof crea
 		async POST(request: Request, context: { params: Promise<{ id: string }> }) {
 			const denied = refusal(request);
 			if (denied) return denied;
-			return transport.convertDocument((await context.params).id, request);
+			return dispatch((await context.params).id, request);
 		},
 		OPTIONS: (request: Request) => refusal(request) ?? new Response(null, { status: 204, headers: { Allow: "OPTIONS, POST" } }),
 		GET: unsupported, HEAD: unsupported, PUT: unsupported, PATCH: unsupported, DELETE: unsupported,
 	};
+}
+
+/** Streamed document routes must avoid Proxy's silently truncated body clone.
+ * Preserve the identical mode-aware API policy before ANY params/body/host
+ * work, including unsupported methods and framework-style OPTIONS responses. */
+export function createPluginDocumentRoute(transport: Pick<ReturnType<typeof createPluginTransport>, "convertDocument">) {
+	return createStreamedDocumentPostRoute((id, request) => transport.convertDocument(id, request));
+}
+export function createPluginPdfInfoRoute(transport: Pick<ReturnType<typeof createPluginTransport>, "pdfInfo">) {
+	return createStreamedDocumentPostRoute((id, request) => transport.pdfInfo(id, request));
+}
+export function createPluginPdfPageRoute(transport: Pick<ReturnType<typeof createPluginTransport>, "renderPdfPage">) {
+	return createStreamedDocumentPostRoute((id, request) => transport.renderPdfPage(id, request));
 }

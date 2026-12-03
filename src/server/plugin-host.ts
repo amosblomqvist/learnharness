@@ -45,6 +45,8 @@ export interface PluginHostDependencies {
 	};
 	/** One process-wide pure converter; no backend services are needed for uploads. */
 	convertDocument?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["toMarkdown"]>;
+	pdfInfo?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["pdfInfo"]>;
+	renderPdfPage?: (request: Request, signal: AbortSignal) => ReturnType<PluginFrontendContext["documents"]["renderPdfPage"]>;
 	onChange?: () => void;
 	onNotification?: (notification: PluginNotification) => void;
 	subscribeEvents?: (listener: (event: ServerEvent) => void) => () => void;
@@ -507,6 +509,30 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		return result;
 	}
 
+	async function runDocumentOperation<T>(
+		id: string,
+		request: Request,
+		handler: ((request: Request, signal: AbortSignal) => Promise<T>) | undefined,
+		unavailableMessage: string,
+	): Promise<T> {
+		assertOpen();
+		const pkg = get(id), activation = pkg.activation;
+		if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
+		const requireCurrent = () => {
+			assertOpen();
+			if (!pkg.info.enabled || !activation.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
+			if (request.signal.aborted) throw new PluginHostError(409, "Document conversion was cancelled");
+		};
+		requireCurrent();
+		if (!handler) throw new PluginHostError(503, unavailableMessage);
+		const signal = AbortSignal.any([activation.controller.signal, request.signal]);
+		try {
+			const result = await handler(request, signal);
+			requireCurrent();
+			return result;
+		} catch (error) { requireCurrent(); throw error; }
+	}
+
 	return {
 		initialize: () => enqueue(initializeInternal),
 		agentContributions,
@@ -581,22 +607,13 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return handler(input);
 		},
 		async convertDocument(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["toMarkdown"]> {
-			assertOpen();
-			const pkg = get(id), activation = pkg.activation;
-			if (!pkg.info.enabled || !activation?.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
-			const requireCurrent = () => {
-				assertOpen();
-				if (!pkg.info.enabled || !activation.ready || !live(pkg, activation)) throw new PluginHostError(409, "Plugin is disabled or unavailable");
-				if (request.signal.aborted) throw new PluginHostError(409, "Document conversion was cancelled");
-			};
-			requireCurrent();
-			if (!deps.convertDocument) throw new PluginHostError(503, "Document conversion is unavailable");
-			const signal = AbortSignal.any([activation.controller.signal, request.signal]);
-			try {
-				const result = await deps.convertDocument(request, signal);
-				requireCurrent();
-				return result;
-			} catch (error) { requireCurrent(); throw error; }
+			return runDocumentOperation(id, request, deps.convertDocument, "Document conversion is unavailable");
+		},
+		async pdfInfo(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["pdfInfo"]> {
+			return runDocumentOperation(id, request, deps.pdfInfo, "PDF inspection is unavailable");
+		},
+		async renderPdfPage(id: string, request: Request): ReturnType<PluginFrontendContext["documents"]["renderPdfPage"]> {
+			return runDocumentOperation(id, request, deps.renderPdfPage, "PDF rendering is unavailable");
 		},
 		asset(id: string, segments: string[]): { bytes: Uint8Array; contentType: string } {
 			assertOpen();

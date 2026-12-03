@@ -50,11 +50,14 @@ function runtime(): Runtime {
 		},
 	});
 	const installationErrors: Record<string, string> = Object.create(null);
+	const documents = createPluginDocumentConverter();
 	const host = createPluginHost({
 		directory: pluginDirectory, core, appVersion: packageJson.version, installationErrors,
 		// The process-global runtime owns one admission slot across all plugins
 		// and every separately compiled Next route module.
-		convertDocument: createPluginDocumentConverter().convert,
+		convertDocument: documents.convert,
+		pdfInfo: documents.pdfInfo,
+		renderPdfPage: documents.renderPdfPage,
 		createServices({ manifest, dataDirectory, signal }) {
 			const inference = createPluginInference({ signal, dataDirectory });
 			const agents = createPluginAgentService({

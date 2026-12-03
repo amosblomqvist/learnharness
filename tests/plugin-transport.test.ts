@@ -11,6 +11,8 @@ function fixture() {
 		setEnabled: async (id, enabled) => { calls.push({ id, enabled }); },
 		call: async (id, operation, input) => { calls.push({ id, operation, input }); return input; },
 		convertDocument: async (id, request) => { calls.push({ id, request }); return { name: "fixture.txt", markdown: "Text", notices: [] }; },
+		pdfInfo: async (id, request) => { calls.push({ id, request }); return { pageCount: 1, maxRenderPixels: 16_000_000, maxBytes: 25 * 1024 * 1024 }; },
+		renderPdfPage: async (id, request) => { calls.push({ id, request }); return { page: 1, pageCount: 1, width: 10, height: 10, mimeType: "image/png", dataBase64: "" }; },
 		asset: () => ({ bytes: new TextEncoder().encode("export const value = 1;"), contentType: "text/javascript" }),
 	};
 	return { host, calls, transport: createPluginTransport({ getHost: async () => host, directory: "/temporary/plugins" }) };
