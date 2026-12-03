@@ -11,6 +11,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { applyAssist, buildAnswer, dismissedAnswer, questionDisplayOptions, resolveCorrect, type QuestionAnswerData, type QuestionData } from "../src/core/index.ts";
 
@@ -103,5 +104,36 @@ describe("a multiple-choice challenge", () => {
 		const html = card(skipped, MC);
 		assert.match(html, /skipped/);
 		assert.equal((html.match(/data-testid="challenge-attempt"/g) ?? []).length, 2);
+	});
+});
+
+describe("the teacher's text on the card is citable (the transcript's Cite / Ask toolbar)", () => {
+	const input = { ...FREE, type: "challenge" };
+	const answer = applyAssist(buildAnswer(explainData(input), { text: "It loses energy every swing." }, "explain"), {
+		attempts: [{ answer: { text: "Friction." }, feedback: "Name what friction does.", hint: "Where does the energy go?", at: "t" }],
+		grade: { correct: true, feedback: "Right." },
+	});
+	it("marks the question, the grader's sentences, the hint and the answer with the asking message's id; his own words carry no mark", () => {
+		const html = renderToStaticMarkup(<AnsweredCard answer={answer} input={input} toolCallId="q1" sourceMessageId="msg_1" />);
+		const { document } = parseHTML(`<main>${html}</main>`);
+		const marked = [...document.querySelectorAll("[data-source-message-id]")];
+		assert.ok(marked.every((el) => el.getAttribute("data-source-message-id") === "msg_1"));
+		assert.equal(marked.some((el) => el.querySelector("[data-source-message-id]")), false, "no mark inside another: the message text would repeat");
+		const text = marked.map((el) => el.textContent).join(" | ");
+		for (const teacher of ["Why does it settle?", "Right.", "Name what friction does.", "Where does the energy go?", "Damping removes energy each cycle."]) {
+			assert.ok(text.includes(teacher), teacher);
+		}
+		for (const his of ["Friction.", "It loses energy every swing."]) {
+			assert.equal(text.includes(his), false, his);
+			assert.ok(html.includes(his), "still shown on the card");
+		}
+	});
+	it("a quiz marks its options and the tucked explanation is unmarked until opened; no id, no marks", () => {
+		const quiz = buildAnswer(quizData(), { values: ["b"], confidence: 70 }, "quiz");
+		const html = renderToStaticMarkup(<AnsweredCard answer={quiz} input={MC} toolCallId="q1" sourceMessageId="msg_2" />);
+		const { document } = parseHTML(`<main>${html}</main>`);
+		const text = [...document.querySelectorAll("[data-source-message-id]")].map((el) => el.textContent).join(" | ");
+		for (const teacher of ["Which is continuous?", "Alpha", "Beta", "Gamma"]) assert.ok(text.includes(teacher), teacher);
+		assert.equal(card(quiz, MC).includes("data-source-message-id"), false);
 	});
 });

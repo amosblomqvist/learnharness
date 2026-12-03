@@ -24,6 +24,13 @@ import {
 	rootRem,
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
+import { SOURCE_ATTRIBUTE } from "@/components/selection-text";
+
+/** Marks the teacher's side of an answered question as quotable text of its
+ *  message (owner, 2026-12-04): the transcript's Cite / Ask toolbar reads
+ *  these like the prose around the card. His own answers carry no mark. */
+type SourceMark = { [SOURCE_ATTRIBUTE]?: string };
+const sourceMark = (messageId: string | undefined): SourceMark => (messageId ? { [SOURCE_ATTRIBUTE]: messageId } : {});
 
 /** The nearest scrolling ancestor (the transcript), for "near the screen". */
 function scrollParent(el: HTMLElement): HTMLElement | null {
@@ -35,7 +42,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 /** "Hints used (n)": the hints he was given on this question, collapsed.
  *  Plain local state: not one of the Mod+T / Mod+Y / Appearance disclosures. */
-function HintsUsed({ hints }: { hints: QuestionHintSnapshot[] }) {
+function HintsUsed({ hints, source }: { hints: QuestionHintSnapshot[]; source: SourceMark }) {
 	const [open, setOpen] = useState(false);
 	return (
 		<div className="mt-2" data-testid="hints-used">
@@ -52,7 +59,7 @@ function HintsUsed({ hints }: { hints: QuestionHintSnapshot[] }) {
 					{hints.map((hint, i) => (
 						<li key={`${hint.at}-${i}`} data-testid="used-hint">
 							<span className="mr-1 font-medium text-muted-foreground">Hint {i + 1}:</span>
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{hint.text}</ToolContentResponse>
+							<span {...source}><ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{hint.text}</ToolContentResponse></span>
 						</li>
 					))}
 				</ol>
@@ -74,8 +81,15 @@ function HintsUsed({ hints }: { hints: QuestionHintSnapshot[] }) {
  * a free-answer challenge): they show its verdict and sentence, or that
  * nobody graded them. A challenge also lists its earlier attempts.
  */
-export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
+export function AnsweredCard({ answer: savedAnswer, input, toolCallId, sourceMessageId }: {
+	answer: QuestionAnswerData;
+	input?: unknown;
+	toolCallId?: string;
+	/** The tutor message that asked the question: makes the card's teacher text citable. */
+	sourceMessageId?: string;
+}) {
 	const answer = answerForPresentation(savedAnswer, input);
+	const source = sourceMark(sourceMessageId);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 	const [whyOpen, setWhyOpen] = useDisclosure("why"); // the tucked explanation (predictions, owner 2026-10-03)
 
@@ -130,7 +144,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	// The question helper's part: a challenge's attempts, its give-up, a grade.
 	const assist = savedAnswer.assist;
 	const attemptsStrip = assist?.attempts?.length
-		? <AnswerAssistStrip attempts={assist.attempts} letterOf={(index) => optionLetters.get(index)} className="mt-3 text-sm" />
+		? <AnswerAssistStrip attempts={assist.attempts} letterOf={(index) => optionLetters.get(index)} className="mt-3 text-sm" sourceMessageId={sourceMessageId} />
 		: null;
 	const layout = useQuestionLayout({
 		cacheId: `answered|${toolCallId ?? ""}`,
@@ -165,9 +179,9 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	if (answer.dismissed) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				<span className="font-medium">{answer.questionText}</span> — skipped
+				<span className="font-medium" {...source}>{answer.questionText}</span> — skipped
 				{attemptsStrip}
-				{answer.hints?.length ? <HintsUsed hints={answer.hints} /> : null}
+				{answer.hints?.length ? <HintsUsed hints={answer.hints} source={source} /> : null}
 			</div>
 		);
 	}
@@ -177,8 +191,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	if (answer.aside) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground" data-testid="paused-card">
-				<span className="font-medium">{answer.questionText}</span> — paused{answer.aside.role === "asked" ? ": you asked the teacher" : ""}
-				{answer.hints?.length ? <HintsUsed hints={answer.hints} /> : null}
+				<span className="font-medium" {...source}>{answer.questionText}</span> — paused{answer.aside.role === "asked" ? ": you asked the teacher" : ""}
+				{answer.hints?.length ? <HintsUsed hints={answer.hints} source={source} /> : null}
 			</div>
 		);
 	}
@@ -248,14 +262,14 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			</div>
 			{/* The question's attachments (owner 2026-12-02): above its text,
 			    re-rendered from the original call and the session's snapshots. */}
-			{toolCallId && <QuestionAttachmentList toolCallId={toolCallId} input={input} variant="answered" />}
-			<div ref={questionTextRef} className="mb-3 font-medium">
+			{toolCallId && <QuestionAttachmentList toolCallId={toolCallId} input={input} variant="answered" sourceMessageId={sourceMessageId} />}
+			<div ref={questionTextRef} className="mb-3 font-medium" {...source}>
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 			</div>
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,
 				// 2026-10-12): full markdown, LaTeX included.
-				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground">
+				<div ref={detailsRef} className="mb-3 text-sm text-muted-foreground" {...source}>
 					<ToolContentResponse>{parsedDetails}</ToolContentResponse>
 				</div>
 			)}
@@ -298,7 +312,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 										{(key || sel) && <GlyphMark kind={key ? "check" : "x"} className="size-3.5" />}
 									</span>
 								)}
-								<span data-answered-option-label="" className={cn(!sel && "text-muted-foreground")}>
+								<span data-answered-option-label="" className={cn(!sel && "text-muted-foreground")} {...source}>
 									<ToolContentResponse>{opt.label}</ToolContentResponse>
 									{descByIndex.get(opt.index) && (
 										// Ask-option subtext (owner, 2026-10-12): same markdown path
@@ -327,7 +341,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			)}
 
 			{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
-			{graded?.feedback && <div data-testid="grader-feedback" className="mt-1.5 text-sm text-muted-foreground"><GraderFeedback>{graded.feedback}</GraderFeedback></div>}
+			{graded?.feedback && <div data-testid="grader-feedback" className="mt-1.5 text-sm text-muted-foreground" {...source}><GraderFeedback>{graded.feedback}</GraderFeedback></div>}
 			{grade && "error" in grade && <div data-testid="not-graded" className="mt-1.5 text-xs text-muted-foreground">Not graded automatically</div>}
 			<SubmittedImages images={answer.images?.answer} />
 
@@ -391,7 +405,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 							<span className="font-medium text-muted-foreground">Why: </span>
 							{/* Keep the first paragraph beside the label, not every paragraph:
 							   later paragraphs must retain their recovered document structure. */}
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse>
+							<span {...source}><ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.explanation}</ToolContentResponse></span>
 						</div>
 					)}
 				</div>
@@ -404,7 +418,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				<div data-testid="numeric-reveal" className="mt-3">
 					<div className="rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 						<span className="font-medium text-foreground">The answer: </span>
-						<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{finalAnswer}</ToolContentResponse>
+						<span {...source}><ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{finalAnswer}</ToolContentResponse></span>
 					</div>
 					{answer.committed && (
 						<div className="mt-2">
@@ -418,7 +432,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 							{whyOpen && (
 								<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
 									<span className="font-medium text-muted-foreground">Why: </span>
-									<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+									<span {...source}><ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse></span>
 								</div>
 							)}
 						</div>
@@ -428,11 +442,11 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			{isExplain && !finalAnswer && answer.committed && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">The answer: </span>
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+					<span {...source}><ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse></span>
 				</div>
 			)}
 		</div>
-		{answer.hints?.length ? <HintsUsed hints={answer.hints} /> : null}
+		{answer.hints?.length ? <HintsUsed hints={answer.hints} source={source} /> : null}
 		</>
 	);
 }

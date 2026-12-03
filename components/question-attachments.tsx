@@ -56,12 +56,15 @@ export function QuestionAttachmentList({
 	toolCallId,
 	input,
 	variant,
+	sourceMessageId,
 }: {
 	toolCallId: string;
 	input: unknown;
 	/** flank: beside the dock (fills the flank's height); inline: above the
 	 *  card in the dock (height-capped); answered: inside the answered card. */
 	variant: "flank" | "inline" | "answered";
+	/** The answered card only: the material becomes citable text of this tutor message. */
+	sourceMessageId?: string;
 }) {
 	const { attachments } = readQuestionAttachments(input);
 	const records = useContext(QuestionAttachmentRecordsContext);
@@ -72,6 +75,7 @@ export function QuestionAttachmentList({
 	return (
 		<div
 			data-testid={`question-attachments-${variant}`}
+			data-source-message-id={sourceMessageId}
 			className={
 				variant === "flank"
 					// max-w-full: the flank aligns items to one edge, so without a

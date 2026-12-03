@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
 import type { ChallengeAttempt, QuestionAssistAnswer } from "@/src/core";
+import { SOURCE_ATTRIBUTE } from "@/components/selection-text";
 
 /** One earlier answer, as short as it can be said: the option letters he
  *  saw (labels when the options carry no letters), "I don't know", or his
@@ -40,15 +41,19 @@ export function GraderFeedback({ children }: { children: string }) {
  * both render it, full width and outside the adaptive layout's measured
  * parts. Renders nothing when there is nothing to show.
  */
-export function AnswerAssistStrip({ attempts, letterOf, children, className }: {
+export function AnswerAssistStrip({ attempts, letterOf, children, className, sourceMessageId }: {
 	attempts: readonly ChallengeAttempt[];
 	/** The displayed letter of a one-based option position (none for unlettered options). */
 	letterOf?: (index: number) => string | undefined;
 	/** A row under the attempts (the dock's checking or failure notice). */
 	children?: ReactNode;
 	className?: string;
+	/** The answered card only: the grader's sentence and the hint become
+	 *  citable text of this tutor message (his own attempts do not). */
+	sourceMessageId?: string;
 }) {
 	if (attempts.length === 0 && !children) return null;
+	const source = sourceMessageId ? { [SOURCE_ATTRIBUTE]: sourceMessageId } : {};
 	return (
 		<div data-testid="challenge-attempts" className={className ?? "border-t border-border/60 px-4 py-2 text-sm"}>
 			{attempts.length > 0 && (
@@ -61,11 +66,11 @@ export function AnswerAssistStrip({ attempts, letterOf, children, className }: {
 								<AttemptAnswer answer={attempt.answer} letterOf={letterOf} />
 								<span className="text-xs text-error">— not correct</span>
 							</div>
-							{attempt.feedback && <div data-testid="challenge-attempt-feedback" className="text-xs text-muted-foreground"><GraderFeedback>{attempt.feedback}</GraderFeedback></div>}
+							{attempt.feedback && <div data-testid="challenge-attempt-feedback" className="text-xs text-muted-foreground" {...source}><GraderFeedback>{attempt.feedback}</GraderFeedback></div>}
 							{attempt.hint && (
 								<div data-testid="challenge-attempt-hint" className="mt-0.5">
 									<span className="mr-1 font-medium text-muted-foreground">Hint:</span>
-									<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{attempt.hint}</ToolContentResponse>
+									<span {...source}><ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{attempt.hint}</ToolContentResponse></span>
 								</div>
 							)}
 						</li>
