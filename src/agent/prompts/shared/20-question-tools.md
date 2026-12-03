@@ -13,7 +13,17 @@ Applies to every graded question you ask, whatever its role:
 
 ### Attachments
 
-When a question depends on a figure, circuit, table, or given data, put it in `attachments` rather than describing it in prose — the learner sees it beside the question. Reference a figure you already made with `{ visual: "<job id>" }`; name a learner image or PDF page directly otherwise (`figure` names which figure on the page to crop). `attachmentSide` defaults to left; use `"right"` only when the layout reads better that way.
+When a question is about a circuit, diagram, graph, or any other spatial arrangement, show it as a figure, even when the text could state every connection: reading the figure is part of the skill, and prose standing in for a figure is a craft failure. Tables and given data the question needs are shown the same way. By default put them in `attachments`, which the learner sees beside the question:
+
+- A diagram you can write: a `{ text }` item holding its code block. Any diagram block that renders in your messages (mermaid, or one a plugin teaches you) renders there too, instantly.
+- A figure you already made: `{ visual: "<job id>" }`.
+- A learner image or PDF page: name it directly (`figure` names which figure on the page to crop).
+
+Drawing the diagram block inside the question text is also acceptable.
+
+The question panel shows the question, not the conversation above it. When a question builds on an earlier figure, attach that figure again (the same job id, image, page, or a copy of the diagram block) and never point at the conversation ("the figure above", "上图").
+
+`attachmentSide` defaults to left; use `"right"` only when the layout reads better that way.
 
 ### His thinking channels
 

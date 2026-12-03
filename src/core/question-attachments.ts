@@ -22,7 +22,7 @@ const caption = Type.Optional(Type.String({ description: "One short line shown u
 
 export const questionAttachmentSchema = Type.Union([
 	Type.Object({
-		text: Type.String({ minLength: 1, description: "Markdown + LaTeX block: given data, a table, conditions." }),
+		text: Type.String({ minLength: 1, description: "Markdown + LaTeX block: given data, a table, conditions, or a diagram code block." }),
 	}),
 	Type.Object({
 		image: Type.String({ minLength: 1, description: "Path to one of the learner's image files." }),
@@ -57,7 +57,7 @@ export const questionAttachmentFields = {
 		Type.Array(questionAttachmentSchema, {
 			minItems: 1,
 			description:
-				"Optional material shown beside the question, stacked in this order: { text } (markdown/LaTeX), { image } (learner image path), " +
+				"Optional material shown beside the question, stacked in this order: { text } (markdown/LaTeX, including diagram code blocks), { image } (learner image path), " +
 				"{ pdf: { path, page }, figure? } (a learner PDF page, optionally cropped to one figure), or { visual } (an earlier visual's job id). " +
 				"Each image/pdf/visual item may carry a short `caption`.",
 		}),
