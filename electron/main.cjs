@@ -433,7 +433,9 @@ function createWindow(url) {
 		win.webContents.send("lh:zoom", win.webContents.getZoomFactor());
 	});
 	win.webContents.on("before-input-event", (event, input) => {
-		if (input.type !== "keyDown" || !(input.meta || input.control)) return;
+		// macOS: Cmd only, so Ctrl+-, Ctrl+= and Ctrl+0 reach terminals.
+		const modifier = process.platform === "darwin" ? input.meta : input.meta || input.control;
+		if (input.type !== "keyDown" || !modifier) return;
 		if (input.key === "=" || input.key === "+") zoomStep(win, +1);
 		else if (input.key === "-") zoomStep(win, -1);
 		else if (input.key === "0") applyZoom(win, 1);
@@ -630,6 +632,7 @@ function checkForUpdatesFromMenu() {
 }
 
 function zoomStep(win, dir) {
+	if (!win) return; // menu shortcuts still fire with every window closed
 	const current = win.webContents.getZoomFactor();
 	const next =
 		dir > 0
@@ -639,6 +642,7 @@ function zoomStep(win, dir) {
 }
 
 function applyZoom(win, factor) {
+	if (!win) return;
 	factor = Math.min(2, Math.max(0.75, factor)); // ladder clamps; ⌘0 = 1
 	win.webContents.setZoomFactor(factor);
 	win.webContents.send("lh:zoom", factor);
@@ -661,6 +665,8 @@ function installMenu() {
 				{ role: "quit" },
 			],
 		},
+		// Cmd+W. Elsewhere the Window menu below already carries Close.
+		...(process.platform === "darwin" ? [{ label: "File", submenu: [{ role: "close" }] }] : []),
 		{ label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
 		{
 			label: "View",

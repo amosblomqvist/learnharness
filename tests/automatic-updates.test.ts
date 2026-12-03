@@ -26,7 +26,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 	let dialogChoice = 0;
 	const dialogs: unknown[] = [];
 	let userData = "/fixture/custom-user-data";
-	let menu: { submenu?: { label?: string; click?: () => void }[] }[] = [];
+	let menu: { label?: string; submenu?: { label?: string; role?: string; click?: () => void }[] }[] = [];
 	class FakeUpdater extends EventEmitter {
 		checks = 0;
 		autoDownload = false;
@@ -121,6 +121,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 	const run = (code: string) => runInContext(code, context);
 	return {
 		run, updater, windows, dialogs,
+		menu: () => menu,
 		quits: () => quits,
 		setDialogChoice: (value: number) => { dialogChoice = value; },
 		/** What Electron emits once every window has agreed to close. */
@@ -310,6 +311,33 @@ describe("quitting with unsaved changes", () => {
 		server.exit();
 		assert.deepEqual(f.order, ["SIGTERM", "install"]);
 	});
+});
+
+describe("window shortcuts", () => {
+	for (const platform of ["darwin", "linux"]) {
+		it(`${platform}: zoom keys, close item and zoom menu without a window`, async () => {
+			const f = fixture({ platform }); await f.run("main()");
+			const contents = f.windows[0]!.webContents;
+			let zoomed = 0;
+			Object.assign(contents, { setZoomFactor: () => { zoomed++; } });
+			const press = (modifiers: { meta?: boolean; control?: boolean }) => {
+				const before = zoomed;
+				contents.emit("before-input-event", { preventDefault() {} }, { type: "keyDown", key: "0", meta: false, control: false, ...modifiers });
+				return zoomed > before;
+			};
+			assert.equal(press({ meta: true }), true);
+			assert.equal(press({ control: true }), platform !== "darwin");
+
+			const closeItems = f.menu().flatMap(item => item.submenu ?? []).filter(item => item.role === "close");
+			assert.equal(closeItems.length, platform === "darwin" ? 1 : 0);
+
+			f.windows.length = 0;
+			const view = f.menu().find(item => item.label === "View")!.submenu!;
+			for (const label of ["Actual Size", "Zoom In", "Zoom Out"]) {
+				assert.doesNotThrow(() => view.find(item => item.label === label)!.click!(), label);
+			}
+		});
+	}
 });
 
 describe("unsigned macOS builds", () => {
