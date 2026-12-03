@@ -66,7 +66,8 @@ test("plugin practice keeps the statement and bound plain-text Thinking, creates
 	const entries = [...sideEntryPoints(messages, projectView(messages)).values()].flatMap(points => [...points.values()]);
 	assert.deepEqual(entries, ["problem-pose"]);
 	const document = sideChatLessonDocument([...messages, submission()]);
-	assert.match(document, /OPEN problem/); assert.match(document, /Solve the public practice statement/); assert.match(document, /Public practice thinking/); noPrivateData(document);
+	assert.match(document, /OPEN problem/); assert.match(document, /Solve the public practice statement/);
+	assert.match(document, /^### Learner \(notes on the problem\)\n\nPublic practice thinking$/m); noPrivateData(document);
 	assert.equal(sideSegmentId([...messages, submission(), teacher("reaction", "Next attempt")]), "reaction");
 	const forged = { ...submission(), details: { ...submission().details as object, problemId: "another-problem" } } as LhMessage;
 	assert.doesNotMatch(sideChatLessonDocument([...messages, forged]), /Public practice thinking/);

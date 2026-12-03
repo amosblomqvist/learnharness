@@ -558,10 +558,10 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 			const marker = m as LhMarkerMessage;
 			if (marker.customType === "plugin-problem-submission") {
 				const submission = sidePluginSubmission(messages, start + offset);
-				if (submission?.thinking.trim()) blocks.push(`### Learner (thinking on the problem)\n\n${submission.thinking.trim()}`);
+				if (submission?.thinking.trim()) blocks.push(`### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 			} else if (marker.customType === "practice-thinking") {
 				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (thinking on the problem)\n\n${text.trim()}`);
+				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (notes on the problem)\n\n${text.trim()}`);
 			}
 		}
 	}

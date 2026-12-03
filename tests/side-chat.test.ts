@@ -253,7 +253,7 @@ describe("side lesson document", () => {
 		]);
 		assert.match(active, /OPEN problem/);
 		assert.match(active, /Integrate x dx\./);
-		assert.match(active, /maybe power rule\?/);
+		assert.match(active, /^### Learner \(notes on the problem\)\n\nmaybe power rule\?$/m);
 		assert.doesNotMatch(active, /SECRET-SOLUTION/);
 
 		const concluded = sideChatLessonDocument([
