@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { FocusIcon, MaximizeIcon, MinimizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
 import {
@@ -578,13 +578,13 @@ const POPUP_PAD = GLOW_REACH;
 // floor, zoom ceiling 4× for reading node titles closely.
 
 /**
- * The full plan, live: latest tree + statuses derived at click time. Esc,
- * backdrop click, or the X close it; drag pans, wheel zooms to the cursor,
+ * The full plan, live: latest tree + statuses derived at click time. Escape
+ * restores an expanded plan before closing it. Drag pans, wheel zooms to the cursor,
  * the zoom floor is the fit (panning locks at it — nothing to move).
  *
  * SESSION-SCOPED since the chrome-melt wave (2026-09-19): it mounts
  * ABSOLUTE inside the chat page's session-area div (chat.tsx) — below the
- * 60px drag bar, right of the sidebar — instead of a fixed inset-0 overlay.
+ * 60px drag bar, right of the sidebar — unless expanded to the app viewport.
  * The top bar stays sharp and draggable, and the X can never land in drag
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
@@ -598,9 +598,18 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
 	const rootRef = useRef<HTMLDivElement>(null);
+	const [expanded, setExpanded] = useState(false);
+	const expandLabel = expanded ? "Restore plan" : "Expand plan";
 	const layer = useInteractionLayer({
 		kind: "view", enabled: true, rootRef,
-		onClose: () => { onClose(); return "closed"; },
+		onClose: reason => {
+			if (reason === "escape" && expanded) {
+				setExpanded(false);
+				return "handled-without-close";
+			}
+			onClose();
+			return "closed";
+		},
 	});
 
 	// ── pan/zoom viewport (harvested semantics: fit floor = the default) ──
@@ -714,22 +723,21 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		<div
 			ref={rootRef}
 			data-testid="plan-popup"
-			// SESSION-SCOPED (absolute, not fixed): the chat page mounts this
-			// INSIDE the session-area div — below the drag bar, right of the
-			// sidebar. 80% + blur: the transcript ghosts through.
-			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
+			data-plan-expanded={expanded || undefined}
+			className={cn("lh-plan-popup pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm", expanded && "lh-no-drag")}
 			// Ranked inside the session's bounded view stack, below app modals.
 			style={{ zIndex: 100 + layer.order }}
 			role="region"
 			aria-label="The full plan"
 			onClick={(e) => {
-				if (e.target === e.currentTarget) onClose();
+				if (!expanded && e.target === e.currentTarget) onClose();
 			}}
 		>
+			{expanded && <div aria-hidden="true" className="lh-plan-caption-drag lh-drag" />}
 			<div className="mb-2 flex items-center gap-2">
 				<span className="text-sm font-medium">The plan</span>
 				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
-				<Hint label="Close" binding="escape" side="left">
+				<Hint label="Close" binding={expanded ? undefined : "escape"} side="left">
 <button
 					type="button"
 					onClick={onClose}
@@ -803,7 +811,7 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 									data-testid="plan-popup-fit"
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
-									<MaximizeIcon className="size-3.5" />
+									<FocusIcon className="size-3.5" />
 								</button>
 </Hint>
 								<Hint label="Zoom in" side="bottom">
@@ -816,6 +824,18 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 									<PlusIcon className="size-3.5" />
 								</button>
 </Hint>
+								<Hint label={expandLabel} binding={expanded ? "escape" : undefined}>
+									<button
+										type="button"
+										aria-label={expandLabel}
+										aria-pressed={expanded}
+										onClick={() => setExpanded(current => !current)}
+										data-testid="plan-popup-expand"
+										className="pointer-events-auto ml-1 flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+									>
+										{expanded ? <MinimizeIcon className="size-3.5" /> : <MaximizeIcon className="size-3.5" />}
+									</button>
+								</Hint>
 							</div>
 						</div>
 					</>

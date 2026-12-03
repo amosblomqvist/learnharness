@@ -853,3 +853,37 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Keep the expanded plan in the session's interaction stack while painting
+   over the adjacent sidebar and below app-wide dialogs. */
+.lh-app-content:has(.lh-plan-popup[data-plan-expanded]) {
+	z-index: 40;
+}
+.lh-plan-popup[data-plan-expanded] {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	border-radius: 0;
+	background: var(--background);
+	box-shadow: none;
+	backdrop-filter: none;
+}
+
+/* Reserve the native caption controls and leave an unobstructed drag strip. */
+.lh-plan-caption-drag {
+	display: none;
+}
+.lh-electron .lh-plan-popup[data-plan-expanded] {
+	--lh-plan-caption-height: max(2rem, env(titlebar-area-height, 0px), calc(var(--lh-traffic-lights-height, 0px) / var(--lh-zoom)));
+	padding-top: calc(1rem + var(--lh-plan-caption-height));
+}
+.lh-electron .lh-plan-caption-drag {
+	display: block;
+	position: absolute;
+	top: 0;
+	right: var(--lh-wco-right, 0px);
+	left: max(env(titlebar-area-x, 0px), calc(var(--lh-traffic-lights-width, 0px) / var(--lh-zoom)));
+	height: var(--lh-plan-caption-height);
+}
