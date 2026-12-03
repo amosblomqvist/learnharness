@@ -194,3 +194,25 @@ test("createClaudeCodeStreamFunction preserves initial content_block thinking/te
 		{ type: "text", text: "Hello world!" },
 	]);
 });
+
+test("start-only thinking and text survive without subsequent content deltas", async (t) => {
+	const events = await runFakeScenario(t, [
+		streamEvent({ type: "message_start", message: { usage: { input_tokens: 3, output_tokens: 1 } } }),
+		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "Whole thought" } }),
+		streamEvent({ type: "content_block_stop", index: 0 }),
+		streamEvent({ type: "content_block_start", index: 1, content_block: { type: "text", text: "Whole answer" } }),
+		streamEvent({ type: "content_block_stop", index: 1 }),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 9 } }),
+		streamEvent({ type: "message_stop" }),
+	]);
+
+	assert.deepEqual(events.map((event) => event.type), [
+		"start", "thinking_start", "thinking_delta", "thinking_end", "text_start", "text_delta", "text_end", "done",
+	]);
+	const done = events.at(-1);
+	assert.ok(done?.type === "done");
+	assert.deepEqual(done.message.content, [
+		{ type: "thinking", thinking: "Whole thought" },
+		{ type: "text", text: "Whole answer" },
+	]);
+});
