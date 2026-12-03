@@ -120,7 +120,7 @@ function boot(checkout = false, { appReady = Promise.resolve(), platform = check
 	const navigated = new Promise<void>(resolve => { markNavigated = resolve; });
 	const app = Object.assign(new EventEmitter(), {
 		setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => connected,
-		quit() {
+		quit(this: EventEmitter) {
 			this.emit("before-quit");
 			let deferred = false;
 			this.emit("will-quit", { preventDefault: () => { deferred = true; } });

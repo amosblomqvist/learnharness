@@ -39,10 +39,10 @@ describe("LH_DATA_DIR seam", () => {
 	});
 
 	function resolveUnset(nodeEnv: "test" | undefined): { data: string; chats: string; auth: string } {
-		const env: Record<string, string | undefined> = { ...process.env };
+		const env = { ...process.env };
 		delete env.LH_DATA_DIR;
 		delete env.LH_AUTH_FILE;
-		if (nodeEnv === undefined) delete env.NODE_ENV; else env.NODE_ENV = nodeEnv;
+		if (nodeEnv === undefined) Reflect.deleteProperty(env, "NODE_ENV"); else env.NODE_ENV = nodeEnv;
 		const out = execFileSync(
 			process.execPath,
 			["--import", pathToFileURL(TSX_LOADER).href, "--eval", `const m = await import(${JSON.stringify(pathToFileURL(path.join(REPO_ROOT, "config.ts")).href)}); console.log(JSON.stringify({ data: m.PATHS.data, chats: m.PATHS.chats, auth: m.AUTH_FILE }));`],

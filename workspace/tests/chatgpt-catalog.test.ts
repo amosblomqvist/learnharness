@@ -1,6 +1,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { piModels } from "../src/agent/models.ts";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { piEngineForSpec, piModels } from "../src/agent/models.ts";
 import { modelCatalog, refreshConnectionCatalog, validateModelsSettings } from "../src/server/model-catalog.ts";
 import { refreshChatGPTModels, chatGPTModels, chatGPTStatus, chatGPTScope, chatGPTScopeCurrent, chatGPTLease, chatGPTAbortController } from "../src/agent/chatgpt-bridge.ts";
 const send = Object.getOwnPropertyDescriptor(process, "send"), connected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -64,27 +66,48 @@ test("account-offered GPT-6.1 Terra resolves from the bundled Responses catalog"
  }]);
 });
 
-test("the picker and slot validation follow account access to GPT-6.2 Sol and Astra", async () => {
+test("bundled GPT-6.2 Sol and Astra are selectable only when the ChatGPT account offers them", async () => {
  const sol = { id: "gpt-6.2-sol", name: "GPT-6.2 Sol (account)" };
  const astra = { id: "gpt-6.2-astra", name: "GPT-6.2 Astra (account)" };
+ const offers = [sol, astra];
+ const unknown = { id: "gpt-6.2-unknown", name: "Unknown GPT-6.2 offer" };
+ const builtin = getBuiltinModels("openai");
+ const inPicker = () => modelCatalog().models.filter(({ provider }) => provider === "chatgpt");
  const validate = (id: string) => validateModelsSettings({ strong: { model: { provider: "chatgpt", id } } });
- const pickerModels = () => modelCatalog().models.filter((entry) => entry.provider === "chatgpt");
-
- let refresh = refreshConnectionCatalog("chatgpt");
- reply(pending.at(-1), { ...value("B", 10, "B", 4), models: [sol] });
- await refresh;
- assert.deepEqual(pickerModels().map((entry) => entry.id), [sol.id]);
+ const solOnly = refreshConnectionCatalog("chatgpt");
+ reply(pending.at(-1), { ...value("B", 10, "B", 3), models: [sol, unknown] });
+ await solOnly;
+ assert.deepEqual(inPicker().map(({ id }) => id), [sol.id]);
  assert.deepEqual(validate(sol.id), { ok: true });
  assert.equal(validate(astra.id).ok, false);
 
- refresh = refreshConnectionCatalog("chatgpt");
- reply(pending.at(-1), { ...value("B", 11, "B", 5), models: [astra, sol] });
- await refresh;
- assert.deepEqual(pickerModels(), [astra, sol].map((entry) => ({
-  ...entry, provider: "chatgpt", reasoning: true, input: ["text", "image"],
-  supportedLevels: ["low", "medium", "high", "xhigh", "max"],
-  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  contextWindow: 272_000, maxTokens: 128_000,
- })));
- assert.deepEqual(validate(astra.id), { ok: true });
+ const both = refreshConnectionCatalog("chatgpt");
+ reply(pending.at(-1), { ...value("B", 11, "B", 3), models: [...offers, unknown] });
+ await both;
+ assert.deepEqual(inPicker().map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id)),
+  [...offers].sort((a, b) => a.id.localeCompare(b.id)));
+ for (const offer of offers) {
+  const baseline = builtin.find((m) => m.id === offer.id && m.api === "openai-responses");
+  assert.ok(baseline, `${offer.id} must come from the installed SDK's Responses metadata`);
+  const { model } = piEngineForSpec({ provider: "chatgpt", id: offer.id });
+  assert.equal(model.provider, "chatgpt");
+  assert.equal(model.api, "openai-responses");
+  assert.equal(model.contextWindow, baseline.contextWindow);
+  assert.deepEqual(model.input, baseline.input);
+  assert.deepEqual(model.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(inPicker().find(({ id }) => id === offer.id), {
+   ...offer, provider: "chatgpt", reasoning: baseline.reasoning, input: [...baseline.input],
+   supportedLevels: getSupportedThinkingLevels(baseline), cost: model.cost,
+   contextWindow: baseline.contextWindow, maxTokens: baseline.maxTokens,
+  });
+  assert.deepEqual(validate(offer.id), { ok: true });
+ }
+ const withoutOffers = refreshConnectionCatalog("chatgpt");
+ reply(pending.at(-1), { ...value("B", 12, "B", 3), models: [{ id: "gpt-6.1-terra", name: "GPT-6.1 Terra" }, unknown] });
+ await withoutOffers;
+ assert.deepEqual(inPicker().map(({ id }) => id), ["gpt-6.1-terra"]);
+ for (const { id } of offers) {
+  assert.throws(() => piEngineForSpec({ provider: "chatgpt", id }), /catalog has no model/);
+  assert.equal(validate(id).ok, false);
+ }
 });

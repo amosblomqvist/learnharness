@@ -181,7 +181,7 @@ it("the fullscreen button opens the same SVG image and inversion; download keeps
 		// Intercept only the download anchor; never navigate or write a real file.
 		dom.document.createElement = ((...args: Parameters<typeof originalCreateElement>) => {
 			const element = originalCreateElement.apply(dom.document, args);
-			if (args[0] === "a") {
+			if ((args[0] as string) === "a") {
 				element.click = () => { clicked = { name: element.getAttribute("download")!, href: element.getAttribute("href")! }; };
 			}
 			return element;

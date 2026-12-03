@@ -36,6 +36,8 @@ export type KeyAction =
 	| "question-submit"
 	| "open-settings"
 	| "toggle-user-thinking"
+	| "toggle-why"
+	| "toggle-agent-thinking"
 	| "toggle-question-thread";
 
 /** Where the cheat sheet groups an action (display only — dispatch is
@@ -47,6 +49,7 @@ export interface KeyActionDef {
 	/** Cheat-sheet label. */
 	label: string;
 	scope: KeyScope;
+	/** "" = unbound until the user assigns a key in Settings → Keyboard. */
 	binding: string;
 	/** Display-only (cheat sheet) — contextual keys a SURFACE owns (the
 	 *  question dock's row machine); never dispatched from the registry,
@@ -68,6 +71,8 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "new-session", label: "New session", scope: "global", binding: "mod+n" },
 	{ id: "rename-session", label: "Rename session", scope: "chat", binding: "f2" },
 	{ id: "toggle-user-thinking", label: "Toggle all your thinking", scope: "chat", binding: "mod+t" },
+	{ id: "toggle-why", label: "Toggle all Why", scope: "chat", binding: "mod+y" },
+	{ id: "toggle-agent-thinking", label: "Toggle all agent thinking", scope: "chat", binding: "" },
 	{ id: "toggle-question-thread", label: "Question · ask for a nudge (side thread)", scope: "chat", binding: "mod+j" },
 	// Mod+F is surface-scoped: graph node search and session text Find share
 	// one action/binding. Only the currently mounted surface listens.
