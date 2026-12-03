@@ -38,6 +38,7 @@ import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
 import { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage } from "../src/core/native-messages.ts";
+import { subscribe } from "../src/core/events.ts";
 import { projectView } from "../src/core/view.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -1668,14 +1669,14 @@ describe("composer steering: POST /api/chats/[id]/steer", () => {
 
 	/** A quiz turn held inside its model call. The skip can be parked and a
 	 *  composer message steered before the question stopper ends the run. */
-	function gatedQuiz(gate: Promise<void>, calls: string[][]): PiEngine {
+	function gatedQuiz(gate: Promise<void>, calls: string[][], sibling = false): PiEngine {
 		const faux = createFauxCore({});
 		faux.setResponses([
 			async (context: { messages: unknown[] }) => {
 				calls.push(context.messages.map((m) => JSON.stringify((m as { content: unknown }).content)));
 				await gate;
 				return fauxAssistantMessage(
-					[fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" })],
+					[fauxToolCall("quiz", QUIZ_INPUT, { id: "call-1" }), ...(sibling ? [fauxToolCall("quiz", QUIZ_INPUT, { id: "call-2" })] : [])],
 					{ stopReason: "toolUse" },
 				);
 			},
@@ -1687,18 +1688,26 @@ describe("composer steering: POST /api/chats/[id]/steer", () => {
 		return { model: faux.getModel(), streamFn: faux.streamSimple };
 	}
 
-	async function holdQuizTurn(title: string): Promise<{ chatId: string; calls: string[][]; release: () => void; firstTurn: Promise<string> }> {
+	async function holdQuizTurn(title: string, sibling = false, automatic = false): Promise<{ chatId: string; calls: string[][]; purposes: boolean[]; release: () => void; firstTurn: Promise<string> }> {
 		let release!: () => void;
 		const gate = new Promise<void>((resolve) => { release = resolve; });
 		const calls: string[][] = [];
 		const chat = createConfiguredChat(title);
 		createdChats.push(chat.id);
-		const ack = await handleChatRequest(post(chat.id, { type: "text", text: "teach me the solar system" }), agentFactory(gatedQuiz(gate, calls)));
+		const purposes: boolean[] = [];
+		const build = agentFactory(gatedQuiz(gate, calls, sibling))!;
+		const factory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) => {
+			purposes.push(opts.callPurpose!.background);
+			return build(opts);
+		};
+		const ack = await handleChatInput(chat.id, automatic
+			? { type: "steers", steers: [buildSubagentSteer({ id: "job_fixture", kind: "research", toolCallId: "research-call" }, { brief: "Solar system research", sources: [] })] }
+			: { type: "text", text: "teach me the solar system" }, factory);
 		assert.equal(ack.status, 200);
 		await ack.text();
 		await waitFor(() => calls.length === 1, 8000, "quiz turn reached its model call");
 		const firstTurn = drainRunning(chat.id);
-		return { chatId: chat.id, calls, release, firstTurn };
+		return { chatId: chat.id, calls, purposes, release, firstTurn };
 	}
 
 	it("delivers a message steered after a skip once the quiz turn settles", async () => {
@@ -1719,6 +1728,89 @@ describe("composer steering: POST /api/chats/[id]/steer", () => {
 		assert.match(calls[1]!.join("\n"), /tell me about Mars/, "the tutor saw the message");
 		assert.match(calls[1]!.join("\n"), /dismissed/, "the tutor saw the skipped question");
 		assert.equal(calls.length, 2, "one follow-up turn, not a second learner send");
+	});
+
+	it("admits the post-skip learner message as foreground even when the quiz was automatic", async () => {
+		const { chatId, calls, purposes, release, firstTurn } = await holdQuizTurn("Test: foreground after automatic quiz", false, true);
+		assert.equal((await dismissPost(chatId, "call-1")).status, 202);
+		assert.equal((await steerPost(chatId, { input: { type: "steer", id: "steer_foreground", text: "tell me about Mars" } })).status, 200);
+		release();
+		await firstTurn;
+		await waitFor(() => calls.length === 2 && !isTurnRunning(chatId));
+		assert.deepEqual(purposes, [true, false], "real learner input, not the prior automatic turn, determines admission");
+		assert.equal(chatStore.getChat(chatId)!.messages.filter(m => m.id === "steer_foreground").length, 1);
+	});
+
+	it("does not wake across an unresolved sibling question even with a post-skip steer", async () => {
+		const { chatId, calls, release, firstTurn } = await holdQuizTurn("Test: sibling after skip", true);
+		assert.equal((await dismissPost(chatId, "call-1")).status, 202);
+		assert.equal((await steerPost(chatId, { input: { type: "steer", id: "steer_sibling", text: "tell me about Mars" } })).status, 200);
+		release();
+		await firstTurn;
+		await new Promise(resolve => setTimeout(resolve, 250));
+		assert.equal(calls.length, 1);
+		assert.equal(danglingQuestionOf(chatStore.getChat(chatId)!.messages)?.toolCallId, "call-2");
+		assert.equal(chatStore.getChat(chatId)!.messages.some(m => m.id === "steer_sibling"), false);
+	});
+
+	it("does not run the post-skip follow-up against a record advanced during preflight", async (t) => {
+		const { chatId, calls, release, firstTurn } = await holdQuizTurn("Test: intervening submission");
+		assert.equal((await dismissPost(chatId, "call-1")).status, 202);
+		assert.equal((await steerPost(chatId, { input: { type: "steer", id: "steer_intervening", text: "tell me about Mars" } })).status, 200);
+		const getChat = chatStore.getChat.bind(chatStore);
+		let reads = 0;
+		let advanced = false;
+		// Advance canonical truth on the awaited preflight boundary, mimicking
+		// an intervening successful submission that already took the steer.
+		// The original read still sees the dismissal as the tail.
+		const off = subscribe(event => {
+			if (event.type !== "turn-settled" || event.chatId !== chatId) return;
+			off();
+			t.mock.method(chatStore, "getChat", (id: string) => {
+				const record = getChat(id);
+				if (id === chatId && record && endsInDismissal(record.messages) && ++reads === 2) {
+					queueMicrotask(() => {
+						chatStore.saveMessages(chatId, [...record.messages, { ...newUserMessage("tell me about Mars"), id: "steer_intervening" }, newUserMessage("another explicit send")]);
+						advanced = true;
+					});
+				}
+				return record;
+			});
+		});
+		t.after(off);
+		release();
+		await firstTurn;
+		await waitFor(() => advanced, 8000, "the record advanced during admission");
+		await new Promise(resolve => setTimeout(resolve, 250));
+		assert.equal(calls.length, 1, "the stale preflight started no new model call");
+		assert.equal(isTurnRunning(chatId), false);
+		assert.equal(getChat(chatId)!.messages.filter(m => m.id === "steer_intervening").length, 1);
+	});
+
+	it("keeps the post-skip message queued if follow-up readiness refuses it", async (t) => {
+		const { chatId, calls, release, firstTurn } = await holdQuizTurn("Test: refusal after skip");
+		assert.equal((await dismissPost(chatId, "call-1")).status, 202);
+		assert.equal((await steerPost(chatId, { input: { type: "steer", id: "steer_refused", text: "tell me about Mars" } })).status, 200);
+		const off = subscribe(event => {
+			if (event.type !== "turn-settled" || event.chatId !== chatId) return;
+			off();
+			chatStore.saveSettings(chatId, { model: { provider: "openai", id: "gpt-4.1" } });
+		});
+		t.after(off);
+		release();
+		await firstTurn;
+		await new Promise(resolve => setTimeout(resolve, 250));
+		assert.equal(calls.length, 1);
+		assert.equal(endsInDismissal(chatStore.getChat(chatId)!.messages), true);
+		assert.equal(chatStore.getChat(chatId)!.messages.some(m => m.id === "steer_refused"), false);
+		chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		const faux = scriptedTeacher(callLog => [(context) => {
+			callLog.push(context.messages.map(m => JSON.stringify(m.content)));
+			return fauxAssistantMessage([fauxText("Onward.")]);
+		}]);
+		await drainTurn(post(chatId, { type: "text", text: "another message" }), agentFactory(faux.engine));
+		assert.match(faux.calls[0]!.join("\n"), /tell me about Mars/);
+		assert.equal(chatStore.getChat(chatId)!.messages.filter(m => m.id === "steer_refused").length, 1);
 	});
 
 	it("does not start a turn for a skip alone, or for a steer typed before the skip", async () => {

@@ -50,13 +50,13 @@ import {
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
-import { applyParkedDismissal } from "./dismissal-park.ts";
+import { applyParkedDismissal, type AppliedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isSideQuestionMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -217,13 +217,22 @@ export async function handleChatInput(
 	input: TurnInput,
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
+	// Internal only: a real learner steer accepted during this applied skip.
+	// A public continuation cannot acquire this authority from its body.
+	postSkip?: AppliedDismissal,
 ): Promise<Response> {
+	const postSkipStillOwed = (messages: readonly LhMessage[]) => !postSkip || (
+		postSkip.kind === "question" &&
+		messages.findLast(message => !isSideQuestionMarker(message) && !(message.role === "custom" && message.customType === "compaction"))?.id === postSkip.resultId &&
+		!hasUnresolvedQuestion(messages) && hasPostSkipUserSteer(chatId, postSkip.generation, messages)
+	);
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+	if (!postSkipStillOwed(record.messages)) return settledTurnResponse();
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
@@ -323,7 +332,7 @@ export async function handleChatInput(
 	// placement mirrors the BYOK/key gates — BEFORE appends and
 	// beginTurn, no liveness effects — and the record re-reads after
 	// because compaction appends the marker.
-	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
+	const callPurpose = { background: !postSkip && (input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground")) };
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();
@@ -388,7 +397,7 @@ export async function handleChatInput(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
+			canStart: () => !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider) && (!postSkip || postSkipStillOwed(stores.chatStore.getChat(chatId)?.messages ?? [])),
 			modelId: modelIdForCompaction,
 			kind: record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe",
 			includeReasoning: effective.compaction.includeReasoning,
@@ -463,6 +472,10 @@ export async function handleChatInput(
 		} catch { return false; }
 		return true;
 	};
+	// A competing submission may have delivered the queued learner words
+	// while this preflight awaited catalog, compaction or plugin readiness.
+	// Never run an empty continuation or cross a new question boundary.
+	if (!postSkipStillOwed(record.messages)) return settledTurnResponse();
 	if (!submissionIsCurrent()) return staleSubmission();
 	// Recompute Retry eligibility on current truth, still before beginTurn.
 	// A compaction marker or another writer may have landed during awaits.
@@ -807,7 +820,7 @@ export async function handleChatInput(
 		// run's first LLM call (the native replacement for continuation
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
-		registerLiveAgent(chatId, constructed, input.type !== "steers" && input.type !== "continue",
+		registerLiveAgent(chatId, constructed, !!postSkip || (input.type !== "steers" && input.type !== "continue"),
 			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined);
 		// Debug recorder run marker (owner, 2026-10-04): correlates the
 		// JSONL event stream with the record's turns; no-op unless
@@ -909,6 +922,7 @@ export async function handleChatInput(
 				// resolve; stranded markers return to pending), then let
 				// the pump take any stragglers down the idle wake.
 				unregisterLiveAgent(chatId);
+				settleSteers(chatId, stamped, false, constructed);
 				// Composer steers (2026-10-03): delivered ids dropped, stranded
 				// ones stay parked for the chat's next run (the registry is the
 				// stranding safety net — the agent's undrained copy died above).
@@ -923,17 +937,14 @@ export async function handleChatInput(
 				// Practice discards are not included; their conclude pair is
 				// still attached by the next explicit input.
 				if (appliedDismissal?.kind === "question" && hasPostSkipUserSteer(chatId, appliedDismissal.generation)) {
-					void handleChatInput(chatId, { type: "continue" }, buildAgent, sideContext)
+					void handleChatInput(chatId, { type: "continue" }, buildAgent, sideContext, appliedDismissal)
 						.then(async (res) => {
-							if (!res.ok) console.error(`[chat ${chatId}] post-skip message was not delivered (${res.status})`);
+							if (!res.ok && res.status !== 409) console.error(`[chat ${chatId}] post-skip message was not delivered (${res.status})`);
 							await res.arrayBuffer().catch(() => undefined);
 						})
 						.catch((err: unknown) => {
 							console.error(`[chat ${chatId}] post-skip message was not delivered:`, err);
-						})
-						.finally(() => { settleSteers(chatId, stamped, false, constructed); });
-				} else {
-					settleSteers(chatId, stamped, false, constructed);
+						});
 				}
 				// THE SETTLE KICK (owner round 14): the turn settled — if the
 				// projection is now over threshold, the summary starts in the

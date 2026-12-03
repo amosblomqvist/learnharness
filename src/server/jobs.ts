@@ -358,8 +358,8 @@ export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 
 /** True when a composer message was accepted during this parked dismissal
  *  and has not since been persisted. Earlier steers do not count. */
-export function hasPostSkipUserSteer(chatId: string, generation: number): boolean {
-	return (state().userSteers.get(chatId) ?? []).some((entry) => entry.parkedDismissalGeneration === generation);
+export function hasPostSkipUserSteer(chatId: string, generation: number, persisted: readonly LhMessage[] = []): boolean {
+	return (state().userSteers.get(chatId) ?? []).some((entry) => entry.parkedDismissalGeneration === generation && !persisted.some(message => message.id === entry.message.id));
 }
 
 /** TURN SETTLEMENT RECONCILIATION for user steers: delivered ids drop

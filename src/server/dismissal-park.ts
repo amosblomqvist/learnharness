@@ -106,7 +106,7 @@ export function applyParkedDismissal(chatStore: ChatStore, chatId: string): Appl
 		// side exchanges pending until that call's context-budget gate.
 		chatStore.saveMessages(chatId, [...record.messages, ...appends]);
 		emit("record-changed", { chatId });
-		return { kind: problem ? "problem" : "question", generation: parked.generation };
+		return { kind: problem ? "problem" : "question", generation: parked.generation, resultId: appends[appends.length - 1]!.id };
 	} catch (err) {
 		if (err instanceof ChatInputError) return null; // never materialized — drop
 		throw err;
@@ -116,4 +116,5 @@ export function applyParkedDismissal(chatStore: ChatStore, chatId: string): Appl
 export interface AppliedDismissal {
 	kind: "question" | "problem";
 	generation: number;
+	resultId: string;
 }

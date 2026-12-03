@@ -1008,6 +1008,35 @@ describe("answer submission recovery", () => {
 		assert.equal(m.getState().nativeMessages.some(m => m.role === "toolResult"), false);
 	});
 
+	for (const rail of ["steer", "text"] as const) {
+		for (const accepted of [true, false]) {
+			it(`orders ${rail} after the pending Skip acknowledgement (${accepted ? "accepted" : "refused"})`, async () => {
+				let settleDismiss!: (response: Response) => void;
+				const dismissal = new Promise<Response>(resolve => { settleDismiss = resolve; });
+				const posts: string[] = [];
+				const m = model({ initialMessages: [question], fetch: async (url, init) => {
+					const path = String(url);
+					if (init?.method === "POST") posts.push(path);
+					if (path.endsWith("/dismiss")) return dismissal;
+					if (path.endsWith("/steer") || path === "/api/chat") return Response.json({ ok: true });
+					if (path.endsWith("/stream")) return sseResponse("[DONE]");
+					return Response.json({ messages: [question], turnInFlight: false });
+				} });
+				const skip = m.dismissQuestion("q1", dismissedAnswer("quiz", "Q?"));
+				let acknowledged = false;
+				const onAccepted = () => { acknowledged = true; };
+				const next = rail === "steer" ? m.steer("tell me about Mars", undefined, onAccepted) : m.send({ type: "text", text: "tell me about Mars" }, onAccepted);
+				await Promise.resolve();
+				assert.deepEqual(posts, ["/api/chats/chat_x/dismiss"], "the optimistic Skip cannot race ahead of the server park");
+				settleDismiss(accepted ? Response.json({ ok: true }, { status: 202 }) : new Response("refused", { status: 400 }));
+				await skip;
+				assert.equal(await next, accepted);
+				assert.equal(acknowledged, accepted);
+				assert.deepEqual(posts, accepted ? ["/api/chats/chat_x/dismiss", rail === "steer" ? "/api/chats/chat_x/steer" : "/api/chat"] : ["/api/chats/chat_x/dismiss"]);
+			});
+		}
+	}
+
 	it("does not undo an acknowledged dismissal when an unrelated send's record read fails", async () => {
 		const m = model({ initialMessages: [question], fetch: async (url) => {
 			if (String(url).endsWith("/dismiss") || String(url) === "/api/chat") return Response.json({ ok: true });

@@ -271,6 +271,9 @@ export class SessionModel {
 	fetch: typeof globalThis.fetch;
 	/** Steers sent but not yet drained (the queued indicator's truth). */
 	private steerQueueValue: SteerQueueItem[] = [];
+	/** The native Skip is optimistic, but the next composer send must reach
+	 * the server only after the dismissal has been accepted. */
+	private pendingQuestionDismissal?: Promise<boolean>;
 	private readonly pollMs: number;
 	private readonly waitMaxMs: number;
 	private onReattachSettled?: () => void;
@@ -876,6 +879,7 @@ export class SessionModel {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
+		if (input.type === "text" && this.pendingQuestionDismissal && !await this.pendingQuestionDismissal) return refused();
 		const recovering = this.statusValue === "error";
 		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
 		const pluginPending = pendingPluginQuestionOf(this.base);
@@ -1077,6 +1081,7 @@ export class SessionModel {
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const t = text.trim();
 		if (!t && !images?.length) { settleDelivery(); return false; }
+		if (this.pendingQuestionDismissal && !await this.pendingQuestionDismissal) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
@@ -1128,17 +1133,24 @@ export class SessionModel {
 		this.mutate(() => {
 			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: localId() }];
 		});
-		try {
-			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ input: { type: "dismiss", toolCallId, answer } }),
-			});
-			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
-			this.invalidateCanonicalReads();
-		} catch (err) {
-			this.setError((err as Error).message);
-		}
+		const dismissal = (async () => {
+			try {
+				const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ input: { type: "dismiss", toolCallId, answer } }),
+				});
+				if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
+				this.invalidateCanonicalReads();
+				return true;
+			} catch (err) {
+				this.setError((err as Error).message);
+				return false;
+			}
+		})();
+		this.pendingQuestionDismissal = dismissal;
+		try { await dismissal; }
+		finally { if (this.pendingQuestionDismissal === dismissal) this.pendingQuestionDismissal = undefined; }
 	}
 
 	/** The problem discard (practice sessions, owner 2026-10-04): the
