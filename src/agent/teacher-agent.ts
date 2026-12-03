@@ -2,7 +2,15 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
-import type { Usage } from "@earendil-works/pi-ai";
+import {
+	createAssistantMessageEventStream,
+	type Api,
+	type AssistantMessage,
+	type Model,
+	type StreamFunction,
+	type Usage,
+} from "@earendil-works/pi-ai";
+import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments } from "./prompt-segments.ts";
@@ -175,29 +183,136 @@ export interface AgentBuildOptions {
  * learner cannot answer while a turn is in flight (per-chat 409), so a
  * cleanly-posed question MUST always end the turn. Practice's problem pose
  * has the same wait-for-the-learner contract, including mixed output/problem
- * batches; failed poses must still retry. maxTurns is gone
+ * batches; failed poses must still retry. Prober's `probe_done` has the same
+ * clean-stop contract: once `probe_done` concludes cleanly (`!isError` and
+ * `details.ok !== false`), the turn ends immediately so the queued handoff
+ * steer wakes the teacher without a redundant closing turn. A batch with
+ * only refused or errored `probe_done` calls can still retry; any matching
+ * clean result has already concluded the probe. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
 function makeQuestionStopper(kind: AgentKind) {
 	return (context: {
 		message: { content: Array<{ type: string; id?: string; name?: string }> };
-		toolResults: Array<{ toolCallId: string; isError?: boolean }>;
+		toolResults: Array<{ toolCallId: string; isError?: boolean; details?: unknown }>;
 	}): boolean => {
-		const called = new Set(
-			context.message.content
-				.filter((c) => c.type === "toolCall" && c.name !== undefined && (
-					(QUESTION_TOOLS as readonly string[]).includes(c.name) ||
-					(kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)
-				))
-				.map((c) => c.id!),
-		);
-		if (called.size === 0) return false;
-		// Stop only when every question/problem pose resolved cleanly.
-		for (const result of context.toolResults) {
-			if (called.has(result.toolCallId) && result.isError) return false;
+		const questionCalled = new Set<string>();
+		const probeDoneCalled = new Set<string>();
+		for (const c of context.message.content) {
+			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
+			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
+				questionCalled.add(c.id);
+			} else if (kind === "prober" && c.name === "probe_done") {
+				probeDoneCalled.add(c.id);
+			}
 		}
-		return true;
+		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
+		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
+		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+			const result = resultsById.get(id);
+			return result !== undefined && !result.isError;
+		});
+		const anyProbeDoneClean = [...probeDoneCalled].some((id) => {
+			const result = resultsById.get(id);
+			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
+		});
+		return allQuestionsClean || anyProbeDoneClean;
+	};
+}
+
+function isEmptyLengthResponse(message: AssistantMessage): boolean {
+	if (message.stopReason !== "length") return false;
+	return !message.content.some(
+		(block) =>
+			block.type === "toolCall" ||
+			(block.type === "text" && block.text.trim().length > 0),
+	);
+}
+
+function emptyLengthErrorMessage(model: Model<Api>): string {
+	// The engine's model metadata is not necessarily the limit used by the
+	// provider for this call (custom endpoint pins can change mid-run).
+	const customGuidance = model.provider === CUSTOM_PROVIDER.id
+		? " Check the model's maximum output in Settings → Providers → Custom endpoint."
+		: "";
+	return `The model hit an output limit before this response produced a reply. Lower the thinking level if supported.${customGuidance} If Retry isn't available, send a new message to continue.`;
+}
+
+function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Api>): AssistantMessage {
+	if (!isEmptyLengthResponse(message)) return message;
+	return {
+		...message,
+		stopReason: "error",
+		errorMessage: emptyLengthErrorMessage(model),
+	};
+}
+
+/**
+ * Guard foreground turns against silent empty length-truncated responses
+ * (issue #642): when a model spends its entire output budget on thinking
+ * (or emits no visible text and no tool calls) and stops with `length`,
+ * surface it as a retryable provider error instead of ending the turn
+ * silently. Partial visible text and truncated tool calls pass through
+ * untouched (pi-agent-core handles truncated tool calls via error results).
+ */
+function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
+	return (model, context, options) => {
+		const source = streamFn(model, context, options);
+		const output = createAssistantMessageEventStream();
+		void (async () => {
+			let terminal = false;
+			try {
+				for await (const event of source) {
+					if (event.type === "done") {
+						terminal = true;
+						const normalized = normalizeEmptyLengthResponse(event.message, model);
+						output.push(
+							normalized === event.message
+								? event
+								: { type: "error", reason: "error", error: normalized },
+						);
+					} else {
+						if (event.type === "error") terminal = true;
+						output.push(event);
+					}
+				}
+				if (!terminal) {
+					const final = await source.result();
+					output.end(normalizeEmptyLengthResponse(final, model));
+					return;
+				}
+			} catch (err) {
+				if (!terminal) {
+					const reason = options?.signal?.aborted ? "aborted" : "error";
+					output.push({
+						type: "error",
+						reason,
+						error: {
+							role: "assistant",
+							api: model.api,
+							provider: model.provider,
+							model: model.id,
+							content: [],
+							usage: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 0,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+							stopReason: reason,
+							errorMessage: err instanceof Error ? err.message : String(err),
+							timestamp: Date.now(),
+						},
+					});
+				}
+			} finally {
+				output.end();
+			}
+		})();
+		return output;
 	};
 }
 
@@ -251,7 +366,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: engine.streamFn,
+		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
