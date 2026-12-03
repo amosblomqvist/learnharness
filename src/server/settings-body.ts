@@ -503,15 +503,15 @@ export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<C
 	return { ok: true, settings };
 }
 
-/** memory: the master switch, the worker switch, the worker's chunk budget,
- *  the capacity and the dismissed-invitation flag. Strict write side: a
+/** memory: the master switch, the worker switch, the worker's chunk budget
+ *  and the capacity. Strict write side: a
  *  present number must be at or above its floor (the read side clamps).
  *  Replace-whole, like every section. */
 export function parseMemorySettingsBody(body: unknown): SettingsBodyResult<MemorySettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: MemorySettings = {};
-	for (const key of ["enabled", "autoUpdate", "intakeDismissed"] as const) {
+	for (const key of ["enabled", "autoUpdate"] as const) {
 		if (raw[key] === undefined) continue;
 		if (typeof raw[key] !== "boolean") return { ok: false, error: `${key} must be a boolean` };
 		settings[key] = raw[key];

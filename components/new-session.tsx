@@ -22,8 +22,9 @@ import { useDraftImages } from "@/components/draft-images";
 import type { DraftImage } from "@/components/pasted-images";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { useProject } from "@/components/project-context";
+import { IntakeLock, useIntakeLock } from "@/components/intake-lock";
 import { projectFetch } from "@/components/project-fetch";
-import type { ChatSettings, GraphSnapshot } from "@/src/core";
+import type { ChatSettings, GraphSnapshot, IntakeLockState } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
@@ -94,6 +95,7 @@ export function DraftShell({
 	onOpenPicker,
 	onClearPicks,
 	overlay,
+	lock,
 	images,
 	onPasteImages,
 	onRemoveImage,
@@ -128,6 +130,9 @@ export function DraftShell({
 	 *  the graph view (the overlay fills its column, never the sidebar).
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
+	/** THE INTAKE LOCK (components/intake-lock.tsx): rendered last in the
+	 *  shell's root, so it covers the whole draft — header included. */
+	lock?: ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
@@ -258,12 +263,21 @@ export function DraftShell({
 					<SidebarToggle />
 				</div>
 			</header>
+			{lock}
 		</div>
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: SessionMode }) {
+export function NewSession({ initialConfigured, mode = "teach", intakeLock }: {
+	initialConfigured: boolean;
+	mode?: SessionMode;
+	/** The intake lock's server-rendered state; absent on the intake draft,
+	 *  which is never locked. */
+	intakeLock?: IntakeLockState;
+}) {
 	const router = useRouter();
+	// THE INTAKE LOCK: the Teaching and Practice drafts wait for an intake.
+	const lock = useIntakeLock(intakeLock);
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
 	 * finish-first send calls THIS send after the dictation flush — which
@@ -378,6 +392,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				onPasteImages={draftImages.add}
 				onRemoveImage={draftImages.remove}
 				mode={mode}
+				lock={<IntakeLock state={lock} />}
 				picks={picks}
 				onOpenPicker={openPicker}
 				onClearPicks={() => applyPicks([])}

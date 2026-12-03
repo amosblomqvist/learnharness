@@ -1,6 +1,6 @@
 import { NewSession } from "@/components/new-session";
 import { sessionModeOf } from "@/components/session-modes";
-import { readSettingsRecord } from "@/src/server";
+import { intakeLockState, readSettingsRecord } from "@/src/server";
 import { slotsConfigured } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -22,10 +22,14 @@ export default async function NewSessionPage({
 	searchParams: Promise<{ mode?: string }>;
 }) {
 	const { mode } = await searchParams;
+	const sessionMode = sessionModeOf(mode);
 	return (
 		<NewSession
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
-			mode={sessionModeOf(mode)}
+			mode={sessionMode}
+			// THE INTAKE LOCK: the Teaching and Practice drafts are locked until
+			// an intake saves something; the intake draft never is.
+			intakeLock={sessionMode === "intake" ? undefined : intakeLockState()}
 		/>
 	);
 }

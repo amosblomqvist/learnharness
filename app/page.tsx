@@ -1,5 +1,5 @@
 import { Home } from "@/components/home";
-import { memoryInviteDue, readSettingsRecord } from "@/src/server";
+import { intakeLockState, readSettingsRecord } from "@/src/server";
 import { resolveSettings, slotsConfigured } from "@/src/core";
 
 // Dynamic: the configured state is server-rendered into the page (the
@@ -17,9 +17,9 @@ export default function HomePage() {
 	// section / absent key → factory default on); re-read per navigation.
 	const rendering = resolveSettings(record ?? null).graph.rendering;
 	return (
-		// MEMORY INVITATION: models ready, memory on and still empty, and not
-		// dismissed — home offers an intake. Re-read per navigation, so it
-		// disappears once an intake has written something.
-		<Home initialConfigured={slotsConfigured(record?.models)} rendering={rendering} memoryInvite={memoryInviteDue()} />
+		// THE INTAKE LOCK: models ready, memory on and still empty — home is
+		// locked until an intake saves something. Server-rendered so the
+		// first frame is already locked; the page then follows it live.
+		<Home initialConfigured={slotsConfigured(record?.models)} rendering={rendering} intakeLock={intakeLockState()} />
 	);
 }
