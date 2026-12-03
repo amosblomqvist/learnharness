@@ -63,7 +63,11 @@ After a successful double-click launch, run `learn` from any terminal. The launc
 
 If Electron exits with `SIGTRAP` before the window opens, check `journalctl -k` for an Electron transition to `unprivileged_userns` followed by an AppArmor denial of `sys_admin`. On systems that restrict unprivileged user namespaces, Electron needs permission to create and use a namespace for its Chromium sandbox. [Ubuntu documents per-executable AppArmor profiles for this case.](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
 
-Ask an administrator to install a trusted Electron distribution matching the checkout's installed Electron version and architecture. The administrator should keep the distribution and its parent directories protected from user writes and load a profile in `/etc/apparmor.d/` attached to the exact Electron executable. For example, on Ubuntu with the AppArmor 4.0 ABI available, a distribution installed at `/opt/learnharness-electron` can use this profile:
+Ask an administrator to install a trusted Electron distribution matching the checkout's installed Electron version and architecture. The administrator should keep the distribution and its parent directories protected from user writes and load a profile in `/etc/apparmor.d/` attached to the exact Electron executable.
+
+The AppArmor allowance applies to the Electron runtime. Anyone who can execute that binary can use the allowance with their own Electron app. On a shared host, restrict access to the runtime directory to the intended account or a dedicated group. For example, the administrator can make the directory root-owned, assign it to a dedicated group, and set mode `0750` so group members can use the runtime without being able to replace it.
+
+On Ubuntu with the AppArmor 4.0 ABI available, a distribution installed at `/opt/learnharness-electron` can use this profile:
 
 ```text
 abi <abi/4.0>,
