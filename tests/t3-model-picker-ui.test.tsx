@@ -224,6 +224,19 @@ describe("T3ModelControl 3-pane combined picker", () => {
 		const favPut = savedPuts.find((p) => p.url === "/api/model-picker");
 		assert.ok(favPut, "star toggle persisted to /api/model-picker");
 		assert.equal((favPut.body.favorites as unknown[]).length, 4);
+
+		// Pointerdown inside the picker keeps it open; pointerdown outside dismisses it.
+		const menuEl = document.querySelector<HTMLElement>('[data-testid="model-menu"]');
+		assert.ok(menuEl, "picker is open before outside click");
+		await act(async () => {
+			menuEl.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+		});
+		assert.ok(document.querySelector('[data-testid="model-menu"]'), "pointerdown inside keeps picker open");
+
+		await act(async () => {
+			document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+		});
+		assert.ok(!document.querySelector('[data-testid="model-menu"]'), "pointerdown outside dismisses picker");
 	});
 
 	it("supports 3-column keyboard navigation (←/→ rail↔list↔effort), ⌘1 favorite jump, and custom modelOrder", async () => {

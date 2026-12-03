@@ -34,7 +34,6 @@ import { isComposing } from "@/components/ime";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { MenuShell } from "@/components/menu-shell";
 import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
-import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { ProviderIcon } from "@/components/provider-icon";
 import { ChatGPTSpeedIndicator } from "@/components/settings/chatgpt-connection";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
@@ -218,7 +217,25 @@ export function T3ModelControl({
 		setFocusPane("models");
 	}, []);
 
-	usePopoverDismiss(containerRef, open, closePopover, { inside: "[data-lh-menu]" });
+	// Dismiss on pointerdown outside the trigger pill and portaled MenuShell.
+	// MenuShell owns the popup interaction layer (and Escape), so we avoid
+	// registering a second competing popup layer via usePopoverDismiss (which
+	// would sit below MenuShell and fail controller.isElementEligible).
+	useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e: PointerEvent) => {
+			const target = e.target;
+			if (target instanceof Element && target.closest('[data-testid="model-menu"]')) return;
+			if (containerRef.current && containerRef.current.contains(target as Node)) return;
+			const menuEl = document.querySelector<HTMLElement>('[data-testid="model-menu"]');
+			if (menuEl && !interactions.isElementEligible(menuEl)) return;
+			closePopover();
+		};
+		document.addEventListener("pointerdown", onPointerDown);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown);
+		};
+	}, [open, closePopover, interactions]);
 
 	const openPicker = useCallback(() => {
 		captureReturn();
