@@ -104,16 +104,15 @@ def read_chat(root: Path, session_id: str) -> dict[str, Any]:
         raise DataError(f"Session not found: {session_id} (under {root / 'chats'}).")
     if not isinstance(record, dict):
         raise DataError(f"Session {session_id} is not a JSON object.")
-    version = record.get("version")
-    if version is not None:
-        if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-            raise DataError(
-                f"Session {session_id} has an invalid version; this reader supports native formats 1..{SUPPORTED_CHAT_VERSION}."
-            )
-        if version > SUPPORTED_CHAT_VERSION:
-            raise DataError(
-                f"Session {session_id} uses format {version}; this reader supports up to {SUPPORTED_CHAT_VERSION}. Update the skill; no migration was attempted."
-            )
+    version = record.get("version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise DataError(
+            f"Session {session_id} has an invalid version; this reader supports native formats 1..{SUPPORTED_CHAT_VERSION}."
+        )
+    if version > SUPPORTED_CHAT_VERSION:
+        raise DataError(
+            f"Session {session_id} uses format {version}; this reader supports up to {SUPPORTED_CHAT_VERSION}. Update the skill; no migration was attempted."
+        )
     if record.get("id") != session_id:
         raise DataError(f"Session filename/ID mismatch: {session_id}.")
     if not all(isinstance(record.get(key), str) for key in ("title", "createdAt", "updatedAt")):

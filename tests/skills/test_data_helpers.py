@@ -130,7 +130,7 @@ class DataHelpersTest(unittest.TestCase):
         self.assertEqual(sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*")), ["chats", "chats/chat_one.json"])
 
     def test_supported_v1_and_v2_chats_are_read_without_writes(self):
-        for version in (None, 1, 2):
+        for version in (1, 2):
             with self.subTest(version=version):
                 self.save_chat(version=version)
                 target = self.root / "chats" / "chat_one.json"
@@ -145,7 +145,7 @@ class DataHelpersTest(unittest.TestCase):
         self.save_chat(version=3)
         with self.assertRaisesRegex(_data.DataError, "Update the skill"):
             _data.read_chat(self.root, "chat_one")
-        for invalid in (0, -1, True, False, 1.5, 2.0, "2"):
+        for invalid in (None, 0, -1, True, False, 1.5, 2.0, "2"):
             with self.subTest(version=invalid):
                 self.save_chat(version=invalid)
                 with self.assertRaisesRegex(_data.DataError, "invalid version"):

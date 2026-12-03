@@ -92,6 +92,7 @@ Examples below assume that directory is the working directory. On Windows,
 `py -3 -B` can replace `python3 -B` when using the Python launcher.
 
 Global options (`--data-dir`, `--format`) go **before** the subcommand.
+Both readers emit UTF-8, including when their output is redirected.
 
 ### Sessions
 
@@ -121,6 +122,8 @@ Agent reasoning and operational noise are omitted by default and identified as
 omissions. The two switches opt into them. Images and interactive/visual artifacts
 are represented as descriptions/references, not executed or expanded into binary,
 HTML, or SVG payloads. Readable artifact text stays in the record.
+Direct source JSON inspection bypasses that redaction: do not copy embedded
+image/snapshot bytes into analysis output.
 
 ### Knowledge graph
 

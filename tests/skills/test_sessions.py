@@ -402,16 +402,61 @@ class SessionsTest(unittest.TestCase):
                                 "Learner side clarification summary",
                                 "Side thread shared with teacher",
                                 "Submitted structured proof",
+                                "Learner plugin problem submission",
                             ):
                                 self.assertIn(phrase, res.stdout)
                             self.assertNotIn("unsupported/unrendered marker", res.stdout)
             self.assertEqual(before, snapshot(root))
             self.assertEqual(path.stat().st_mtime_ns, before_mtime)
 
+    def test_snapshot_redaction_is_independent_of_version_and_mime_metadata(self):
+        secret = "SNAPSHOT_BYTES_NOT_FOR_OUTPUT"
+        snapshots = {
+            "valid": {"mimeType": "image/jpeg", "data": secret, "width": 200, "height": 100},
+            "no_mime": {"data": secret, "width": 30, "height": 40},
+            "wrong_mime": {"mimeType": 17, "data": secret},
+            "bad_entry": secret,
+        }
+        plugin_payload = {"mimeType": "image/example", "data": "structured learner evidence"}
+        source = record([marker("plugin-problem-submission", "Submission", {"submission": plugin_payload})],
+                        version=1, imageSnapshots=snapshots)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = self.save(root, source)
+            before = snapshot(root), path.stat().st_mtime_ns
+            for flags in ((), ("--include-operations", "--include-agent-thinking")):
+                for fmt in ("json", "markdown"):
+                    with self.subTest(fmt=fmt, flags=flags):
+                        response = self.cli(root, "--format", fmt, "read", source["id"], *flags)
+                        self.assertEqual(response.returncode, 0, response.stderr)
+                        self.assertNotIn(secret, response.stdout)
+                        for key in ("valid.data", "no_mime.data", "wrong_mime.data", "bad_entry"):
+                            self.assertIn(f"imageSnapshots.{key}", response.stdout)
+                        self.assertIn("structured learner evidence", response.stdout)
+                        if fmt == "json":
+                            payload = json.loads(response.stdout)["record"]
+                            self.assertEqual(payload["imageSnapshots"], {
+                                "valid": {"mimeType": "image/jpeg", "width": 200, "height": 100},
+                                "no_mime": {"width": 30, "height": 40},
+                                "wrong_mime": {"mimeType": 17},
+                            })
+                            self.assertEqual(payload["messages"][0]["details"]["submission"], plugin_payload)
+            self.assertEqual((snapshot(root), path.stat().st_mtime_ns), before)
+
+    def test_malformed_snapshot_store_is_not_rendered(self):
+        secret = "SNAPSHOT_BYTES_NOT_FOR_OUTPUT"
+        for malformed in (secret, [{"data": secret}]):
+            with self.subTest(malformed=type(malformed).__name__):
+                selection = sessions.selected_record(record(imageSnapshots=malformed))
+                self.assertEqual(selection["record"]["imageSnapshots"], {})
+                self.assertIn("imageSnapshots", {item["source"] for item in selection["omissions"]})
+                self.assertNotIn(secret, json.dumps(selection))
+                self.assertNotIn(secret, sessions.render_markdown(selection))
+
     def test_windows_cp1250_stdout_encodes_unicode_without_crash(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.save(root, record([{"id": "u1", "role": "user", "content": "Arrows → and en-dash –"}], session_id="chat_uni", version=2))
+            self.save(root, record([{"id": "u1", "role": "user", "content": "Arrows → and en-dash –"}], session_id="chat_uni", version=1))
             env = {**os.environ, "PYTHONIOENCODING": "cp1250", "PYTHONDONTWRITEBYTECODE": "1"}
             env.pop("PYTHONUTF8", None)
             for args in (("list",), ("read", "chat_uni")):
@@ -424,6 +469,8 @@ class SessionsTest(unittest.TestCase):
                     self.assertNotIn("UnicodeEncodeError", completed.stderr.decode("utf-8", errors="replace"))
                     stdout_text = completed.stdout.decode("utf-8")
                     self.assertIn("·", stdout_text)
+                    if args[0] == "read":
+                        self.assertIn("Arrows → and en-dash –", stdout_text)
 
     def test_cli_errors_isolated_list_and_missing_defaults(self):
         with tempfile.TemporaryDirectory() as directory:

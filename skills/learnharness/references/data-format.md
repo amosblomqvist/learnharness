@@ -39,8 +39,8 @@ Each `chats/*.json` file is an object with:
 | `kind` | `teach` or `practice`; absent means `teach` |
 | `version` | Format stamp (`1` or `2`); absent means v1 |
 | `messages` | Complete stored chronological history, including custom app markers |
-| `sideChats` | Optional v2 inline clarification threads anchored to teacher prose blocks |
-| `imageSnapshots` | Optional v2 session-owned image store (`{mimeType, data, width, height}`); readers omit base64 `data` and keep dimensions/MIME metadata |
+| `sideChats` | Optional clarification threads for teaching/practice segments (including associated checks); each has a canonical anchor to teacher prose |
+| `imageSnapshots` | Optional session-owned image store keyed by SHA-256 identity, with entries `{mimeType, data, width, height}`; readers omit `data` even when MIME metadata is missing or invalid |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |
 | `turns`, `extractions` | Parallel usage/cost-observation logs, not learner answers |
 | `settings` | Per-session model/thinking overrides, not an understanding assessment |
@@ -147,8 +147,8 @@ recall/explain response: the teacher's subsequent prose is its interpretation.
 | `practice-next` | Learner moved on to another problem |
 | `problem-dismissed` | Learner skipped a practice problem; points to its problem call |
 | `compaction` | Context-management bookkeeping, not a learner statement or replacement for history |
-| `side-question` | Clarification exchange from a v2 side-chat thread recorded in main history |
-| `side-question-told` | Record marker noting a v2 side-chat thread was shared with the main teacher |
+| `side-question` | Attributed update from a side-chat thread recorded in main history; may contain a partial reply, continuation, or status update, not necessarily a complete exchange |
+| `side-question-told` | Legacy record marker noting a side-chat thread was shared with the main teacher |
 
 The practice `problem` tool holds the statement, target proposition IDs, and
 precommitted `modelSolution`. There may be many `practice-thinking` submissions for
@@ -175,6 +175,8 @@ Readable briefs and notes belong to the learning record. Demo HTML and SVG are
 artifacts to describe, not commands to execute while reading. Binary/image blocks
 can be large; their existence should be noted without dumping encoded bytes. No
 reader needs to open the original PDF or notes file merely to read these records.
+Directly inspecting source JSON bypasses the readers' redaction: omit embedded
+image/snapshot data from analysis output rather than copying encoded bytes.
 
 ## The graph: assertions must be merged, not counted as unique lines
 
