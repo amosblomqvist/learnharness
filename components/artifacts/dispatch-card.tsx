@@ -87,18 +87,18 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 
 function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: string }) {
 	const createdAt = job?.createdAt;
+	const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
 	const [now, setNow] = useState(() => Date.now());
 
 	useEffect(() => {
-		if (!createdAt) return;
+		if (!Number.isFinite(createdMs)) return;
 		setNow(Date.now());
 		const timer = setInterval(() => setNow(Date.now()), 1000);
 		return () => clearInterval(timer);
-	}, [createdAt]);
+	}, [createdMs]);
 
 	// Elapsed from createdAt — jobs appear here only via the jobs feed (post-mount),
 	// so no SSR/hydration mismatch.
-	const createdMs = createdAt ? Date.parse(createdAt) : Number.NaN;
 	const elapsed = Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
 	return (
 		<div

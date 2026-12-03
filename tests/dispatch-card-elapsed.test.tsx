@@ -129,6 +129,58 @@ describe("DispatchCard elapsed timer", () => {
 		assert.ok(dom.document.querySelector('[data-testid="dispatch-settled"]'));
 	});
 
+	it("starts ticking with the current elapsed time when a pending job arrives", async (t) => {
+		const startMs = Date.parse("2026-11-29T12:00:00.000Z");
+		const clock = setupClock(t, startMs);
+		const { dom, root, cleanup } = setupDom();
+		cleanupDom = cleanup;
+
+		await act(async () => {
+			root.render(
+				<JobsContext.Provider value={[]}>
+					<DispatchCard toolCallId="call-1" kind="demo" />
+				</JobsContext.Provider>,
+			);
+		});
+		const card = () => dom.document.querySelector('[data-testid="dispatch-card"]');
+		assert.ok(dom.document.querySelector('[data-testid="dispatch-pending"]'));
+		assert.doesNotMatch(card()!.textContent!, /· \d+s/);
+		assert.equal(clock.active.size, 0);
+		await clock.advanceSeconds(5);
+
+		await act(async () => {
+			root.render(
+				<JobsContext.Provider value={[makeJob({ createdAt: new Date(startMs).toISOString() })]}>
+					<DispatchCard toolCallId="call-1" kind="demo" />
+				</JobsContext.Provider>,
+			);
+		});
+		assert.equal(dom.document.querySelector('[data-testid="dispatch-pending"]'), null);
+		assert.match(card()!.textContent!, /· 5s/);
+		assert.equal(clock.active.size, 1);
+		await clock.advanceSeconds(2);
+		assert.match(card()!.textContent!, /· 7s/);
+	});
+
+	it("does not display elapsed time or schedule a timer for an invalid creation date", async (t) => {
+		const startMs = Date.parse("2026-11-29T12:00:00.000Z");
+		const clock = setupClock(t, startMs);
+		const { dom, root, cleanup } = setupDom();
+		cleanupDom = cleanup;
+
+		await act(async () => {
+			root.render(
+				<JobsContext.Provider value={[makeJob({ createdAt: "invalid" })]}>
+					<DispatchCard toolCallId="call-1" kind="demo" />
+				</JobsContext.Provider>,
+			);
+		});
+		const card = dom.document.querySelector('[data-testid="dispatch-card"]');
+		assert.ok(card);
+		assert.doesNotMatch(card.textContent!, /·/);
+		assert.equal(clock.active.size, 0);
+	});
+
 	it("clears interval when job transitions to error", async (t) => {
 		const startMs = Date.parse("2026-11-29T12:00:00.000Z");
 		const clock = setupClock(t, startMs);
