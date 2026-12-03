@@ -502,9 +502,8 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  *    watch a real installed copy find/download/restart). Test-only seam.
  *
  * Install path (Windows/Linux): the downloaded update applies on quit
- * (autoInstallOnAppQuit). The renderer
- * banner asks for an immediate restart via "lh:update-install": we quit
- * normally, so unsaved pages can still refuse, and install from will-quit
+ * (autoInstallOnAppQuit). The renderer banner asks for an immediate
+ * restart via "lh:update-install": we quit normally, so unsaved pages can still refuse, and install from will-quit
  * once the child server (it runs from the files being replaced) has exited. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
