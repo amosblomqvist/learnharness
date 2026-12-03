@@ -135,7 +135,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
 		assert.ok(document.querySelector(search), "search remains available with details open");
-		await click(`${detail} [aria-label="Back to catalog"]`);
+		await click(`${dialog} [aria-label="Back to catalog"]`);
 		assert.equal(document.querySelector(detail), null);
 		assert.equal(document.activeElement, document.querySelector(card));
 		await click(card);

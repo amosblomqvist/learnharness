@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, Puzzle, Search, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { PanelRightClose, Puzzle, Search, X } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type { CatalogOperation, FrontendPlugin } from "@/components/plugin-manager";
@@ -13,6 +13,29 @@ import { PluginEnableControls } from "./plugin-enable-controls";
 
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
 const date = (timestamp: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
+const scrollPadding = { paddingRight: "max(0px, calc(1.25rem - var(--lh-scrollbar-width, 0px)))" };
+
+// Classic scrollbars consume layout width; overlay scrollbars consume none.
+// Keep both inside the existing right padding, without narrowing the cards
+// or shifting the content when a filter adds/removes the scrollbar.
+function useScrollbarPadding<T extends HTMLElement>() {
+	const ref = useRef<T | null>(null);
+	const attach = useCallback((element: T | null) => {
+		ref.current = element;
+		if (!element || typeof ResizeObserver === "undefined") return;
+		const measure = () => {
+			// Neither catalog scroller has a horizontal border.
+			const width = Math.max(0, element.offsetWidth - element.clientWidth);
+			const value = `${width}px`;
+			if (element.style.getPropertyValue("--lh-scrollbar-width") !== value) element.style.setProperty("--lh-scrollbar-width", value);
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => { observer.disconnect(); ref.current = null; };
+	}, []);
+	return [attach, ref] as const;
+}
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
 	return operation && operation.phase !== "success" && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
@@ -28,7 +51,8 @@ export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, ope
 	const detailId = useId();
 	const searchRef = useRef<HTMLInputElement>(null);
 	const selectedCardRef = useRef<HTMLButtonElement>(null);
-	const detailRef = useRef<HTMLElement>(null);
+	const [listRef] = useScrollbarPadding<HTMLDivElement>();
+	const [detailScrollRef, detailRef] = useScrollbarPadding<HTMLElement>();
 	const interactions = useInteractionLayers();
 	const completed = operation?.phase === "success" ? operation : undefined;
 	// Enable/disable is now reachable in Browse itself. Refresh the server's
@@ -67,17 +91,20 @@ export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, ope
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
 		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[760px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
-		<Button type="button" size="icon-xs" variant="ghost" aria-label="Close Browse" title="Close" className="absolute top-5 right-5 z-10 size-7 rounded-sm text-muted-foreground hover:text-foreground" onClick={onClose}><X aria-hidden="true" className="size-3.5" /></Button>
+		<div className="absolute top-5 right-5 z-10 flex items-center gap-1">
+			{selected && <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button>}
+			<Button type="button" size="icon-xs" variant="ghost" aria-label="Close Browse" title="Close" className="size-7 rounded-sm text-muted-foreground hover:text-foreground" onClick={onClose}><X aria-hidden="true" className="size-3.5" /></Button>
+		</div>
 		<div className={cn("flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="shrink-0 space-y-3 border-b border-border px-5 pt-5 pb-3">
-				<h2 id={title} className={cn("flex min-h-7 items-center text-sm uppercase tracking-widest", selected ? "pr-8 md:pr-0" : "pr-8")}>Browse community plugins</h2>
+				<h2 id={title} className={cn("flex min-h-7 items-center text-sm uppercase tracking-widest", selected ? "pr-16 md:pr-0" : "pr-8")}>Browse community plugins</h2>
 				<div className="relative">
 					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
 			</div>
-			<div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
+			<div ref={listRef} style={scrollPadding} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
 				{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
 				{!selected && <CatalogOperationStatus operation={operation} />}
 				{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
@@ -99,25 +126,22 @@ export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, ope
 				</div>
 			</div>
 		</div>
-		{selected && <section ref={detailRef} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto border-t border-border p-5 md:border-t-0">
-			<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onOpenSettings={onOpenSettings} onBack={back} />
+		{selected && <section ref={detailScrollRef} style={scrollPadding} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto border-t border-border p-5 md:border-t-0">
+			<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onOpenSettings={onOpenSettings} />
 		</section>}
 	</HostDialog>;
 }
 
-function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onOpenSettings, onBack }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void; onBack: () => void }) {
+function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void }) {
 	const { listing, release, action } = offer;
 	const source = communitySource(listing.repository);
 	const busy = operation?.phase === "pending";
 	return <>
 		<header className="space-y-3 border-b border-border pb-4">
-			<div className="flex items-start gap-2 pr-8">
-				<Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={onBack}><ArrowLeft aria-hidden="true" className="size-4" /></Button>
-				<div className="min-w-0 space-y-1">
-					<h3 className="break-words font-title text-2xl tracking-tight">{listing.name}</h3>
-					<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
-					<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : "No compatible packaged release"}</p>
-				</div>
+			<div className="space-y-1 md:pr-16">
+				<h3 className="break-words font-title text-2xl tracking-tight">{listing.name}</h3>
+				<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
+				<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : "No compatible packaged release"}</p>
 			</div>
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
 			<div className="flex flex-wrap items-center gap-3">
