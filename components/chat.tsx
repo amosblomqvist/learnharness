@@ -1351,7 +1351,10 @@ export function Chat({
 	const sendSelectionQuestion = (question: string, target: AskTarget): Promise<boolean> => {
 		const text = askMessageWithQuote(target.citation, question);
 		return new Promise<boolean>((resolve) => {
-			const accepted = () => resolve(true);
+			// Asked from a passage further up (owner, 2026-12-04): once the
+			// question is on its way, the transcript goes to the newest message,
+			// where his question and the teacher's reply appear.
+			const accepted = () => { resolve(true); void scrollContextRef.current?.scrollToBottom(); };
 			const settled = pendingRef.current ? askTeacher(text, accepted) : prepareText(text, accepted);
 			void settled.then(resolve, () => resolve(false));
 		});
