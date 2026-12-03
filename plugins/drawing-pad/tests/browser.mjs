@@ -528,6 +528,21 @@ try {
   await call("ack"); assert.equal(await ink(), 0); assert.equal(await label(), "Draw");
   group("blank sheets export only ink bounds; panning cannot invalidate a pending teaching acceptance");
 
+  await call("navigate", "focus-after-empty", "teaching", question); await open();
+  const clickTool = async label => {
+    const handle = await page.evaluateHandle(label => [...document.querySelectorAll(".drawing-pad-tools button")]
+      .find(button => (button.getAttribute("aria-label") ?? button.textContent) === label), label);
+    await handle.asElement().click();
+  };
+  const focused = () => run(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.className);
+  await stroke(); await stroke(.05); await page.focus('.drawing-pad-tools button[aria-label="Undo"]'); await page.keyboard.press("Enter");
+  assert.equal(await focused(), "Undo", "an Undo that leaves ink keeps keyboard focus on Undo");
+  await clickTool("Undo"); assert.equal(await focused(), "Drawing sheet");
+  await chord("h", true); assert.equal(await selectedTool(), "Hand"); await button("Pen");
+  await stroke(); await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
+  await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await button("Pen");
+  group("Undo/Clear keep focus while enabled and hand it to the sheet once they disable themselves, so shortcuts keep working");
+
   await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 2 });
   await call("navigate", "retina-world", "teaching", question); await open();
   assert.deepEqual(await run(() => { const c = document.querySelector(".drawing-pad-ink"), r = c.getBoundingClientRect(), b = document.querySelector(".drawing-pad-background"); return [c.width / r.width, c.height / r.height, b.naturalWidth / b.getBoundingClientRect().width]; }), [2, 2, 2]);
