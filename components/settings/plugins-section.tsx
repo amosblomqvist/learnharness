@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Settings, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
 import type { FrontendPlugin } from "@/components/plugin-manager";
+import { HostDialog } from "@/components/host-dialog";
 import { Button } from "@/components/ui/button";
 import { SettingsRow, SettingsSection, Toggle } from "./controls";
 
@@ -11,12 +12,14 @@ import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plug
 import { communitySource } from "@/src/core";
 
 export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
+export const PLUGIN_RESUME_NOTE = "Exiting restricted mode resumes any plugins you previously enabled.";
 
 export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpenSettings?: (pluginId: string) => void; origin?: "core" | "community" }) {
 	const { manager, snapshot } = usePlugins();
 	const core = origin === "core";
 	const allowed = snapshot.communityEnabled === true;
 	const modeBusy = snapshot.loading || snapshot.communityChanging || (!allowed && (snapshot.refreshing || snapshot.plugins.some(plugin => plugin.busy)));
+	const [confirming, setConfirming] = useState(false);
 	const plugins = snapshot.plugins.filter(plugin => plugin.info.origin === origin);
 	const installed = snapshot.loading ? <p role="status" className="text-xs text-muted-foreground">Loading plugins…</p>
 		: plugins.length === 0 ? <p className="text-xs text-muted-foreground">{core ? "No Core plugins available." : "No community plugins installed."}</p>
@@ -29,15 +32,16 @@ export function PluginsSection({ onOpenSettings, origin = "community" }: { onOpe
 					<PluginSettingsAction
 						label={<span className="flex items-center gap-2">{!allowed && <Shield aria-hidden="true" className="size-4 text-muted-foreground" />}Restricted mode</span>}
 						hint={allowed ? "Turn off community plugins without changing your saved choices." : "Community plugins are off."}>
-						<Button variant={allowed ? "outline" : "default"} type="button" disabled={!manager || modeBusy} onClick={() => void manager?.setCommunityEnabled(!allowed)}>
+						<Button variant={allowed ? "outline" : "default"} type="button" disabled={!manager || modeBusy} onClick={() => allowed ? void manager?.setCommunityEnabled(false) : setConfirming(true)}>
 							{allowed ? "Turn on restricted mode" : "Exit restricted mode"}
 						</Button>
 					</PluginSettingsAction>
 					{!allowed && <div className="mt-3 space-y-1 border-t border-border/60 pt-3 font-prose text-sm leading-relaxed text-muted-foreground">
 						<p>{PLUGIN_TRUST_WARNING}</p>
-						<p>Exiting restricted mode resumes any plugins you previously enabled.</p>
+						<p>{PLUGIN_RESUME_NOTE}</p>
 					</div>}
 				</div>
+				{confirming && <CommunityOptInDialog allowed={allowed} busy={!manager || modeBusy} onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); void manager?.setCommunityEnabled(true); }} />}
 				{(!allowed || snapshot.communityChanging) && snapshot.catalogOperation?.phase !== "success" && <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 			</div>
 			{allowed && !snapshot.communityChanging && <BrowseControl />}
@@ -94,6 +98,23 @@ function InstalledCommunityPlugins({ children }: { children: React.ReactNode }) 
 		<p className="font-prose text-sm text-muted-foreground">Community plugins are unreviewed and not sandboxed. Only enable plugins you trust.</p>
 		{children}
 	</div>;
+}
+
+// Leaving restricted mode is the only step that admits third-party code, so it
+// is confirmed. Turning restricted mode on stays one click. A change from
+// another window closes the dialog.
+function CommunityOptInDialog({ allowed, busy, onCancel, onConfirm }: { allowed: boolean; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+	useEffect(() => { if (allowed) onCancel(); }, [allowed, onCancel]);
+	return <HostDialog open aria-label="Exit restricted mode" onClose={() => { onCancel(); return "closed"; }}
+		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80" }}
+		frame={<div data-testid="community-opt-in-dialog" className="settings-dialog-pop mx-4 w-[32rem] max-w-[calc(100vw-2rem)] rounded-md border border-border bg-card p-5 shadow-xl" />}>
+		<h2 className="text-sm font-semibold">Exit restricted mode?</h2>
+		<p className="mt-2 font-prose text-sm text-muted-foreground">{PLUGIN_TRUST_WARNING} {PLUGIN_RESUME_NOTE}</p>
+		<div className="mt-4 flex justify-end gap-2">
+			<Button type="button" variant="ghost" size="sm" data-testid="community-opt-in-cancel" onClick={onCancel}>Cancel</Button>
+			<Button type="button" variant="outline" size="sm" data-testid="community-opt-in-confirm" disabled={busy} onClick={onConfirm}>Exit restricted mode</Button>
+		</div>
+	</HostDialog>;
 }
 
 // Off removes this subtree, including the open intent, even when the change

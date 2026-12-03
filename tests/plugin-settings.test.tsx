@@ -129,7 +129,17 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(communityEnabled, false); assert.match(page()!.textContent!, /Installing Synthetic/);
 		await act(async () => { replyToInstall(Response.json({ error: "Community plugins are off." }, { status: 409 })); });
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
-		await toggleMode(); await click(browse);
+		const optIn = '[data-testid="community-opt-in-dialog"]';
+		assert.equal(document.querySelector(optIn), null);
+		await toggleMode();
+		assert.equal(communityEnabled, false, "leaving restricted mode waits for confirmation");
+		assert.match(document.querySelector(optIn)!.textContent!, /Exit restricted mode\?.*unreviewed third-party code.*resumes any plugins you previously enabled/);
+		await click('[data-testid="community-opt-in-cancel"]');
+		assert.equal(document.querySelector(optIn), null); assert.equal(communityEnabled, false, "Cancel stays in restricted mode");
+		await toggleMode();
+		await click('[data-testid="community-opt-in-confirm"]');
+		assert.equal(communityEnabled, true); assert.equal(document.querySelector(optIn), null);
+		await click(browse);
 		assert.equal(catalogReads, 2);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });
