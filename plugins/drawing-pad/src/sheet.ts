@@ -83,8 +83,11 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`; zoomLabel.hidden = false;
     clearTimeout(zoomTimer); zoomTimer = setTimeout(() => { zoomLabel.hidden = true; }, 1000);
   };
-  const undo = toolButton("Undo", undoHistory, UNDO);
-  const clear = toolButton("Clear", () => { if (pointerId === undefined && state.draft) commitHistory([]); });
+  // Undo and Clear disable themselves once the sheet is empty, which drops their
+  // focus; move it to the sheet then so its shortcuts still work.
+  const refocus = (action: () => void) => () => { action(); if (!canUndo()) viewport.focus({ preventScroll: true }); };
+  const undo = toolButton("Undo", refocus(undoHistory), UNDO);
+  const clear = toolButton("Clear", refocus(() => { if (pointerId === undefined && state.draft) commitHistory([]); }));
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled">) => {
     const last = sent.get(handle);
