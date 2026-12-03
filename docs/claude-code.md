@@ -2,16 +2,30 @@
 
 LearnHarness can use an externally installed **Claude Code CLI** as a model provider. This is separate from the Anthropic API and built-in subscription connections. The CLI owns authentication, routing, model access, and billing; LearnHarness does **not** guarantee subscription-only use.
 
+This is also the only way LearnHarness uses a **Claude subscription** (Pro, Max, Team, Enterprise). Anthropic does not permit third-party apps to offer Claude.ai login or to collect, store, or relay Claude.ai credentials ([Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)), so there is no built-in Claude subscription connection. Sign-in always completes in the unmodified Claude Code CLI.
+
 ## Set up
 
-1. [Install and authenticate Claude Code](https://code.claude.com/docs/en/setup) outside LearnHarness, on **the machine running the LearnHarness server**, under its OS user. No always-running CLI process is needed.
+1. [Install Claude Code](https://code.claude.com/docs/en/setup) on **the machine running the LearnHarness server**, under its OS user. No always-running CLI process is needed.
 2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. Desktop launch environments may differ from terminals.
-3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation status.
-4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
+3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation and sign-in status.
+4. Sign in with your Claude account: **Sign in with Claude** in the desktop app, or `claude auth login` in a terminal (see [Sign-in](#sign-in)).
+5. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
 
-The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
+The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The version check runs only `--version`, not authentication or inference. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
-Install, update, sign in, and change CLI accounts externally. LearnHarness has no CLI account-status or reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
+Install and update the CLI externally. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
+
+## Sign-in
+
+Once the CLI meets the minimum version, Settings shows how it is signed in, read from `claude auth status --json`: the plan and account email for a Claude subscription login, or a warning when it uses an API key, a cloud provider, or an environment access token instead. Those other methods keep working; the warning only says who bills them. Only the sign-in state, method, plan, and email reach the browser—never tokens, paths, or organization IDs.
+
+In the **desktop app**:
+
+- **Sign in with Claude** runs `claude auth login --claudeai`. The CLI opens your browser to claude.ai and finishes through its own localhost callback; its tokens stay in Claude Code's own storage. LearnHarness does not show or log the authorization URL and never relays a pasted code, so if the browser does not open or the callback fails, **Cancel** and run `claude auth login` in a terminal. There is no time limit; the attempt runs until it finishes, fails, or is cancelled.
+- **Sign out** runs `claude auth logout` after a confirmation. It signs the CLI out on the whole machine, including Claude Code in your terminal. It cannot remove credentials that come from environment variables.
+
+In **web/dev mode** the buttons are absent and the sign-in endpoint refuses changes, because the CLI and the browser it opens belong to the server's machine, which other visitors may share. Run `claude auth login` or `claude auth logout` in a terminal there.
 
 ## What goes through the CLI
 
@@ -49,13 +63,16 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 | --- | --- |
 | Model absent/unavailable | Enable opt-in; check executable discovery under the server's OS user/environment. |
 | Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. The bounded version probe times out after five seconds. |
-| Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
+| Not signed in, or sign-in status could not be checked | Sign in with **Sign in with Claude** (desktop) or `claude auth login`; compare with `claude auth status` in a terminal under the server's OS user. |
+| Sign-in didn't finish | The browser callback failed or the CLI exited. Run `claude auth login` in a terminal, then **Check again**. |
+| Signed in but billed outside your plan | The warning names the method. Check `claude auth status` and the server's launch environment (for example `ANTHROPIC_API_KEY` or a third-party provider setting) outside LearnHarness. |
+| Meets minimum but requests fail | Check routing, model access, and quota externally. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
 | Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
 | No context maximum/dollar estimate | Missing budget metadata or CLI-controlled billing—not zero usage. |
 
 ## Maintainer entry points
 
-[`src/agent/claude-code/`](../src/agent/claude-code/) contains discovery/launch, stream adaptation, MCP admission, reuse, replay, and context-window probing. The engine is registered in [`models.ts`](../src/agent/models.ts); credential provenance is in [`auth-env.ts`](../src/core/auth-env.ts). Settings status is exposed by [`server/claude-code.ts`](../src/server/claude-code.ts).
+[`src/agent/claude-code/`](../src/agent/claude-code/) contains discovery/launch, stream adaptation, MCP admission, reuse, replay, and context-window probing; [`auth.ts`](../src/agent/claude-code/auth.ts) runs the `claude auth` status/login/logout commands. The engine is registered in [`models.ts`](../src/agent/models.ts); credential provenance is in [`auth-env.ts`](../src/core/auth-env.ts). Settings installation and sign-in status are exposed by [`server/claude-code.ts`](../src/server/claude-code.ts) (`/api/claude-code` and `/api/claude-code/auth`).
 
 The `tests/claude-code-*.test.*` suites use synthetic CLI processes and MCP requests. They cover adapter contracts, not live account eligibility, provider approval, billing, or lesson quality.
