@@ -6,7 +6,7 @@ This is a maintainer reference. For installation and normal use, start with [Get
 
 | Platform | Release runner | Packages | In-app update |
 | --- | --- | --- | --- |
-| macOS, Apple Silicon | `macos-26` arm64 | Signed/notarized DMG + ZIP | ZIP through Squirrel.Mac |
+| macOS, Apple Silicon | `macos-26` arm64 | DMG + ZIP, unsigned in this fork (see [Signing secrets](#signing-secrets)) | None: the app reports a newer version and links to GitHub Releases |
 | Windows, x64 | `windows-2025` | Unsigned per-user NSIS installer | NSIS |
 | Linux, x64 | `ubuntu-24.04` | AppImage + `.deb` | AppImage replacement; `.deb` through dpkg/apt, with elevation if needed |
 
@@ -69,7 +69,7 @@ npx electron-builder --linux --x64 --publish never # Linux
 [Desktop release](../.github/workflows/release.yml) has two modes:
 
 - **Manual dispatch:** unsigned rehearsal installers retained as workflow artifacts for seven days. No signing secrets, release creation, or publication. macOS notarization is skipped; these are not production installers.
-- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS must sign/notarize. **The workflow never publishes the draft.**
+- **Matching `v<package.json version>` tag:** gates, one shared draft-preparation job, three OS packaging/upload jobs, then read-only draft verification. Published/ambiguous existing releases fail preparation; same-ref runs serialize rather than cancelling uploads. macOS is signed and notarized only when the Apple secrets are configured; otherwise the job warns and builds unsigned. **The workflow never publishes the draft.**
 
 ### Draft verification
 
@@ -92,7 +92,7 @@ The verification job needs `contents: write` to list private drafts but performs
 
 ### Signing secrets
 
-Repository Actions secrets:
+This fork has no Apple Developer account, so its published macOS builds are **unsigned and not notarized**. The repository Actions secrets below are needed only to produce signed builds:
 
 | Secret | Purpose |
 | --- | --- |
@@ -107,7 +107,7 @@ The workflow maps the certificate to `CSC_LINK`/`CSC_KEY_PASSWORD`; signing cred
 ## Release runbook
 
 1. Agree scope/version and complete relevant gates and human functional acceptance. Use manual dispatch if rehearsal installers are useful; unsigned rehearsal does not prove macOS signing.
-2. Update package/lockfile versions, check the intended source on main, and push the authorized matching tag. Verify signing secrets before production macOS packaging.
+2. Update package/lockfile versions, check the intended source on main, and push the authorized matching tag. Without signing secrets the macOS packages are unsigned.
 3. Wait for **all OS jobs and Verify draft release**. Inspect the single draft's tag, notes, 11 assets, and feeds. Diagnose failures before retrying. Re-upload replaces same-named assets; stale extras still fail. Deleting assets/releases is a mutation, not verification.
 4. If editing draft metadata, include canonical **`tag_name: "v<version>"` in every metadata PATCH**, even for title/body changes; omission has reset tags before. Re-read tag, draft status, and assets afterward. A tag correction does not authorize deleting/recreating a release.
 5. The owner checks the packaged build as needed and explicitly publishes the complete draft. Confirm public installers/feeds and website links; use a prior installed version for real update-path checks.
@@ -116,7 +116,7 @@ Shell, native-module, packaging/updater, or Electron changes warrant focused pla
 
 ## Updates and website notification
 
-Packaged apps check at startup and every 24 hours by default, download automatically, and install on quit or Restart. **Settings → General** provides release notes, manual checks, status, and Automatic updates. Disabling automatic checks does not cancel downloads/staged installs; manual checks still download updates. Dev builds disable the updater. Errors go to `userData/logs/main.log`; `LH_UPDATE_FEED` is a test-only generic-feed override.
+Packaged apps check at startup and every 24 hours by default. Windows and Linux download automatically and install on quit or Restart. macOS builds are unsigned and cannot self-update: the app only reports the newer version and links to [GitHub Releases](https://github.com/MrJoelao/learnharness/releases). **Settings → General** provides release notes, manual checks, status, and Automatic updates. Disabling automatic checks does not cancel downloads/staged installs; manual checks still download updates on Windows and Linux. Dev builds disable the updater. Errors go to `userData/logs/main.log`; `LH_UPDATE_FEED` is a test-only generic-feed override.
 
 Sources: [`electron/main.cjs`](../electron/main.cjs), [`preload.cjs`](../electron/preload.cjs), [`update-settings.tsx`](../components/settings/update-settings.tsx).
 

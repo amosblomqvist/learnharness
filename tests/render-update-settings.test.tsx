@@ -11,7 +11,7 @@ import { InteractionLayersProvider } from "../components/interaction-layers.tsx"
 import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { UpdateSettings, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, type UpdateState } from "../components/settings/update-settings.tsx";
+import { UpdateSettings, updateStatusText, MANUAL_UPDATE_HINT, AUTO_UPDATE_HINT, MAC_UPDATE_HINT, MAC_AUTO_UPDATE_HINT, RELEASES_URL, type UpdateState } from "../components/settings/update-settings.tsx";
 import UpdateBanner from "../components/update-banner.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import nextConfig from "../next.config.ts";
@@ -230,6 +230,24 @@ describe("General update rows", () => {
 		await act(async () => { snapshot.reject(new Error("sensitive error")); });
 		assert.equal(q(host, "update-status")!.textContent, "Couldn’t check for updates. Try again later.");
 		assert.ok(!host.textContent!.includes("sensitive"));
+	});
+});
+
+describe("macOS manual download", () => {
+	it("links to the releases page from Settings and the banner, with no Restart or download claim", async () => {
+		const b = bridge(); window.lh!.platform = "darwin";
+		const host = await mount(<><UpdateSettings {...props} /><UpdateBanner /></>);
+		assert.ok(host.textContent!.includes(MAC_UPDATE_HINT)); assert.ok(host.textContent!.includes(MAC_AUTO_UPDATE_HINT));
+		assert.ok(!host.textContent!.includes(MANUAL_UPDATE_HINT));
+		await b.push(state({ status: "available", version: "0.3.8", revision: 1 }));
+		assert.equal(q(host, "update-status")!.textContent, "Version 0.3.8 is available. Download it from GitHub Releases.");
+		assert.equal(q(host, "update-restart"), null); assert.equal(q(host, "update-check"), null);
+		for (const link of [q(host, "update-download"), q(host, "update-banner")!.querySelector("a")]) {
+			assert.equal(link!.getAttribute("href"), RELEASES_URL);
+			assert.equal(link!.getAttribute("target"), "_blank");
+		}
+		assert.ok(!host.textContent!.includes("Restart"));
+		assert.equal(b.calls.install, 0);
 	});
 });
 

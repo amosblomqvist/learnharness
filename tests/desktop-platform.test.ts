@@ -283,6 +283,11 @@ describe("desktop packaging policy", () => {
 		await validateConfiguration(config, { isEnabled: false });
 	});
 
+	it("explains the macOS microphone and local network prompts", () => {
+		assert.match(config.mac.extendInfo.NSMicrophoneUsageDescription, /microphone/);
+		assert.match(config.mac.extendInfo.NSLocalNetworkUsageDescription, /SSH servers, Docker, and model servers/);
+	});
+
 	it("ships Mac arm64, Windows NSIS x64, and both Linux x64 channels", () => {
 		assert.deepEqual(config.mac.target, [
 			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },

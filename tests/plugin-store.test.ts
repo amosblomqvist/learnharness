@@ -11,11 +11,14 @@ import {
 	createPluginStoreService,
 	fetchWithRedirectGuard,
 	isSafeRelativePath,
+	killProcessTree,
 	parseStoreRegistry,
+	renameWithRetry,
 	resolveRegistrySource,
 	type PluginStoreHost,
 } from "../src/server/plugin-store.ts";
 import type { PluginInfo } from "../src/core/plugins.ts";
+import { authEnvRecord } from "../src/core/auth-env.ts";
 import { GET as storeGetRoute } from "../app/api/plugins/store/route.ts";
 import { POST as storeInstallPostRoute } from "../app/api/plugins/store/install/route.ts";
 
@@ -626,6 +629,151 @@ describe("plugin store service: catalog, cache, readme, install & update", () =>
 		} finally {
 			fixture.cleanup();
 		}
+	});
+});
+
+describe("default plugin build (real npm)", { skip: process.platform === "win32" }, () => {
+	/** A source-only plugin whose build script records the environment it received. */
+	function sourceTarball(): Buffer {
+		const build = `const fs = require("node:fs");
+fs.mkdirSync("dist");
+fs.writeFileSync("dist/manifest.json", JSON.stringify({ apiVersion: 1, id: "sample-plugin", name: "Sample", version: "1.0.0", minAppVersion: "0.7.0", main: "main.js" }));
+fs.writeFileSync("dist/main.js", "export function activate() {}");
+fs.writeFileSync("dist/env.json", JSON.stringify(process.env));`;
+		return createTarBuffer([
+			{ name: "repo-main/plugins/sample-plugin/package.json", content: JSON.stringify({ name: "sample-plugin", version: "1.0.0", scripts: { build: "node build.cjs" } }) },
+			{ name: "repo-main/plugins/sample-plugin/build.cjs", content: build },
+		]);
+	}
+
+	function service() {
+		const pluginsDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-store-npm-"));
+		const tar = sourceTarball();
+		const store = createPluginStoreService({
+			getHost: async () => ({ list: () => [], conflicts: () => [], refresh: async () => {}, setEnabled: async () => {} }),
+			getRepositories: () => [{ id: "default", url: "https://github.com/MrJoelao/learnharness-plugins", enabled: true }],
+			pluginsDirectory: pluginsDir,
+			appVersion: "0.7.1",
+			lookupFn: publicLookup,
+			fetchFn: async (input) => String(input).endsWith("/registry.json")
+				? new Response(JSON.stringify({ plugins: [{ id: "sample-plugin", name: "Sample", version: "1.0.0", minAppVersion: "0.7.0", path: "plugins/sample-plugin" }] }))
+				: new Response(new Uint8Array(tar)),
+		});
+		const install = () => store.installStorePlugin({ sourceUrl: "https://github.com/MrJoelao/learnharness-plugins", pluginId: "sample-plugin" });
+		return { pluginsDir, install, cleanup: () => fs.rmSync(pluginsDir, { recursive: true, force: true }) };
+	}
+
+	async function withEnv(values: Record<string, string>, run: () => Promise<void>) {
+		const before = new Map(Object.keys(values).map((name) => [name, process.env[name]]));
+		Object.assign(process.env, values);
+		try {
+			await run();
+		} finally {
+			for (const [name, value] of before) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+		}
+	}
+
+	it("builds without LearnHarness keys or server settings, keeping the user's environment", async () => {
+		const { fillGap } = authEnvRecord();
+		const fixture = service();
+		const hidden = {
+			LH_FIXTURE_STORED_KEY: "x", FIXTURE_API_KEY: "stored-secret", LH_DESKTOP_API_SECRET: "x", NODE_ENV: "production",
+			PORT: "1234", HOSTNAME: "127.0.0.1", ELECTRON_RUN_AS_NODE: "1", __NEXT_PRIVATE_FIXTURE: "x",
+		};
+		const kept = { npm_config_fixture: "yes", HTTPS_PROXY: "http://proxy.invalid:8080" };
+		fillGap.add("FIXTURE_API_KEY");
+		try {
+			await withEnv({ ...hidden, ...kept }, async () => {
+				await fixture.install();
+			});
+			const env = JSON.parse(fs.readFileSync(path.join(fixture.pluginsDir, "sample-plugin/dist/env.json"), "utf8"));
+			// npm sets some of these itself; ours must not reach it.
+			for (const [name, value] of Object.entries(hidden)) assert.notEqual(env[name], value, name);
+			for (const [name, value] of Object.entries(kept)) assert.equal(env[name], value, name);
+			assert.ok(env.PATH && env.HOME);
+		} finally {
+			fillGap.delete("FIXTURE_API_KEY");
+			fixture.cleanup();
+		}
+	});
+
+	it("says Node.js and npm are required when npm is not in PATH", async () => {
+		const fixture = service();
+		const bin = path.join(fixture.pluginsDir, "bin");
+		fs.mkdirSync(bin);
+		// The archive step needs tar (and gzip); npm must stay missing.
+		for (const tool of ["tar", "gzip"]) {
+			fs.symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), path.join(bin, tool));
+		}
+		try {
+			await withEnv({ PATH: bin }, async () => {
+				await assert.rejects(fixture.install, /Node\.js and npm are required to install plugins, but npm was not found in PATH/);
+			});
+		} finally {
+			fixture.cleanup();
+		}
+	});
+});
+
+describe("Windows install helpers", () => {
+	const locked = () => Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+
+	it("waits without blocking and retries a briefly locked rename", async () => {
+		const waits: number[] = [];
+		let attempts = 0;
+		await renameWithRetry("a", "b", {
+			platform: "win32",
+			rename: () => {
+				if (++attempts < 3) throw locked();
+			},
+			wait: async (ms) => void waits.push(ms),
+		});
+		assert.equal(attempts, 3);
+		assert.deepEqual(waits, [50, 100]);
+	});
+
+	it("tells the user to restart when files stay locked", async () => {
+		let attempts = 0;
+		await assert.rejects(
+			renameWithRetry("a", "b", {
+				platform: "win32",
+				rename: () => {
+					attempts++;
+					throw locked();
+				},
+				wait: async () => {},
+			}),
+			(error: unknown) => error instanceof PluginStoreError && error.status === 409 && /Restart LearnHarness/.test(error.message),
+		);
+		assert.equal(attempts, 10);
+	});
+
+	it("does not retry or rewrite errors off Windows", async () => {
+		const error = locked();
+		await assert.rejects(
+			renameWithRetry("a", "b", { platform: "linux", rename: () => { throw error; }, wait: async () => assert.fail("waited") }),
+			(thrown) => thrown === error,
+		);
+	});
+
+	it("bounds taskkill to 5s and falls back to killing the child", async () => {
+		const signals: unknown[] = [];
+		let timeout: number | undefined;
+		await killProcessTree(
+			{ pid: 1234, kill: (signal) => (signals.push(signal), true) },
+			{
+				platform: "win32",
+				run: async (_file, _args, options) => {
+					timeout = options.timeout;
+					throw new Error("timed out");
+				},
+			},
+		);
+		assert.equal(timeout, 5000);
+		assert.deepEqual(signals, ["SIGKILL"]);
 	});
 });
 

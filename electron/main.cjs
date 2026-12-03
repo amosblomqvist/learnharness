@@ -32,6 +32,7 @@ const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cj
 const { attachSubscriptionChild, subscriptionControl } = require("./subscription-ipc.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
 const { openWebSubscriptionBrowser } = require("./web-subscription-browser.cjs");
+const { applyShellPath } = require("./shell-path.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -144,6 +145,10 @@ if (process.argv.includes("--browser-service")) {
 }
 
 let serverProcess = null;
+let stoppingServer = null; // signalled, not yet exited
+let restartToInstall = false;
+let quitting = false; // every window has closed for good: open no new one
+const SERVER_EXIT_TIMEOUT_MS = 5000;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -278,6 +283,7 @@ function killServer() {
 	if (!serverProcess) return;
 	const child = serverProcess;
 	serverProcess = null;
+	stoppingServer = child;
 	child.kill("SIGTERM");
 	setTimeout(() => {
 		try {
@@ -286,6 +292,37 @@ function killServer() {
 			/* already gone */
 		}
 	}, 3000);
+}
+
+/** will-quit: every window has closed, so nothing can cancel the quit any
+ *  more. (before-quit runs while a page may still refuse to unload, and the
+ *  server must survive that.) Hold the exit until the child is gone: the
+ *  SIGKILL timer dies with this process, and an orphan would keep running. */
+function onWillQuit(event) {
+	quitting = true;
+	killServer();
+	const child = stoppingServer;
+	const running = child?.exitCode === null && child.signalCode === null;
+	const install = restartToInstall;
+	restartToInstall = false;
+	if (!running && !install) return;
+	event.preventDefault();
+	let finished = false;
+	let fallback;
+	const finish = () => {
+		if (finished) return;
+		finished = true;
+		clearTimeout(fallback);
+		stoppingServer = null;
+		// quitAndInstall quits by itself; quit() also covers a failed install,
+		// which would otherwise leave a windowless app without a server.
+		if (install) autoUpdater?.quitAndInstall();
+		setImmediate(() => app.quit());
+	};
+	if (!running) return finish();
+	child.once("exit", finish);
+	// A child that never reports its exit must not keep the app from quitting.
+	fallback = setTimeout(finish, SERVER_EXIT_TIMEOUT_MS);
 }
 
 /** Links leaving the app window may open only in a browser or mail client:
@@ -409,12 +446,29 @@ function createWindow(url) {
 		win.webContents.send("lh:zoom", win.webContents.getZoomFactor());
 	});
 	win.webContents.on("before-input-event", (event, input) => {
-		if (input.type !== "keyDown" || !(input.meta || input.control)) return;
+		// macOS: Cmd only, so Ctrl+-, Ctrl+= and Ctrl+0 reach terminals.
+		const modifier = process.platform === "darwin" ? input.meta : input.meta || input.control;
+		if (input.type !== "keyDown" || !modifier) return;
 		if (input.key === "=" || input.key === "+") zoomStep(win, +1);
 		else if (input.key === "-") zoomStep(win, -1);
 		else if (input.key === "0") applyZoom(win, 1);
 		else return;
 		event.preventDefault();
+	});
+
+	// A page's beforeunload refused to close or reload. Electron cancels
+	// silently unless asked; preventDefault here means "unload anyway".
+	win.webContents.on("will-prevent-unload", (event) => {
+		const choice = dialog.showMessageBoxSync(win, {
+			type: "question",
+			buttons: ["Leave", "Stay"],
+			defaultId: 1,
+			cancelId: 1,
+			message: "Leave with unsaved changes?",
+			detail: "Changes you have not saved will be lost.",
+		});
+		if (choice === 0) event.preventDefault();
+		else restartToInstall = false;
 	});
 
 	win.once("ready-to-show", () => win.show());
@@ -442,9 +496,10 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  * banner; checks at startup + every 24h) ─────────────────────────────────
  *
  * Feed: GitHub Releases (electron-builder.yml publish → app-update.yml,
- * baked + signed into the bundle). macOS needs the app signed (it is —
- * Developer ID) and updates ride the zip target (Squirrel.Mac); blockmaps
- * give differential downloads for free. Windows uses NSIS; Linux uses
+ * baked into the bundle). macOS builds are unsigned, and Squirrel.Mac only
+ * installs signed updates: there the shell just checks and reports
+ * "available", and the user downloads from GitHub Releases. Blockmaps give
+ * differential downloads for free. Windows uses NSIS; Linux uses
  * AppImage or DebUpdater (6.8.9 supports deb; installation can request
  * administrator permission via the package manager — owner 2026-10-11).
  *
@@ -459,12 +514,10 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  *    latest-mac.yml + zip + blockmap from any localhost HTTP dir and
  *    watch a real installed copy find/download/restart). Test-only seam.
  *
- * Install path: the downloaded update applies on quit (autoInstallOnAppQuit
- * — Squirrel.Mac stages natively and swaps on relaunch). The renderer
- * banner asks for an immediate restart via "lh:update-install"; we kill
- * the child server FIRST — deterministic ordering: the server lives
- * inside the .app bundle Squirrel is about to replace (extraResources),
- * and before-quit alone would race the swap. */
+ * Install path (Windows/Linux): the downloaded update applies on quit
+ * (autoInstallOnAppQuit). The renderer banner asks for an immediate
+ * restart via "lh:update-install": we quit normally, so unsaved pages can still refuse, and install from will-quit
+ * once the child server (it runs from the files being replaced) has exited. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
 // Observational only: this snapshot NEVER gates a check, download or install.
@@ -473,8 +526,8 @@ let updateState = { status: "idle", version: null, revision: 0 };
 
 function reportUpdateStatus(status, version = null) {
 	try {
-		// A later check/error must not hide an update already staged for quit.
-		if (updateState.status === "downloaded" && status !== "downloaded") return;
+		// A later check/error must not hide an update the user can already act on.
+		if (["downloaded", "available"].includes(updateState.status) && status !== updateState.status) return;
 		updateState = { status, version: typeof version === "string" ? version : null, revision: updateState.revision + 1 };
 		for (const win of BrowserWindow.getAllWindows()) {
 			try {
@@ -522,13 +575,9 @@ function checkForUpdates({ manual = false } = {}) {
 }
 
 function installUpdateNow() {
-	// Kill the server BEFORE the quit-and-install (see block comment).
-	try {
-		killServer();
-	} catch {
-		/* already dead */
-	}
-	autoUpdater?.quitAndInstall();
+	if (process.platform === "darwin") return; // nothing is ever staged there
+	restartToInstall = true;
+	app.quit();
 }
 
 function setupAutoUpdater() {
@@ -549,8 +598,10 @@ function setupAutoUpdater() {
 		autoUpdater.setFeedURL({ provider: "generic", url: feed });
 		log(`auto-update: LH_UPDATE_FEED override → ${feed}`);
 	}
-	autoUpdater.autoDownload = true;
-	autoUpdater.autoInstallOnAppQuit = true;
+	// Unsigned macOS builds cannot install updates: never download or stage one.
+	const canInstall = process.platform !== "darwin";
+	autoUpdater.autoDownload = canInstall;
+	autoUpdater.autoInstallOnAppQuit = canInstall;
 	// Route every updater log line through the shell's own log (userData/
 	// logs/main.log) — feed failures must be diagnosable after the fact.
 	autoUpdater.logger = {
@@ -560,7 +611,7 @@ function setupAutoUpdater() {
 		error: (m) => log(`updater error: ${m}`),
 	};
 	autoUpdater.on("checking-for-update", () => reportUpdateStatus("checking"));
-	autoUpdater.on("update-available", (info) => reportUpdateStatus("downloading", info?.version));
+	autoUpdater.on("update-available", (info) => reportUpdateStatus(canInstall ? "downloading" : "available", info?.version));
 	autoUpdater.on("update-not-available", () => reportUpdateStatus("up-to-date"));
 	autoUpdater.on("update-downloaded", (info) => {
 		log(`update downloaded: ${info?.version} — banner shown`);
@@ -593,6 +644,7 @@ function checkForUpdatesFromMenu() {
 }
 
 function zoomStep(win, dir) {
+	if (!win) return; // menu shortcuts still fire with every window closed
 	const current = win.webContents.getZoomFactor();
 	const next =
 		dir > 0
@@ -602,6 +654,7 @@ function zoomStep(win, dir) {
 }
 
 function applyZoom(win, factor) {
+	if (!win) return;
 	factor = Math.min(2, Math.max(0.75, factor)); // ladder clamps; ⌘0 = 1
 	win.webContents.setZoomFactor(factor);
 	win.webContents.send("lh:zoom", factor);
@@ -624,6 +677,8 @@ function installMenu() {
 				{ role: "quit" },
 			],
 		},
+		// Cmd+W. Elsewhere the Window menu below already carries Close.
+		...(process.platform === "darwin" ? [{ label: "File", submenu: [{ role: "close" }] }] : []),
 		{ label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
 		{
 			label: "View",
@@ -668,7 +723,7 @@ async function main() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("will-quit", onWillQuit);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
@@ -724,6 +779,8 @@ async function main() {
 			},
 		});
 		await subscriptions.ready;
+		// Before the spawn: the child inherits PATH (plugin installs run npm).
+		await applyShellPath({ log });
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
@@ -826,7 +883,7 @@ async function main() {
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
 	});
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	reopenWindow = () => { if (quitting) return; chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
