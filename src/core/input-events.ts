@@ -335,7 +335,7 @@ export function inputAppends(
 			}
 			const anchor = skipProbingAnchorId(record.messages);
 			if (!anchor || anchor !== input.lastMessageId) {
-				throw new ChatInputError("The session changed. Refresh before skipping probing.");
+				throw new ChatInputError("The session changed before probing was skipped.");
 			}
 			const skips = questionCallsOf(record.messages)
 				.filter((call) => call.status === "answerable" || call.status === "malformed")

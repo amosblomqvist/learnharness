@@ -1789,21 +1789,30 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 			return createTeacherAgent(undefined, { engine, messages: opts.messages });
 		};
 
-		// Turn 1: prober poses q1; learner answers q1; prober poses q2.
+		// Turn 1: prober poses q1; Window 1 captures anchor on q1.
 		await drainTurn(post(chat.id, { type: "text", text: "Teach me TCP." }), factory);
+		const anchorWindow1 = skipProbingAnchorId(chatStore.getChat(chat.id)!.messages)!;
+		assert.ok(anchorWindow1);
+
+		// Window 2 answers q1; prober advances the session to q2.
 		const q1Answer = gradedAnswer(QUIZ_INPUT, ["Mercury"]);
 		await drainTurn(post(chat.id, { type: "answer", toolCallId: "q1", answer: q1Answer }), factory);
 
 		const beforeSkip = chatStore.getChat(chat.id)!.messages;
-		const anchor = skipProbingAnchorId(beforeSkip)!;
-		assert.ok(anchor);
+		const anchorWindow2 = skipProbingAnchorId(beforeSkip)!;
+		assert.ok(anchorWindow2);
+		assert.notEqual(anchorWindow1, anchorWindow2);
 
-		// Stale lastMessageId is refused cleanly.
-		const staleRes = await handleChatRequest(post(chat.id, { type: "skip-probing", lastMessageId: "stale_id" }), factory);
+		// Two-window race: Window 1 confirms with its captured q1 anchor -> refused cleanly without touching q2.
+		const staleRes = await handleChatRequest(post(chat.id, { type: "skip-probing", lastMessageId: anchorWindow1 }), factory);
 		assert.equal(staleRes.status, 400);
+		assert.deepEqual(roles, [false, false], "stale skip must not construct the teacher");
+		assert.deepEqual(chatStore.getChat(chat.id)!.messages, beforeSkip, "stale skip leaves q2 and transcript untouched");
+		assert.equal(danglingQuestionOf(chatStore.getChat(chat.id)!.messages)?.toolCallId, "q2");
+		assert.equal(phaseAt3Lh(chatStore.getChat(chat.id)!.messages), "probe");
 
-		// Valid mid-probe skip dismisses q2 ungraded and constructs teacher in the same turn.
-		await drainTurn(post(chat.id, { type: "skip-probing", lastMessageId: anchor }), factory);
+		// Valid mid-probe skip with q2's current anchor dismisses q2 ungraded and constructs teacher in the same turn.
+		await drainTurn(post(chat.id, { type: "skip-probing", lastMessageId: anchorWindow2 }), factory);
 		const afterSkip = chatStore.getChat(chat.id)!.messages;
 		assert.deepEqual(roles, [false, false, true], "prober on turns 1-2, teacher on skip turn");
 		assert.deepEqual(afterSkip.slice(0, beforeSkip.length), beforeSkip, "prior transcript and q1 answer stay intact");
@@ -1929,6 +1938,16 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 			timestamp: Date.now(),
 		};
 		chatStore.saveMessages(malChat.id, [u1, aMal, cmpTail]);
+		chatStore.updateSideChats(malChat.id, () => [{
+			id: "side_skip_1",
+			anchor: { messageId: aMal.id, partId: `${aMal.id}-t0`, blockIndex: 0, blockText: "Broken" },
+			open: false,
+			createdAt: "2026-12-03T00:00:00Z",
+			messages: [
+				{ id: "sq_u1", role: "user", text: "Quick side question", at: "2026-12-03T00:00:00Z" },
+				{ id: "sq_a1", role: "assistant", text: "Quick side answer", at: "2026-12-03T00:00:01Z" },
+			],
+		}]);
 		assert.equal(malformedQuestionsOf(chatStore.getChat(malChat.id)!.messages).length, 1);
 		const anchorMal = skipProbingAnchorId(chatStore.getChat(malChat.id)!.messages);
 		assert.equal(anchorMal, "a_mal", "anchor skips trailing compaction marker");
@@ -1941,7 +1960,7 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 		const malRoles: boolean[] = [];
 		const failFactory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) => {
 			malRoles.push(opts.teaching);
-			return createTeacherAgent(undefined, { engine: failThenRecover, messages: opts.messages });
+			return createTeacherAgent(undefined, { ...opts, engine: failThenRecover });
 		};
 		await drainTurn(post(malChat.id, { type: "skip-probing", lastMessageId: anchorMal! }), failFactory);
 		const failedRec = chatStore.getChat(malChat.id)!.messages;
@@ -1951,22 +1970,51 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 		const recoveredRec = chatStore.getChat(malChat.id)!.messages;
 		assert.deepEqual(malRoles, [true, true], "both skip turn and retry build the teacher");
 		assert.equal(endsInFailedTurn(recoveredRec), false);
+		const dismissedIdx = recoveredRec.findIndex((m) => m.role === "toolResult" && (m as { toolCallId?: string }).toolCallId === "q_mal");
+		const probeSkippedIdx = recoveredRec.findIndex((m) => m.role === "custom" && (m as { customType?: string }).customType === "probe-skipped");
+		const sideIdx = recoveredRec.findIndex((m) => m.role === "custom" && (m as { customType?: string }).customType === "side-question");
+		assert.ok(dismissedIdx > 0 && probeSkippedIdx > dismissedIdx && sideIdx > probeSkippedIdx, "side-question lands after dismissed toolResult and probe-skipped");
 
-		// 5. Pending plugin question blocks skip-probing with 400
+		// 5. Pending plugin question blocks skip-probing with 400 (valid persisted snapshot)
 		const pluginLocked = createConfiguredChat("Plugin lock blocks skip");
 		createdChats.push(pluginLocked.id);
 		const aPlugin = {
-			...fauxAssistantMessage([fauxToolCall("listening_quiz", { q: "listen" }, { id: "pq_1" })], { stopReason: "toolUse" }),
+			...fauxAssistantMessage([fauxToolCall("listening_quiz", { question: "Listen", payload: {} }, { id: "pq_1" })], { stopReason: "toolUse" }),
 			id: "a_pq",
 			lhQuestions: {
-				0: { status: "posed", snapshot: { pluginId: "listening", typeId: "listen", version: 1, questionId: "pq_1", variant: "probe", input: { q: "listen" }, occurrence: { messageId: "a_pq", contentIndex: 0, toolCallId: "pq_1", toolName: "listening_quiz" } } },
+				"0": {
+					protocolVersion: 2,
+					requiresGrading: true,
+					pluginId: "listening",
+					typeId: "listen",
+					label: "Listen",
+					variant: "probe",
+					questionId: "pq_1",
+					contractVersion: 1,
+					occurrence: { messageId: "a_pq", contentIndex: 0, toolCallId: "pq_1", toolName: "listening_quiz" },
+					input: { question: "Listen", payload: {} },
+					questionSchema: { type: "object" },
+					answerSchema: { type: "string" },
+					showThinking: true,
+					requiresAnswerRefinement: false,
+				},
 			},
 		} as unknown as LhMessage;
 		chatStore.saveMessages(pluginLocked.id, [newUserMessage("Teach me French"), aPlugin]);
 		const lockRes = await handleChatRequest(post(pluginLocked.id, { type: "skip-probing", lastMessageId: "a_pq" }), noOpenFactory);
 		assert.equal(lockRes.status, 400);
+		assert.match(await lockRes.text(), /plugin question/i);
 
-		// 6. escAbortTarget returns null while skipProbeConfirm (abortAsk:true) is open
+		// 6. graph-context-only record without a learner message cannot mid-probe skip; pre-validation returns 400 before BYOK/compaction
+		const goalless = chatStore.createChat("Goalless graph-context chat");
+		createdChats.push(goalless.id);
+		const gcOnly = newGraphContextMessage([{ id: "n_only", name: "TCP", statement: "Reliable transport." }], []);
+		chatStore.saveMessages(goalless.id, [gcOnly]);
+		assert.equal(skipProbingAnchorId(chatStore.getChat(goalless.id)!.messages), null);
+		const goallessRes = await handleChatRequest(post(goalless.id, { type: "skip-probing", lastMessageId: gcOnly.id }), noOpenFactory);
+		assert.equal(goallessRes.status, 400, "pre-validation refuses goalless skip with 400 even before model/compaction gates");
+
+		// 7. escAbortTarget returns null while skipProbeConfirm (abortAsk:true) is open
 		assert.equal(
 			escAbortTarget({ abortAsk: true, mermaidFocus: false, planOpen: false, setupOpen: false, pending: true, problem: false, busy: true }),
 			null,

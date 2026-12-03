@@ -102,7 +102,11 @@ export function Home({
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
 	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const modeRef = useRef(mode);
+	modeRef.current = mode;
 	const [skipProbing, setSkipProbing] = useState(false);
+	const skipProbingRef = useRef(skipProbing);
+	skipProbingRef.current = skipProbing;
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -156,7 +160,7 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : skipProbing ? { skipProbing: true } : {}),
+				...(modeRef.current === "practice" ? { kind: "practice" } : skipProbingRef.current ? { skipProbing: true } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
 			router.push(target);
@@ -309,7 +313,10 @@ export function Home({
 											key={m}
 											type="button"
 											data-testid={`home-mode-${m}`}
-											onClick={() => setMode(m)}
+											onClick={() => {
+												setMode(m);
+												if (m === "practice") setSkipProbing(false);
+											}}
 											className={
 												"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
 												(mode === m

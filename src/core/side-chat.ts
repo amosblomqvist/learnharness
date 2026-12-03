@@ -85,7 +85,7 @@ function scanSideSegments(messages: readonly LhMessage[]) {
 	for (const [index, message] of messages.entries()) {
 		if (message.role === "user" || pluginResults.has(message) || sidePluginSubmission(messages, index) || (message.role === "toolResult" &&
 			(QUESTION_TOOLS as readonly string[]).includes(message.toolName) && !message.isError) ||
-			(message.role === "custom" && ["practice-thinking", "practice-next"].includes(message.customType))) {
+			(message.role === "custom" && ["practice-thinking", "practice-next", "probe-skipped"].includes(message.customType))) {
 			segment = null;
 		} else if (message.role === "assistant") {
 			segment ??= message.id;

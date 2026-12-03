@@ -19,6 +19,7 @@ import {
 	needsContinuation,
 	activeProblemOf,
 	activeProblemOccurrenceOf,
+	hasProbeDone,
 	pendingQuestionOf,
 	failedResponseAtEnd,
 	measuredContextTokens,
@@ -583,7 +584,7 @@ export class SessionModel {
 			finally { onPostPending?.(false); }
 		};
 		let response = await post();
-		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
+		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission" || input.type === "skip-probing") return response;
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
@@ -1048,10 +1049,22 @@ export class SessionModel {
 			}
 			this.setError((err as Error).message);
 			this.setStatus("error");
-			if (imageBearing && !accepted && this.latestRequest === controller) {
+			if ((imageBearing || input.type === "skip-probing") && !accepted && this.latestRequest === controller) {
 				// Refusal and lost acknowledgment both reconcile read-only. Canonical
 				// truth is not an acceptance notification and never clears drafts.
-				await this.readRecord({ allowInFlight: true, isCurrent: () => this.latestRequest === controller && (this.consumeAbort === controller || detachedOpening) }).catch(() => {});
+				const refreshed = await this.readRecord({ allowInFlight: true, isCurrent: () => this.latestRequest === controller && (this.consumeAbort === controller || detachedOpening) }).catch(() => undefined);
+				if (
+					input.type === "skip-probing" &&
+					refreshed &&
+					hasProbeDone(refreshed.messages) &&
+					this.latestRequest === controller &&
+					this.consumeAbort === controller
+				) {
+					// Another window already concluded or skipped probing; reconcile
+					// silently instead of stranding a stale refusal banner.
+					this.setError(null);
+					this.setStatus("ready");
+				}
 			}
 			// true means we observed this POST's acknowledgment. false does
 			// NOT prove non-delivery: a network failure may hide acceptance.

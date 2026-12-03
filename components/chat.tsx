@@ -76,6 +76,13 @@ import { PluginQuestionDock } from "./plugin-question-dock";
 import { PluginQuestionPart } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
+import {
+	captureSkipProbingTarget,
+	confirmSkipProbing,
+	isSkipProbingEligible,
+	isSkipProbingTargetCurrent,
+	type SkipProbingTarget,
+} from "./skip-probing-confirmation";
 import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
@@ -471,9 +478,8 @@ export function Chat({
 	const [abortAsk, setAbortAsk] = useState<AbortMode | null>(null);
 	const abortAskRef = useRef<AbortMode | null>(null);
 	abortAskRef.current = abortAsk;
-	const [skipProbeConfirm, setSkipProbeConfirm] = useState(false);
+	const [skipProbeTarget, setSkipProbeTarget] = useState<SkipProbingTarget | null>(null);
 	const skipProbeConfirmRef = useRef(false);
-	skipProbeConfirmRef.current = skipProbeConfirm;
 	const pluginAbortTarget = useRef<PluginQuestionDismissalTarget | null>(null);
 	const pluginDismissal = useRef({ canonicalMessages, reconciliation, stop, dismissPluginQuestion });
 	pluginDismissal.current = { canonicalMessages, reconciliation, stop, dismissPluginQuestion };
@@ -1120,14 +1126,26 @@ export function Chat({
 	const retryable = !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
 	const retryFailedTurn = () => retryFailedResponse(send, draftRef);
 	const sendAllowed = !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
+	const skipProbingState = {
+		kind,
+		canonicalMessages,
+		busy,
+		compacting,
+		pluginOwnsDock,
+		reconciliation,
+		submissionOccupied: submissionRunner.occupied,
+	};
 	const skipAnchorId = skipProbingAnchorId(canonicalMessages);
-	const skipProbingDisabled = busy || compacting || pluginOwnsDock || reconciliation !== "ready" || !skipAnchorId;
-	const triggerSkipProbing = () => {
-		const latestAnchor = skipProbingAnchorId(canonicalMessages);
-		if (!latestAnchor || busy || compacting || pluginOwnsDock || reconciliation !== "ready") return;
-		clearReadingThinking();
+	const skipProbingDisabled = !isSkipProbingEligible(skipProbingState);
+	const skipConfirmOpen = isSkipProbingTargetCurrent(skipProbeTarget, skipProbingState);
+	skipProbeConfirmRef.current = skipConfirmOpen;
+	useEffect(() => {
+		if (skipProbeTarget !== null && !skipConfirmOpen) setSkipProbeTarget(null);
+	}, [skipProbeTarget, skipConfirmOpen]);
+	const sendSkipProbing = (anchorId: string) => {
+		draftRef.current = null;
 		void closeSideThreadRef.current();
-		void send({ type: "skip-probing", lastMessageId: latestAnchor });
+		void send({ type: "skip-probing", lastMessageId: anchorId });
 	};
 	const pendingTextTarget = textTarget();
 	const pendingTextInput = !!pendingTextTarget && !!pluginManager?.hasPendingSubmissionInput(pendingTextTarget);
@@ -1758,7 +1776,9 @@ export function Chat({
 							label={
 								pluginOwnsDock
 									? "Finish or dismiss the active plugin question first"
-									: "End probing and build the learning plan now"
+									: busy
+										? "Stop the current response to skip probing"
+										: "End probing and build the learning plan now"
 							}
 							side="bottom"
 						>
@@ -1768,11 +1788,12 @@ export function Chat({
 								disabled={skipProbingDisabled}
 								onClick={(e) => {
 									blurAfterPointerClick(e);
-									if (skipProbingDisabled) return;
-									if (pending || malformedQuestions.length > 0) setSkipProbeConfirm(true);
-									else triggerSkipProbing();
+									if (skipProbingDisabled || !skipAnchorId) return;
+									const target = captureSkipProbingTarget(skipProbingState);
+									if (target) setSkipProbeTarget(target);
+									else sendSkipProbing(skipAnchorId);
 								}}
-								className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/80 px-2 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+								className="lh-no-drag flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium uppercase tracking-wide text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
 							>
 								Skip probing
 							</button>
@@ -1803,10 +1824,21 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{messages.length === 0 && !busy && (
+							{!messages.some(
+								(m) =>
+									!(
+										m.role === "user" &&
+										m.parts.some((p) => p.type === "data-probe-skipped") &&
+										(m.parts.find((p) => p.type === "data-probe-skipped")?.data as { atStart?: boolean } | undefined)?.atStart === true
+									),
+							) && !busy && (
 								<ConversationEmptyState
 									title="New session"
-									description="The teacher will open by probing what you already know."
+									description={
+										(phases.at(-1) ?? "probe") === "plan"
+											? "The teacher will start by building your learning plan."
+											: "The teacher will open by probing what you already know."
+									}
 								/>
 							)}
 
@@ -2278,11 +2310,11 @@ export function Chat({
 				)}
 				</SurfaceRegion>
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
-				{skipProbeConfirm && (
+				{skipConfirmOpen && skipProbeTarget && (
 					<HostDialog
 						open
 						aria-label="Skip the rest of probing?"
-						onClose={() => { setSkipProbeConfirm(false); return "closed"; }}
+						onClose={() => { setSkipProbeTarget(null); return "closed"; }}
 						backdropProps={{
 							className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm",
 							"data-testid": "skip-probing-dialog",
@@ -2298,13 +2330,15 @@ export function Chat({
 							Skip the rest of probing?
 						</h2>
 						<p className="mt-1.5 text-xs text-muted-foreground" data-testid="skip-probing-line">
-							The open question will be skipped without grading. Answers you already gave stay in context for your learning plan.
+							{skipProbeTarget.openQuestionKind === "malformed"
+								? "The unreadable question will be skipped. Answers you already gave stay in context for your learning plan."
+								: "The open question will be skipped without grading. Answers you already gave stay in context for your learning plan."}
 						</p>
 						<div className="mt-4 flex justify-end gap-2">
 							<button
 								type="button"
 								data-testid="skip-probing-cancel"
-								onClick={() => setSkipProbeConfirm(false)}
+								onClick={() => setSkipProbeTarget(null)}
 								className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
 							>
 								Cancel
@@ -2313,8 +2347,12 @@ export function Chat({
 								type="button"
 								data-testid="skip-probing-confirm"
 								onClick={() => {
-									setSkipProbeConfirm(false);
-									triggerSkipProbing();
+									const target = skipProbeTarget;
+									setSkipProbeTarget(null);
+									confirmSkipProbing(target, {
+										...skipProbingState,
+										send: (input) => sendSkipProbing(input.lastMessageId),
+									});
 								}}
 								className="rounded-sm border border-border bg-accent px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent/80"
 							>

@@ -298,8 +298,10 @@ export function newProbeSkippedMessage(atStart: boolean): LhMarkerMessage {
 }
 
 /** Canonical tail anchor for mid-probe skip concurrency checks (ignores
- *  background compaction and side-chat delivery markers). */
+ *  background compaction and side-chat delivery markers, and requires an
+ *  actual learner message so a birth-only graph-context record cannot skip). */
 export function skipProbingAnchorId(messages: readonly LhMessage[]): string | null {
+	if (!messages.some((m) => m.role === "user")) return null;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i]!;
 		if (

@@ -1,7 +1,8 @@
 "use client";
 
 import type { ReactNode, Ref } from "react";
-import { DumbbellIcon } from "lucide-react";
+import { CheckIcon, DumbbellIcon } from "lucide-react";
+import { Hint } from "@/components/ui/hint";
 
 /** Home and the draft share one wrapping action row. Picker controls lead;
  * setup is centered only when it is the sole action. */
@@ -72,20 +73,23 @@ export function SkipProbingToggle({
 	disabled?: boolean;
 }) {
 	return (
-		<button
-			type="button"
-			data-testid="skip-probing-toggle"
-			aria-pressed={checked}
-			disabled={disabled}
-			onClick={() => onChange(!checked)}
-			className={
-				"flex cursor-pointer items-center rounded-md border px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors disabled:cursor-not-allowed disabled:opacity-40 " +
-				(checked
-					? "border-border bg-accent text-foreground"
-					: "border-border/60 bg-background text-muted-foreground hover:text-foreground")
-			}
-		>
-			Skip probing
-		</button>
+		<Hint label="Skip diagnostic questions and start directly in planning" side="top">
+			<button
+				type="button"
+				data-testid="skip-probing-toggle"
+				aria-pressed={checked}
+				disabled={disabled}
+				onClick={() => onChange(!checked)}
+				className={
+					"flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors disabled:cursor-not-allowed disabled:opacity-40 " +
+					(checked
+						? "border-border bg-accent text-foreground"
+						: "border-border/60 bg-background text-muted-foreground hover:text-foreground")
+				}
+			>
+				{checked && <CheckIcon aria-hidden="true" className="size-3" />}
+				Skip probing
+			</button>
+		</Hint>
 	);
 }

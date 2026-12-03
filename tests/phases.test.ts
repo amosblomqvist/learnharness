@@ -232,12 +232,15 @@ test("phaseAt3 + phaseAt3Lh: a tagged explain CALL is the plan→teach seam too"
 
 import {
 	hasProbeDone,
+	newGraphContextMessage,
 	newProbeSkippedMessage,
 	newUserMessage,
 	reconstructRequestCause,
 	skipProbingAnchorId,
 	toLlmMessages,
 } from "../src/core/native-messages.ts";
+import { SKIP_PROBING_MID_TEXT, SKIP_PROBING_START_TEXT } from "../src/core/contracts/chat.ts";
+import { sideSegmentId } from "../src/core/side-chat.ts";
 import { projectView } from "../src/core/view.ts";
 
 test("probe-skipped marker: pre-start and mid-probe parity across native fold, view fold, timeline, agent seam, and request cause", () => {
@@ -288,4 +291,26 @@ test("probe-skipped marker: pre-start and mid-probe parity across native fold, v
 	};
 	assert.equal(skipProbingAnchorId([opening, sideMarker, compacted]), opening.id, "anchor ignores trailing side-question and compaction markers");
 	assert.equal(skipProbingAnchorId([]), null);
+	const gc = newGraphContextMessage([{ id: "n1", name: "Packets", statement: "Data travels in packets." }], []);
+	assert.equal(skipProbingAnchorId([gc]), null, "graph-context alone without a learner message has no skip anchor");
+
+	// Side-chat segment resets at probe-skipped after a prose-only prober reply.
+	const proseProber = {
+		id: "a_prose",
+		role: "assistant",
+		api: "openai-completions",
+		provider: "fixture",
+		model: "fixture",
+		stopReason: "stop",
+		timestamp: 1,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		content: [{ type: "text", text: "What do you know about TCP?" }],
+	} as unknown as LhMessage;
+	const planReply = { ...proseProber, id: "a_plan", content: [{ type: "text", text: "Here is your plan." }] } as unknown as LhMessage;
+	assert.equal(sideSegmentId([opening, proseProber, midMarker, planReply], "a_plan"), "a_plan");
+	assert.equal(sideSegmentId([opening, proseProber, midMarker, planReply], "a_prose"), "a_prose");
+
+	// Reasoning-first planning pace is preserved on both skip-probing directives.
+	assert.match(SKIP_PROBING_START_TEXT, /Take your time here and really think this through\./);
+	assert.match(SKIP_PROBING_MID_TEXT, /Take your time here and really think this through\./);
 });
