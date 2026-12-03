@@ -40,7 +40,9 @@ for (const varName of [
 }
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lh-server-keys-"));
-const AUTH = path.join(TMP, "auth.json");
+const AUTH_DIR = path.join(TMP, "credentials");
+fs.mkdirSync(AUTH_DIR);
+const AUTH = path.join(AUTH_DIR, "auth.json");
 process.env.LH_AUTH_FILE = AUTH;
 // The route test below imports the server barrel; keep its data dir here too.
 process.env.LH_DATA_DIR = TMP;
@@ -330,5 +332,40 @@ describe("corrupt auth.json: saves and deletes fail, nothing changes", () => {
 		assert.equal(fs.readFileSync(AUTH, "utf8"), before);
 		assert.equal(process.env.DEEPGRAM_API_KEY, value);
 		assert.equal(process.env.TAVILY_API_KEY, undefined);
+	});
+
+	it("unavailable parent directory refuses both mutations without changing live keys", async (t) => {
+		const route = await import("../app/api/keys/[id]/route.ts");
+		fs.writeFileSync(AUTH, repaired);
+		assert.ok(saveKey("DEEPGRAM_API_KEY", value).ok);
+		const before = fs.readFileSync(AUTH, "utf8");
+		const savedDir = path.join(TMP, "saved-credentials");
+		const missing = path.join(TMP, "unavailable-credentials");
+		fs.renameSync(AUTH_DIR, savedDir);
+		try {
+			try { fs.symlinkSync(missing, AUTH_DIR, "dir"); }
+			catch { t.skip("symlinks need extra rights on this machine"); return; }
+			try {
+				for (const response of [await route.PUT(putRequest(), params("TAVILY_API_KEY")), await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))]) {
+					assert.equal(response.status, 500);
+					assert.deepEqual(await response.json(), { error: "Authorization storage is unavailable. No changes were saved." });
+				}
+				assert.equal(fs.readFileSync(path.join(savedDir, "auth.json"), "utf8"), before);
+				assert.equal(fs.readlinkSync(AUTH_DIR), missing);
+				assert.equal(fs.existsSync(missing), false);
+				assert.equal(process.env.DEEPGRAM_API_KEY, value);
+				assert.equal(process.env.TAVILY_API_KEY, undefined);
+			} finally { fs.unlinkSync(AUTH_DIR); }
+		} finally { fs.renameSync(savedDir, AUTH_DIR); }
+	});
+
+	it("genuinely missing parent directory still permits first save", async () => {
+		const route = await import("../app/api/keys/[id]/route.ts");
+		fs.unlinkSync(AUTH);
+		fs.rmdirSync(AUTH_DIR);
+		assert.equal((await route.DELETE(deleteRequest(), params("DEEPGRAM_API_KEY"))).status, 200);
+		assert.equal(fs.existsSync(AUTH_DIR), false, "delete initializes nothing");
+		assert.equal((await route.PUT(putRequest(), params("TAVILY_API_KEY"))).status, 200);
+		assert.deepEqual(authStore.authVars(), { TAVILY_API_KEY: "tvly-throwaway-0123456789" });
 	});
 });
