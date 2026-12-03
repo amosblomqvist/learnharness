@@ -56,10 +56,10 @@ The server uses Pi AI's catalog and public `calculateCost`; the browser receives
 | --- | --- |
 | API providers | Dollar estimates when catalog model and required usage detail are available. |
 | Built-in subscription connections | Labelled plan usage through explicit logical provider IDs, not API dollars. |
-| [Claude Code](claude-code.md) | CLI tokens retained; dollar costs unpriced. CLI result-line dollar totals are not imported; routing/billing belongs to the CLI. |
+| [Claude Code](claude-code.md) | Dollar estimates at the Anthropic API's rates for the same model, including cache reads and five-minute/one-hour cache writes. An estimate of API-equivalent cost, not what a Claude plan charges; CLI result-line dollar totals are not imported. |
 | [Custom/local endpoints](custom-providers.md) | Tokens retained; unknown/unpriced costs, not $0. No rate editor. |
 
-Mixed sessions sum known API estimates and retain subscription/CLI labels. Unpriced turns remain unpriced, not free. Summarizer and keep-warm spending count under the same rules but do not populate the conversation meter.
+Mixed sessions sum known API estimates and retain subscription labels. Unpriced turns remain unpriced, not free. Summarizer and keep-warm spending count under the same rules but do not populate the conversation meter.
 
 ### Server-side model fallbacks
 

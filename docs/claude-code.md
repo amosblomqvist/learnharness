@@ -32,7 +32,7 @@ In **web/dev mode** the buttons are absent and the sign-in endpoint refuses chan
 Each Claude model appears **once** in the model menus, by name (e.g. **Claude Opus 5.5**), and is stored as the Anthropic model (`anthropic/claude-opus-5-5`). The route that serves it is chosen per request:
 
 - **Anthropic API key set:** the Anthropic API serves it, priced per token.
-- **No Anthropic API key, Claude Code enabled and installed:** Claude Code serves the same model (`--model claude-opus-5-5`) through your own Claude sign-in; menus say **CLI billing**.
+- **No Anthropic API key, Claude Code enabled and installed:** Claude Code serves the same model (`--model claude-opus-5-5`) through your own Claude sign-in; menus show the same API prices.
 - Neither: the model is unavailable, as before.
 
 So deleting or adding the API key changes the route, never a session's, slot's, or shortlist's model. The route shows in the quick menu's hover hint. Claude Code offers the same exact models as the API route, from LearnHarness's bundled Anthropic catalog; a model your plan does not include fails with the CLI's own error. Fast mode through Claude Code follows the CLI's rule (Claude Opus 5.x and 4.8). A key that is set but refused (for example a disabled organization) does not switch routes.
@@ -69,7 +69,7 @@ Abort terminates the child and active stream. Cancelling a queued tool request p
 
 Tokens come from CLI stream usage, including cache counts. A best-effort local CLI query may report an effective context budget; it can be lower than the nominal model window because of CLI auto-compaction. Missing metadata leaves the maximum unknown, not guessed.
 
-Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness does not import successful CLI result-line dollar totals; internal zero rates are placeholders, not free inference. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
+Dollar costs are estimated at the **Anthropic API's rates for the same model**: input, output, cache reads, and cache writes, with one-hour cache writes at twice the input rate. Menus show those prices. This is an API-equivalent estimate, not what a Claude plan charges; LearnHarness does not import successful CLI result-line dollar totals. Turns recorded before the one-hour write split was captured price their cache writes at the five-minute rate. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
 
 | Symptom | Check |
 | --- | --- |
@@ -81,7 +81,7 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 | Meets minimum but requests fail | Check routing, model access, and quota externally. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
 | Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
-| No context maximum/dollar estimate | Missing budget metadata or CLI-controlled billing—not zero usage. |
+| No context maximum | Missing budget metadata—not zero usage. |
 
 ## Maintainer entry points
 

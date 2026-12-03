@@ -55,7 +55,7 @@ import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { fastModeSupported } from "../core/fast-mode.ts";
-import { claudeCodeFastMode } from "../core/contracts/claude-code.ts";
+import { canonicalModelRef, claudeCodeFastMode } from "../core/contracts/claude-code.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
@@ -181,8 +181,8 @@ export function toModelDto(model: Model<Api>): ModelDto {
 	return projectModel(model, false);
 }
 
-/** An Anthropic model that Claude Code serves (no API key): CLI-billed, with
- *  Claude Code's thinking levels, limits, and fast mode. */
+/** An Anthropic model that Claude Code serves (no API key): priced at the API's
+ *  rates, with Claude Code's thinking levels, limits, and fast mode. */
 export function toRoutedModelDto(model: Model<Api>): ModelDto {
 	return projectModel(model, true);
 }
@@ -191,6 +191,10 @@ function projectModel(model: Model<Api>, viaClaudeCode: boolean): ModelDto {
 	const cli = viaClaudeCode || model.provider === CLAUDE_CODE_PROVIDER;
 	// Thinking levels of the route that will run it (the CLI has no "off").
 	const served = (viaClaudeCode && piModels().getModel(CLAUDE_CODE_PROVIDER, model.id)) || model;
+	// Claude Code models show the Anthropic API's rates for the same model; the
+	// adapter's own zero rates are placeholders. Custom endpoints have no price.
+	const twin = canonicalModelRef({ provider: model.provider, id: model.id });
+	const priced = model.provider === CUSTOM_PROVIDER.id ? undefined : model.provider === CLAUDE_CODE_PROVIDER ? piModels().getModel(twin.provider, twin.id) : model;
 	return {
 		id: model.id,
 		name: model.name,
@@ -198,11 +202,11 @@ function projectModel(model: Model<Api>, viaClaudeCode: boolean): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(served),
-		cost: cli || model.provider === CUSTOM_PROVIDER.id ? null : {
-			input: model.cost.input,
-			output: model.cost.output,
-			cacheRead: model.cost.cacheRead,
-			cacheWrite: model.cost.cacheWrite,
+		cost: !priced ? null : {
+			input: priced.cost.input,
+			output: priced.cost.output,
+			cacheRead: priced.cost.cacheRead,
+			cacheWrite: priced.cost.cacheWrite,
 		},
 		contextWindow: cli ? null : model.contextWindow,
 		maxTokens: cli ? null : model.maxTokens,

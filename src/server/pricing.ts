@@ -5,16 +5,17 @@
 import { calculateCost, type Usage } from "@earendil-works/pi-ai";
 import { piModels } from "../agent/models.ts";
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
-import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import { canonicalModelRef } from "../core/contracts/claude-code.ts";
 import type { CallUsage, ChatRecord, JobRecord, TurnUsage } from "../core/contracts.ts";
 import { isSubscriptionModel, sessionCost as foldSessionCost, turnCost as foldTurnCost, jobCost as foldJobCost } from "../core/prices.ts";
 
 function catalogModel(id: string) {
 	const colon = id.indexOf(":");
-	// Native CLI routing determines billing. Adapter zero-rate placeholders
-	// must never become an apparent $0 estimate or subscription classification.
-	if (colon < 0 || isSubscriptionModel(id) || [CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER.id].includes(id.slice(0, colon))) return undefined;
-	return piModels().getModel(id.slice(0, colon), id.slice(colon + 1));
+	if (colon < 0 || isSubscriptionModel(id) || id.slice(0, colon) === CUSTOM_PROVIDER.id) return undefined;
+	// A Claude Code call is priced as the same model on the Anthropic API (owner,
+	// 2026-12-03): the adapter's own zero rates are placeholders, never a price.
+	const ref = canonicalModelRef({ provider: id.slice(0, colon), id: id.slice(colon + 1) });
+	return piModels().getModel(ref.provider, ref.id);
 }
 
 /** One call at its own model's rates: `call.model` when a server-side fallback served or declined it,

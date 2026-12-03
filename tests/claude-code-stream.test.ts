@@ -603,7 +603,7 @@ test("cancellation after a bare-only rejection aborts the wait and cleans up the
 	await assertCleanedUp(getOnlyCall(fake.calls));
 });
 
-test("usage maps input/output/cacheRead/cacheWrite with zero cost, message_delta overriding message_start", async (t) => {
+test("usage maps input/output/cacheRead/cacheWrite and the one-hour write split with zero cost, message_delta overriding message_start", async (t) => {
 	const { events } = await runScenario(t, getToolScenario());
 	const done = getLastEvent(events);
 	assert.ok(done.type === "done");
@@ -612,6 +612,7 @@ test("usage maps input/output/cacheRead/cacheWrite with zero cost, message_delta
 		output: 59,
 		cacheRead: 0,
 		cacheWrite: 1102,
+		cacheWrite1h: 1102,
 		totalTokens: 1163,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	});

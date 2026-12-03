@@ -1,6 +1,6 @@
 import type { Usage } from "@earendil-works/pi-ai";
 
-export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">>;
+export type CliUsage = Partial<Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h">>;
 
 export type CliBlock = { type: "text" } | { type: "thinking" } | { type: "toolUse"; id: string; name: string };
 
@@ -25,7 +25,13 @@ type RawUsage = {
 	output_tokens?: number | null;
 	cache_read_input_tokens?: number | null;
 	cache_creation_input_tokens?: number | null;
+	/** The write total split by retention; one-hour writes are priced higher. */
+	cache_creation?: RawCacheCreation | null;
+	/** message_delta reports the split here, per model call, not at the top level. */
+	iterations?: { cache_creation?: RawCacheCreation | null }[] | null;
 };
+
+type RawCacheCreation = { ephemeral_1h_input_tokens?: number | null };
 
 type RawContentBlock = { type: string; id?: string; name?: string };
 
@@ -65,6 +71,9 @@ function toUsage(raw: RawUsage): CliUsage {
 	if (typeof raw.output_tokens === "number") usage.output = raw.output_tokens;
 	if (typeof raw.cache_read_input_tokens === "number") usage.cacheRead = raw.cache_read_input_tokens;
 	if (typeof raw.cache_creation_input_tokens === "number") usage.cacheWrite = raw.cache_creation_input_tokens;
+	const splits = raw.cache_creation ? [raw.cache_creation] : Array.isArray(raw.iterations) ? raw.iterations.map((iteration) => iteration?.cache_creation) : [];
+	const longWrites = splits.map((split) => split?.ephemeral_1h_input_tokens);
+	if (longWrites.length > 0 && longWrites.every((tokens) => typeof tokens === "number")) usage.cacheWrite1h = longWrites.reduce<number>((sum, tokens) => sum + (tokens ?? 0), 0);
 
 	return usage;
 }
