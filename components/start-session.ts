@@ -3,6 +3,7 @@ import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "
 interface SessionCreation {
 	title: string;
 	kind?: "practice";
+	courseId?: string | null;
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 
@@ -12,6 +13,10 @@ interface SessionCreation {
  */
 export class SessionStarter {
 	private created?: { identity: string; id: string };
+
+	get createdChatId(): string | undefined {
+		return this.created?.id;
+	}
 
 	async start(body: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string): Promise<string> {
 		const identity = JSON.stringify([body, settingsIdentity]);

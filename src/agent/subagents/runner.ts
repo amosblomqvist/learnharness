@@ -467,7 +467,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			let image: LearnerImage | undefined;
 			if (imagePath !== undefined) {
 				jobStore.updateJob(jobId, { activity: "loading image" });
-				image = await loadLearnerImage(imagePath, loop.abortSignal);
+				image = await loadLearnerImage(imagePath, loop.abortSignal, job.chatId);
 			}
 			// A PDF page: the maker crops the figure itself, so the stored
 			// image is whichever page or crop it finally annotated.
@@ -477,7 +477,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			try {
 				if (pdfInput) {
 					jobStore.updateJob(jobId, { activity: `rendering page ${pdfInput.page}` });
-					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal);
+					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal, job.chatId);
 				}
 				jobStore.updateJob(jobId, { activity: pdf ? "finding figure" : image ? "annotating image" : "drawing figure" });
 				result = await runVisualMaker(

@@ -6,9 +6,12 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
+import { CourseSwitcher } from "@/components/course-switcher";
+import { CoursePanelDialog } from "@/components/course-dialog";
+import { chatMatchesCourseFilter, effectiveChatCourseId, useCourses } from "@/components/courses";
 import { LhMark } from "@/components/lh-mark";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
@@ -414,10 +417,12 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
-function SessionsSidebar() {
+export function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
+	const { courses, membership, loaded: coursesLoaded, filter: courseFilter, activeCourse, mutate: mutateCourse } = useCourses();
+	const [coursePanelId, setCoursePanelId] = useState<string | null>(null);
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
@@ -468,14 +473,22 @@ function SessionsSidebar() {
 		}
 		setFolderOpen(id, !openFolders.has(id));
 	}, [searching, query, openFolders, setFolderOpen]);
-	const tree = useMemo(() => {
+	const courseScopedChats = useMemo(() => {
 		if (!chats) return null;
-		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
+		return chats.filter((c) => chatMatchesCourseFilter(c, courseFilter, membership, courses, coursesLoaded));
+	}, [chats, courseFilter, membership, courses, coursesLoaded]);
+
+
+	const tree = useMemo(() => {
+		if (!chats || !courseScopedChats) return null;
+		const scopedIds = new Set(courseScopedChats.map((chat) => chat.id));
+		const include = kindFilter === "all" && courseFilter.kind === "all" ? undefined : (chat: ChatListItem) => scopedIds.has(chat.id) && (kindFilter === "all" || (chat.kind ?? "teach") === kindFilter);
 		return buildSessionTree(chats, organization, { query, include });
-	}, [chats, kindFilter, organization, query]);
+	}, [chats, courseScopedChats, courseFilter.kind, kindFilter, organization, query]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
+
 
 	const refreshInFlightRef = useRef(false);
 	const refresh = useCallback(async () => {
@@ -558,6 +571,7 @@ function SessionsSidebar() {
 		}, 250);
 	};
 	useServerEvent("chats-changed", scheduleEventRefresh);
+	useServerEvent("courses-changed", scheduleEventRefresh);
 	useServerEvent("turn-started", scheduleEventRefresh);
 	useServerEvent("turn-settled", scheduleEventRefresh);
 	useServerEvent("compaction-changed", scheduleEventRefresh);
@@ -580,6 +594,9 @@ function SessionsSidebar() {
 	   coexist: hovering doesn't claim, a click or an open clears the
 	   selection. */
 	const [kbdIndex, setKbdIndex] = useState<number | null>(null);
+	useEffect(() => {
+		setKbdIndex(null);
+	}, [courseFilter]);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 
@@ -592,6 +609,7 @@ function SessionsSidebar() {
 	   right-clicked — assigned into a ref before the state flip so the
 	   shell measures it on its first (hidden) pass. */
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
+	const [moveCourseOpen, setMoveCourseOpen] = useState(false);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
@@ -600,6 +618,7 @@ function SessionsSidebar() {
 		e.preventDefault(); // suppress the native menu
 		ctxAnchorRef.current = e.currentTarget;
 		setCtxFolderId(null);
+		setMoveCourseOpen(false);
 		setCtxChatId(chat.id);
 	};
 
@@ -866,6 +885,9 @@ function SessionsSidebar() {
 					</Hint>
 				</div>
 
+				{/* Course switcher (above search & session actions). */}
+				<CourseSwitcher onOpenPanel={(id) => setCoursePanelId(id)} />
+
 				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<PluginSidebarActions>
 					<button
@@ -1019,7 +1041,24 @@ function SessionsSidebar() {
 						<div className="px-4 py-4 text-xs text-muted-foreground">Loading…</div>
 					) : rows.length === 0 && (
 						<div className="px-4 py-4 text-xs text-muted-foreground">
-							{query.trim() ? "No sessions match." : "No sessions yet."}
+							{query.trim() ? (
+								"No sessions match."
+							) : activeCourse && (courseScopedChats?.length ?? 0) === 0 ? (
+								<span data-testid="course-empty-hint">
+									No sessions in this course yet. Start a session or{" "}
+									<button
+										type="button"
+										data-testid="course-empty-attach"
+										onClick={() => setCoursePanelId(activeCourse.id)}
+										className="underline underline-offset-2 hover:text-foreground"
+									>
+										attach a folder
+									</button>
+									.
+								</span>
+							) : (
+								"No sessions yet."
+							)}
 						</div>
 					)}
 					{/* Empty space below the list: drop here to move out of all folders. */}
@@ -1107,6 +1146,73 @@ function SessionsSidebar() {
 						</button>
 						<button
 							type="button"
+							data-testid="ctx-move-course"
+							aria-expanded={moveCourseOpen}
+							onClick={() => setMoveCourseOpen((v) => !v)}
+							onKeyDown={(e) => {
+								if (e.key === "ArrowRight") setMoveCourseOpen(true);
+								if (e.key === "ArrowLeft") setMoveCourseOpen(false);
+							}}
+							className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							<span>Move to course</span>
+							{moveCourseOpen ? (
+								<ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+							) : (
+								<ChevronRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+							)}
+						</button>
+						{moveCourseOpen && (() => {
+							const ctxChat = chats?.find((c) => c.id === ctxChatId);
+							const currentCourseId = ctxChat
+								? effectiveChatCourseId(ctxChat, membership, coursesLoaded)
+								: (membership[ctxChatId] ?? null);
+							const assign = (targetCourseId: string | null) => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								setMoveCourseOpen(false);
+								setChats((prev) =>
+									prev ? prev.map((c) => (c.id === chatId ? { ...c, courseId: targetCourseId } : c)) : prev,
+								);
+								void mutateCourse({ action: "assign", sourceId: chatId, courseId: targetCourseId })
+									.then(() => void refresh())
+									.catch(() => void refresh());
+							};
+							return (
+								<div
+									data-testid="ctx-move-course-submenu"
+									className="ml-2 flex flex-col gap-0.5 border-l border-border/60 pl-2"
+								>
+									<button
+										type="button"
+										data-testid="ctx-move-course-none"
+										onClick={() => assign(null)}
+										className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-foreground transition-colors hover:bg-accent"
+									>
+										<span>No course</span>
+										{currentCourseId === null && (
+											<CheckIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+										)}
+									</button>
+									{courses.map((course) => (
+										<button
+											key={course.id}
+											type="button"
+											data-testid={`ctx-move-course-${course.id}`}
+											onClick={() => assign(course.id)}
+											className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-foreground transition-colors hover:bg-accent"
+										>
+											<span className="min-w-0 truncate">{course.name}</span>
+											{currentCourseId === course.id && (
+												<CheckIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
+											)}
+										</button>
+									))}
+								</div>
+							);
+						})()}
+						<button
+							type="button"
 							data-testid="ctx-delete"
 							onClick={() => {
 								const target = chats?.find((c) => c.id === ctxChatId);
@@ -1180,6 +1286,18 @@ function SessionsSidebar() {
 						reportFolderFailure(message);
 					}}
 					onDeleted={onFolderDeleted}
+				/>
+				<CoursePanelDialog
+					courseId={coursePanelId}
+					open={coursePanelId !== null}
+					onClose={() => setCoursePanelId(null)}
+					onDeletedCourse={(mode, ownIds) => {
+						if (mode === "delete-sources") {
+							setChats((prev) => (prev ? prev.filter((c) => !ownIds.includes(c.id)) : prev));
+							if (ownIds.some((sid) => pathname === `/chat/${sid}`)) router.push("/");
+						}
+						void refresh();
+					}}
 				/>
 			</aside>
 	);

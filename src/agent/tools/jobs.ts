@@ -5,6 +5,7 @@ import type { JobRecord } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
 import { checkLearnerImage } from "./learner-image.ts";
 import { checkPdfPage } from "./pdf-figure.ts";
+import { resolvePolicyForChat } from "./file-access.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
 
 /**
@@ -184,8 +185,8 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			execute: serverExecute("visual", visualInputSchema, async (input, { toolCallId, signal }) => {
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
-					if (input.image !== undefined) await checkLearnerImage(input.image);
-					if (input.pdf !== undefined) await checkPdfPage(input.pdf.path, input.pdf.page, signal);
+					if (input.image !== undefined) await checkLearnerImage(input.image, ctx.chatId);
+					if (input.pdf !== undefined) await checkPdfPage(input.pdf.path, input.pdf.page, signal, ctx.chatId);
 				}
 				signal?.throwIfAborted();
 				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
@@ -199,7 +200,7 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			execute: serverExecute("pdf", pdfInputSchema, (input, { toolCallId }) => {
 				// Admission uses the current boundary; the queued reader checks
 				// again at job start. Preserve raw args/history and replay IDs.
-				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) resolveSourcePath(input.path);
+				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) resolveSourcePath(input.path, resolvePolicyForChat(ctx.chatId));
 				return dispatch(ctx, "pdf", toolCallId, PDF_ACK, input);
 			}),
 		},

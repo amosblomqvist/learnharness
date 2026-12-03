@@ -71,6 +71,7 @@ import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder,
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
 import { useServerEvent, useServerResync } from "./server-events";
+import { courseQueryParam, useCourses } from "./courses";
 import { TopBar } from "@/components/top-bar";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 import { DeleteSourceDialog } from "@/components/delete-source-dialog";
@@ -445,6 +446,7 @@ export function ChainTableBody({
 									? <EditableSourceName name={group.label ?? ""} muted={empty} onSave={(name) => onOrganizationChange({ action: "rename-source", id: group.birth!, name })} />
 									: <span className={`min-w-0 flex-1 truncate text-sm font-medium${empty ? " text-muted-foreground/60" : ""}`}>{group.label ?? <span className="text-muted-foreground/60">unlabeled</span>}</span>}
 								{group.kind === "notes" && <span className="text-[11px] uppercase tracking-widest text-muted-foreground/60">notes</span>}
+								{group.kind === "notes" && group.birth && !selectMode && <SourceCourseSelect sourceId={group.birth} />}
 								<TreeCell widthClassName="w-14" align="right" className="text-xs tabular-nums text-muted-foreground">
 									{group.nodeIds.length}
 								</TreeCell>
@@ -633,6 +635,33 @@ export function ChainTableBody({
 
 /** The rotating chevron — collapsed points right, expanded rotates down
  *  (owner ruling: the affordance must read on every expandable row). */
+/** Move an imported file between courses (sessions use the sidebar menu). */
+function SourceCourseSelect({ sourceId }: { sourceId: string }) {
+	const { courses, membership, mutate } = useCourses();
+	const [error, setError] = useState("");
+	if (courses.length === 0) return null;
+	const current = Object.hasOwn(membership, sourceId) ? membership[sourceId]! : "";
+	return (
+		<span className="flex shrink-0 items-center gap-1">
+			<select
+				aria-label="Course"
+				data-testid={`source-course-${sourceId}`}
+				value={current}
+				onClick={(e) => e.stopPropagation()}
+				onChange={(e) => {
+					setError("");
+					void mutate({ action: "assign", sourceId, courseId: e.target.value || null }).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+				}}
+				className="h-5 max-w-28 truncate rounded-sm border border-border bg-background px-1 text-[11px] text-muted-foreground outline-none"
+			>
+				<option value="">No course</option>
+				{courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+			</select>
+			{error && <span role="alert" className="text-[11px] text-error">{error}</span>}
+		</span>
+	);
+}
+
 function Expander({ open, onClick, testid, label }: { open: boolean; onClick: () => void; testid: string; label: string }) {
 	return <TreeDisclosure open={open} onClick={onClick} data-testid={testid} aria-label={label} />;
 }
@@ -658,6 +687,53 @@ function RowCheckbox({
 		<TreeCheckbox disabled={disabled} checked={checked} indeterminate={indeterminate}
 			data-testid={testid} aria-label={label} onChange={(e) => onToggle(e.target.checked)} />
 	);
+}
+
+export function scopeSourceDirectoryFolders(directory: SourceDirectory): SourceDirectory {
+	const inScope = new Set(directory.sources.map((s) => s.id));
+	const folders = directory.organization.folders;
+	const byId = new Map(folders.map((f) => [f.id, f]));
+	const childrenOf = new Map<string, string[]>();
+	for (const f of folders) {
+		if (f.parentId === null) continue;
+		const list = childrenOf.get(f.parentId) ?? [];
+		list.push(f.id);
+		childrenOf.set(f.parentId, list);
+	}
+	const directIn = new Set<string>();
+	const directOut = new Set<string>();
+	for (const [sourceId, placement] of Object.entries(directory.organization.placements)) {
+		if (!placement.folderId) continue;
+		if (inScope.has(sourceId)) directIn.add(placement.folderId);
+		else directOut.add(placement.folderId);
+	}
+	const memo = new Map<string, { hasIn: boolean; hasOut: boolean }>();
+	const inspect = (id: string, visiting = new Set<string>()): { hasIn: boolean; hasOut: boolean } => {
+		const cached = memo.get(id);
+		if (cached) return cached;
+		if (visiting.has(id)) return { hasIn: false, hasOut: false };
+		visiting.add(id);
+		const folder = byId.get(id);
+		let hasIn = directIn.has(id);
+		let hasOut = directOut.has(id) || Boolean(folder?.importPath);
+		for (const childId of childrenOf.get(id) ?? []) {
+			const sub = inspect(childId, visiting);
+			if (sub.hasIn) hasIn = true;
+			if (sub.hasOut) hasOut = true;
+		}
+		const res = { hasIn, hasOut };
+		memo.set(id, res);
+		return res;
+	};
+	const keptFolders = folders.filter((f) => {
+		const { hasIn, hasOut } = inspect(f.id);
+		return hasIn || !hasOut;
+	});
+	if (keptFolders.length === folders.length) return directory;
+	return {
+		...directory,
+		organization: { ...directory.organization, folders: keptFolders },
+	};
 }
 
 /** The graph view's overlay wrapper: owns query + sort + selection +
@@ -708,7 +784,17 @@ export function ChainTableOverlay({
 	const [expandedChains, setExpandedChains] = useState<ReadonlySet<string>>(() => new Set());
 	const [deletion, setDeletion] = useState<{ sources: SourceEntry[]; folders: SourceFolder[] } | null>(null);
 	const deleteOpen = deletion !== null;
-	const [directory, setDirectory] = useState<SourceDirectory>();
+	const [rawDirectory, setRawDirectory] = useState<SourceDirectory>();
+	const rawDirectoryRef = useRef<SourceDirectory | undefined>(undefined);
+	rawDirectoryRef.current = rawDirectory;
+	const { filter, revision: coursesRevision, refresh: refreshCourses } = useCourses();
+	const courseQuery = courseQueryParam(filter);
+	const courseRef = useRef({ kind: filter.kind, refresh: refreshCourses });
+	courseRef.current = { kind: filter.kind, refresh: refreshCourses };
+	const directory = useMemo(
+		() => (rawDirectory && filter.kind !== "all" ? scopeSourceDirectoryFolders(rawDirectory) : rawDirectory),
+		[rawDirectory, filter.kind],
+	);
 	const [directoryPending, setDirectoryPending] = useState(true);
 	const visibleDirectory = useMemo(() => directory && chainSourceDirectory(directory), [directory]);
 	const [directoryFailure, setDirectoryFailure] = useState("");
@@ -731,12 +817,15 @@ export function ChainTableOverlay({
 		const request = new AbortController();
 		directoryRequest.current = request;
 		try {
-			const response = await fetch("/api/graph/sources", { cache: "no-store", signal: request.signal });
-			if (!response.ok) throw new Error("Could not read source organization.");
+			const response = await fetch(`/api/graph/sources${courseQuery}`, { cache: "no-store", signal: request.signal });
+			if (!response.ok) {
+				if (response.status === 404 && courseRef.current.kind === "course") void courseRef.current.refresh();
+				throw new Error("Could not read source organization.");
+			}
 			const body = await response.json() as SourceDirectory;
-			if (!request.signal.aborted && version === requestVersion.current) { setDirectory(body); setDirectoryPending(false); setDirectoryFailure(""); }
+			if (!request.signal.aborted && version === requestVersion.current) { setRawDirectory(body); setDirectoryPending(false); setDirectoryFailure(""); }
 		} catch (error) { if (!request.signal.aborted && version === requestVersion.current) setDirectoryFailure(error instanceof Error ? error.message : String(error)); }
-	}, []);
+	}, [courseQuery]);
 	useEffect(() => {
 		if (open) void readDirectory();
 		return () => {
@@ -747,10 +836,23 @@ export function ChainTableOverlay({
 			// Keep cached organization, but require fresh source kinds on EACH opening.
 			setDirectoryPending(true);
 		};
-	}, [open, readDirectory]);
+	}, [open, readDirectory, coursesRevision]);
 	useServerEvent("sources-changed", () => { if (open) void readDirectory(); });
 	useServerEvent("chats-changed", () => { if (open) void readDirectory(); });
+	useServerEvent("courses-changed", () => { if (open) void readDirectory(); });
 	useServerResync(() => { if (open) void readDirectory(); });
+	const applyScopedDirectoryUpdate = useCallback((body: SourceDirectory) => {
+		if (courseRef.current.kind === "all") {
+			setRawDirectory(body);
+			return;
+		}
+		const prev = rawDirectoryRef.current;
+		const keep = prev ? new Set(prev.sources.map((s) => s.id)) : null;
+		setRawDirectory({
+			organization: body.organization,
+			sources: keep ? body.sources.filter((s) => keep.has(s.id)) : [],
+		});
+	}, []);
 	const changeOrganization: OrganizationChange = (action) => {
 		const opening = directoryOpening.current;
 		// Serialize this page's edits, and invalidate older notify-then-fetch reads.
@@ -761,7 +863,8 @@ export function ChainTableOverlay({
 				if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not save source organization.");
 				if (opening === directoryOpening.current) {
 					requestVersion.current++;
-					setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
+					applyScopedDirectoryUpdate(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
+					if (courseRef.current.kind !== "all") void readDirectory();
 				}
 				if (action.action === "rename-source") {
 					const entry = (body as SourceDirectory).sources.find((s) => s.id === action.id);
@@ -876,7 +979,7 @@ export function ChainTableOverlay({
 							if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "Could not delete sources.");
 							graphRevision = body.graphRevision;
 							if (opening === directoryOpening.current) {
-								requestVersion.current++; setDirectory(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
+								requestVersion.current++; applyScopedDirectoryUpdate(body as SourceDirectory); setDirectoryPending(false); setDirectoryFailure("");
 							}
 							setEntrySelection({ sources: new Set(), folders: new Set() });
 						} finally {

@@ -3,6 +3,8 @@ import { folderIsEmpty, type SourceDirectory } from "../core/source-organization
 import { folderDeletionScope, type FolderDeletionScope } from "../core/session-folders.ts";
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
+import { removeSourcesFromCourses } from "./courses.ts";
+import { courseSourcesExtracting } from "./course-sources.ts";
 import { sourceDirectory } from "./source-organization.ts";
 import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
@@ -31,7 +33,7 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 	const request = parseSourceDeletion(raw);
 	const directory = sourceDirectory.read(); // validate organization before any destructive write
 	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id));
-	if (targets.length && extractionStatuses().length) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
+	if (targets.length && (extractionStatuses().length || courseSourcesExtracting())) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
 	if (request.deleteSessions) for (const entry of targets) if (entry.kind === "chat") {
 		const blocker = runningWorkBlocker(entry.id);
 		if (blocker) throw new SourceDeletionError(blocker.error, blocker.status, blocker.code);
@@ -65,6 +67,7 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 		}
 	}
 	if (JSON.stringify(state) !== JSON.stringify(directory.organization)) stores.sourceOrganizationStore.write(state);
+	removeSourcesFromCourses(removed);
 	return { ...sourceDirectory.read(), graphRevision: graphRevision() };
 }
 
