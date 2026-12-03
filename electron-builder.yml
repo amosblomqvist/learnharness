@@ -126,6 +126,8 @@ mac:
   # reads this string; macOS asks regardless of Electron's own handlers.
   extendInfo:
     NSMicrophoneUsageDescription: "LearnHarness uses the microphone only for speech-to-text input into your sessions."
+    # macOS 15+ Local Network privacy prompt.
+    NSLocalNetworkUsageDescription: "LearnHarness uses the local network only to connect to SSH servers, Docker, and model servers on your network."
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   # Signing + notarization (flipped 2026-10-08): identity auto-detects the
