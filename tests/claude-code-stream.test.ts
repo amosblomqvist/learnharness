@@ -35,6 +35,7 @@ import { Type } from "typebox";
 
 import { parseCliLine } from "../src/agent/claude-code/cli-events.ts";
 import { ClaudeCodeError } from "../src/agent/claude-code/constants.ts";
+import { hasRejectedSendToUser } from "../src/agent/claude-code/rejected-output.ts";
 import { LIVE_PROCESS_IDLE_TIMEOUT_MS, liveProcessIdleTimeoutMs } from "../src/agent/claude-code/live-processes.ts";
 import { CLAUDE_CODE_MODELS, createClaudeCodeProvider } from "../src/agent/claude-code/provider.ts";
 import { authEnvRecord } from "../src/core/auth-env.ts";
@@ -450,6 +451,7 @@ test("a harness tool called by its bare name is left to the CLI, and the prefixe
 	const toolMessage = await runTurn(streamFunction, [HI]);
 
 	assert.deepEqual(toolMessage.content, [{ type: "toolCall", id: retry.id, name: "read", arguments: { path: "a" } }]);
+	assert.equal(hasRejectedSendToUser(toolMessage), false, "other bare calls do not trigger the output guard");
 	const reply = await runTurn(streamFunction, [HI, toolMessage, toToolResult(retry, "contents of a")]);
 	assert.equal(getText(reply), "contents of a");
 	await assertCleanedUp(getOnlyCall(calls));
@@ -476,7 +478,7 @@ test("a bare harness call beside a prefixed one admits only the prefixed call", 
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-test("bare harness calls are recorded on the response, and a clean response records none (#791)", async (t) => {
+test("bare send_to_user is signaled privately for the admitted response only (#791)", async (t) => {
 	const bare: ToolUse = { id: "toolu_bare_recorded", name: "send_to_user", arguments: { message: "lost" } };
 	const prefixed: ToolUse = { id: "toolu_prefixed_recorded", name: "read", arguments: { path: "a" } };
 	const prefixedMessage = toToolUseMessage([prefixed]);
@@ -493,11 +495,15 @@ test("bare harness calls are recorded on the response, and a clean response reco
 	const first = await collectEvents(streamFunction(getModel(), normalizeContext({ messages: [HI], tools }), { sessionId: SESSION_ID }));
 	const done = getLastEvent(first);
 	assert.ok(done.type === "done");
-	assert.deepEqual((done.message as { cliRejectedBareCalls?: string[] }).cliRejectedBareCalls, ["send_to_user"]);
+	assert.equal(hasRejectedSendToUser(done.message), true);
+	assert.equal(hasRejectedSendToUser(structuredClone(done.message)), false);
+	assert.deepEqual(done.message.content, [{ type: "toolCall", ...prefixed }]);
+	assert.doesNotMatch(JSON.stringify(first), /cliRejectedBareCalls|toolu_bare_recorded/);
 	const next = await collectEvents(streamFunction(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), { sessionId: SESSION_ID }));
 	const reply = getLastEvent(next);
 	assert.ok(reply.type === "done");
-	assert.equal("cliRejectedBareCalls" in reply.message, false);
+	assert.equal(hasRejectedSendToUser(reply.message), false);
+	assert.doesNotMatch(JSON.stringify(next), /cliRejectedBareCalls/);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
@@ -754,6 +760,29 @@ test("a tool call from an abandoned attempt is never admitted; the retried call 
 	assert.equal(getText(reply), "contents of a");
 	await assertCleanedUp(getOnlyCall(calls));
 });
+
+for (const priorRejection of [false, true]) {
+	test(`abandoned response rolls back its bare output signal (earlier bare-only rejection: ${priorRejection})`, async (t) => {
+		const bare: ToolUse = { id: "toolu_abandoned_output", name: "send_to_user", arguments: { message: "lost" } };
+		const prior: ToolUse = { ...bare, id: "toolu_prior_output" };
+		const prefixed: ToolUse = { id: "toolu_retry_read", name: "read", arguments: { path: "a" } };
+		const { runClaude, calls } = createFakeRun(t, [
+			...(priorRejection ? [...toBareToolUseMessage([prior]), rejectBareCall(prior)] : []),
+			...abandonedAttempt([...bareToolUse(0, bare), OPEN_THINKING.replace('"index":0', '"index":1')], 1),
+			...toToolUseMessage([prefixed]), callTool(prefixed), REPLY,
+		]);
+		const tools: Tool[] = ["read", "send_to_user"].map((name) => ({ name, description: "Test harness tool", parameters: { type: "object", properties: {} } }));
+		const stream = createClaudeCodeStreamFunction(runClaude);
+		const first = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI], tools }), { sessionId: SESSION_ID }));
+		const done = getLastEvent(first);
+		assert.ok(done.type === "done");
+		assert.deepEqual(done.message.content, [{ type: "toolCall", ...prefixed }]);
+		assert.equal(hasRejectedSendToUser(done.message), priorRejection);
+		const next = await collectEvents(stream(getModel(), normalizeContext({ messages: [HI, done.message, toToolResult(prefixed, "contents of a")], tools }), { sessionId: SESSION_ID }));
+		assert.equal(getLastEvent(next).type, "done");
+		await assertCleanedUp(getOnlyCall(calls));
+	});
+}
 
 test("a non-streamed fallback answer after an abandoned attempt fails the turn instead of hanging", async (t) => {
 	const { events, calls } = await runScenario(t, [

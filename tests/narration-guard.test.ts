@@ -7,6 +7,7 @@ import {
 	NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE,
 } from "../src/agent/narration-guard.ts";
 import { sendToUserApplies } from "../src/agent/tools/send-to-user.ts";
+import { markRejectedSendToUser } from "../src/agent/claude-code/rejected-output.ts";
 
 // A synthetic signature with the proposed marker in the opaque header.
 // This fixture exercises the heuristic, not a documented provider format.
@@ -17,7 +18,11 @@ const output = (message: unknown = "A complete synthetic explanation.") => ({
 	type: "toolCall", id: "s", name: "send_to_user", arguments: { message },
 });
 const msg = (...content: unknown[]) => ({ role: "assistant", content }) as never;
-const rejectedBare = (names: string[], ...content: unknown[]) => ({ role: "assistant", content, cliRejectedBareCalls: names }) as never;
+const rejectedBare = (...content: unknown[]) => {
+	const message = msg(...content);
+	markRejectedSendToUser(message);
+	return message;
+};
 const ask = (g: ReturnType<typeof makeNarrationGuard>, m: never, name = "quiz") =>
 	g.beforeToolCall!({ assistantMessage: m, toolCall: { ...quiz, name } } as never);
 const delivered = (g: ReturnType<typeof makeNarrationGuard>, m: never, call = output(), isError = false, resultError = isError) =>
@@ -127,30 +132,35 @@ describe("makeNarrationGuard", () => {
 
 	for (const name of QUESTION_TOOLS) {
 		it(`blocks ${name} when the CLI rejected a bare send_to_user in the same response (#791)`, async () => {
-			const r = await ask(makeNarrationGuard(), rejectedBare(["send_to_user"], quiz), name);
+			const r = await ask(makeNarrationGuard(), rejectedBare(quiz), name);
 			assert.equal(r?.block, true);
 			assert.equal(r?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
 		});
 	}
 	it("prefers the bare-name reason when the response also has undelivered narration", async () => {
-		const r = await ask(makeNarrationGuard(), rejectedBare(["send_to_user"], thinking("narration"), quiz));
+		const r = await ask(makeNarrationGuard(), rejectedBare(thinking("narration"), quiz));
 		assert.equal(r?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
 	});
 	it("allows the question once a send_to_user in the same response is delivered", async () => {
 		const g = makeNarrationGuard();
-		const m = rejectedBare(["send_to_user"], output(), quiz);
+		const m = rejectedBare(output(), quiz);
+		await delivered(g, m, output(), true);
+		assert.equal((await ask(g, m))?.reason, BARE_SEND_TO_USER_BLOCK_REASON);
 		await delivered(g, m);
 		assert.equal(await ask(g, m), undefined);
 	});
-	it("ignores other rejected bare names and non-question tools", async () => {
+	it("ignores non-question tools and clean responses, including copies of marked responses", async () => {
 		const g = makeNarrationGuard();
-		assert.equal(await ask(g, rejectedBare(["read", "quiz"], quiz)), undefined);
-		assert.equal(await ask(g, rejectedBare(["send_to_user"], quiz), "read"), undefined);
+		const marked = rejectedBare(quiz);
+		assert.equal(await ask(g, marked, "read"), undefined);
+		assert.equal(await ask(g, structuredClone(marked)), undefined);
+		assert.equal(await ask(g, msg(quiz)), undefined);
+		assert.equal((await ask(g, marked))?.block, true);
 	});
 	it("shares one block budget with the narration check", async () => {
 		const g = makeNarrationGuard();
-		assert.equal((await ask(g, rejectedBare(["send_to_user"], quiz)))?.block, true);
+		assert.equal((await ask(g, rejectedBare(quiz)))?.block, true);
 		assert.equal((await ask(g, msg(thinking("narration"), quiz)))?.block, true);
-		assert.equal(await ask(g, rejectedBare(["send_to_user"], quiz)), undefined);
+		assert.equal(await ask(g, rejectedBare(quiz)), undefined);
 	});
 });

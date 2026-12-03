@@ -35,6 +35,9 @@ const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
+const { graphStore } = await import("../src/store/graph.ts");
+const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
+const { copyPluginSubmissionHistory } = await import("../src/core/plugin-submissions.ts");
 const { projectView } = await import("../src/core/view.ts");
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/claude-code/fake-claude.mjs", import.meta.url));
@@ -115,16 +118,20 @@ function createClaudeCodeChat(t: TestContext): string {
 	return chat.id;
 }
 
-function createAgentFactory(fakeRun: FakeRun): Parameters<typeof handleChatRequest>[1] {
+function createAgentFactory(fakeRun: FakeRun, modelInputs?: string[]): Parameters<typeof handleChatRequest>[1] {
 	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === "sonnet");
 	assert.ok(model);
 
-	const engine: PiEngine = { model, streamFn: createClaudeCodeStreamFunction(fakeRun.runClaude) };
+	const stream = createClaudeCodeStreamFunction(fakeRun.runClaude);
+	const engine: PiEngine = { model, streamFn: (model, context, options) => {
+		modelInputs?.push(JSON.stringify(context.messages));
+		return stream(model, context, options);
+	} };
 
 	return (options) => createTeacherAgent(undefined, { engine, chatId: options.chatId, messages: options.messages });
 }
 
-async function runChatTurn(chatId: string, input: object, agentFactory: Parameters<typeof handleChatRequest>[1]): Promise<void> {
+async function runChatTurn(chatId: string, input: object, agentFactory: Parameters<typeof handleChatRequest>[1]): Promise<string> {
 	const request = new Request("http://test/api/chat", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -135,13 +142,14 @@ async function runChatTurn(chatId: string, input: object, agentFactory: Paramete
 	assert.equal(ack.status, 200, await ack.clone().text());
 
 	const handle = runningTurn(chatId);
-	if (handle) await new Response(handle.subscribe()).text();
+	const wire = handle ? await new Response(handle.subscribe()).text() : "";
 
 	const deadline = Date.now() + TURN_TIMEOUT_MS;
 	while (isTurnRunning(chatId)) {
 		assert.ok(Date.now() < deadline, "turn did not settle");
 		await sleep(10);
 	}
+	return wire;
 }
 
 function toAnswerInput(): object {
@@ -361,7 +369,8 @@ test("a bare send_to_user beside a question holds the question until the message
 	const fakeRun = createFakeRun(t, [scenario]);
 	const chatId = createClaudeCodeChat(t);
 
-	await runChatTurn(chatId, { type: "text", text: "teach me the TCP handshake" }, createAgentFactory(fakeRun));
+	const modelInputs: string[] = [];
+	const wire = await runChatTurn(chatId, { type: "text", text: "teach me the TCP handshake" }, createAgentFactory(fakeRun, modelInputs));
 
 	const messages = chatStore.getChat(chatId)?.messages ?? [];
 	assert.equal(danglingQuestionOf(messages)?.toolCallId, quizId, "the question waits only after the resent message");
@@ -369,7 +378,26 @@ test("a bare send_to_user beside a question holds the question until the message
 	assert.ok(firstQuizResult?.role === "toolResult" && firstQuizResult.isError, "the first question is rejected");
 	assert.match(JSON.stringify(firstQuizResult.content), /bare tool name/);
 	const firstResponse = messages.find((message) => message.role === "assistant" && message.content.some((block) => block.type === "toolCall" && block.id === firstQuizId));
-	assert.deepEqual((firstResponse as { cliRejectedBareCalls?: string[] } | undefined)?.cliRejectedBareCalls, ["send_to_user"]);
+	assert.ok(firstResponse?.role === "assistant");
+	assert.deepEqual(firstResponse.content.filter((block) => block.type === "toolCall").map((call) => call.id), [firstQuizId]);
+
+	// Inspect the actual outward carriers, not an isolated metadata stripper.
+	// The rejection result is ordinary model-facing feedback; the signal and
+	// skipped bare tool intent themselves never enter any message shape.
+	const disk = readFileSync(join(PATHS.chats, `${chatId}.json`), "utf8");
+	assert.ok(disk.includes(firstQuizId));
+	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
+	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes("bare tool name")), "retry sees the rejected quiz result");
+	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
+		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
+	const pluginRecord = learning.getSession(chatId);
+	assert.deepEqual(pluginRecord?.messages, messages);
+	const pluginHistory = copyPluginSubmissionHistory(messages);
+	assert.equal(pluginHistory.length, messages.length);
+	for (const carrier of [disk, wire, ...modelInputs, JSON.stringify(pluginRecord), JSON.stringify(pluginHistory)]) {
+		assert.ok(!carrier.includes("cliRejectedBareCalls"), "private rejection metadata must not cross a message boundary");
+		assert.ok(!carrier.includes(bareId), "skipped bare call must not enter any outward carrier");
+	}
 
 	const parts = projectView(messages).flatMap((message) => message.parts);
 	const prose = parts.flatMap((part, index) => (part.type === "text" && part.text === explanation ? [index] : []));

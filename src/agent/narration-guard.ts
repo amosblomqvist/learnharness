@@ -1,7 +1,8 @@
 import type { ToolCallHooks } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { QUESTION_TOOLS } from "../core/pending.ts";
-import { SEND_TO_USER_TOOL, sendToUserText, type LhMessage } from "../core/native-messages.ts";
+import { SEND_TO_USER_TOOL, sendToUserText } from "../core/native-messages.ts";
+import { hasRejectedSendToUser } from "./claude-code/rejected-output.ts";
 import { sendToUserApplies } from "./tools/send-to-user.ts";
 
 export const NARRATION_GUARD_MAX_BLOCKS = 2;
@@ -45,8 +46,7 @@ export function questionLacksDeliveredProse(message: AssistantMessage, toolName:
 /** A question in a response whose `send_to_user` the Claude CLI rejected under its bare name (#791). */
 export function questionFollowsRejectedOutput(message: AssistantMessage, toolName: string, delivered = false): boolean {
 	if (!(QUESTION_TOOLS as readonly string[]).includes(toolName)) return false;
-	const rejected = (message as AssistantMessage & Pick<LhMessage, "cliRejectedBareCalls">).cliRejectedBareCalls;
-	return !delivered && rejected?.includes(SEND_TO_USER_TOOL) === true;
+	return !delivered && hasRejectedSendToUser(message);
 }
 
 export function makeNarrationGuard(): ToolCallHooks {
