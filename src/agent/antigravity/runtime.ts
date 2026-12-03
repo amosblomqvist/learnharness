@@ -5,10 +5,10 @@
  * which only a turn or an explicit "Check connection" calls.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import packageMetadata from "../../../package.json" with { type: "json" };
 import { externalCliEnv } from "../../core/auth-env.ts";
@@ -649,9 +649,22 @@ export class AntigravityRuntime {
 		try {
 			mkdirSync(workspace);
 			mkdirSync(tempDir);
-			if (this.appDataDir) mkdirSync(this.appDataDir, { recursive: true, mode: 0o700 });
-			const args = ["acp", "--sandbox", ...(this.appDataDir ? ["--app-data-dir", this.appDataDir] : [])];
-			child = this.launch(args, { cwd: workspace, env: agentEnv(externalCliEnv(this.env()), tempDir) });
+			const profile = this.appDataDir ? resolveAntigravityProfile(this.appDataDir) : null;
+			if (profile) {
+				mkdirSync(profile.geminiDir, { recursive: true, mode: 0o700 });
+				mkdirSync(join(profile.geminiDir, profile.appDataDirName), { recursive: true, mode: 0o700 });
+			}
+			const args = [
+				"acp",
+				"--sandbox",
+				...(profile ? ["--gemini-dir", profile.geminiDir, "--app-data-dir", profile.appDataDirName] : []),
+			];
+			const env = agentEnv(externalCliEnv(this.env()), tempDir);
+			if (profile) {
+				env.GEMINI_HOME = profile.geminiDir;
+				env.AGY_ACP_FORCE_FILE_STORAGE = "1";
+			}
+			child = this.launch(args, { cwd: workspace, env });
 		} catch (error) {
 			rmSync(root, { recursive: true, force: true });
 			throw error;
@@ -674,7 +687,32 @@ export function antigravityRuntime(): AntigravityRuntime {
 	return g[RUNTIME_KEY];
 }
 
-/** Per-account Antigravity runtime pool keyed by accountId (isolated --app-data-dir). */
+/**
+ * Resolve a configured Antigravity profile directory into the pair of flags
+ * `agy acp` expects: `--gemini-dir <absPath>` (the profile root) and
+ * `--app-data-dir <subdirName>` (a relative subdirectory name inside it;
+ * `agy acp` rejects absolute paths for `--app-data-dir`).
+ *
+ * Matches T3 Code's `buildAntigravityAcpSpawnInput` (`"antigravity-acp"`),
+ * while also handling users who paste an inner `.../antigravity-acp` or
+ * `.../antigravity-cli` folder directly.
+ */
+export function resolveAntigravityProfile(profilePath: string): { geminiDir: string; appDataDirName: string } {
+	const resolved = resolve(profilePath);
+	const base = basename(resolved);
+	if (base === "antigravity-acp" || base === "antigravity-cli" || existsSync(join(resolved, "acp_token.json"))) {
+		return { geminiDir: dirname(resolved), appDataDirName: base };
+	}
+	if (
+		existsSync(join(resolved, "antigravity-cli", "acp_token.json")) &&
+		!existsSync(join(resolved, "antigravity-acp", "acp_token.json"))
+	) {
+		return { geminiDir: resolved, appDataDirName: "antigravity-cli" };
+	}
+	return { geminiDir: resolved, appDataDirName: "antigravity-acp" };
+}
+
+/** Per-account Antigravity runtime pool keyed by accountId (isolated --gemini-dir + --app-data-dir). */
 function accountRuntimeMap(): Map<string, AntigravityRuntime> {
 	const g = globalThis as Record<symbol, Map<string, AntigravityRuntime> | undefined>;
 	g[ACCOUNT_RUNTIMES_KEY] ??= new Map();

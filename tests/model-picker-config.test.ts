@@ -25,7 +25,7 @@ import { createModelPickerConfigStore } from "../src/store/model-picker-config.t
 import { createClaudeCodeProvider } from "../src/agent/claude-code/provider.ts";
 import { createClaudeCodeStreamFunction } from "../src/agent/claude-code/stream.ts";
 import { toPiModel } from "../src/agent/antigravity/models.ts";
-import { AntigravityRuntime } from "../src/agent/antigravity/runtime.ts";
+import { AntigravityRuntime, resolveAntigravityProfile } from "../src/agent/antigravity/runtime.ts";
 
 describe("model-picker-config pure helpers", () => {
 	it("parses and formats account-scoped provider IDs without colons", () => {
@@ -180,22 +180,41 @@ describe("model-picker config store & multi-account runtimes", () => {
 		assert.equal(capturedEnv?.CLAUDE_CONFIG_DIR, "/tmp/custom-claude-profile");
 	});
 
-	it("passes --app-data-dir when spawning an isolated Antigravity account runtime", async () => {
+	it("passes --gemini-dir + relative --app-data-dir and file storage env when spawning an isolated Antigravity account", async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-ag-acc-"));
 		tmpDirs.push(dir);
-		const appDataDir = path.join(dir, "profile-p");
+		const profileDir = path.join(dir, "profile-p");
 		let capturedArgs: readonly string[] | undefined;
+		let capturedEnv: NodeJS.ProcessEnv | undefined;
 		const runtime = new AntigravityRuntime({
-			appDataDir,
+			appDataDir: profileDir,
 			tempBase: path.join(dir, "tmp"),
-			launch: (args) => {
+			launch: (args, opts) => {
 				capturedArgs = args;
+				capturedEnv = opts.env;
 				return null;
 			},
 		});
 		await assert.rejects(() => runtime.connect());
-		assert.deepEqual(capturedArgs, ["acp", "--sandbox", "--app-data-dir", appDataDir]);
-		assert.equal(fs.statSync(appDataDir).isDirectory(), true);
+		assert.deepEqual(capturedArgs, ["acp", "--sandbox", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
+		assert.equal(capturedEnv?.GEMINI_HOME, profileDir);
+		assert.equal(capturedEnv?.AGY_ACP_FORCE_FILE_STORAGE, "1");
+		assert.equal(fs.statSync(path.join(profileDir, "antigravity-acp")).isDirectory(), true);
+
+		// Pointing directly at an inner `antigravity-acp` folder splits parent + subdir name.
+		assert.deepEqual(resolveAntigravityProfile(path.join(profileDir, "antigravity-acp")), {
+			geminiDir: profileDir,
+			appDataDirName: "antigravity-acp",
+		});
+
+		// Existing `antigravity-cli/acp_token.json` profile keeps `antigravity-cli`.
+		const cliProfile = path.join(dir, "profile-cli");
+		fs.mkdirSync(path.join(cliProfile, "antigravity-cli"), { recursive: true });
+		fs.writeFileSync(path.join(cliProfile, "antigravity-cli", "acp_token.json"), "{}");
+		assert.deepEqual(resolveAntigravityProfile(cliProfile), {
+			geminiDir: cliProfile,
+			appDataDirName: "antigravity-cli",
+		});
 
 		const model = toPiModel({ id: "gemini-4-neon", name: "Gemini 4 Neon", levels: ["low", "high"] }, "antigravity@personal");
 		assert.equal(model.provider, "antigravity@personal");
