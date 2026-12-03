@@ -158,6 +158,21 @@ function lastSuccessfulPlanInit(parts: LhViewPart[]): number {
 	return idx;
 }
 
+/**
+ * Where a recap written in a LATER message joins the step that delivered the
+ * prose it repeats (owner, 2026-12-03): an index into the group's `parts`,
+ * after the step's `step-start` at `stepStart` and above its prose. Several
+ * recaps of one delivery arrive in written order and must stay in it.
+ * The row goes after every thinking row already there — the step's own
+ * thinking, then earlier recaps — which is also where a recap written in the
+ * delivering message itself lands.
+ */
+function recapInsertIndex(parts: readonly LhViewPart[], stepStart: number): number {
+	let index = stepStart + 1;
+	while (parts[index]?.type === "reasoning") index++;
+	return index;
+}
+
 /** Project the native record (+ live turn working list) into the client's
  *  view messages. Pure: the same input always projects to the same list. */
 export function projectView(messages: readonly LhMessage[], live?: LiveTurnState): LhViewMessage[] {
@@ -173,6 +188,18 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 	// Ordinary text after a delivered send_to_user (the model's recap of
 	// what it already sent) renders inside the thinking row, not as prose.
 	const recap = recapTextBlocks(messages);
+	// The message whose send_to_user prose was delivered last: a recap in a
+	// later message renders above that prose, not in its own trailing step
+	// (owner, 2026-12-03: the row read as thinking shown after the answer).
+	let deliveredBy: string | undefined;
+	const deliveryStep = (messageId: string): { parts: LhViewPart[]; stepStart: number } | undefined => {
+		for (let i = out.length - 1; i >= 0; i--) {
+			const parts = out[i]!.parts;
+			const stepStart = parts.findIndex((part) => part.type === "step-start" && part.sourceMessageId === messageId);
+			if (stepStart !== -1) return { parts, stepStart };
+		}
+		return undefined;
+	};
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -273,7 +300,12 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const recapIndexes = recap.get(m.id);
 			for (const [contentIndex, block] of assistant.content.entries()) {
 				if (block.type === "text" && recapIndexes?.has(contentIndex)) {
-					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.text, state: "done", recap: true });
+					const row: LhViewPart = { type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.text, state: "done", recap: true };
+					// Same message as the delivery: the partition below already
+					// puts the row above the prose.
+					const step = deliveredBy !== undefined && deliveredBy !== m.id ? deliveryStep(deliveredBy) : undefined;
+					if (step) step.parts.splice(recapInsertIndex(step.parts, step.stepStart), 0, row);
+					else reasoning.push(row);
 					continue;
 				}
 				if (block.type === "text") {
@@ -315,6 +347,7 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 							const text = sendToUserText(block);
 							if (text !== undefined) {
 								rest.push({ type: "text", id: `${m.id}-t${textN++}`, text, state: "done" });
+								deliveredBy = m.id;
 							}
 						}
 						// No live tool card or acknowledgement: this channel is
@@ -342,7 +375,8 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 				// seamless and the two can never double). Settled empty
 				// messages stay hidden (presentation-only).
 				if (live?.streamingIds.has(m.id)) {
-					parts.push({ type: "reasoning", id: `${m.id}-r0`, text: "", state: "done" });
+					// A recap moved above its delivery keeps its id; this row takes the next.
+					parts.push({ type: "reasoning", id: `${m.id}-r${reasoningN}`, text: "", state: "done" });
 				} else {
 					continue;
 				}
