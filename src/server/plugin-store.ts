@@ -512,8 +512,10 @@ function locatePluginDirInExtracted(extractDir: string, pluginRelativePath: stri
 /** Plugin install scripts are third-party code: no stored keys or app-server settings. */
 function npmEnv(): NodeJS.ProcessEnv {
 	const env = externalCliEnv();
+	// Windows environment names are case-insensitive.
+	const hidden = new RegExp("^(NODE_ENV$|PORT$|HOSTNAME$|ELECTRON_|LH_|__NEXT_)", process.platform === "win32" ? "i" : "");
 	for (const name of Object.keys(env)) {
-		if (/^(NODE_ENV$|PORT$|HOSTNAME$|ELECTRON_|LH_|__NEXT_)/.test(name)) delete env[name];
+		if (hidden.test(name)) delete env[name];
 	}
 	return env;
 }
@@ -569,9 +571,13 @@ function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promi
 			settled = true;
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", onAbort);
-			const message = err.code === "ENOENT"
-				? "Node.js and npm are required to install plugins, but npm was not found in PATH"
-				: `Failed to run npm ${args[0]}: ${err.message}`;
+			let message = `Failed to run npm ${args[0]}: ${err.message}`;
+			if (err.code === "ENOENT") {
+				// On Windows spawn() cannot resolve npm.cmd, so ENOENT does not mean npm is missing.
+				message = process.platform === "win32"
+					? "Installing plugins from source is not supported on Windows yet: npm.cmd cannot be launched"
+					: "Node.js and npm are required to install plugins, but npm was not found in PATH";
+			}
 			reject(new PluginStoreError(502, message));
 		});
 		child.on("close", (code) => {

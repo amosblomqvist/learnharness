@@ -698,6 +698,29 @@ fs.writeFileSync("dist/env.json", JSON.stringify(process.env));`;
 		}
 	});
 
+	/** Run as on Windows; the spawned processes are still this system's. */
+	async function onWindows(run: () => Promise<void>) {
+		const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+		try {
+			await run();
+		} finally {
+			Object.defineProperty(process, "platform", platform);
+		}
+	}
+
+	it("matches the hidden variables in any case on Windows", async () => {
+		const fixture = service();
+		const hidden = { lh_fixture: "x", Electron_Fixture: "x", __next_fixture: "x", Node_Env: "x", Port: "x", HostName: "x" };
+		try {
+			await withEnv(hidden, () => onWindows(async () => { await fixture.install(); }));
+			const env = JSON.parse(fs.readFileSync(path.join(fixture.pluginsDir, "sample-plugin/dist/env.json"), "utf8"));
+			for (const name of Object.keys(hidden)) assert.equal(env[name], undefined, name);
+		} finally {
+			fixture.cleanup();
+		}
+	});
+
 	it("says Node.js and npm are required when npm is not in PATH", async () => {
 		const fixture = service();
 		const bin = path.join(fixture.pluginsDir, "bin");
@@ -709,6 +732,8 @@ fs.writeFileSync("dist/env.json", JSON.stringify(process.env));`;
 		try {
 			await withEnv({ PATH: bin }, async () => {
 				await assert.rejects(fixture.install, /Node\.js and npm are required to install plugins, but npm was not found in PATH/);
+				// Windows: npm is npm.cmd, which spawn() cannot launch even when installed.
+				await onWindows(() => assert.rejects(fixture.install, /from source is not supported on Windows yet.*npm\.cmd/));
 			});
 		} finally {
 			fixture.cleanup();
