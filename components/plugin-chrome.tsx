@@ -147,6 +147,11 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 		const measure = () => {
 			if (!active || !probes.current) return;
 			const style = getComputedStyle(header);
+			// In the wide session margin the header can wrap onto another row.
+			if (style.getPropertyValue("--lh-plugin-actions-layout").trim() === "wrap") {
+				setVisible(probes.current.children.length);
+				return;
+			}
 			const siblings = Array.from(header.children).filter(child => child !== host) as HTMLElement[];
 			const gap = parseFloat(style.columnGap) || 0;
 			let available = header.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0) - gap * siblings.length;
@@ -188,7 +193,7 @@ export function PluginTopBarActions({ context, captureContext }: { context: Extr
 	}, [menuOpen, interactions]);
 
 	if (!actions.length) return null;
-	return <div ref={root} data-testid="plugin-top-bar-actions" className="lh-no-drag relative flex shrink-0 items-center gap-1">
+	return <div ref={root} data-testid="plugin-top-bar-actions" className="lh-plugin-top-actions lh-no-drag relative flex shrink-0 items-center gap-1">
 		{/* Off-flow intrinsic probes never create focus targets or drag-mask holes. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max gap-1">
 			{actions.map(item => <span key={item.key} className={TOP_BUTTON}><ActionIcon action={item.action} /><span className="min-w-0 truncate">{item.action.name}</span></span>)}

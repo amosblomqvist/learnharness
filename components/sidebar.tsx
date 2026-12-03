@@ -199,8 +199,19 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	return (
 		<SidebarContext.Provider value={{ open: open && !narrow, toggle }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
+			<div className={cn("flex h-dvh", mounted && "[--lh-sidebar-slide:160ms] [&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
+	);
+}
+
+function HomeLink() {
+	return (
+		<Hint label="Home" action="jump-graph" side="right">
+			<Link href="/" aria-label="Home"
+				className="lh-no-drag pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50">
+				<LhMark className="size-6" />
+			</Link>
+		</Hint>
 	);
 }
 
@@ -216,13 +227,14 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
  *  so resting layouts are pixel-identical to the old conditional render.
  *  The icon fades with the slot and is clipped by it as it collapses —
  *  no popping in either direction. */
-export function SidebarToggle() {
+export function SidebarToggle({ withHome = false }: { withHome?: boolean }) {
 	const { open, toggle } = useSidebar();
 	return (
 		<span
 			className={cn(
 				"sidebar-motion lh-no-drag relative flex h-9 shrink-0 overflow-hidden duration-200",
 				open ? "w-0 -mr-3" : "w-9 mr-0 lh-closed-toggle",
+				withHome && !open && "w-20 justify-end",
 			)}
 		>
 			<Hint label="Open sidebar" action="toggle-sidebar">
@@ -331,9 +343,10 @@ export function SessionRow({
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			data-session-id={chat.id}
+			aria-current={active ? "page" : undefined}
 			className={cn(
 				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent",
-				compact ? SIDEBAR_COMPACT_ROW : "py-2",
+				compact ? "min-h-8 py-1" : "py-2",
 				active && "bg-accent",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-inset ring-border",
 			)}
@@ -341,7 +354,7 @@ export function SessionRow({
 		>
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
-				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
+				<span className={cn("line-clamp-2 whitespace-normal [overflow-wrap:anywhere]", sidebarNameFont(compact), active && "font-bold")}>{chat.title}</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
@@ -414,7 +427,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
-function SessionsSidebar() {
+function SessionsSidebar({ pinnedHome }: { pinnedHome: boolean }) {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
@@ -824,7 +837,7 @@ function SessionsSidebar() {
 			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
+			<div className="lh-sidebar-panel flex h-full w-72 flex-col border-r bg-background" inert={!open}>
 				{/* LH wordmark — the owner's header; close toggle sits at the edge.
 				    Merged chrome (2026-09-17): in Electron this band is the
 				    window's drag surface and starts after the traffic lights
@@ -836,30 +849,14 @@ function SessionsSidebar() {
 					    with the lights' own edge-inset as the gap. */}
 					{/* Hover mirrors the ghost toggle buttons (owner ask, 2026-09-17):
 					    same size-9 chip geometry, same hover:bg-accent treatment. */}
-					<Hint
-						// Kept (owner, subtlety round 2026-09-25) but to the RIGHT
-						// of the logo, carrying its real shortcut: ⌘G jumps to
-						// the graph view (keyboard-shortcuts routes it to "/",
-						// the same destination as this logo).
-						label="Home"
-						action="jump-graph"
-						side="right"
-					>
-						<Link
-							href="/"
-							aria-label="Home"
-							className="lh-no-drag flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
-						>
-							<LhMark className="size-6" />
-						</Link>
-					</Hint>
+					{!pinnedHome && <HomeLink />}
 					<Hint label="Close sidebar" action="toggle-sidebar">
 						<Button
 							variant="ghost"
 							size="icon"
 							aria-label="Close sidebar"
 							onClick={toggle}
-							className="lh-no-drag"
+							className="lh-no-drag ml-auto"
 						>
 							<PanelLeftCloseIcon className="size-4" />
 						</Button>
@@ -1193,12 +1190,19 @@ function SessionsSidebar() {
 export function AppShell({ children }: { children: React.ReactNode }) {
 	const [contentRoot, setContentRoot] = useState<HTMLElement | null>(null);
 	const pathname = usePathname();
+	const pinnedHome = pathname !== "/chat/new" && /^\/chat\/[^/]+$/.test(pathname);
 	return (
 		<HostRouteLifetimeProvider pathname={pathname}>
 		<HostContentRootContext.Provider value={contentRoot}>
 			<InteractionLayersProvider><SettingsDialogProvider>
-				<SessionsSidebar />
+				<SessionsSidebar pinnedHome={pinnedHome} />
 				<FilePathDropZone className="relative isolate min-w-0 flex-1" onContentRoot={setContentRoot}>{children}</FilePathDropZone>
+				{/* Electron applies the Home link's no-drag region after the overlapping header drag regions. */}
+				{pinnedHome && (
+					<div className="lh-lights-gutter pointer-events-none fixed left-0 top-3 z-[21] pl-4">
+						<HomeLink />
+					</div>
+				)}
 				{/* The single document-level keydown listener (keyboard wave A) —
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}

@@ -12,24 +12,6 @@ import {
 } from "@/components/plan-block";
 import { useAppearance } from "@/components/settings/appearance";
 
-/**
- * THE PLAN MARGINALIA: the plan's ambient presence in the session view —
- * the successor of the old fixed corner card (the plan window, retired
- * with the dock-band placement round). NO container: the bare diagram,
- * meet-fitted into the dock band's right flank — the wrapper (DockOverlay)
- * positions and fades it — so it reads as marginalia on the lesson's
- * page, not a floating widget. Live by construction: statuses derive from
- * the transcript on every render (derivePlanStatuses — calls, not
- * results), so the glow moves the moment a tagged check streams in.
- *
- * Visibile only while a question owns the dock band (the reserved tail's
- * height is the diagram's canvas — quiz open, tall band, full plan);
- * folding the dock fades + blurs the whole thing out of existence. The
- * top-bar plan chip carries access at every width; the popup is the study
- * view. The viewBox pad clears the current node's blurred yellow halo
- * (GLOW_REACH) at the extent edges.
- */
-
 const MARGIN_PAD = GRAPH_PAD + 16;
 
 /** True when the transcript holds a plan tree. Gates the marginalia's
@@ -65,7 +47,6 @@ export function PlanMarginalia({ messages }: { messages: readonly PopupMessage[]
 				markerId={markerId}
 				pad={MARGIN_PAD}
 				textCap={appearance.proseFontSize}
-				fill
 			/>
 			<PlanLayoutProbe probe={plan.probe} />
 		</>
