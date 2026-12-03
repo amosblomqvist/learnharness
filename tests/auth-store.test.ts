@@ -7,7 +7,7 @@
  *
  * Pinning: absent/corrupt = {} ("no keys yet") for reads, while writes over
  * a corrupt file throw and keep its bytes; set/delete round-trip with
- * unknown vars preserved verbatim; the file is ALWAYS mode 0600 (secrets);
+ * all unrelated JSON values preserved; the file is ALWAYS mode 0600 (secrets);
  * writes are atomic (tmp+rename — no partial JSON state).
  */
 
@@ -21,7 +21,9 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "lh-auth-store-"));
 process.env.LH_AUTH_FILE = path.join(TMP, "auth.json");
 
 // Import AFTER the env redirect — module-load-bound seam.
-const { authStore } = await import("../src/store/auth.ts");
+const { authStore, readCustomAuth } = await import("../src/store/auth.ts");
+const { CUSTOM_AUTH_BINDING } = await import("../src/core/custom-provider-auth.ts");
+const { CUSTOM_PROVIDER } = await import("../src/core/auth-keys.ts");
 const { AUTH_FILE } = await import("../config.ts");
 const { isSensitivePath, resolveSourcePath } = await import("../src/agent/tools/fs-shared.ts");
 
@@ -149,10 +151,33 @@ describe("AuthStore adapter", () => {
 		assert.deepEqual(JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")), { OPENROUTER_API_KEY: "sk-or-v1-fresh" });
 	});
 
-	it("valid file: set and delete keep every other entry", () => {
-		fs.writeFileSync(AUTH_FILE, JSON.stringify({ A: "1", B: "2", C: "3" }));
+	it("unreadable named path is not mistaken for an absent file", (t) => {
+		fs.rmSync(AUTH_FILE, { force: true });
+		const missing = path.join(TMP, "missing.json");
+		try { fs.symlinkSync(missing, AUTH_FILE); }
+		catch { t.skip("symlinks need extra rights on this machine"); return; }
+		try {
+			assert.throws(() => authStore.setAuthVar("A", "one"), /storage unavailable/);
+			assert.throws(() => authStore.deleteAuthVar("A"), /storage unavailable/);
+			assert.equal(fs.readlinkSync(AUTH_FILE), missing);
+			assert.equal(fs.existsSync(missing), false);
+		} finally { fs.unlinkSync(AUTH_FILE); }
+	});
+
+	it("valid file: set and delete keep every other JSON value and the custom credential pair", () => {
+		const binding = { version: 1, id: "a".repeat(32), authMode: "apiKey", baseUrl: "http://fixture.invalid/v1", fileKeyBaseUrl: "http://fixture.invalid/v1" };
+		const keep = {
+			C: "3", FUTURE_OBJECT: { nested: [false, null, 42, { label: "fixture" }] },
+			FUTURE_NULL: null, FUTURE_BOOL: true, FUTURE_NUMBER: 7,
+			[CUSTOM_AUTH_BINDING]: JSON.stringify(binding), [CUSTOM_PROVIDER.envVar]: "synthetic-custom-key",
+		};
+		fs.writeFileSync(AUTH_FILE, JSON.stringify({ A: "1", B: "2", ...keep }));
 		authStore.setAuthVar("A", "one");
+		assert.deepEqual(JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")), { A: "one", B: "2", ...keep });
 		authStore.deleteAuthVar("B");
-		assert.deepEqual(JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")), { A: "one", C: "3" });
+		assert.deepEqual(JSON.parse(fs.readFileSync(AUTH_FILE, "utf8")), { A: "one", ...keep });
+		assert.deepEqual(readCustomAuth().binding, binding);
+		assert.equal(readCustomAuth().fileKey(), "synthetic-custom-key");
+		assert.equal(authStore.authVars().FUTURE_OBJECT, undefined, "ordinary reads still project strings only");
 	});
 });

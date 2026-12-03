@@ -18,8 +18,7 @@
  * An unreadable or corrupt auth.json fails both methods with a 500 and
  * leaves the file untouched (issue #523): no write starts from {}.
  */
-import { isWritableAuthKey } from "@/src/server";
-import { deleteKey, saveKey } from "@/src/server";
+import { AuthStorageError, isWritableAuthKey, deleteKey, saveKey } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -45,7 +44,8 @@ export async function PUT(req: Request, { params }: Params) {
 		const result = saveKey(id, (body as { value: string }).value);
 		if (!result.ok) return Response.json({ error: result.error }, { status: 400 });
 		return Response.json({ status: result.status });
-	} catch {
+	} catch (error) {
+		if (!(error instanceof AuthStorageError)) throw error;
 		return Response.json({ error: STORAGE_ERROR }, { status: 500 });
 	}
 }
@@ -57,7 +57,8 @@ export async function DELETE(_req: Request, { params }: Params) {
 	}
 	try {
 		return Response.json({ status: deleteKey(id) });
-	} catch {
+	} catch (error) {
+		if (!(error instanceof AuthStorageError)) throw error;
 		return Response.json({ error: STORAGE_ERROR }, { status: 500 });
 	}
 }
