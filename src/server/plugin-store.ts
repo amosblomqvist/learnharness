@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import packageJson from "../../package.json";
+import { externalCliEnv } from "../core/auth-env.ts";
 import { PLUGIN_MODE_ICONS, PLUGIN_MODE_ID_PATTERN } from "../core/plugin-modes.ts";
 import { PLUGIN_ID_PATTERN, parsePluginManifest, type PluginInfo, type PluginModeMetadata } from "../core/plugins.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -508,6 +509,15 @@ function locatePluginDirInExtracted(extractDir: string, pluginRelativePath: stri
 	return { repoRoot: realRoot, pluginDir: realPluginDir };
 }
 
+/** Plugin install scripts are third-party code: no stored keys or app-server settings. */
+function npmEnv(): NodeJS.ProcessEnv {
+	const env = externalCliEnv();
+	for (const name of Object.keys(env)) {
+		if (/^(NODE_ENV$|PORT$|HOSTNAME$|ELECTRON_|LH_|__NEXT_)/.test(name)) delete env[name];
+	}
+	return env;
+}
+
 function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
@@ -518,7 +528,7 @@ function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promi
 			cwd,
 			detached: true,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: process.env,
+			env: npmEnv(),
 		});
 
 		let stderr = "";
@@ -554,12 +564,15 @@ function runNpmCommand(args: string[], cwd: string, signal?: AbortSignal): Promi
 		child.stderr?.on("data", (chunk: Buffer) => {
 			if (stderr.length < 4096) stderr += chunk.toString("utf8");
 		});
-		child.on("error", (err) => {
+		child.on("error", (err: NodeJS.ErrnoException) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", onAbort);
-			reject(new PluginStoreError(502, `Failed to run npm ${args[0]}: ${err.message}`));
+			const message = err.code === "ENOENT"
+				? "Node.js and npm are required to install plugins, but npm was not found in PATH"
+				: `Failed to run npm ${args[0]}: ${err.message}`;
+			reject(new PluginStoreError(502, message));
 		});
 		child.on("close", (code) => {
 			if (settled) return;
