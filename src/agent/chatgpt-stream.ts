@@ -8,7 +8,7 @@ import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 
 const USAGE = "https://chatgpt.com/settings/usage";
 export const CHATGPT_IMAGE_BYTE_BUDGET = 30 * 1024 * 1024;
-const OMITTED_IMAGE_NOTE = "[Earlier image omitted to stay within request size limit.]";
+const OMITTED_IMAGE_NOTE = "[Image omitted to stay within request size limit.]";
 
 export function chatGPTStreamError(message: string): string {
 	if (/\b413\b|payload too large|request too large|entity too large|body too large|request_too_large/i.test(message)) return "ChatGPT request exceeded the size limit (HTTP 413). Start a new session or use smaller images. No API-key fallback was used.";
@@ -39,7 +39,8 @@ export function chatGPTPayload(raw: unknown, selectedModelId: string): Record<st
 	return out;
 }
 
-/** Keep newest inline images within byte budget so stateless ChatGPT history stays under payload limits. */
+/** Bound base64 image data (not the whole request) to a contiguous newest-first suffix.
+ * Once an image does not fit, omit it and all older images, without altering saved history. */
 export function trimChatGPTImagesToBudget(messages: Message[], maxBytes: number = CHATGPT_IMAGE_BYTE_BUDGET): Message[] {
 	let usedBytes = 0;
 	let budgetExceeded = false;
@@ -146,7 +147,6 @@ export function chatGPTStream(background: () => boolean, lifecycle?: ChatGPTDisp
 				}
 			} catch (err) {
 				if (terminal) return;
-				if (!signal.aborted) console.error("[chatgpt-stream] stream failed:", err instanceof Error ? err.message : String(err));
 				if (!committed) lifecycle?.noDispatch(await chatGPTDenial(scope, controller, options?.signal?.aborted === true, purpose));
 				partial = { ...partial, stopReason: signal.aborted ? "aborted" : "error", errorMessage: chatGPTStreamError(err instanceof Error ? err.message : "") };
 				output.push({ type: "error", reason: partial.stopReason as "error" | "aborted", error: partial });
