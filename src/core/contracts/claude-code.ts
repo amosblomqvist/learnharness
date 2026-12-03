@@ -1,5 +1,11 @@
 export const CLAUDE_CODE_PROVIDER = "claude-code";
 
+/** Claude Code honors `--fast-mode on` only for Opus (the CLI's own check:
+ *  Opus 5.x and 4.8). Of this app's Claude Code aliases that is `opus`. */
+export function claudeCodeFastMode(provider: string, id: string): boolean {
+	return provider === CLAUDE_CODE_PROVIDER && id === "opus";
+}
+
 /** Installation/version only. Never an authentication, quota, or billing verdict. */
 export interface ClaudeCodeStatus {
 	state: "not-found" | "meets-minimum" | "update-required" | "version-unchecked";

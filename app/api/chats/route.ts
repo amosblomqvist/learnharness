@@ -48,6 +48,7 @@ export async function POST(req: Request) {
 		stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id },
 			thinkingLevel: strong.thinkingLevel,
+			...(strong.fastMode ? { fastMode: true } : {}),
 		});
 	}
 	// LEARNER MEMORY: a session is born with its project's memory index as it

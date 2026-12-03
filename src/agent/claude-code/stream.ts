@@ -25,6 +25,7 @@ import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messag
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
 import { externalCliEnv } from "../../core/auth-env.ts";
+import { claudeCodeFastMode } from "../../core/contracts/claude-code.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
@@ -75,6 +76,12 @@ const NO_STOP_REASON_MESSAGE = "claude CLI ended the message without a stop reas
 const NOT_STREAMED_MESSAGE = "claude CLI finished without streaming its response";
 const NOT_SIGNED_IN_ERROR = "authentication_failed";
 
+/** The session's fast-mode pick (piEngineForSpec adds `fastMode` to the
+ *  stream options), applied only where the CLI honors it. */
+function fastModeFor(model: Model<Api>, options: SimpleStreamOptions | undefined): boolean {
+	return (options as { fastMode?: unknown } | undefined)?.fastMode === true && claudeCodeFastMode(model.provider, model.id);
+}
+
 export function toEffort(level: ThinkingLevel | undefined): AnthropicEffort {
 	return level ? EFFORTS[level] : "medium";
 }
@@ -82,6 +89,8 @@ export function toEffort(level: ThinkingLevel | undefined): AnthropicEffort {
 type ClaudeArgsInput = {
 	model: string;
 	effort: AnthropicEffort;
+	/** Claude Code fast mode; passed only when true. */
+	fastMode?: boolean;
 	systemPromptFile: string;
 	mcpConfigFile: string;
 	allowedTools: string[];
@@ -100,6 +109,7 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		input.model,
 		"--effort",
 		input.effort,
+		...(input.fastMode ? ["--fast-mode", "on"] : []),
 		"--system-prompt-file",
 		input.systemPromptFile,
 		"--tools",
@@ -742,6 +752,7 @@ async function startProcess(
 		const args = toClaudeArgs({
 			model: model.id,
 			effort: toEffort(options?.reasoning),
+			fastMode: fastModeFor(model, options),
 			systemPromptFile: files.systemPromptFile,
 			mcpConfigFile: files.mcpConfigFile,
 			allowedTools: bridge.allowedTools,
@@ -770,7 +781,7 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 
 		const env = toClaudeEnv();
 		// An existing child must not retain stale authentication/routing after env changes.
-		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env };
+		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning), fastModeFor(model, options)), env };
 		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
 
 		startProcess(runClaude, turn, model, context, options, owner, configuration, env).catch((error: unknown) => {

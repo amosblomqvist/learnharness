@@ -24,6 +24,9 @@ export interface ModelCatalogEntry {
 	/** Null for native CLI aliases whose effective limits are session-specific. */
 	contextWindow: number | null;
 	maxTokens: number | null;
+	/** Accepts the fast-mode toggle (core/fast-mode.ts): Anthropic API Opus 5.5 /
+	 *  Fable 5.2, or Claude Code's `opus`. Absent = no. */
+	fastMode?: boolean;
 }
 
 /** Conversation default resolved from the strong slot, used for new sessions
@@ -32,6 +35,7 @@ export interface ModelCatalogEntry {
 export interface CatalogDefaults {
 	model: { provider: string; id: string };
 	thinkingLevel?: ThinkingLevel;
+	fastMode?: boolean;
 }
 
 /** Resolved model choice per background role: role override, then its assigned

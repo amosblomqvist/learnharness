@@ -50,6 +50,7 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 	const raw = body as {
 		model?: { provider?: unknown; id?: unknown };
 		thinkingLevel?: unknown;
+		fastMode?: unknown;
 	};
 	const settings: ChatSettings = {};
 	if (raw.model !== undefined) {
@@ -68,6 +69,12 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 			return { ok: false, error: "thinkingLevel must be a string" };
 		}
 		settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
+	}
+	if (raw.fastMode !== undefined) {
+		if (typeof raw.fastMode !== "boolean") {
+			return { ok: false, error: "fastMode must be true or false" };
+		}
+		settings.fastMode = raw.fastMode;
 	}
 	// Wave 7 killed the graph-context injection (owner: zero configuration
 	// beyond chat models — the prober reads its map through tools now); its
@@ -450,6 +457,12 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 			if (key !== "strong") return { ok: false, error: `${key}.keepWarm is not supported (keep-warm applies to the strong slot only)` };
 			if (typeof keepWarm !== "boolean") return { ok: false, error: "strong.keepWarm must be true or false" };
 			slot.keepWarm = keepWarm;
+		}
+		const fastMode = (raw[key] as Record<string, unknown>).fastMode;
+		if (fastMode !== undefined) {
+			if (key !== "strong") return { ok: false, error: `${key}.fastMode is not supported (fast mode applies to the strong slot only)` };
+			if (typeof fastMode !== "boolean") return { ok: false, error: "strong.fastMode must be true or false" };
+			slot.fastMode = fastMode;
 		}
 		settings[key as (typeof MODEL_SLOTS)[number]] = slot;
 	}

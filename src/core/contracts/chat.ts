@@ -114,6 +114,9 @@ export interface ChatSettings {
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
 	thinkingLevel?: ThinkingLevel;
+	/** Claude Code fast mode (`--fast-mode on`). Stored as picked; it only
+	 *  takes effect on models whose catalog entry has fastMode: true. */
+	fastMode?: boolean;
 }
 
 

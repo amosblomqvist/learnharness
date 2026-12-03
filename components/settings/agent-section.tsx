@@ -238,6 +238,7 @@ export function composeSlotModel(
 	next[slot] = {
 		...(prev?.cacheRetention !== undefined ? { cacheRetention: prev.cacheRetention } : {}),
 		...(prev?.keepWarm !== undefined ? { keepWarm: prev.keepWarm } : {}),
+		...(prev?.fastMode !== undefined ? { fastMode: prev.fastMode } : {}),
 		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
 		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
 	};

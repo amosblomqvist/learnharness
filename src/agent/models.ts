@@ -15,6 +15,7 @@ import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
+import { anthropicFastMode } from "../core/fast-mode.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
@@ -136,6 +137,8 @@ export interface ResolvedModelSpec {
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
+	/** Claude Code fast mode; the Claude Code stream reads it from the options. */
+	fastMode?: boolean;
 }
 
 /** The first entry of the baked default order the model supports (owner,
@@ -188,6 +191,16 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const requestOptions = {
 				...options,
 				...(retention !== undefined ? { cacheRetention: retention } : {}),
+				// Claude Code reads `fastMode`; the Anthropic API takes `speed: "fast"`
+				// as a top-level request parameter, added to the built payload.
+				...(spec.fastMode ? { fastMode: true } : {}),
+				...(spec.fastMode && anthropicFastMode(spec.provider, spec.id) ? {
+					onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
+						const replaced = await options?.onPayload?.(payload, payloadModel);
+						const body = replaced === undefined ? payload : replaced;
+						return body && typeof body === "object" ? { ...body, speed: "fast" } : body;
+					},
+				} : {}),
 				reasoning: level === "off" ? undefined : level,
 			};
 			if (custom) {

@@ -95,6 +95,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		? session ? {
 				model: session.settings?.model ?? strong?.model,
 				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
+				fastMode: session.settings?.fastMode ?? strong?.fastMode,
 			} : undefined
 		: strong;
 	const effectiveId = override?.model?.id;
@@ -103,6 +104,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		onModelChange?.(effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined);
 	}, [effectiveProvider, effectiveId, onModelChange]);
 	const storedLevel = override?.thinkingLevel;
+	// Stored as picked; only models whose catalog entry accepts it use it.
+	const storedFast = override?.fastMode === true;
 	const entry = catalog?.models.find(
 		(m) => m.id === effectiveId && m.provider === effectiveProvider,
 	);
@@ -142,7 +145,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// (replace-whole-section discipline) and the per-field independence of
 	// model + thinkingLevel within the strong slot.
 	const save = useCallback(
-		async (next: ModelsSettings) => {
+		async (next: ModelsSettings, keepOpen = false) => {
 			setError(null);
 			try {
 				const res = await fetch("/api/settings/models", {
@@ -162,7 +165,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 				)?.settings?.models;
 				setModels(stored ?? next);
-				setOpen(null);
+				if (!keepOpen) setOpen(null);
 				notifySettingsSaved("models");
 			} catch {
 				setError("Could not reach the server — try again.");
@@ -177,7 +180,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// shows the stored value). No notifySettingsSaved: the write touches
 	// one session's record, not the slots — no other surface reads it.
 	const saveChat = useCallback(
-		async (next: ChatSettings) => {
+		async (next: ChatSettings, keepOpen = false) => {
 			setError(null);
 			try {
 				const res = await fetch(`/api/chats/${chatId}/settings`, {
@@ -192,7 +195,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
 				setSession({ settings: stored?.settings ?? next });
-				setOpen(null);
+				if (!keepOpen) setOpen(null);
 			} catch {
 				setError("Could not reach the server — try again.");
 			}
@@ -204,16 +207,24 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// level; chat mode writes the session's own record (any pick pins it),
 	// draft mode composes the strong slot (siblings preserved,
 	// replace-whole-section discipline).
+	// Every write carries the fast-mode pick (the session route replaces the
+	// whole object), so a model or effort pick never drops it.
 	const apply = useCallback(
-		(provider: string, id: string, level: ThinkingLevel | undefined) => {
+		(provider: string, id: string, level: ThinkingLevel | undefined, fast = storedFast, keepOpen = false) => {
 			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
+				// Explicit false: an absent field would fall back to the Strong default.
+				void saveChat({ model: { provider, id }, thinkingLevel: level, fastMode: fast }, keepOpen);
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
-				void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
+				const next = composeSlotModel(models, "strong", provider, id, level ?? "");
+				if (next.strong) {
+					const { fastMode: _previous, ...slot } = next.strong;
+					next.strong = fast ? { ...slot, fastMode: true } : slot;
+				}
+				void save(next, keepOpen);
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveChat, storedFast],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -315,6 +326,9 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					error={error}
 					onPickModel={pickModel}
 					onPickLevel={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
+					fastMode={storedFast}
+					fastModeAvailable={entry?.fastMode === true}
+					onToggleFastMode={(on) => apply(effectiveProvider ?? "", effectiveId ?? "", storedLevel, on, true)}
 					onClose={() => setOpen(null)}
 				/>
 			)}

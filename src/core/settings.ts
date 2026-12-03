@@ -220,6 +220,9 @@ export interface ModelSlot {
 	model?: { provider: string; id: string };
 	/** Optional thinking level used with this slot's configured model. */
 	thinkingLevel?: ThinkingLevel;
+	/** Strong slot only: the new-session default for Claude Code fast mode
+	 *  (ChatSettings.fastMode). Ignored on the other slots. */
+	fastMode?: boolean;
 }
 
 /** The `models` settings section (owner decision 2026-09-20: a dedicated
@@ -772,6 +775,8 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 			if (CACHE_RETENTIONS.includes(retention as CacheRetention)) cleaned.cacheRetention = retention as CacheRetention;
 			const keepWarm = (value as Record<string, unknown>).keepWarm;
 			if (slot === "strong" && typeof keepWarm === "boolean") cleaned.keepWarm = keepWarm;
+			const fastMode = (value as Record<string, unknown>).fastMode;
+			if (slot === "strong" && typeof fastMode === "boolean") cleaned.fastMode = fastMode;
 		}
 		if (Object.keys(cleaned).length) out[slot] = cleaned;
 	}

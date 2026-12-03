@@ -58,6 +58,7 @@ import {
 export interface EffectiveSlot {
 	cacheRetention?: ModelSlot["cacheRetention"];
 	keepWarm?: ModelSlot["keepWarm"];
+	fastMode?: ModelSlot["fastMode"];
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
@@ -70,6 +71,8 @@ export interface EffectiveModelSpec {
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
+	/** Claude Code fast mode; only the conversation chain carries it. */
+	fastMode?: boolean;
 }
 
 /** The concrete appearance view — same shape as the factory's. */
@@ -131,6 +134,7 @@ export function resolveConversationSpec(
 		provider: model.provider,
 		id: model.id,
 		thinkingLevel: chat?.thinkingLevel ?? strong?.thinkingLevel,
+		...((chat?.fastMode ?? strong?.fastMode) ? { fastMode: true } : {}),
 	};
 }
 
@@ -141,7 +145,9 @@ export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: 
 	const override = record?.agent?.models?.sideQuestion;
 	const model = override?.model ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
 	if (!model) return null;
-	return { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? conversation?.thinkingLevel };
+	// Fast mode rides the conversation chain only when no override swaps the model.
+	const fastMode = !override?.model && conversation?.fastMode;
+	return { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? conversation?.thinkingLevel, ...(fastMode ? { fastMode: true } : {}) };
 }
 
 /** Full-chain resolution for ANY role (BYOK, owner 2026-09-22):
@@ -166,6 +172,7 @@ export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
 		provider: slot.model.provider, id: slot.model.id, thinkingLevel: slot.thinkingLevel,
 		...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
 		...(slot.keepWarm !== undefined ? { keepWarm: slot.keepWarm } : {}),
+		...(slot.fastMode !== undefined ? { fastMode: slot.fastMode } : {}),
 	};
 }
 

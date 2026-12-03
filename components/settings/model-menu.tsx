@@ -24,6 +24,8 @@ import type { ModelCatalogEntry } from "@/src/core";
 import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
 import { formatTokens, shortModelName } from "@/components/usage-format";
 import { THINKING_LABEL } from "@/components/thinking-default";
+import { MenuRowHint } from "@/components/menu-row-hint";
+import { EFFORT_HINTS } from "@/components/model-hints";
 import { shortlistKey, useModelShortlist } from "@/components/model-shortlist";
 import { SearchMenuList } from "./search-menu-list";
 
@@ -160,6 +162,7 @@ export function ThinkingMenuList({
 	onPick,
 	empty,
 	footer,
+	hintSide,
 }: {
 	levels: string[];
 	effectiveLevel: string | undefined;
@@ -167,6 +170,8 @@ export function ThinkingMenuList({
 	/** Shown instead of the list when there are no levels. */
 	empty?: string;
 	footer?: string;
+	/** Hover hints per level (the model menu flyout), on this side of the menu. */
+	hintSide?: "left" | "right";
 }) {
 	return (
 		<>
@@ -174,6 +179,7 @@ export function ThinkingMenuList({
 				<div className="px-2 py-3 text-center text-muted-foreground">{empty ?? "No thinking levels."}</div>
 			) : (
 				levels.map((level) => (
+					<MenuRowHint key={level} text={hintSide ? EFFORT_HINTS[level] : undefined} side={hintSide}>
 					<button
 						key={level}
 						type="button"
@@ -186,6 +192,7 @@ export function ThinkingMenuList({
 						<span>{THINKING_LABEL[level] ?? level}</span>
 						{level === effectiveLevel && <span aria-hidden>✓</span>}
 					</button>
+					</MenuRowHint>
 				))
 			)}
 			{footer && (
