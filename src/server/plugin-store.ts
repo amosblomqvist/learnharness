@@ -3,6 +3,7 @@ import dns from "node:dns";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import packageJson from "../../package.json";
 import { externalCliEnv } from "../core/auth-env.ts";
@@ -22,6 +23,8 @@ const MAX_REDIRECT_HOPS = 5;
 const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 const INSTALL_FETCH_TIMEOUT_MS = 60_000;
 const BUILD_TIMEOUT_MS = 300_000;
+const TASKKILL_TIMEOUT_MS = 5_000;
+const RENAME_ATTEMPTS = 10;
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const FORBIDDEN_DIST_NAMES = new Set(["data", "node_modules", ".git"]);
 const FORBIDDEN_DIST_FILE_RE = /^(?:\.env(?:\..*)?|auth\.json|.*-credentials\.json.*)$/;
@@ -532,13 +535,16 @@ function isFile(filePath: string): boolean {
 }
 
 /** Kill npm together with the scripts it started. */
-async function killProcessTree(child: ChildProcess): Promise<void> {
+export async function killProcessTree(
+	child: Pick<ChildProcess, "pid" | "kill">,
+	{ platform = process.platform, run = execFileAsync as (file: string, args: string[], options: { windowsHide: boolean; timeout: number }) => Promise<unknown> } = {},
+): Promise<void> {
 	if (!child.pid) return;
 	try {
-		if (process.platform === "win32") {
+		if (platform === "win32") {
 			const root = process.env.SystemRoot;
 			const taskkill = root ? path.join(/* turbopackIgnore: true */ root, "System32", "taskkill.exe") : "taskkill";
-			await execFileAsync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+			await run(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS });
 		} else {
 			process.kill(-child.pid, "SIGKILL");
 		}
@@ -652,17 +658,30 @@ function assertCleanTargetDirectory(targetDir: string, expectedKind: "directory"
 	return true;
 }
 
-/** Windows virus scanners and indexers briefly lock files that were just written. */
-function renameWithRetry(from: string, to: string): void {
+/**
+ * Windows virus scanners and indexers briefly lock files that were just written. A lock that
+ * outlasts the retries is usually a native module the running app has loaded.
+ */
+export async function renameWithRetry(
+	from: string,
+	to: string,
+	{ platform = process.platform, rename = fs.renameSync as (from: string, to: string) => void, wait = sleep as (ms: number) => Promise<unknown> } = {},
+): Promise<void> {
 	for (let attempt = 1; ; attempt++) {
 		try {
-			fs.renameSync(from, to);
+			rename(from, to);
 			return;
 		} catch (error) {
 			const { code } = error as NodeJS.ErrnoException;
 			const locked = code === "EPERM" || code === "EACCES" || code === "EBUSY";
-			if (process.platform !== "win32" || !locked || attempt === 10) throw error;
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 50);
+			if (platform !== "win32" || !locked) throw error;
+			if (attempt === RENAME_ATTEMPTS) {
+				throw new PluginStoreError(
+					409,
+					"The plugin's files are in use and could not be replaced. Restart LearnHarness and try the update again. If it still fails, disable the plugin, restart, and then update it.",
+				);
+			}
+			await wait(attempt * 50);
 		}
 	}
 }
@@ -676,7 +695,16 @@ function removeTemporary(dir: string): void {
 	}
 }
 
-function installDistAtomically(sourceDistDir: string, pluginsDir: string, pluginId: string, appVersion: string): void {
+let pendingInstall: Promise<unknown> = Promise.resolve();
+
+/** One swap at a time: the rename retries yield, and two swaps must not interleave. */
+function installDistAtomically(sourceDistDir: string, pluginsDir: string, pluginId: string, appVersion: string): Promise<void> {
+	const run = pendingInstall.then(() => swapDist(sourceDistDir, pluginsDir, pluginId, appVersion));
+	pendingInstall = run.catch(() => {});
+	return run;
+}
+
+async function swapDist(sourceDistDir: string, pluginsDir: string, pluginId: string, appVersion: string): Promise<void> {
 	const files = collectSafeDistFiles(sourceDistDir);
 	const manifestPath = path.join(sourceDistDir, "manifest.json");
 	if (!fs.existsSync(manifestPath)) {
@@ -727,15 +755,15 @@ function installDistAtomically(sourceDistDir: string, pluginsDir: string, plugin
 			fs.copyFileSync(file, out);
 		}
 		if (hadDist) {
-			renameWithRetry(destDist, previous);
+			await renameWithRetry(destDist, previous);
 			movedOld = true;
 		}
-		renameWithRetry(next, destDist);
+		await renameWithRetry(next, destDist);
 		installed = true;
 	} catch (error) {
 		if (movedOld && !installed) {
 			try {
-				renameWithRetry(previous, destDist);
+				await renameWithRetry(previous, destDist);
 			} catch (rollbackError) {
 				keepBackup = true;
 				throw new PluginStoreError(
@@ -1046,7 +1074,7 @@ export function createPluginStoreService(deps: PluginStoreDeps = {}) {
 				}
 			}
 
-			installDistAtomically(distDir, pluginsDir, input.pluginId, appVersion);
+			await installDistAtomically(distDir, pluginsDir, input.pluginId, appVersion);
 			const sourceMetaPath = path.join(/* turbopackIgnore: true */ pluginsDir, input.pluginId, ".store-source.json");
 			fs.writeFileSync(
 				sourceMetaPath,

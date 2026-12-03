@@ -11,7 +11,9 @@ import {
 	createPluginStoreService,
 	fetchWithRedirectGuard,
 	isSafeRelativePath,
+	killProcessTree,
 	parseStoreRegistry,
+	renameWithRetry,
 	resolveRegistrySource,
 	type PluginStoreHost,
 } from "../src/server/plugin-store.ts";
@@ -713,6 +715,65 @@ fs.writeFileSync("dist/env.json", JSON.stringify(process.env));`;
 		} finally {
 			fixture.cleanup();
 		}
+	});
+});
+
+describe("Windows install helpers", () => {
+	const locked = () => Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+
+	it("waits without blocking and retries a briefly locked rename", async () => {
+		const waits: number[] = [];
+		let attempts = 0;
+		await renameWithRetry("a", "b", {
+			platform: "win32",
+			rename: () => {
+				if (++attempts < 3) throw locked();
+			},
+			wait: async (ms) => void waits.push(ms),
+		});
+		assert.equal(attempts, 3);
+		assert.deepEqual(waits, [50, 100]);
+	});
+
+	it("tells the user to restart when files stay locked", async () => {
+		let attempts = 0;
+		await assert.rejects(
+			renameWithRetry("a", "b", {
+				platform: "win32",
+				rename: () => {
+					attempts++;
+					throw locked();
+				},
+				wait: async () => {},
+			}),
+			(error: unknown) => error instanceof PluginStoreError && error.status === 409 && /Restart LearnHarness/.test(error.message),
+		);
+		assert.equal(attempts, 10);
+	});
+
+	it("does not retry or rewrite errors off Windows", async () => {
+		const error = locked();
+		await assert.rejects(
+			renameWithRetry("a", "b", { platform: "linux", rename: () => { throw error; }, wait: async () => assert.fail("waited") }),
+			(thrown) => thrown === error,
+		);
+	});
+
+	it("bounds taskkill to 5s and falls back to killing the child", async () => {
+		const signals: unknown[] = [];
+		let timeout: number | undefined;
+		await killProcessTree(
+			{ pid: 1234, kill: (signal) => (signals.push(signal), true) },
+			{
+				platform: "win32",
+				run: async (_file, _args, options) => {
+					timeout = options.timeout;
+					throw new Error("timed out");
+				},
+			},
+		);
+		assert.equal(timeout, 5000);
+		assert.deepEqual(signals, ["SIGKILL"]);
 	});
 });
 
