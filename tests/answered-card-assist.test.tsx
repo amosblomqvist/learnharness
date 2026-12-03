@@ -41,7 +41,8 @@ describe("a numeric answer", () => {
 		assert.match(html, /Numeric/);
 		assert.equal(badge(html), "correct");
 		assert.match(html, /1\.7 V/);
-		assert.match(html, /data-testid="grader-feedback"[^>]*>Within 1% of the value\./);
+		// The sentence goes through the markdown/math renderer, like a hint.
+		assert.match(html, /data-testid="grader-feedback"[^>]*><div[^>]*><p>Within 1% of the value\.<\/p>/);
 		assert.match(html, /data-testid="numeric-reveal"/);
 		assert.match(html, /The answer: <\/span>.*1\.67 V/s);
 		assert.match(html, />Why</);

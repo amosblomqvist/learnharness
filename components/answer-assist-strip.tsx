@@ -24,6 +24,15 @@ function AttemptAnswer({ answer, letterOf }: { answer: QuestionAssistAnswer; let
 	return <span>“<PathText text={answer.text ?? ""} />”</span>;
 }
 
+/** The grader's sentence on a typed answer: markdown and math like a hint,
+ *  in the surrounding text's own font and size (the important flags beat the
+ *  unlayered prose rule). */
+export function GraderFeedback({ children }: { children: string }) {
+	return (
+		<ToolContentResponse className="inline [font-family:inherit]! [font-size:inherit]! [line-height:inherit]! [&>p:first-child]:inline [&>p:first-child]:m-0">{children}</ToolContentResponse>
+	);
+}
+
 /**
  * A challenge's earlier wrong attempts, oldest first: what he answered, the
  * grader's sentence on a typed answer, and the hint he was shown after it.
@@ -52,7 +61,7 @@ export function AnswerAssistStrip({ attempts, letterOf, children, className }: {
 								<AttemptAnswer answer={attempt.answer} letterOf={letterOf} />
 								<span className="text-xs text-error">— not correct</span>
 							</div>
-							{attempt.feedback && <div data-testid="challenge-attempt-feedback" className="text-xs text-muted-foreground">{attempt.feedback}</div>}
+							{attempt.feedback && <div data-testid="challenge-attempt-feedback" className="text-xs text-muted-foreground"><GraderFeedback>{attempt.feedback}</GraderFeedback></div>}
 							{attempt.hint && (
 								<div data-testid="challenge-attempt-hint" className="mt-0.5">
 									<span className="mr-1 font-medium text-muted-foreground">Hint:</span>

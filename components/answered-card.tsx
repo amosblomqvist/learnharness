@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData, QuestionHintSnapshot } from "@/src/core";
 import { answeredOptionLetters, answerForPresentation, parseAskInput, parseExplainInput, parseQuizInput } from "@/src/core";
-import { AnswerAssistStrip } from "@/components/answer-assist-strip";
+import { AnswerAssistStrip, GraderFeedback } from "@/components/answer-assist-strip";
 import { useAppearance } from "@/components/settings/appearance";
 import { questionCardLabel, questionCardStandIn } from "@/components/question-dock";
 import {
@@ -327,7 +327,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			)}
 
 			{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
-			{graded?.feedback && <div data-testid="grader-feedback" className="mt-1.5 text-sm text-muted-foreground">{graded.feedback}</div>}
+			{graded?.feedback && <div data-testid="grader-feedback" className="mt-1.5 text-sm text-muted-foreground"><GraderFeedback>{graded.feedback}</GraderFeedback></div>}
 			{grade && "error" in grade && <div data-testid="not-graded" className="mt-1.5 text-xs text-muted-foreground">Not graded automatically</div>}
 			<SubmittedImages images={answer.images?.answer} />
 

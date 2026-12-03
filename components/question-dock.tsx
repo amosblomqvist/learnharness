@@ -62,7 +62,7 @@ import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-
 import { QUESTION_PART_ATTRIBUTE, QUESTION_SOURCE_ATTRIBUTE } from "@/components/selection-text";
 import { beginLabelPress, labelPressOutcome, type LabelPress } from "@/components/option-label-select";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
-import { AnswerAssistStrip } from "@/components/answer-assist-strip";
+import { AnswerAssistStrip, GraderFeedback } from "@/components/answer-assist-strip";
 import { CHALLENGE_HINT_UNAVAILABLE, useAnswerAssist, type DockAnswerAssist } from "@/components/use-answer-assist";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
@@ -1270,7 +1270,7 @@ function QuestionDockForm({
 					{ladder.state.status === "failed" && (
 						<div className="flex flex-wrap items-center gap-x-2 pt-1">
 							{ladder.state.reason === "hint" && <span data-testid="answer-not-correct" className="text-xs font-medium text-error">Not correct.</span>}
-							{ladder.state.reason === "hint" && ladder.state.feedback && <span className="text-xs text-muted-foreground">{ladder.state.feedback}</span>}
+							{ladder.state.reason === "hint" && ladder.state.feedback && <div className="text-xs text-muted-foreground"><GraderFeedback>{ladder.state.feedback}</GraderFeedback></div>}
 							<p role="alert" data-testid="answer-check-error" className="text-xs text-destructive">
 								{ladder.state.reason === "hint" ? CHALLENGE_HINT_UNAVAILABLE : ladder.state.message}
 							</p>
