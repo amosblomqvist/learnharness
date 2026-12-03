@@ -109,6 +109,13 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		input.model,
 		"--effort",
 		input.effort,
+		// Without this the CLI asks the API for no thinking text: every
+		// thinking block arrived empty and the transcript showed a bare
+		// "Agent's thinking" row. With -p the CLI reads only this flag (its
+		// showThinkingSummaries setting applies to interactive sessions). The
+		// API-key route already requests summaries; the two now read the same.
+		"--thinking-display",
+		"summarized",
 		...(input.fastMode ? ["--fast-mode", "on"] : []),
 		"--system-prompt-file",
 		input.systemPromptFile,
