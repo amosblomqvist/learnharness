@@ -17,6 +17,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
+import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
@@ -156,24 +157,23 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * Google Gemini / Vertex rejects historical `functionCall` parts lacking a
- * `thoughtSignature` (HTTP 400). Cross-model turns strip foreign signatures in
- * pi-ai's `google-shared.js`, so fill missing/empty signatures with Google's
- * documented migration sentinel without mutating input objects.
+ * Gemini 3+ requires a signature on the first function call of each model
+ * step. Pi strips foreign signatures in `google-shared.js`; use Google's
+ * documented migration sentinel, leaving parallel siblings and native
+ * signatures untouched (including signatures on text or thinking parts).
+ * https://ai.google.dev/gemini-api/docs/generate-content/thought-signatures
  */
 export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
 	if (!isPlainRecord(payload) || !Array.isArray(payload.contents)) return payload;
 	let contentsChanged = false;
 	const nextContents = payload.contents.map((entry) => {
-		if (!isPlainRecord(entry) || !Array.isArray(entry.parts)) return entry;
-		let partsChanged = false;
-		const nextParts = entry.parts.map((part) => {
-			if (!isPlainRecord(part) || !("functionCall" in part) || part.functionCall == null) return part;
-			if (typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0) return part;
-			partsChanged = true;
-			return { ...part, thoughtSignature: GEMINI_SKIP_THOUGHT_SIGNATURE };
-		});
-		if (!partsChanged) return entry;
+		if (!isPlainRecord(entry) || entry.role !== "model" || !Array.isArray(entry.parts)) return entry;
+		const firstCall = entry.parts.findIndex((part) => isPlainRecord(part) && part.functionCall != null);
+		if (firstCall === -1) return entry;
+		const part = entry.parts[firstCall];
+		if (typeof part.thoughtSignature === "string" && part.thoughtSignature.length > 0) return entry;
+		const nextParts = entry.parts.slice();
+		nextParts[firstCall] = { ...part, thoughtSignature: GEMINI_SKIP_THOUGHT_SIGNATURE };
 		contentsChanged = true;
 		return { ...entry, parts: nextParts };
 	});
@@ -187,12 +187,25 @@ function withGoogleSignatureGuard(
 	if (model.api !== "google-generative-ai" && model.api !== "google-vertex") {
 		return requestOptions;
 	}
+	// Gemini 2.5 and earlier do not require signatures. Moving aliases may
+	// resolve to Gemini 3 or later; do not apply this repair to Gemma or other
+	// models that merely share a Google transport.
+	const id = model.id.toLowerCase();
+	const major = id.match(/^gemini-(\d+)/)?.[1];
+	if (!(major && Number(major) >= 3) && !/^gemini-(?:flash|flash-lite|pro)-latest$/.test(id)) {
+		return requestOptions;
+	}
 	const callerOnPayload = requestOptions.onPayload;
 	return {
 		...requestOptions,
 		onPayload: async (payload, targetModel) => {
 			const replaced = await callerOnPayload?.(payload, targetModel);
-			return ensureGeminiFunctionCallSignatures(replaced !== undefined ? replaced : payload);
+			const prepared = replaced !== undefined ? replaced : payload;
+			const repaired = ensureGeminiFunctionCallSignatures(prepared);
+			// Background capture's caller hook sees the payload before repair.
+			// Replace that diagnostic snapshot with the final prepared body.
+			if (repaired !== prepared) capturePreparedBackgroundPayload(repaired, targetModel);
+			return repaired;
 		},
 	};
 }
@@ -253,10 +266,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				return current.streamSimple(
 					customModel,
 					context,
-					withGoogleSignatureGuard(customModel, {
-						...requestOptions,
-						reasoning: currentLevel === "off" ? undefined : currentLevel,
-					}),
+					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
 				);
 			}
 			const purpose = typeof background === "function" ? background : () => background;

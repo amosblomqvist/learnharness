@@ -31,6 +31,7 @@ globalThis.fetch = async () => {
 };
 
 const { ensureGeminiFunctionCallSignatures, piEngineForSpec } = await import("../src/agent/models.ts");
+const { backgroundCaptureStream, backgroundCaptureDir, createBackgroundCapture } = await import("../src/agent/background-capture.ts");
 
 after(() => {
 	process.env = originalEnv;
@@ -77,6 +78,7 @@ function makeCrossModelAssistantMessage(): AssistantMessage {
 				id: "call_deepseek_1",
 				name: "quiz",
 				arguments: { question: "What is 2 + 2?" },
+				thoughtSignature: "Zm9yZWlnbg==",
 			},
 		],
 		api: "openai-completions",
@@ -136,7 +138,7 @@ async function withCapturedGoogleFetch<T>(
 
 describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { concurrency: false }, () => {
 	it("injects skip_thought_signature_validator on cross-model functionCall parts for google-generative-ai", async () => {
-		const engine = piEngineForSpec({ provider: "google", id: "gemini-2.5-flash" });
+		const engine = piEngineForSpec({ provider: "google", id: "gemini-3-flash-preview" });
 		const context = normalizeContext({
 			messages: [
 				{ role: "user", content: "Quiz me.", timestamp: 1 },
@@ -160,7 +162,7 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 		});
 	});
 
-	it("preserves valid same-model thoughtSignature while filling missing cross-model ones on Gemini 3", async () => {
+	it("repairs only the first call of each model step, leaving native and foreign parallel siblings unsigned", async () => {
 		const engine = piEngineForSpec({ provider: "google", id: "gemini-3-flash-preview" });
 		const validGeminiSignature = Buffer.from("gemini-native-thought-signature").toString("base64");
 		const sameModelAssistant: AssistantMessage = {
@@ -172,6 +174,9 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 					name: "quiz",
 					arguments: { question: "What is 3 + 3?" },
 					thoughtSignature: validGeminiSignature,
+				},
+				{
+					type: "toolCall", id: "call_gemini_3", name: "quiz", arguments: { question: "What is 4 + 4?" },
 				},
 			],
 			api: "google-generative-ai",
@@ -189,13 +194,17 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 			timestamp: 4,
 		};
 
+		const foreign = makeCrossModelAssistantMessage();
+		foreign.content.push({ type: "toolCall", id: "call_deepseek_2", name: "quiz", arguments: { question: "What is 1 + 1?" } });
 		const context = normalizeContext({
 			messages: [
 				{ role: "user", content: "Quiz me.", timestamp: 1 },
-				makeCrossModelAssistantMessage(),
+				foreign,
 				makeToolResult("call_deepseek_1"),
+				makeToolResult("call_deepseek_2"),
 				sameModelAssistant,
 				makeToolResult("call_gemini_2"),
+				makeToolResult("call_gemini_3"),
 			],
 			tools: [quizTool],
 		});
@@ -209,14 +218,15 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 				.flatMap((entry) => entry.parts ?? [])
 				.filter((part) => "functionCall" in part);
 
-			assert.equal(fnParts.length, 2);
-			assert.equal(fnParts[0]!.thoughtSignature, "skip_thought_signature_validator");
-			assert.equal(fnParts[1]!.thoughtSignature, validGeminiSignature);
+			assert.equal(fnParts.length, 4);
+			assert.deepEqual(fnParts.map((part) => part.thoughtSignature), [
+				"skip_thought_signature_validator", undefined, validGeminiSignature, undefined,
+			]);
 		});
 	});
 
 	it("injects skip_thought_signature_validator on cross-model functionCall parts for google-vertex", async () => {
-		const engine = piEngineForSpec({ provider: "google-vertex", id: "gemini-2.5-flash" });
+		const engine = piEngineForSpec({ provider: "google-vertex", id: "gemini-3-flash-preview" });
 		const context = normalizeContext({
 			messages: [
 				{ role: "user", content: "Quiz me.", timestamp: 1 },
@@ -241,7 +251,7 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 	});
 
 	it("runs caller options.onPayload first and guarantees signatures on both undefined and replacement returns", async () => {
-		const engine = piEngineForSpec({ provider: "google", id: "gemini-2.5-flash" });
+		const engine = piEngineForSpec({ provider: "google", id: "gemini-3-flash-preview" });
 		const context = normalizeContext({
 			messages: [
 				{ role: "user", content: "Quiz me.", timestamp: 1 },
@@ -298,6 +308,87 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 		});
 	});
 
+	for (const [id, expected] of [
+		["gemini-flash-latest", "skip_thought_signature_validator"],
+		["gemini-flash-lite-latest", "skip_thought_signature_validator"],
+		["gemini-pro-latest", "skip_thought_signature_validator"],
+		["gemini-2.5-flash", undefined],
+		["gemma-4-31b-it", undefined],
+	] as const) {
+		it(`handles ${id} according to its signature requirements`, async () => {
+			const engine = piEngineForSpec({ provider: "google", id });
+			const context = normalizeContext({
+				messages: [
+					{ role: "user", content: "Quiz me.", timestamp: 1 },
+					makeCrossModelAssistantMessage(), makeToolResult("call_deepseek_1"),
+				], tools: [quizTool],
+			});
+			await withCapturedGoogleFetch(async (requests) => {
+				const result = await engine.streamFn(engine.model, context, {}).result();
+				assert.equal(result.stopReason, "stop", result.errorMessage);
+				const part = requests[0]!.body.contents?.flatMap((entry) => entry.parts ?? []).find((part) => "functionCall" in part);
+				assert.ok(part);
+				assert.equal(part.thoughtSignature, expected);
+			});
+		});
+	}
+
+	it("keeps a non-Google caller replacement unchanged", async () => {
+		const engine = piEngineForSpec({ provider: "openai", id: "gpt-4o" });
+		const context = normalizeContext({ messages: [{ role: "user", content: "Quiz me.", timestamp: 1 }] });
+		const contents = [{ role: "model", parts: [{ functionCall: { name: "quiz", args: {} } }] }];
+		let sent: CapturedRequest["body"] | undefined;
+		const result = await engine.streamFn(engine.model, context, {
+			apiKey: "offline-fixture",
+			onPayload: (payload) => ({ ...(payload as object), contents }),
+			fetch: async (input, init) => {
+				sent = JSON.parse(await new Request(input, init).text());
+				return new Response("Fixture rejection", { status: 400 });
+			},
+		}).result();
+		assert.equal(result.stopReason, "error");
+		assert.deepEqual(sent?.contents, contents);
+	});
+
+	it("captures the final repaired request and leaves the original context unchanged", async () => {
+		const engine = piEngineForSpec({ provider: "google", id: "gemini-3-flash-preview" });
+		const context = normalizeContext({
+			messages: [
+				{ role: "user", content: "Quiz me.", timestamp: 1 },
+				makeCrossModelAssistantMessage(), makeToolResult("call_deepseek_1"),
+			], tools: [quizTool],
+		});
+		const original = structuredClone(context);
+		process.env.LH_BACKGROUND_CAPTURE = "auditor";
+		try {
+			const capture = createBackgroundCapture({ role: "auditor", runId: "gemini-fixture" });
+			assert.ok(capture);
+			await withCapturedGoogleFetch(async (requests) => {
+				const result = await backgroundCaptureStream(engine.streamFn, capture)(engine.model, context, {}).result();
+				assert.equal(result.stopReason, "stop", result.errorMessage);
+				const recorded = JSON.parse(fs.readFileSync(path.join(backgroundCaptureDir.current, "auditor-gemini-fixture.json"), "utf8"));
+				assert.equal(recorded.request.format, "provider");
+				assert.deepEqual(recorded.request.payload.contents, requests[0]!.body.contents);
+				assert.deepEqual(context, original);
+			});
+		} finally {
+			delete process.env.LH_BACKGROUND_CAPTURE;
+		}
+	});
+
+	it("keeps caller exceptions and prevents dispatch", async () => {
+		const engine = piEngineForSpec({ provider: "google", id: "gemini-3-flash-preview" });
+		const context = normalizeContext({ messages: [{ role: "user", content: "Quiz me.", timestamp: 1 }] });
+		await withCapturedGoogleFetch(async (requests) => {
+			const result = await engine.streamFn(engine.model, context, {
+				onPayload: async () => { throw new Error("Fixture caller refusal"); },
+			}).result();
+			assert.equal(result.stopReason, "error");
+			assert.match(result.errorMessage ?? "", /Fixture caller refusal/);
+			assert.equal(requests.length, 0);
+		});
+	});
+
 	it("ensureGeminiFunctionCallSignatures is pure, preserves valid signatures, and ignores non-functionCall parts", () => {
 		const frozenPartMissing = Object.freeze({ functionCall: Object.freeze({ name: "quiz", args: {} }) });
 		const frozenPartEmpty = Object.freeze({ functionCall: Object.freeze({ name: "quiz", args: {} }), thoughtSignature: "" });
@@ -308,7 +399,7 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 			parts: Object.freeze([frozenPartMissing, frozenPartEmpty, frozenPartValid, frozenTextPart]),
 		});
 		const frozenPayload = Object.freeze({
-			model: "gemini-2.5-flash",
+			model: "gemini-3-flash-preview",
 			contents: Object.freeze([frozenEntry]),
 		});
 
@@ -318,7 +409,7 @@ describe("Gemini functionCall thoughtSignature regression (#362 part 2)", { conc
 
 		assert.notEqual(result, frozenPayload);
 		assert.equal(result.contents[0]!.parts[0]!.thoughtSignature, "skip_thought_signature_validator");
-		assert.equal(result.contents[0]!.parts[1]!.thoughtSignature, "skip_thought_signature_validator");
+		assert.equal(result.contents[0]!.parts[1]!.thoughtSignature, "");
 		assert.equal(result.contents[0]!.parts[2]!.thoughtSignature, "dGVzdA==");
 		assert.equal("thoughtSignature" in result.contents[0]!.parts[3]!, false);
 		assert.equal(ensureGeminiFunctionCallSignatures(null), null);
