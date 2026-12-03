@@ -59,6 +59,29 @@ The single-launcher lock and the restart channel are Unix sockets in `$XDG_RUNTI
 
 After a successful double-click launch, run `learn` from any terminal. The launcher writes `~/.local/bin/learn` and prints a hint if that folder is not on your `PATH`. It never replaces a `learn` command it did not write. Use `learn restart` to close and reopen the Linux checkout desktop. If you move the checkout, double-click `Launch LearnHarness.desktop` in its new location to update the command. The Linux launcher does not open the app at sign-in.
 
+### Linux Electron sandbox
+
+If Electron exits with `SIGTRAP` before the window opens, check `journalctl -k` for an Electron transition to `unprivileged_userns` followed by an AppArmor denial of `sys_admin`. On systems that restrict unprivileged user namespaces, Electron needs permission to create and use a namespace for its Chromium sandbox. [Ubuntu documents per-executable AppArmor profiles for this case.](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
+
+Ask an administrator to install a trusted Electron distribution matching the checkout's installed Electron version and architecture. The administrator should keep the distribution and its parent directories protected from user writes and load a profile in `/etc/apparmor.d/` attached to the exact Electron executable. For example, on Ubuntu with the AppArmor 4.0 ABI available, a distribution installed at `/opt/learnharness-electron` can use this profile:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile learnharness-electron /opt/learnharness-electron/electron flags=(unconfined) {
+  userns,
+}
+```
+
+Once the administrator loads that profile, launch as your ordinary user:
+
+```sh
+ELECTRON_OVERRIDE_DIST_PATH=/opt/learnharness-electron learn
+```
+
+Use the directory containing the `electron` binary. When the checkout upgrades Electron, have the administrator update the trusted distribution to match. This setup retains Chromium's sandbox and keeps the system-wide restriction enabled.
+
 ### Other devices on your network
 
 For private iPhone access and a connected local phone viewport, use [Mobile Access](mobile-access.md) in the desktop app. It shares the existing loopback server through a separate same-account Tailscale gateway; no LAN binding is needed.

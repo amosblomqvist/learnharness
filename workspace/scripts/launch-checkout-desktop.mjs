@@ -166,7 +166,13 @@ async function startDesktop() {
 		await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => cancel(new Error("The desktop window did not open within three minutes.")), 180000);
 			const interrupted = () => cancel(new Error("Desktop startup cancelled."));
-			const exited = (code, signal) => cancel(new Error(`Desktop exited before its window opened (${signal ?? code}). See the desktop main.log.`));
+			const exited = (code, signal) => {
+				let message = `Desktop exited before its window opened (${signal ?? code}). See the desktop main.log.`;
+				if (process.platform === "linux" && signal === "SIGTRAP") {
+					message += "\nCheck journalctl -k for AppArmor user-namespace denials involving Electron. If present, see docs/development.md#linux-electron-sandbox.";
+				}
+				cancel(new Error(message));
+			};
 			const message = payload => {
 				if (payload?.type === "checkout-window-open") cancel();
 				else if (payload?.type === "checkout-startup-error") cancel(new Error(payload.message));
