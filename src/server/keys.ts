@@ -54,6 +54,8 @@ import { customProviderAvailable, installCustomProviderSource } from "./custom-p
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { ANTIGRAVITY_PROVIDER, antigravityHelpersAllowed } from "./antigravity-config.ts"; // FORK
+import { antigravityProviderHelpersAllowed, claudeCodeProviderAvailable } from "./model-picker-config.ts"; // FORK
+import { isAntigravityProvider, isClaudeCodeProvider } from "../core/model-picker-config.ts"; // FORK
 import { CUSTOM_AUTH_BINDING } from "../core/custom-provider-auth.ts";
 
 // Shared HMR-stable provenance lets external CLIs exclude file-only injections
@@ -197,8 +199,8 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === CUSTOM_PROVIDER.id) return customProviderAvailable();
 	// Explicit opt-in + installation only, never authentication readiness.
 	// Consulted at admission, not inside already-running agent loops.
-	if (provider === CLAUDE_CODE_PROVIDER) return claudeCodeAvailable();
-	if (provider === ANTIGRAVITY_PROVIDER) { const allowed = antigravityHelpersAllowed(); if (allowed) initAuthEnv(); return allowed; } // FORK: like Claude Code, available + helpers switch (provenance first, as for a lesson); lesson turns pass chat-handler's own gate (docs/antigravity.md)
+	if (isClaudeCodeProvider(provider)) return claudeCodeProviderAvailable(provider);
+	if (isAntigravityProvider(provider)) { const allowed = provider === ANTIGRAVITY_PROVIDER ? antigravityHelpersAllowed() : antigravityProviderHelpersAllowed(provider); if (allowed) initAuthEnv(); return allowed; } // FORK: like Claude Code, available + helpers switch (provenance first, as for a lesson); lesson turns pass chat-handler's own gate (docs/antigravity.md)
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
 	if (!info) return true;

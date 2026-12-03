@@ -718,13 +718,14 @@ export function withClaudeCacheEnv<T extends Record<string, string | undefined>>
 	return env as T & Record<string, string | undefined>;
 }
 
-function toClaudeEnv(retention?: CacheRetention): NodeJS.ProcessEnv {
+function toClaudeEnv(retention?: CacheRetention, configDir?: string): NodeJS.ProcessEnv {
 	// Preserve native CLI auth/routing, including launch-environment credentials.
 	// Claude Code chooses the account and billing method, not LearnHarness.
 	// Loading user settings also loads ~/.claude/CLAUDE.md and memory files;
 	// the tutor's system prompt must not inherit them.
 	return {
 		...withClaudeCacheEnv(externalCliEnv(), retention),
+		...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}), // FORK: multi-account Claude Code profile
 		MCP_TOOL_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS),
 		CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(MCP_TOOL_TIMEOUT_MS),
 		CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
@@ -787,13 +788,16 @@ async function startProcess(
 	cliProcess.start(toStreamJsonLine(input.userContent), options?.signal);
 }
 
-export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunction<Api, SimpleStreamOptions> {
+export function createClaudeCodeStreamFunction(
+	runClaude: RunClaude,
+	streamOptions?: { configDir?: string },
+): StreamFunction<Api, SimpleStreamOptions> {
 	const owner = Symbol("claude-code stream owner");
 	return (model, context, options) => {
 		const stream = createAssistantMessageEventStream();
 		const turn = new ClaudeTurn(stream, model, new Set(getCurrentTools(context.messages).map((tool) => tool.name)));
 
-		const env = toClaudeEnv(options?.cacheRetention);
+		const env = toClaudeEnv(options?.cacheRetention, streamOptions?.configDir);
 		// An existing child must not retain stale authentication/routing after env changes.
 		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env };
 		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
@@ -808,3 +812,7 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 }
 
 export const streamClaudeCode = createClaudeCodeStreamFunction(createClaudeLauncher());
+/** FORK: per-account Claude Code stream pinned to an explicit CLAUDE_CONFIG_DIR. */
+export function createClaudeCodeAccountStream(configDir: string): StreamFunction<Api, SimpleStreamOptions> {
+	return createClaudeCodeStreamFunction(createClaudeLauncher(), { configDir });
+}

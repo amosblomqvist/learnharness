@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ModelCatalogEntry, ModelCatalogResponse } from "@/src/core";
+import { t3ModelPickerEnabled, type ModelCatalogEntry, type ModelCatalogResponse } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -12,6 +12,7 @@ import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
 import { captureFocus, focusComposer, focusLost } from "@/components/focus-return";
 import { Hint } from "@/components/ui/hint";
 import { ChatGPTSpeedIndicator } from "@/components/settings/chatgpt-connection";
+import { T3ModelControl } from "@/components/t3-model-picker"; // FORK
 export { useModelCatalog } from "@/components/model-catalog";
 import { useSessionModelSettings } from "@/components/use-session-model-settings";
 import { populateLevel, THINKING_LABEL } from "@/components/thinking-default";
@@ -41,6 +42,11 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * no-factory-fallback language: the UI never presents a default model).
  */
 export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
+	if (t3ModelPickerEnabled) return <T3ModelControl chatId={chatId} onModelChange={onModelChange} />; // FORK: T3 Code-style 3-pane combined picker
+	return <_UpstreamModelControl chatId={chatId} onModelChange={onModelChange} />;
+}
+
+function _UpstreamModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();

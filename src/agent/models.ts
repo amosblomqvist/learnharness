@@ -16,8 +16,9 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
-import { chatGPTModel } from "./chatgpt-bridge.ts";
+import { chatGPTModelForProvider } from "./chatgpt-bridge.ts"; // FORK: multi-account ChatGPT
 import { chatGPTStream } from "./chatgpt-stream.ts";
+import { isChatGPTProvider } from "../core/model-picker-config.ts"; // FORK
 import type { ChatGPTDispatchLifecycle } from "./chatgpt-request-cycle.ts";
 import { createClaudeCodeProvider } from "./claude-code/provider.ts";
 import { streamClaudeCode } from "./claude-code/stream.ts";
@@ -85,6 +86,7 @@ interface ProviderSource {
 	isCustom(id: string): boolean;
 }
 let providerSource: ProviderSource | undefined;
+let accountProviderSync: ((models: MutableModels) => void) | undefined; // FORK
 
 /** Configuration IO is injected by the server; the agent never imports stores. */
 export function configureProviderSource(source: ProviderSource): void {
@@ -96,6 +98,11 @@ export function configureProviderSource(source: ProviderSource): void {
 		}
 	}
 	providerSource = source;
+}
+
+/** FORK: register dynamic multi-account providers (Claude Code / Antigravity accounts). */
+export function configureAccountProviderSync(sync: (models: MutableModels) => void): void {
+	accountProviderSync = sync;
 }
 
 /** The process-wide pi-ai Models collection — EVERY builtin provider's
@@ -121,6 +128,7 @@ export function piModels() {
 		collection.setProvider(createAntigravityProvider()); // FORK: no models unless switched on, opted in and installed
 	}
 	providerSource?.sync(collection);
+	accountProviderSync?.(collection); // FORK
 	return collection;
 }
 
@@ -154,7 +162,7 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
 export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
-	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
+	const registeredModel = isChatGPTProvider(spec.provider) ? chatGPTModelForProvider(spec.provider, spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
 	const custom = providerSource?.isCustom(spec.provider) ?? false;
 	// Custom endpoint owners authorize image attempts independently of sparse
 	// discovery metadata. Never promote the registered/catalog capabilities.
@@ -201,7 +209,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				return current.streamSimple(permitImages(currentModel), context, { ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel });
 			}
 			const purpose = typeof background === "function" ? background : () => background;
-			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
+			const stream = isChatGPTProvider(spec.provider) ? chatGPTStream(purpose, lifecycle) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, lifecycle) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"

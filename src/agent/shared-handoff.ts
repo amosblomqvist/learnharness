@@ -2,7 +2,7 @@ import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { createInitialSystemMessage, getToolStateChanges, toToolDeclaration, type Api, type Model, type SystemMessage } from "@earendil-works/pi-ai";
 import { probeDoneResultIds, type LhMessage } from "../core/native-messages.ts";
 import { activeCompactionOf, keptIndexFor } from "../core/compaction.ts";
-import { CLAUDE_CODE_PROVIDER } from "./claude-code/constants.ts";
+import { isClaudeCodeProvider } from "../core/model-picker-config.ts"; // FORK
 
 /**
  * SHARED HANDOFF PREFIX (opt-in experiment, Settings → General → Reuse the
@@ -44,7 +44,7 @@ export interface AgentLoadout {
  *  precedes the system prompt in the cache order) would change anyway. Claude Code runs
  *  its own CLI transcript and is never eligible. */
 export function sharedHandoffSupported(model: Model<Api>): boolean {
-	if (model.provider === CLAUDE_CODE_PROVIDER) return false;
+	if (isClaudeCodeProvider(model.provider)) return false;
 	const compat = (model.compat ?? {}) as {
 		supportsMidConvoSystemMessages?: boolean;
 		supportsAdditionalTools?: boolean;

@@ -17,16 +17,18 @@ import { streamAntigravity } from "./stream.ts";
 export function createAntigravityProvider(
 	streamSimple: StreamFunction<Api, SimpleStreamOptions> = streamAntigravity,
 	models: () => readonly AgentModel[] = () => antigravityHost().models(),
+	providerId: string = ANTIGRAVITY_PROVIDER,
+	providerName = "Antigravity",
 ): Provider {
 	const provider = createProvider({
-		id: ANTIGRAVITY_PROVIDER,
-		name: "Antigravity",
+		id: providerId,
+		name: providerName,
 		// The agent owns its sign-in; LearnHarness holds no credential for it.
-		auth: { apiKey: { name: "Antigravity CLI", resolve: async () => ({ auth: {}, source: "agy CLI" }) } },
+		auth: { apiKey: { name: `${providerName} CLI`, resolve: async () => ({ auth: {}, source: "agy CLI" }) } },
 		models: [],
 		api: { stream: streamSimple, streamSimple },
 	});
-	const list = (): Model<Api>[] => (antigravitySwitchOn() ? models().map(toPiModel) : []);
+	const list = (): Model<Api>[] => (antigravitySwitchOn() ? models().map((m) => toPiModel(m, providerId)) : []);
 	return { ...provider, getModels: list, getAllModels: list };
 }
 

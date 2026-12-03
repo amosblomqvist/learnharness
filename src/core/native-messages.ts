@@ -39,7 +39,7 @@ import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugi
 import { ImmutableReadCache } from "./immutable-data.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
-import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { isClaudeCodeProvider } from "./model-picker-config.ts"; // FORK
 import {
 	CONCLUDE_ACK_TEXT,
 	HANDOFF_TEXT,
@@ -120,7 +120,7 @@ export function cliContextWindowOf(messages: readonly LhMessage[]): { model: str
 		if (message.role === "custom" && message.customType === "compaction") return null;
 		if (message.role !== "assistant") continue;
 		const tokens = message.cliContextWindow;
-		return message.provider === CLAUDE_CODE_PROVIDER && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+		return isClaudeCodeProvider(message.provider) && typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
 			? { model: `${message.provider}:${message.model}`, tokens } : null;
 	}
 	return null;

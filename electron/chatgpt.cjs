@@ -117,6 +117,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	let backgroundIntent;
 	let pending;
 	let catalog = [];
+	let catalogs = new Map(); // FORK: per-account ChatGPT catalogs for simultaneous multi-account use
 	let catalogError = null;
 	let lastServiceTier;
 	let lastError = null;
@@ -132,6 +133,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return next;
 	};
 	const active = () => !storageDenied && !suspended && !closed && !paused ? state?.registrations.find((r) => r.id === state.activeId && r.tokens && !r.reconnectRequired) : undefined;
+	const registrationById = (id) => !id ? active() : !storageDenied && !suspended && !closed && !paused ? state?.registrations.find((r) => r.id === id && r.tokens && !r.reconnectRequired) : undefined;
 	// These fields are validated/verified before storage. Email is never identity.
 	const sameAccount = (a, b) => a.issuer === b.issuer && a.subject === b.subject;
 	function accountGroups() {
@@ -158,6 +160,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		transportAbort.abort();
 		transportAbort = new AbortController();
 		catalog = [];
+		catalogs.clear();
 		catalogError = null;
 		notify("all");
 	}
@@ -373,19 +376,20 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	}
 	function cancelLogin() { pending?.cancel(); return snapshot(); }
 
-	function authorized(background, expected, capturedEpoch) {
-		const account = active();
+	function authorized(background, expected, capturedEpoch, targetAccountId) {
+		const account = registrationById(expected?.expectedAccountId ?? targetAccountId);
 		if (!account || (capturedEpoch !== undefined && capturedEpoch !== epoch)) throw fail("disconnected");
 		if (!planScopes(account.tokens)) throw fail("scope");
-		if (expected && (expected.expectedAccountId !== account.id || expected.expectedAuthorityRevision !== authorityRevision || !catalog.some((m) => m.id === expected.selectedModelId))) throw fail("catalog");
+		const accountCatalog = catalogs.get(account.id) ?? (account.id === active()?.id ? catalog : []);
+		if (expected && (expected.expectedAccountId !== account.id || expected.expectedAuthorityRevision !== authorityRevision || !accountCatalog.some((m) => m.id === expected.selectedModelId))) throw fail("catalog");
 		if (background && !backgroundAllowed()) throw fail("background");
 		return account;
 	}
-	async function credential(background, expected) {
+	async function credential(background, expected, targetAccountId) {
 		await ready();
 		return serial(async () => {
 			const requestEpoch = epoch;
-			const account = authorized(background, expected);
+			const account = authorized(background, expected, undefined, targetAccountId);
 			if (account.tokens.expiresAt <= Date.now() + 60000) {
 				const refreshEpoch = epoch;
 				const signal = AbortSignal.any([transportAbort.signal, ...(background ? [backgroundAbort.signal] : []), AbortSignal.timeout(15000)]);
@@ -395,7 +399,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					if (err.oauthCode === "invalid_grant") {
 						const next = structuredClone(state);
 						delete next.registrations.find((r) => r.id === account.id).tokens;
-						next.activeId = null;
+						if (next.activeId === account.id) next.activeId = null;
 						await save(next);
 						stop();
 						notify();
@@ -426,20 +430,29 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				await save(next);
 				if (closed || refreshEpoch !== epoch || signal.aborted) throw fail("disconnected");
 			}
-			const current = authorized(background, expected, requestEpoch);
+			const current = authorized(background, expected, requestEpoch, targetAccountId);
 			return { accessToken: current.tokens.accessToken, accountId: current.id, ...stamp() };
 		});
 	}
 	async function lease(background, expected) {
 		if (typeof background !== "boolean" || !expected || !nonempty(expected.expectedAccountId) || !Number.isSafeInteger(expected.expectedAuthorityRevision) || !nonempty(expected.selectedModelId)) throw fail("catalog");
 		const value = await credential(background, expected);
-		const model = catalog.find(m => m.id === expected.selectedModelId);
-		const account = active();
+		const account = registrationById(expected.expectedAccountId);
+		const accountCatalog = catalogs.get(account?.id) ?? catalog;
+		const model = accountCatalog.find(m => m.id === expected.selectedModelId);
 		const preferred = account?.ultrafastMode ? ["ultrafast"] : account?.fastMode ? FAST_TIERS : [];
 		const requestedTier = preferred.find(id => model?.service_tiers?.some(t => t.id === id));
 		return { ...value, ...(requestedTier ? { requestedTier } : {}) };
 	}
-	const modelValue = () => ({ ...stamp(), status: snapshot(), accountId: active()?.id ?? null, models: catalog });
+	const modelValue = () => ({ ...stamp(), status: snapshot(), accountId: active()?.id ?? null, models: catalog, ...(catalogs.size ? { accountModels: Object.fromEntries(catalogs) } : {}) });
+	const projectVisibleModels = (body) => body.models.filter(m => m && m.visibility === "list" && m.supported_in_api !== false && nonempty(m.slug) && typeof m.display_name === "string").filter((m, i, all) => all.findIndex(x => x.slug === m.slug) === i).map((m) => ({
+		id: m.slug, name: m.display_name,
+		...(Number.isSafeInteger(m.context_window) && m.context_window > 0 ? { context_window: m.context_window } : {}),
+		...(Number.isSafeInteger(m.max_output_tokens) && m.max_output_tokens > 0 ? { max_output_tokens: m.max_output_tokens } : {}),
+		...(Array.isArray(m.input_modalities) ? { input_modalities: m.input_modalities.filter(x => x === "text" || x === "image") } : {}),
+		...(Array.isArray(m.supported_reasoning_levels) && m.supported_reasoning_levels.every(x => x && typeof x.effort === "string") ? { supported_reasoning_levels: m.supported_reasoning_levels.filter(x => x && typeof x.effort === "string").map(x => ({ effort: x.effort })) } : {}),
+		...(Array.isArray(m.service_tiers) ? { service_tiers: m.service_tiers.filter(x => x && ACCELERATED_TIERS.includes(x.id)).map(x => ({ id: x.id })) } : {}),
+	}));
 	async function models() {
 		const sequence = ++catalogSequence;
 		try {
@@ -447,7 +460,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!active()) return modelValue();
 			// Discovery is identity/scope authorization, not an invented model lease.
 			const token = await credential(false);
-			const discover = () => json(`${RESOURCE}/models`, { headers: { Authorization: `Bearer ${token.accessToken}` }, signal: AbortSignal.any([transportAbort.signal, AbortSignal.timeout(15000)]) });
+			const discover = (accessToken = token.accessToken) => json(`${RESOURCE}/models`, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.any([transportAbort.signal, AbortSignal.timeout(15000)]) });
 			let body;
 			try {
 				body = await discover();
@@ -463,23 +476,37 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			}
 			authorized(false, undefined, token.epoch);
 			if (sequence !== catalogSequence || active()?.id !== token.accountId || !Array.isArray(body.models)) throw fail("catalog");
-			const visible = body.models.filter(m => m && m.visibility === "list" && m.supported_in_api !== false && nonempty(m.slug) && typeof m.display_name === "string").filter((m, i, all) => all.findIndex(x => x.slug === m.slug) === i).map((m) => ({
-				id: m.slug, name: m.display_name,
-				...(Number.isSafeInteger(m.context_window) && m.context_window > 0 ? { context_window: m.context_window } : {}),
-				...(Number.isSafeInteger(m.max_output_tokens) && m.max_output_tokens > 0 ? { max_output_tokens: m.max_output_tokens } : {}),
-				...(Array.isArray(m.input_modalities) ? { input_modalities: m.input_modalities.filter(x => x === "text" || x === "image") } : {}),
-				...(Array.isArray(m.supported_reasoning_levels) && m.supported_reasoning_levels.every(x => x && typeof x.effort === "string") ? { supported_reasoning_levels: m.supported_reasoning_levels.filter(x => x && typeof x.effort === "string").map(x => ({ effort: x.effort })) } : {}),
-				...(Array.isArray(m.service_tiers) ? { service_tiers: m.service_tiers.filter(x => x && ACCELERATED_TIERS.includes(x.id)).map(x => ({ id: x.id })) } : {}),
-			}));
-			const changed = JSON.stringify(visible) !== JSON.stringify(catalog);
+			const visible = projectVisibleModels(body);
+			const nextCatalogs = new Map([[token.accountId, visible]]);
+			// FORK: also discover catalogs for other connected accounts so multi-account picker can display them simultaneously.
+			const otherAccounts = accountGroups()
+				.map((members) => members.find((r) => r.id === state.activeId) ?? members.find((r) => !r.reconnectRequired && planScopes(r.tokens)) ?? members[0])
+				.filter((r) => r && r.id !== token.accountId && !r.reconnectRequired && planScopes(r.tokens));
+			for (const other of otherAccounts) {
+				if (sequence !== catalogSequence) break;
+				try {
+					const otherToken = await credential(false, undefined, other.id);
+					const otherBody = await discover(otherToken.accessToken);
+					if (sequence === catalogSequence && Array.isArray(otherBody.models)) {
+						nextCatalogs.set(other.id, projectVisibleModels(otherBody));
+					}
+				} catch {
+					// Preserve prior cached catalog for secondary account if transiently unreachable.
+					const prev = catalogs.get(other.id);
+					if (prev) nextCatalogs.set(other.id, prev);
+				}
+			}
+			if (sequence !== catalogSequence || active()?.id !== token.accountId) throw fail("catalog");
+			const changed = JSON.stringify(visible) !== JSON.stringify(catalog) || JSON.stringify(Object.fromEntries(nextCatalogs)) !== JSON.stringify(Object.fromEntries(catalogs));
 			catalog = visible;
+			catalogs = nextCatalogs;
 			if (changed) authorityRevision++;
 			const hadError = catalogError !== null; catalogError = null;
 			if (changed || hadError) notify();
 			return modelValue();
 		} catch {
 			if (sequence === catalogSequence) {
-				if (catalog.length) { catalog = []; authorityRevision++; }
+				if (catalog.length || catalogs.size) { catalog = []; catalogs.clear(); authorityRevision++; }
 				catalogError = publicError(fail("catalog")); notify();
 			}
 			return modelValue();
@@ -500,7 +527,8 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		});
 	}
 	function reportTier(value) {
-		if (!value || value.accountId !== active()?.id || value.epoch !== epoch || value.authorityRevision !== authorityRevision || !catalog.some(m => m.id === value.modelId) || !Number.isSafeInteger(value.startedAt) || (value.requested !== null && !ACCELERATED_TIERS.includes(value.requested))) return;
+		const targetCatalog = catalogs.get(value?.accountId) ?? (value?.accountId === active()?.id ? catalog : undefined);
+		if (!value || !registrationById(value.accountId) || value.epoch !== epoch || value.authorityRevision !== authorityRevision || !targetCatalog?.some(m => m.id === value.modelId) || !Number.isSafeInteger(value.startedAt) || (value.requested !== null && !ACCELERATED_TIERS.includes(value.requested))) return;
 		if (lastServiceTier?.startedAt > value.startedAt) return;
 		lastServiceTier = { accountId: value.accountId, modelId: value.modelId, requested: value.requested, served: ["default", "auto", "flex", ...ACCELERATED_TIERS].includes(value.served) ? value.served : null, startedAt: value.startedAt }; notify();
 	}

@@ -76,6 +76,7 @@ import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { ANTIGRAVITY_PROVIDER, antigravityFollowUpsAllowed } from "./antigravity-config.ts"; // FORK
+import { isAntigravityProvider } from "../core/model-picker-config.ts"; // FORK
 import { isTurnRunning } from "./turn-liveness.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
 
@@ -261,7 +262,7 @@ function queueSteer(chatId: string, steer: SteerMessage): QueuedSteer {
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
 	if (agent && state().automaticDeferred.has(agent)) return false;
 	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
-	if (provider === ANTIGRAVITY_PROVIDER) return antigravityFollowUpsAllowed(); // FORK: automatic follow-ups in an Antigravity lesson, tools switch on (docs/antigravity.md)
+	if (isAntigravityProvider(provider)) return antigravityFollowUpsAllowed(); // FORK: automatic follow-ups in an Antigravity lesson, tools switch on (docs/antigravity.md)
 	return connectionBackgroundAllowed(provider);
 }
 

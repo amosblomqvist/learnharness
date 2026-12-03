@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
+import { isChatGPTProvider } from "../core/model-picker-config.ts"; // FORK
 import path from "node:path";
 import { PATHS, type ModelRole } from "../../config.ts";
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, StreamFunction, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -165,7 +166,7 @@ export function backgroundCaptureStream(streamFn: StreamFunction, capture: Backg
 				// App subscription adapters still rewrite this payload. They call
 				// the final prepared-body observer themselves; until then retain
 				// the honestly labeled context (also on pre-dispatch failures).
-				if (!preparedPayloadProviders.has(model.provider)) capture.payload(replacement === undefined ? raw : replacement, nativeModel);
+				if (!preparedPayloadProviders.has(model.provider) && !isChatGPTProvider(model.provider)) capture.payload(replacement === undefined ? raw : replacement, nativeModel);
 				return replacement;
 			},
 			onResponse: async (response, nativeModel) => {
