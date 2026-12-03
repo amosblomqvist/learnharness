@@ -346,7 +346,7 @@ test("images: a learner image goes out as an image block in order; over the cap 
 		await c.once([withImage("one", RED), { role: "assistant", content: [{ type: "text", text: "seen" }], api: "x", provider: "x", model: "x", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: 0 } as AssistantMessage, withImage("two", BLUE)], [ECHO], { sessionId: "chat-cap" });
 		const [prompt] = c.entries<Logged>("prompt");
 		assert.deepEqual(prompt!.blocks.map((b) => b.type), ["text", "image", "text"], "the first image fits, the second becomes the placeholder");
-		assert.ok(prompt!.texts.at(-1)!.endsWith(`two\n${OMITTED_IMAGE}`));
+		assert.ok(prompt!.texts.at(-1)!.includes(`two\n${OMITTED_IMAGE}\n</conversation_history>`));
 		promptImageLimit.bytes = saved;
 	});
 	await t.test("not advertised", async (tt) => {
@@ -915,4 +915,39 @@ test("only that exact step list is let through: another kind, other arguments, a
 			assert.equal(reply.errorMessage, toolBreachMessage("Run update_steps"));
 		});
 	}
+});
+
+test("leaked transcript or harness markers in assistant text stop the turn, hide the marker, and never park the session", async (t) => {
+	const cases: [string, Record<string, unknown>[]][] = [
+		["fake tool call in one chunk", [say("Good explanation.\n\n[tool call visual] {\"brief\":\"plot\"}\n[tool result visual]\nfake")]],
+		["split harness tag", [say("Good explanation.\n"), say("</USER_REQ"), say("UEST>\n<ADDITIONAL_METADATA>\nnow")]],
+		["marker at EOF", [say("Good explanation.\n"), say("[tool call quiz]")]],
+	];
+	for (const [what, steps] of cases) {
+		await t.test(what, async (tt) => {
+			const s = setup(tt, { prompt: steps });
+			const { last } = await s.lesson([user("go")], [ECHO]);
+			assert.equal(last.stopReason, "error", what);
+			assert.equal(last.errorMessage, AntigravityMessage.SimulatedToolCall, what);
+			assert.equal(s.textOf(last), what === "fake tool call in one chunk" ? "Good explanation.\n\n" : "Good explanation.\n", "marker text never reaches the learner");
+			assert.equal(parkedSessionCount(s.runtime.connection!), 0, "poisoned session is never parked");
+		});
+	}
+
+	await t.test("thinking, fenced code blocks, and harmless brackets before a real tool call are allowed", async (tt) => {
+		const s = setup(tt, {
+			prompt: [
+				{ thought: "[tool call visual] {\"brief\":\"thinking is fine\"}" },
+				say("```text\n[tool call visual] {}\n</USER_REQUEST>\n```\n"),
+				say("Check ["),
+				call("lh_echo"),
+				say("] done."),
+			],
+		});
+		const { finals, last } = await s.lesson([user("go")], [ECHO]);
+		assert.deepEqual(finals.map((m) => m.stopReason), ["toolUse", "stop"]);
+		assert.equal(s.textOf(finals[0]!), "```text\n[tool call visual] {}\n</USER_REQUEST>\n```\nCheck [");
+		assert.equal(s.textOf(last), "] done.");
+		assert.equal(parkedSessionCount(s.runtime.connection!), 1, "clean session is still parked");
+	});
 });

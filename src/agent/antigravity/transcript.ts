@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import type { ImageContent, Message, TextContent, Tool } from "@earendil-works/pi-ai";
 import { getCurrentSystemPrompt, getCurrentTools, toToolDeclaration } from "@earendil-works/pi-ai/utils/transcript";
 
-import { TEXT_ONLY_NOTE, TOOLS_NOTE } from "./constants.ts";
+import { REPLAY_TEXT_CUE, REPLAY_TOOLS_CUE, TEXT_ONLY_NOTE, TOOLS_NOTE } from "./constants.ts";
 
 export const OMITTED_IMAGE = "[image omitted: Antigravity is text-only here]";
 
@@ -184,12 +184,142 @@ export function toAntigravityInput(messages: Message[], tools: readonly Tool[] =
 	const conversation = messages.filter((message) => message.role !== "system");
 	const replayedMessages = conversation.map(replayed);
 	const [first] = replayedMessages;
-	const transcriptParts = replayedMessages.length === 1 && first?.plainParts
+	const cue = tools.length ? REPLAY_TOOLS_CUE : REPLAY_TEXT_CUE;
+	const transcriptParts: Part[] = replayedMessages.length === 1 && first?.plainParts
 		? first.plainParts
-		: joinParts(replayedMessages.flatMap((message) => message.parts), "\n\n");
+		: replayedMessages.length === 0
+			? []
+			: ["<conversation_history>\n", ...joinParts(replayedMessages.flatMap((message) => message.parts), "\n\n"), `\n</conversation_history>\n\n${cue}`];
 	const system = getCurrentSystemPrompt(messages);
 	const note = tools.length ? TOOLS_NOTE : TEXT_ONLY_NOTE;
 	return { systemText: system ? `${note}\n\n${system}` : note, transcript: renderParts(transcriptParts), transcriptParts, messages: replayedMessages, toolsHash: toolsHash(tools) };
+}
+
+const HARNESS_TAGS = [
+	"</USER_REQUEST>",
+	"<USER_REQUEST>",
+	"</ADDITIONAL_METADATA>",
+	"<ADDITIONAL_METADATA>",
+	"</USER_SETTINGS_CHANGE>",
+	"<USER_SETTINGS_CHANGE>",
+] as const;
+
+const TOOL_MARKER_PREFIXES = ["[tool call ", "[tool result "] as const;
+const TOOL_MARKER_LINE = /^\[tool (?:call|result) [a-zA-Z0-9_.-]+(?: error)?\]\s/;
+const TOOL_MARKER_COMPLETE = /^\[tool (?:call|result) [a-zA-Z0-9_.-]+(?: error)?\]$/;
+const TOOL_CALL_PARTIAL = /^\[tool call [a-zA-Z0-9_.-]{0,80}\]?$/;
+const TOOL_RESULT_PARTIAL = /^\[tool result [a-zA-Z0-9_.-]{0,80}(?: (?:e(?:r(?:r(?:o(?:r)?)?)?)?)?)?\]?$/;
+const FENCE_OPENER = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const MAX_FENCE_LINE = 256;
+
+function couldBeLeakedMarker(text: string): boolean {
+	if (!text) return false;
+	if (text[0] === "[") {
+		if (TOOL_MARKER_PREFIXES.some((prefix) => prefix.startsWith(text))) return true;
+		return TOOL_CALL_PARTIAL.test(text) || TOOL_RESULT_PARTIAL.test(text);
+	}
+	if (text[0] === "<") return HARNESS_TAGS.some((tag) => tag.startsWith(text));
+	return false;
+}
+
+function isLeakedMarker(text: string, eof: boolean): boolean {
+	if (text[0] === "[") return eof ? TOOL_MARKER_COMPLETE.test(text) : TOOL_MARKER_LINE.test(text);
+	if (text[0] === "<") return HARNESS_TAGS.some((tag) => text.startsWith(tag));
+	return false;
+}
+
+/**
+ * Streaming filter for assistant text chunks: passes normal prose through with zero buffering and
+ * holds back only a tiny line-start prefix while it could still match a replayed `[tool call ...]` /
+ * `[tool result ...]` line or an `agy` harness wrapper tag (outside Markdown fenced code blocks).
+ * A match drops the offending line and reports `breach: true` so the turn stops cleanly.
+ */
+export class ReplyMarkerGuard {
+	private watchingLine = true;
+	private pending = "";
+	private fence: { char: "`" | "~"; len: number } | null = null;
+	private lineForFence: string | null = "";
+
+	push(chunk: string): { safe: string; breach: boolean } {
+		let safe = "";
+		let start = 0;
+		while (start < chunk.length) {
+			const nl = chunk.indexOf("\n", start);
+			const end = nl === -1 ? chunk.length : nl + 1;
+			const piece = chunk.slice(start, end);
+			const hasNewline = nl !== -1;
+			start = end;
+
+			if (!this.fence && this.watchingLine) {
+				const candidate = this.pending ? this.pending + piece : piece;
+				if (isLeakedMarker(candidate, false)) {
+					this.pending = "";
+					return { safe, breach: true };
+				}
+				if (hasNewline) {
+					safe += candidate;
+					this.pending = "";
+				} else if (couldBeLeakedMarker(candidate)) {
+					this.pending = candidate;
+				} else {
+					safe += candidate;
+					this.pending = "";
+					this.watchingLine = false;
+				}
+			} else {
+				safe += piece;
+			}
+
+			this.trackFence(piece, hasNewline);
+			if (hasNewline) {
+				this.watchingLine = true;
+				this.lineForFence = "";
+			}
+		}
+		return { safe, breach: false };
+	}
+
+	/** Flush any held prefix at stream end or before a tool call; resets for any subsequent round. */
+	flush(): { safe: string; breach: boolean } {
+		const pending = this.pending;
+		this.reset();
+		if (!pending) return { safe: "", breach: false };
+		if (isLeakedMarker(pending, true)) return { safe: "", breach: true };
+		return { safe: pending, breach: false };
+	}
+
+	reset(): void {
+		this.watchingLine = true;
+		this.pending = "";
+		this.fence = null;
+		this.lineForFence = "";
+	}
+
+	private trackFence(piece: string, hasNewline: boolean): void {
+		if (this.lineForFence !== null) {
+			const raw = hasNewline ? piece.slice(0, -1).replace(/\r$/, "") : piece;
+			if (!this.lineForFence && raw && raw[0] !== " " && raw[0] !== "`" && raw[0] !== "~") {
+				this.lineForFence = null;
+			} else if (this.lineForFence.length + raw.length <= MAX_FENCE_LINE) {
+				this.lineForFence += raw;
+			} else {
+				this.lineForFence = null;
+			}
+		}
+		if (!hasNewline || this.lineForFence === null) return;
+		if (this.fence) {
+			const close = FENCE_CLOSER.exec(this.lineForFence);
+			if (close && close[1]![0] === this.fence.char && close[1]!.length >= this.fence.len) this.fence = null;
+			return;
+		}
+		const open = FENCE_OPENER.exec(this.lineForFence);
+		if (!open) return;
+		const marker = open[1]!;
+		const info = open[2]!;
+		if (marker[0] === "`" && info.includes("`")) return;
+		this.fence = { char: marker[0] as "`" | "~", len: marker.length };
+	}
 }
 
 /** Test seam: the most image bytes one prompt carries; images beyond it go as their placeholder. */
