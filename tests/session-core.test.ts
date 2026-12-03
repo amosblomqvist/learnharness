@@ -1037,6 +1037,53 @@ describe("answer submission recovery", () => {
 		}
 	}
 
+	for (const rail of ["steer", "text", "steer-409"] as const) {
+		it(`keeps the composer draft when a successor question owns the dock during ${rail} after Skip`, async () => {
+			let settleDismiss!: (response: Response) => void;
+			const dismissal = new Promise<Response>(resolve => { settleDismiss = resolve; });
+			let settleSteer!: (response: Response) => void;
+			const steering = new Promise<Response>(resolve => { settleSteer = resolve; });
+			let steerStarted!: () => void;
+			const steerRequest = new Promise<void>(resolve => { steerStarted = resolve; });
+			const posts: string[] = [];
+			const m = model({ initialMessages: [question], fetch: async (url, init) => {
+				const path = String(url);
+				if (init?.method === "POST") posts.push(path);
+				if (path.endsWith("/dismiss")) return dismissal;
+				if (path.endsWith("/steer")) { steerStarted(); return steering; }
+				throw new Error(`unexpected fetch: ${path}`);
+			} });
+			const skipped = dismissedAnswer("quiz", "Q?");
+			const skip = m.dismissQuestion("q1", skipped);
+			let accepted = false, refused = false;
+			const onAccepted = () => { accepted = true; };
+			const onRefused = () => { refused = true; };
+			const next = rail === "text" ? m.send({ type: "text", text: "tell me about Mars" }, onAccepted, undefined, onRefused) : m.steer("tell me about Mars", undefined, onAccepted, onRefused);
+			if (rail === "steer-409") {
+				settleDismiss(Response.json({ ok: true }, { status: 202 }));
+				await steerRequest;
+			}
+			const successor = {
+				...assistantMsg("question-2", "Q2?"),
+				content: [{ type: "toolCall", id: "q2", name: "quiz", arguments: { question: "Q2?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." } }],
+			} as LhMessage;
+			m.setMessages([question, newAnswerResult("q1", "quiz", skipped), successor]);
+			if (rail === "steer-409") settleSteer(new Response("settled", { status: 409 }));
+			else {
+				settleDismiss(Response.json({ ok: true }, { status: 202 }));
+				// A regression may post unexpectedly; unblock the test rather than
+				// waiting forever on the mock fetch.
+				settleSteer(new Response("settled", { status: 409 }));
+			}
+			await skip;
+			assert.equal(await next, false);
+			assert.equal(accepted, false, "the draft's acceptance callback was not called");
+			assert.equal(refused, true, "delivery reservation was released");
+			assert.deepEqual(posts, rail === "steer-409" ? ["/api/chats/chat_x/dismiss", "/api/chats/chat_x/steer"] : ["/api/chats/chat_x/dismiss"]);
+			assert.equal(m.getState().steerQueue.length, 0);
+		});
+	}
+
 	it("does not undo an acknowledged dismissal when an unrelated send's record read fails", async () => {
 		const m = model({ initialMessages: [question], fetch: async (url) => {
 			if (String(url).endsWith("/dismiss") || String(url) === "/api/chat") return Response.json({ ok: true });

@@ -314,8 +314,8 @@ export interface UserSteerEntry {
 	message: LhMessage;
 	handedTo?: Agent;
 	/** Set when this message was accepted while that dismissal was parked.
-	 *  Settlement uses it to deliver a message typed after Skip without
-	 *  also flushing a steer that was already waiting. */
+	 *  Settlement uses it to recognize the learner's post-skip send.
+	 *  Earlier steers cannot authorize that run by themselves. */
 	parkedDismissalGeneration?: number;
 }
 

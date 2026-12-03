@@ -361,6 +361,14 @@ export class SessionModel {
 
 	/** Status/dock updates do not change native history. Immutable message
 	 * identities let all historical question readers share the same analysis. */
+	/** The Skip acknowledgement wait is an async submission boundary. A
+	 * canonical read may reveal another dock before the composer can post. */
+	private composerAvailableAfterSkip(): boolean {
+		const messages = this.nativeHistory();
+		return this.reconciliationValue === "ready" && !pendingQuestionOf(messages) && !activeProblemOf(messages) &&
+			!pluginQuestionCallsOf(messages).some(call => call.status === "answerable" || call.status === "unreadable");
+	}
+
 	private nativeHistory(): LhMessage[] {
 		if (this.history?.base === this.base && this.history.tail === this.tail) return this.history.messages;
 		const messages = copyImmutableData([...this.base, ...this.tail]);
@@ -879,7 +887,8 @@ export class SessionModel {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
-		if (input.type === "text" && this.pendingQuestionDismissal && !await this.pendingQuestionDismissal) return refused();
+		if (input.type === "text" && this.pendingQuestionDismissal &&
+			(!await this.pendingQuestionDismissal || !this.composerAvailableAfterSkip())) return refused();
 		const recovering = this.statusValue === "error";
 		if (this.reconciliationValue !== "ready" || (!this.readyRef && !recovering)) return refused();
 		const pluginPending = pendingPluginQuestionOf(this.base);
@@ -1081,7 +1090,8 @@ export class SessionModel {
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const t = text.trim();
 		if (!t && !images?.length) { settleDelivery(); return false; }
-		if (this.pendingQuestionDismissal && !await this.pendingQuestionDismissal) { settleDelivery(); return false; }
+		const dismissal = this.pendingQuestionDismissal;
+		if (dismissal && (!await dismissal || !this.composerAvailableAfterSkip())) { settleDelivery(); return false; }
 		this.invalidateCanonicalReads();
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t }];
@@ -1099,6 +1109,7 @@ export class SessionModel {
 			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
 			if (res.status === 409) {
 				dropSteer();
+				if (dismissal && !this.composerAvailableAfterSkip()) { settleDelivery(); return false; }
 				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload
 			}
 			dropSteer();
