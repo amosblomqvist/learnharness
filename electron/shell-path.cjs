@@ -4,12 +4,16 @@
  * or other user-installed tools. Ask the user's login shell for its PATH.
  */
 const { spawn } = require("node:child_process");
-const { userInfo } = require("node:os");
+const { homedir, userInfo } = require("node:os");
+const path = require("node:path");
 
 const MARKER = "__LH_PATH__";
 // printenv, not "$PATH": fish expands that as a space-separated list.
 const COMMAND = `echo ${MARKER}; /usr/bin/printenv PATH; echo ${MARKER}`;
-const FALLBACK_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"];
+// Appended last: the shell's order still wins, but Homebrew and Docker tools
+// stay findable when its startup files do not add them.
+const COMMON_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"];
+const HOME_DIRS = [".docker/bin", ".orbstack/bin"];
 const TIMEOUT_MS = 5000;
 // The retry skips interactive files, so it needs less: startup waits 8 s at worst.
 const RETRY_TIMEOUT_MS = 3000;
@@ -77,10 +81,12 @@ async function applyShellPath({ platform = process.platform, env = process.env, 
 	// An rc file may exec fish or tmux, or be too slow: try again without it.
 	const shellPath = interactive ?? (await readShellPath(shell, "-lc", env, Math.min(timeoutMs, RETRY_TIMEOUT_MS)));
 	const current = (env.PATH ?? "").split(":");
-	const dirs = [...(shellPath?.split(":") ?? []), ...current, ...(interactive ? [] : FALLBACK_DIRS)];
+	const home = env.HOME || homedir();
+	const common = [...COMMON_DIRS, ...HOME_DIRS.map((dir) => path.posix.join(home, dir))];
+	const dirs = [...(shellPath?.split(":") ?? []), ...current, ...common];
 	env.PATH = [...new Set(dirs.filter(Boolean))].join(":");
 	if (!interactive) {
-		log(`interactive login shell PATH unavailable — ${shellPath ? "used the non-interactive one and " : ""}added common install directories`);
+		log(`interactive login shell PATH unavailable — ${shellPath ? "used the non-interactive one" : "added only common install directories"}`);
 	}
 }
 
