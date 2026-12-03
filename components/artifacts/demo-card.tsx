@@ -1,7 +1,8 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { DownloadIcon } from "lucide-react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DownloadIcon, Maximize2Icon, Minimize2Icon } from "lucide-react";
+import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { Toggle } from "@/components/settings/controls";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
@@ -56,6 +57,7 @@ if(typeof ResizeObserver!=="undefined"){new ResizeObserver(post).observe(documen
 window.addEventListener("resize",post);
 window.addEventListener("load",post);
 window.addEventListener("error",function(e){send({type:"demo-error",message:e.message||String(e)})});
+window.addEventListener("keydown",function(e){if(e.key==="Escape")send({type:"demo-escape"})});
 setTimeout(post,50);
 setTimeout(post,400);
 })();</script>`;
@@ -88,6 +90,28 @@ export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): De
 	}
 	return state;
 }
+
+// ─── the expanded view (pure, testable) ─────────────────────────────────────
+
+/** The smallest an expanded demo is drawn; a taller one scrolls instead. */
+export const DEMO_MIN_SCALE = 0.5;
+
+/**
+ * How an expanded demo fits its stage (the window minus the card's chrome):
+ * drawn at full size when it fits, else scaled down so its whole height
+ * shows. The frame is laid out `1 / scale` times wider than the stage, so
+ * the scaled demo still spans the full width. The iframe's 1px border on
+ * each edge stays outside the reported content height.
+ */
+export function expandedDemoFit(stage: { width: number; height: number }, contentHeight: number, previousScale = 1) {
+	const target = Math.min(1, Math.max(DEMO_MIN_SCALE, (stage.height - 2) / contentHeight));
+	// Only ever shrink at one stage size: a wider frame can rewrap the demo
+	// shorter, and growing back would oscillate between the two layouts.
+	const scale = target < previousScale - 0.005 ? target : previousScale;
+	return { scale, frameWidth: Math.max(Math.floor((stage.width - 2) / scale), 0) };
+}
+
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 // ─── the demo card ──────────────────────────────────────────────────────────
 
@@ -189,19 +213,91 @@ function DemoFrame({
 		[html, mathRuntime],
 	);
 
+	// EXPANDED (owner, 2026-12-04): a demo taller than the lesson's visible
+	// band never shows whole — the top bar and the question dock take the
+	// rest of the window. Expanding lifts THIS card into the browser's top
+	// layer (popover) so it covers the window; the iframe never leaves the
+	// DOM, so the demo keeps running with its sliders where they were. A
+	// demo still taller than the window is scaled down to show whole.
+	const cardRef = useRef<HTMLDivElement | null>(null);
+	const stageRef = useRef<HTMLDivElement | null>(null);
+	const [expanded, setExpanded] = useState(false);
+	const [stage, setStage] = useState<{ width: number; height: number } | null>(null);
+	const [scale, setScale] = useState(1);
+	const layers = useOptionalInteractionLayers();
+
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
 			// Only messages from THIS demo's iframe (the sandbox gives it an
 			// opaque origin; the window reference still matches).
 			if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+			// Escape pressed inside the demo: keys never leave the sandbox.
+			if ((event.data as { type?: unknown } | null)?.type === "demo-escape") { setExpanded(false); return; }
 			setState((prev) => reduceDemoBridgeState(prev, event.data));
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
 	}, []);
 
+	useIsoLayoutEffect(() => {
+		const card = cardRef.current;
+		if (!expanded || !card || typeof card.showPopover !== "function") return;
+		// Set and shown in one step: an element with the attribute is not
+		// rendered until shown, and no frame may paint in between.
+		card.setAttribute("popover", "manual");
+		card.showPopover();
+		return () => {
+			try { card.hidePopover(); } catch { /* already hidden */ }
+			card.removeAttribute("popover");
+		};
+	}, [expanded]);
+
+	useIsoLayoutEffect(() => {
+		const el = stageRef.current;
+		if (!expanded || !el) { setStage(null); return; }
+		const measure = () => setStage((prev) => {
+			const next = { width: el.clientWidth, height: el.clientHeight };
+			return prev && prev.width === next.width && prev.height === next.height ? prev : next;
+		});
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [expanded]);
+
+	// A new stage size starts over at full size; within one, only shrink.
+	useEffect(() => { setScale(1); }, [stage]);
+	useEffect(() => {
+		if (!stage || !state.height) return;
+		setScale((prev) => expandedDemoFit(stage, state.height!, prev).scale);
+	}, [stage, state.height]);
+
+	useEffect(() => {
+		if (!expanded) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			// Claimed: the same Escape must not also fold the dock or stop a turn.
+			if (layers) layers.claimEscape(event);
+			else event.preventDefault();
+			setExpanded(false);
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [expanded, layers]);
+
+	const fit = expanded && stage && state.height ? expandedDemoFit(stage, state.height, scale) : null;
+
 	return (
-		<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="demo-card">
+		<div
+			ref={cardRef}
+			data-testid="demo-card"
+			data-expanded={expanded ? "" : undefined}
+			className={expanded
+				// Over the popover's own defaults (centered, fit-content, inset border).
+				? "fixed inset-0 z-[200] m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-hidden border-0 bg-card p-4 text-card-foreground"
+				: "rounded-xl border bg-card p-4 text-card-foreground"}
+		>
 			{/* Caption header (owner, 2026-10-07): kind label + title in the
 			   label's size/tracking (title normal-case, foreground) — the
 			   figure card's grammar plus a name. Switch + download far right. */}
@@ -236,6 +332,17 @@ function DemoFrame({
 					>
 						<DownloadIcon className="size-3.5" />
 					</button>
+					<button
+						type="button"
+						aria-label={expanded ? "Exit the expanded demo" : "Expand the demo to the whole window"}
+						aria-pressed={expanded}
+						title={expanded ? "Back to the lesson (Esc)" : "Expand to the whole window"}
+						onClick={() => setExpanded((open) => !open)}
+						data-testid="demo-expand"
+						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						{expanded ? <Minimize2Icon className="size-3.5" /> : <Maximize2Icon className="size-3.5" />}
+					</button>
 				</div>
 			</div>
 			{state.error && (
@@ -245,6 +352,13 @@ function DemoFrame({
 					onSend={actions ? () => actions.sendText(`The demo "${title}" threw an error: ${state.error}`) : undefined}
 				/>
 			)}
+			{/* The stage: in the lesson a plain wrapper; expanded, the rest of the
+			    window — its size is what the demo is fitted to. It scrolls only
+			    when the demo is too tall even at the smallest scale. */}
+			<div ref={stageRef} data-testid="demo-stage" className={expanded ? "mt-2 min-h-0 flex-1 overflow-auto" : "mt-2"}>
+			{/* A transform leaves the frame's layout box at full size: this box
+			    takes the size the scaled frame is drawn at. */}
+			<div style={fit && state.height ? { width: stage!.width, height: Math.ceil((state.height + 2) * fit.scale), overflow: "hidden" } : undefined}>
 			<iframe
 				ref={iframeRef}
 				title={title}
@@ -258,7 +372,7 @@ function DemoFrame({
 				// the wheel (session scrolling stalls over the demo). With
 				// scrolling disabled the wheel chains straight to the session.
 				scrolling="no"
-				className="mt-2 w-full rounded-lg border bg-white"
+				className={`block rounded-lg border bg-white ${fit ? "max-w-none origin-top-left" : "w-full"}`}
 				// content-box: the bridge reports the CONTENT height — with the
 				// preflight's border-box the 2px border would eat into it and clip
 				// the bottom of the demo (smoke finding, 2026-10-07).
@@ -266,9 +380,12 @@ function DemoFrame({
 					height: state.height ?? DEMO_INITIAL_HEIGHT,
 					boxSizing: "content-box",
 					filter: inverted ? "invert(1) hue-rotate(180deg)" : undefined,
+					...(fit ? { width: fit.frameWidth, transform: fit.scale < 1 ? `scale(${fit.scale})` : undefined } : null),
 				}}
 				data-testid="demo-iframe"
 			/>
+			</div>
+			</div>
 		</div>
 	);
 }

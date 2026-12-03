@@ -36,8 +36,10 @@ import { PATHS } from "../config.ts";
 import {
 	buildDemoSrcDoc,
 	DEMO_BRIDGE_SCRIPT,
+	DEMO_MIN_SCALE,
 	DemoCard,
 	DemoErrorChip,
+	expandedDemoFit,
 	INITIAL_DEMO_BRIDGE_STATE,
 	reduceDemoBridgeState,
 } from "../components/artifacts/demo-card.tsx";
@@ -671,6 +673,35 @@ describe("bridge height: the body-based measure (ratchet fix, 2026-10-07)", () =
 		assert.ok(DEMO_BRIDGE_SCRIPT.includes("Math.max(b.scrollHeight,b.getBoundingClientRect().height)"));
 		assert.ok(DEMO_BRIDGE_SCRIPT.includes("getComputedStyle(b)"));
 		assert.ok(!/post=function\(\)\{send\(\{type:"demo-resize",height:document\.documentElement\.scrollHeight\}\)\};/.test(DEMO_BRIDGE_SCRIPT));
+	});
+});
+
+describe("the expanded demo (2026-12-04)", () => {
+	it("a demo that fits the window is drawn at full size, as wide as the stage", () => {
+		assert.deepEqual(expandedDemoFit({ width: 1668, height: 934 }, 833), { scale: 1, frameWidth: 1666 });
+	});
+
+	it("a taller demo is scaled to show whole, laid out wider so it still spans the stage", () => {
+		const fit = expandedDemoFit({ width: 1268, height: 634 }, 833);
+		assert.ok(Math.abs(fit.scale - 632 / 833) < 1e-9);
+		// Drawn height (content + border) fits the stage; drawn width fills it.
+		assert.ok((833 + 2) * fit.scale <= 634);
+		assert.ok(Math.abs(fit.frameWidth * fit.scale - 1266) < 1);
+	});
+
+	it("never grows back at one stage size: a wider frame can rewrap the demo shorter", () => {
+		const first = expandedDemoFit({ width: 1268, height: 634 }, 833);
+		assert.equal(expandedDemoFit({ width: 1268, height: 634 }, 700, first.scale).scale, first.scale);
+		assert.ok(expandedDemoFit({ width: 1268, height: 634 }, 900, first.scale).scale < first.scale);
+	});
+
+	it("stops shrinking at the smallest scale: a demo taller than that scrolls instead", () => {
+		assert.equal(expandedDemoFit({ width: 1000, height: 400 }, 2400).scale, DEMO_MIN_SCALE);
+	});
+
+	it("the bridge reports Escape pressed inside the demo, and that message changes no bridge state", () => {
+		assert.ok(DEMO_BRIDGE_SCRIPT.includes('if(e.key==="Escape")send({type:"demo-escape"})'));
+		assert.equal(reduceDemoBridgeState(INITIAL_DEMO_BRIDGE_STATE, { type: "demo-escape" }), INITIAL_DEMO_BRIDGE_STATE);
 	});
 });
 
