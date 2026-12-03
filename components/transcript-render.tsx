@@ -28,7 +28,7 @@ import { GraphContextCard, type GraphContextData } from "@/components/graph-cont
 import { PhaseDivider } from "@/components/phase-divider";
 import { CompactionCutDivider, CompactionMomentDivider, type CompactionDividerData } from "@/components/compaction-divider";
 import { ArrowRightIcon } from "lucide-react";
-import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows.ts";
+import { isSubagentSteer, recentTurnsFrom } from "./transcript-rows.ts";
 import {
 	firstSourceTextParts,
 	messageAnchorId,
@@ -137,9 +137,9 @@ export function TranscriptRows({
 	renderSideEntry,
 }: TranscriptRowsProps) {
 	const anchors = useMemo(() => rowAnchors(messages), [messages]);
-	// Keep the newest learner turn (including its answer and any live tail)
-	// fully laid out; older rows may skip layout off screen (globals.css).
-	const newestTurnFrom = useMemo(() => newestLearnerTurnFrom(messages), [messages]);
+	// Keep the last two learner turns (including any aborted reasoning or
+	// live tail) fully laid out; older rows may skip layout off screen (globals.css).
+	const newestTurnFrom = useMemo(() => recentTurnsFrom(messages, 2), [messages]);
 	const malformed = busy ? NO_MALFORMED : malformedQuestions;
 	// A submitted plugin problem's card needs the posed snapshot from the
 	// native record. Rows stay memoized on primitives: a stable lookup plus a

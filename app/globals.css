@@ -860,6 +860,9 @@ body {
 	content-visibility: auto;
 	contain-intrinsic-block-size: auto 800px;
 }
+[data-testid="user-message"][data-older-transcript-row] {
+	contain-intrinsic-block-size: auto 72px;
+}
 
 /* Source-message arrival: a brief, static theme-colored spotlight. */
 .lh-source-passage {

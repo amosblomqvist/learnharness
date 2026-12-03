@@ -226,7 +226,7 @@ export function SideTutor({ chatId, selectedText, onClose }: { chatId: string; s
 						</div>
 					)}
 				</div>
-				<Conversation aria-label="Side conversation" initial="instant" className="min-h-0 flex-1">
+				<Conversation aria-label="Side conversation" initial="instant" resize="instant" className="min-h-0 flex-1">
 					<ConversationContent className="gap-5 p-4">
 						{history.length === 0 && !reply && (
 							<p className="text-sm text-muted-foreground">

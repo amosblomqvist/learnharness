@@ -1108,7 +1108,7 @@ export class SessionModel {
 
 	/** Explicit cancellation, unlike stop()'s view-only teardown. A pending
 	 * POST must be acknowledged before its server turn can be aborted. */
-	async abortTurn(): Promise<boolean> {
+	async abortTurn(options?: { quiet?: boolean }): Promise<boolean> {
 		try {
 			if (!await this.pendingInput) throw new Error("The previous send could not be confirmed. Reload the lesson before interrupting.");
 			const res = await this.fetch("/api/activity/abort", {
@@ -1119,7 +1119,7 @@ export class SessionModel {
 			if (!res.ok && !(res.status === 409 && (await res.json()).reason === "not_running")) {
 				throw new Error(`The interruption failed (${res.status}).`);
 			}
-			this.stop();
+			this.stop(options);
 			return true;
 		} catch (err) {
 			this.setError((err as Error).message);
@@ -1142,9 +1142,14 @@ export class SessionModel {
 		this.onChange?.();
 		const handoff = this.interruptHandoff.then(async () => {
 			try {
-				if (!await this.abortTurn()) { settleDelivery(); return false; }
+				// Keep the busy status visually continuous across abort → send so
+				// React does not render a transient idle frame or race syncFromServer.
+				if (!await this.abortTurn({ quiet: true })) { settleDelivery(); return false; }
 				return await new Promise<boolean>((resolve) => {
-					void this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, () => { onAccepted?.(); resolve(true); }, undefined, settleDelivery).then(resolve, () => resolve(false));
+					void this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, () => { onAccepted?.(); resolve(true); }, undefined, settleDelivery).then(
+						(ok) => { if (!ok && this.statusValue === "ready") this.onChange?.(); resolve(ok); },
+						() => { if (this.statusValue === "ready") this.onChange?.(); resolve(false); },
+					);
 				});
 			} catch (err) {
 				settleDelivery();
@@ -1218,7 +1223,7 @@ export class SessionModel {
 
 	/** Local detach: cancel the consume, keep the partial tail. The page's
 	 *  settle watch adopts the record when the server turn finishes. */
-	stop(): void {
+	stop(options?: { quiet?: boolean }): void {
 		this.connectionGeneration++;
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
 		this.releaseImagePost(this.imagePostOwner);
@@ -1228,7 +1233,12 @@ export class SessionModel {
 		this.streamingIds = new Set();
 		this.streamingMessageId = null;
 		this.executions = new Map();
-		this.setStatus("ready");
+		if (options?.quiet) {
+			this.statusValue = "ready";
+			this.readyRef = this.reconciliationValue === "ready";
+		} else {
+			this.setStatus("ready");
+		}
 	}
 
 	/** Question drafts autosave (components/draft-store.ts): they outlive the

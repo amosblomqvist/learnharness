@@ -2015,3 +2015,48 @@ describe("absorbed — the custom role (the doubled thinking card)", () => {
 		assert.equal((customs[0] as { id?: string }).id, "srv_1");
 	});
 });
+
+describe("steer — quiet abort-to-send handoff", () => {
+	it("never emits a transient ready status between abortTurn and send", async () => {
+		const seenStatuses: string[] = [];
+		const encoder = new TextEncoder();
+		let streamCount = 0;
+		const m = new SessionModel({
+			chatId: "chat_steer",
+			initialMessages: [newUserMessage("first")],
+			fetch: (async (url: string | URL | Request) => {
+				const target = String(url);
+				if (target.includes("/api/activity/abort")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+				if (target.endsWith("/api/chat")) return new Response("ok", { status: 200 });
+				if (target.includes("/stream")) {
+					streamCount++;
+					if (streamCount === 1) {
+						return new Response(new ReadableStream({
+							start(controller) {
+								controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }], stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, provider: "test", model: "test", timestamp: 0 } })}\n\n`));
+							},
+						}), { status: 200 });
+					}
+					return new Response(new ReadableStream({
+						start(controller) {
+							controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+							controller.close();
+						},
+					}), { status: 200 });
+				}
+				return new Response(JSON.stringify({ messages: [newUserMessage("first"), newUserMessage("steer")], turnInFlight: false }), { status: 200 });
+			}) as typeof fetch,
+		});
+		const first = m.send({ type: "text", text: "first" });
+		// Wait until first turn is streaming reasoning.
+		await new Promise((r) => setTimeout(r, 30));
+		m.onChange = () => seenStatuses.push(m.getState().status);
+		const steered = await m.steer("redirect");
+		assert.equal(steered, true);
+		await first.catch(() => {});
+		// Before the final settle, steer must not flash ready between abort and send.
+		const submittedAt = seenStatuses.indexOf("submitted");
+		assert.ok(submittedAt >= 0, "steer enters submitted");
+		assert.ok(!seenStatuses.slice(0, submittedAt).includes("ready"), `unexpected ready flash before submitted: ${seenStatuses.join(",")}`);
+	});
+});
