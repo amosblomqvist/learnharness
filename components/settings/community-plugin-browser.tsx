@@ -14,7 +14,7 @@ import { PluginEnableControls } from "./plugin-enable-controls";
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
 const date = (timestamp: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
-	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
+	return operation && operation.phase !== "success" && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 
 export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
@@ -66,58 +66,58 @@ export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, ope
 	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop mx-4 flex h-[760px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col gap-4 overflow-hidden rounded-md border border-border bg-card p-5 shadow-xl" />}>
-		<div className="flex shrink-0 items-center justify-between gap-3">
-			<h2 id={title} className="text-sm uppercase tracking-widest">Browse community plugins</h2>
-			<Button type="button" size="icon-sm" variant="ghost" aria-label="Close Browse" onClick={onClose}><X aria-hidden="true" /></Button>
-		</div>
-		{problem && <div role="alert" className="shrink-0 space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
-		<CatalogOperationStatus operation={operation} />
-		<div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-			<div className={cn("flex min-h-0 min-w-0 flex-col gap-3", selected ? "max-h-[35%] md:max-h-none md:w-1/4 md:shrink-0" : "flex-1")}>
-				<div className="relative shrink-0">
+		frame={<div data-testid="community-plugin-browser" onKeyDown={moveFocus} className="settings-dialog-pop relative mx-4 flex h-[760px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
+		<Button type="button" size="icon-xs" variant="ghost" aria-label="Close Browse" title="Close" className="absolute top-5 right-5 z-10 size-7 rounded-sm text-muted-foreground hover:text-foreground" onClick={onClose}><X aria-hidden="true" className="size-3.5" /></Button>
+		<div className={cn("flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:shrink-0 md:border-r border-border" : "flex-1")}>
+			<div className="shrink-0 space-y-3 border-b border-border px-5 pt-5 pb-3">
+				<h2 id={title} className={cn("flex min-h-7 items-center text-sm uppercase tracking-widest", selected ? "pr-8 md:pr-0" : "pr-8")}>Browse community plugins</h2>
+				<div className="relative">
 					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
-				<div className="min-h-0 flex-1 space-y-3 overflow-y-auto" data-testid="community-plugin-list">
-					{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
-					{visible?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No plugins match.</p>}
-					<div className={cn("grid gap-3", !selected && "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4")}>
-						{visible?.map(({ listing }) => {
-							const active = selected?.listing.id === listing.id;
-							return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
-								className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
-								onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
-								<span className="flex gap-2"><Puzzle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
-								<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>
-							</button>;
-						})}
-					</div>
-					<div className="space-y-1 text-xs text-muted-foreground">
-						<p><a className={pluginLinkClass} href={COMMUNITY_SECURITY_URL} target="_blank" rel="noreferrer">Report suspected malicious code or security issues privately</a>.</p>
-						<p>Seeded from the <a className={pluginLinkClass} href={COMMUNITY_CREDIT_URL} target="_blank" rel="noreferrer">awesome list by RA!DEN (tn-lorenz)</a>. Thanks to the plugin authors.</p>
-					</div>
+			</div>
+			<div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
+				{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
+				{!selected && <CatalogOperationStatus operation={operation} />}
+				{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}
+				{visible?.length === 0 && <p role="status" className="text-sm text-muted-foreground">No plugins match.</p>}
+				<div className={cn("grid gap-3", !selected && "sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4")}>
+					{visible?.map(({ listing }) => {
+						const active = selected?.listing.id === listing.id;
+						return <button key={listing.id} type="button" ref={active ? selectedCardRef : undefined} aria-label={`Open ${listing.name}`} aria-current={active ? "true" : undefined} aria-controls={active ? detailId : undefined}
+							className={cn("flex min-w-0 cursor-pointer flex-col gap-2 rounded-md border p-3 text-left text-sm transition-colors hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-ring", active ? "border-ring bg-accent/50" : "border-border")}
+							onClick={() => { setSelectedId(listing.id); if (detailRef.current) detailRef.current.scrollTop = 0; }}>
+							<span className="flex gap-2"><Puzzle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0"><span className="block break-words font-semibold">{listing.name}</span><span className="block break-words text-xs text-muted-foreground">{listing.author}</span></span></span>
+							<span className="line-clamp-3 break-words font-prose text-muted-foreground">{listing.description}</span>
+						</button>;
+					})}
+				</div>
+				<div className="space-y-1 text-xs text-muted-foreground">
+					<p><a className={pluginLinkClass} href={COMMUNITY_SECURITY_URL} target="_blank" rel="noreferrer">Report suspected malicious code or security issues privately</a>.</p>
+					<p>Seeded from the <a className={pluginLinkClass} href={COMMUNITY_CREDIT_URL} target="_blank" rel="noreferrer">awesome list by RA!DEN (tn-lorenz)</a>. Thanks to the plugin authors.</p>
 				</div>
 			</div>
-			{selected && <section ref={detailRef} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto border-t border-border pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-4">
-				<Button type="button" variant="ghost" size="sm" aria-label="Back to catalog" onClick={back}><ArrowLeft aria-hidden="true" /> Back</Button>
-				<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onOpenSettings={onOpenSettings} />
-			</section>}
 		</div>
+		{selected && <section ref={detailRef} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto border-t border-border p-5 md:border-t-0">
+			<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onOpenSettings={onOpenSettings} onBack={back} />
+		</section>}
 	</HostDialog>;
 }
 
-function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void }) {
+function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onOpenSettings, onBack }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void; onBack: () => void }) {
 	const { listing, release, action } = offer;
 	const source = communitySource(listing.repository);
 	const busy = operation?.phase === "pending";
 	return <>
 		<header className="space-y-3 border-b border-border pb-4">
-			<div className="space-y-1">
-				<h3 className="break-words font-title text-2xl tracking-tight">{listing.name}</h3>
-				<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
-				<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : "No compatible packaged release"}</p>
+			<div className="flex items-start gap-2 pr-8">
+				<Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={onBack}><ArrowLeft aria-hidden="true" className="size-4" /></Button>
+				<div className="min-w-0 space-y-1">
+					<h3 className="break-words font-title text-2xl tracking-tight">{listing.name}</h3>
+					<p className="break-words text-sm text-muted-foreground">{listing.author}</p>
+					<p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{release ? <><span>v{release.version}</span><time dateTime={release.publishedAt}>{date(release.publishedAt)}</time></> : "No compatible packaged release"}</p>
+				</div>
 			</div>
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
 			<div className="flex flex-wrap items-center gap-3">
@@ -128,6 +128,7 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onO
 					<PluginEnableControls plugin={plugin} onSettings={() => onOpenSettings(plugin.info.id)} />
 				</div>}
 			</div>
+			<CatalogOperationStatus operation={operation} />
 			{plugin?.error && <p role="alert" className="break-words font-prose text-sm text-destructive">{plugin.error}</p>}
 			<div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
 				<a className={pluginLinkClass} href={source} target="_blank" rel="noreferrer">Source</a>

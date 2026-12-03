@@ -3,11 +3,13 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { createPluginWindowOwner, PluginsProvider } from "../components/plugins.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
+import { CatalogOperationStatus } from "../components/settings/community-plugin-browser.tsx";
 import type { CommunityOffer, PluginFrontendModule, PluginInfo } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
@@ -18,6 +20,12 @@ function info(id: string, enabled = true): PluginInfo {
 		...(id === "backend" ? { backend: "backend.cjs" } : { main: "main.js" }),
 	} };
 }
+
+it("catalog completion is reflected in plugin controls instead of a success banner", () => {
+	assert.equal(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "success", message: "Installed" }} />), "");
+	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "pending", message: "Installing" }} />), /role="status"[^>]*>Installing/);
+	assert.match(renderToStaticMarkup(<CatalogOperationStatus operation={{ id: "fixture", phase: "error", message: "Failed" }} />), /role="alert"[^>]*>Failed/);
+});
 
 it("dedicated plugin settings pages cover schema/custom/empty/loading/error, deep links, and removal", async () => {
 	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
