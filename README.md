@@ -66,7 +66,7 @@ Future teaching sessions can read the graph instead of starting from scratch. Pr
 
 **[Download from learnharness.ai](https://learnharness.ai)** · [GitHub Releases](https://github.com/amosblomqvist/learnharness/releases)
 
-- **macOS (Apple Silicon):** signed and notarized DMG. Drag the app to Applications. Only Apple Silicon (arm64) is supported; Intel Macs are not.
+- **macOS (Apple Silicon):** DMG, unsigned and not notarized (see the macOS notice above to open it the first time). Drag the app to Applications. Only Apple Silicon (arm64) is supported; Intel Macs are not.
 - **Windows (x64):** run the installer. It is currently unsigned; Windows may show an “unknown publisher” or SmartScreen warning.
 - **Linux (x64):** make the AppImage executable and open it, or install the Debian/Ubuntu `.deb`.
 
