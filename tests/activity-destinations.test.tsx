@@ -1,14 +1,31 @@
 import React, { act } from "react";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { GET } from "../app/api/activity/route.ts";
-import { chatStore } from "../src/store/chats.ts";
-import { ActivitySection, type ActivityFeed } from "../components/activity-dock.tsx";
+import type { ActivityFeed } from "../components/activity-dock.tsx";
 
-test("activity route and expanded dock link only existing chat extraction sources", async () => {
+// The activity feed is global: isolate application imports from other test processes.
+const directory = mkdtempSync(join(tmpdir(), "lh-activity-destinations-"));
+process.env.LH_DATA_DIR = join(directory, "data");
+process.env.LH_AUTH_FILE = join(directory, "auth.json");
+process.env.HOME = join(directory, "home");
+process.env.PI_CODING_AGENT_DIR = join(directory, "pi");
+mkdirSync(process.env.HOME, { recursive: true });
+writeFileSync(process.env.LH_AUTH_FILE, "{}");
+after(() => rmSync(directory, { recursive: true, force: true }));
+
+const { GET } = await import("../app/api/activity/route.ts");
+const { chatStore } = await import("../src/store/chats.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
+const { ActivitySection } = await import("../components/activity-dock.tsx");
+
+test("activity route and expanded dock link only existing sessions", async () => {
 	const chat = chatStore.createChat("Lesson");
+	const job = jobStore.createJob({ kind: "research", chatId: chat.id, toolCallId: "fixture" });
 	const deleted = chatStore.createChat("Deleted");
 	chatStore.deleteChat(deleted.id);
 	const state = globalThis as typeof globalThis & {
@@ -43,23 +60,34 @@ test("activity route and expanded dock link only existing chat extraction source
 		const feed = await response.json() as ActivityFeed;
 		await act(async () => root.render(<ActivitySection feed={feed} />));
 		const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-activity-id]"));
-		assert.equal(rows.length, 4);
+		const expected = new Map([
+			[`${chat.id}#1`, `/chat/${chat.id}`],
+			[`${chat.id}#2`, `/chat/${chat.id}`],
+			[job.id, `/chat/${chat.id}`],
+			["src_notes#1", null],
+			[deleted.id, null],
+		]);
+		assert.deepEqual(rows.map(row => row.dataset.activityId).sort(), [...expected.keys()].sort());
 		for (const row of rows) {
-			await act(async () => row.querySelector("button")!.click());
-			const link = row.querySelector("a");
-			if (row.dataset.activityId?.startsWith(`${chat.id}#`)) {
-				assert.equal(link?.getAttribute("href"), `/chat/${chat.id}`);
-				assert.ok(chatStore.getChat(chat.id), "the destination has a persisted chat");
+			const button = row.querySelector("button[aria-expanded]")!;
+			await act(async () => button.click());
+			const detail = row.querySelector("[data-testid='activity-blob-detail']");
+			assert.ok(detail, `expanded row ${row.dataset.activityId}`);
+			assert.equal(button.getAttribute("aria-expanded"), "true");
+			const destination = expected.get(row.dataset.activityId!);
+			const link = detail.querySelector("a");
+			if (destination === null) {
+				assert.equal(link, null, `no session link for ${row.dataset.activityId}`);
 			} else {
-				assert.equal(link === null, true, `no nonexistent session link for ${row.dataset.activityId}`);
+				assert.equal(link?.getAttribute("href"), destination, `session destination for ${row.dataset.activityId}`);
 			}
 		}
+		assert.ok(chatStore.getChat(chat.id), "the destination has a persisted chat");
 		assert.equal(feed.extractions.find(r => r.chatId === chat.id)?.sessionId, chat.id);
 		assert.equal(feed.extractions.find(r => r.chatId === "src_notes")?.sessionId, undefined);
 		assert.equal(feed.extractions.find(r => r.chatId === deleted.id)?.sessionId, undefined);
 	} finally {
 		await act(async () => root.unmount());
-		chatStore.deleteChat(chat.id);
 		state.__lhExtractionRuns = previousRegistry;
 		for (const [key, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
