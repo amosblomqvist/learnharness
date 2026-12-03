@@ -52,7 +52,8 @@ test("open and answered plugin question context contains common text and Thinkin
 	assert.match(open, /OPEN question/); assert.match(open, /Explain the public code question/); noPrivateData(open);
 	const answered = sideChatLessonDocument([pose(), answer()]);
 	assert.match(answered, /answered/); assert.match(answered, /Explain the public code question/);
-	assert.match(answered, /Public learner thinking/); assert.match(answered, /Public reading thinking/); noPrivateData(answered);
+	assert.match(answered, /^\*The learner's notes:\* Public learner thinking$/m);
+	assert.match(answered, /^\*The learner's notes while reading, before this question:\* Public reading thinking$/m); noPrivateData(answered);
 	const forged = { ...answer(), lhQuestionOccurrence: { ...question.occurrence, contentIndex: 2 } } as LhMessage;
 	assert.doesNotMatch(sideChatLessonDocument([pose(), forged]), /Public learner thinking/);
 	const unreadable = { ...pose(), lhQuestions: { "0": { ...question, protocolVersion: 99 } } } as unknown as LhMessage;

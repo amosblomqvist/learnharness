@@ -144,15 +144,17 @@ describe("side lesson document", () => {
 		assert.match(doc, /I counted wrong/);
 	});
 
-	it("labels the learner's written reasoning as notes, not thinking", () => {
-		// "The learner's thinking:" in the replayed lesson made Claude's
-		// safeguards refuse every side question as reasoning_extraction (#474).
-		const doc = sideChatLessonDocument([
-			assistant([text("Addition combines counts."), call("q1", "quiz", { ...QUIZ_ARGS, question: "What is 2+2?" })]),
-			result("q1", "quiz", answeredQuiz()),
-		]);
-		assert.match(doc, /\*The learner's notes:\* I counted wrong/);
-		assert.doesNotMatch(doc, /learner's thinking/i);
+	it("attributes current and legacy written notes to the learner", () => {
+		const posed = assistant([text("Addition combines counts."), call("q1", "quiz", {
+			...QUIZ_ARGS, question: "What is 2+2?", correctAnswer: "4",
+			options: [{ label: "4", value: "4" }, { label: "3", value: "3" }],
+		})]);
+		const current = answeredQuiz();
+		const legacy = { ...current, thinking: undefined, note: current.thinking };
+		for (const answer of [current, legacy]) {
+			const doc = sideChatLessonDocument([posed, result("q1", "quiz", answer)]);
+			assert.match(doc, /^\*The learner's notes:\* I counted wrong$/m);
+		}
 	});
 
 	it("shows the OPEN check without its key, explanation or committed answer", () => {
