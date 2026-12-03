@@ -10,6 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	createFauxCore,
 	fauxAssistantMessage,
@@ -20,6 +21,7 @@ import {
 import type { PiEngine } from "../src/agent/models.ts";
 import type { SteerMessage } from "../src/core/contracts.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import type { TurnInput } from "../src/core/input-events.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-probe-done-stop-"));
 const originalEnv = process.env;
@@ -31,7 +33,9 @@ process.env = {
 	LH_DATA_DIR: path.join(scratch, "data"),
 	LH_AUTH_FILE: path.join(scratch, "auth.json"),
 	HOME: path.join(scratch, "home"),
+	OPENROUTER_API_KEY: "test-key-presence-gate",
 };
+fs.writeFileSync(process.env.LH_AUTH_FILE!, "{}");
 globalThis.fetch = async () => {
 	throw new Error("CLOSED: unexpected network request");
 };
@@ -43,9 +47,17 @@ after(() => {
 
 const { createPracticeAgent, createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { probeDoneTool } = await import("../src/agent/tools/probe.ts");
-const { SEND_TO_USER_TOOL } = await import("../src/core/native-messages.ts");
+const { SEND_TO_USER_TOOL, hasProbeDone, hasUnresolvedQuestion, endsInDismissal } = await import("../src/core/native-messages.ts");
+const { HANDOFF_TEXT } = await import("../src/core/contracts.ts");
+const { dismissAppends } = await import("../src/core/input-events.ts");
+const { dismissedAnswer } = await import("../src/core/question-core.ts");
+const { phaseAt3Lh } = await import("../src/core/phases.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
+const { handleChatInput } = await import("../src/server/chat-handler.ts");
+const { deliverJobResult, discardChatDeliveries, setTurnRunner } = await import("../src/server/jobs.ts");
+const { runningTurn } = await import("../src/server/turn-runs.ts");
+const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 
 const ASSESSMENT = {
 	strands: [
@@ -64,20 +76,22 @@ function scripted(provider: string, id: string, steps: FauxResponseStep[]) {
 	return { engine, faux };
 }
 
+const PROBE_QUESTION = {
+	question: "What happens to the secant slope as h approaches 0?",
+	options: [
+		{ label: "Approaches tangent slope", value: "a" },
+		{ label: "Always zero", value: "b" },
+	],
+	correctAnswer: "a",
+	explanation: "The limit of the difference quotient is the tangent slope.",
+};
+
 function openProbeQuestionMessage(): LhMessage {
 	return {
 		...fauxAssistantMessage([
 			fauxToolCall(
 				"probe",
-				{
-					question: "What happens to the secant slope as h approaches 0?",
-					options: [
-						{ label: "Approaches tangent slope", value: "a" },
-						{ label: "Always zero", value: "b" },
-					],
-					correctAnswer: "a",
-					explanation: "The limit of the difference quotient is the tangent slope.",
-				},
+				PROBE_QUESTION,
 				{ id: "open-probe-q" },
 			),
 		], { stopReason: "toolUse" }),
@@ -250,6 +264,114 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 
 			assert.equal(faux.state.callCount, 2, "errored probe_done continues to turn 2, then clean retry stops at turn 2");
 			assert.equal(delivered.length, 1);
+		});
+	}
+
+	for (const withQuestion of [false, true]) {
+		it(`a successful conclusion in a mixed result batch ${withQuestion ? "holds the handoff behind question and dismissal gates" : "wakes the teacher's planning turn"}`, { timeout: 15_000 }, async () => {
+			const chatId = chatStore.createChat("Probe handoff integration").id;
+			chatStore.saveSettings(chatId, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+			const prober = scripted("openrouter", "z-ai/glm-5.3-flash", [
+				fauxAssistantMessage([
+					fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd-ok" }),
+					fauxToolCall("probe_done", { assessment: { strands: [] } }, { id: "pd-invalid" }),
+					...(withQuestion ? [fauxToolCall("probe", PROBE_QUESTION, { id: "late-probe-q" })] : []),
+				], { stopReason: "toolUse" }),
+				fauxAssistantMessage("Unwanted second prober call."),
+			]);
+			const teacher = scripted("openrouter", "z-ai/glm-5.3-flash", [
+				...(withQuestion ? [fauxAssistantMessage("Understood, moving on.")] : []),
+				(context) => {
+					assert.ok(context.messages.some((message) => message.role === "user" && JSON.stringify(message.content).includes(HANDOFF_TEXT)), "teacher receives the actual handoff instruction");
+					return fauxAssistantMessage([
+						fauxToolCall("plan_init", { mermaid: "graph TD\n  secant[Secant slopes] --> tangent[Tangent slopes]\n" }, { id: "plan" }),
+					], { stopReason: "toolUse" });
+				},
+				fauxAssistantMessage("Here is the plan."),
+			]);
+			const queued: SteerMessage[] = [];
+			const selections: boolean[] = [];
+			let delivered = false;
+			let wakes = 0;
+			let wakeFinished = false;
+			let wakeStatus: number | undefined;
+			const factory: NonNullable<Parameters<typeof handleChatInput>[2]> = (opts) => {
+				selections.push(opts.teaching);
+				const ctx = { chatId, chatStore, jobStore, spawn: () => assert.fail("unexpected background job") };
+				return opts.teaching
+					? createTeacherAgent(ctx, { ...opts, engine: teacher.engine })
+					: createProberAgent({ ...ctx, deliver: (steer) => {
+						queued.push(steer);
+						void deliverJobResult(steer).then(() => { delivered = true; });
+					} }, { ...opts, engine: prober.engine });
+			};
+			async function turn(input: TurnInput) {
+				const ack = await handleChatInput(chatId, input, factory);
+				const handle = runningTurn(chatId);
+				if (handle) await new Response(handle.subscribe()).text();
+				return ack.status;
+			}
+			// Only replace the model/runner seam. Real chat admission, tool execution,
+			// persistence, settlement, handoff queue, wake gates and planning tool.
+			setTurnRunner(async (cid, input) => {
+				assert.equal(cid, chatId);
+				assert.equal(input.type, "steers");
+				assert.deepEqual(input.steers, queued);
+				assert.equal(isTurnRunning(chatId), false, "prober has settled before the wake");
+				wakes++;
+				wakeStatus = await turn(input);
+				wakeFinished = true;
+				return wakeStatus;
+			});
+			try {
+				assert.equal(await turn({ type: "text", text: "Teach me calculus." }), 200);
+				const concluded = chatStore.getChat(chatId)!;
+				assert.equal(prober.faux.state.callCount, 1, "no closing call even with an errored sibling probe_done");
+				assert.deepEqual(selections, [false]);
+				assert.ok(hasProbeDone(concluded.messages));
+				assert.equal(phaseAt3Lh(concluded.messages), "plan");
+				assert.ok(concluded.messages.some((m) => m.role === "toolResult" && m.toolCallId === "pd-invalid" && m.isError));
+				assert.equal(queued.length, 1);
+				assert.equal(queued[0]!.customType, "probe-handoff");
+				assert.equal(delivered, false);
+				assert.ok(!concluded.messages.some((m) => m.id === queued[0]!.id), "the handoff did not ride the prober's live run");
+
+				if (withQuestion) {
+					assert.ok(hasUnresolvedQuestion(concluded.messages));
+					await delay(1600); // longer than the idle grace + poll interval
+					assert.equal(wakes, 0, "an unanswered question holds the wake");
+					assert.equal(delivered, false);
+					// The canonical dismissal append resolves the question silently,
+					// but the dismissal pause must keep the same marker queued.
+					const dismissed = [...concluded.messages, ...dismissAppends(concluded, {
+						type: "dismiss", toolCallId: "late-probe-q", answer: dismissedAnswer("quiz", PROBE_QUESTION.question),
+					})];
+					chatStore.saveMessages(chatId, dismissed);
+					assert.ok(!hasUnresolvedQuestion(dismissed));
+					assert.ok(endsInDismissal(dismissed));
+					await delay(1600);
+					assert.equal(wakes, 0, "a dismissal holds the wake even without an open question");
+					assert.equal(delivered, false);
+					assert.equal(await turn({ type: "text", text: "Let's move on." }), 200);
+				}
+
+				for (let i = 0; i < 200 && !wakeFinished; i++) await delay(25);
+				assert.ok(wakeFinished, "the queued handoff must wake a new planning turn");
+				assert.equal(wakeStatus, 200);
+				assert.equal(wakes, 1);
+				assert.equal(delivered, true);
+				assert.deepEqual(selections, withQuestion ? [false, true, true] : [false, true]);
+				assert.equal(prober.faux.state.callCount, 1);
+				assert.equal(teacher.faux.state.callCount, withQuestion ? 3 : 2);
+				const saved = chatStore.getChat(chatId)!;
+				assert.equal(saved.messages.filter((m) => m.id === queued[0]!.id).length, 1);
+				assert.ok(saved.messages.findIndex((m) => m.id === queued[0]!.id) > concluded.messages.length - 1);
+				assert.ok(saved.messages.some((m) => m.role === "toolResult" && m.toolCallId === "plan" && !m.isError && (m.details as { ok?: boolean })?.ok));
+				assert.deepEqual(saved.tree?.nodes.map((n) => n.id), ["secant", "tangent"]);
+				assert.match(JSON.stringify(saved.messages), /Here is the plan/);
+			} finally {
+				discardChatDeliveries(chatId);
+			}
 		});
 	}
 

@@ -178,8 +178,9 @@ export interface AgentBuildOptions {
  * batches; failed poses must still retry. Prober's `probe_done` has the same
  * clean-stop contract: once `probe_done` concludes cleanly (`!isError` and
  * `details.ok !== false`), the turn ends immediately so the queued handoff
- * steer wakes the teacher without a redundant closing turn; refused or errored
- * `probe_done` calls must still retry. maxTurns is gone
+ * steer wakes the teacher without a redundant closing turn. A batch with
+ * only refused or errored `probe_done` calls can still retry; any matching
+ * clean result has already concluded the probe. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
@@ -204,11 +205,11 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError;
 		});
-		const allProbeDoneClean = probeDoneCalled.size > 0 && [...probeDoneCalled].every((id) => {
+		const anyProbeDoneClean = [...probeDoneCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || allProbeDoneClean;
+		return allQuestionsClean || anyProbeDoneClean;
 	};
 }
 
