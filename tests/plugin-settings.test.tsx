@@ -35,14 +35,15 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	let rejectCore!: (error: Error) => void;
 	const coreSettings = new Promise<Response>((_resolve, reject) => { rejectCore = reject; });
 	const listing = { id: "synthetic", name: "Synthetic", author: "Fixture", description: "Test listing", repository: "fixture/synthetic", releases: [] };
-	const offer: CommunityOffer = { listing, action: "Install", release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64) } };
-	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null };
-	let communityEnabled = true, catalogReads = 0;
+	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64) } };
+	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
+	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
+	let communityEnabled = true, catalogReads = 0, managedInstalled = true;
 	let replyToInstall!: (response: Response) => void;
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		fetch: async (url: string) => {
-			if (url === "/api/plugin-catalog") { catalogReads++; return Response.json({ offers: [offer, installedOffer] }); }
+			if (url === "/api/plugin-catalog") { catalogReads++; return Response.json({ offers: [offer, installedOffer, { ...managedOffer, action: managedInstalled ? null : "Install", uninstallable: managedInstalled }] }); }
 			coreRequests.push(String(url)); return coreSettings;
 		}, IS_REACT_ACT_ENVIRONMENT: true });
 	const restoreModalDom = installModalDom(dom);
@@ -67,11 +68,17 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 				assert.equal(init?.method, "POST"); assert.equal(init?.signal, undefined);
 				return pendingInstall;
 			}
+			if (url === "/api/plugin-catalog/managed") {
+				assert.equal(init?.method, "DELETE");
+				assert.deepEqual(JSON.parse(String(init?.body)), { repository: listing.repository, revision: "one" });
+				managedInstalled = false;
+				return Response.json({ ok: true });
+			}
 			if (url === "/api/plugins" && init?.method === "PUT") {
 				communityEnabled = JSON.parse(String(init.body)).enabled;
 				return Response.json({ communityEnabled });
 			}
-			return Response.json({ plugins: [info("schema"), info("custom"), info("backend"), info("loading"), info("broken"), info("disabled", false)], directory: "/fixtures/plugins", communityEnabled, conflicts: [{ id: "schema", error: "Community schema skipped: reserved Core plugin ID" }] });
+			return Response.json({ plugins: [info("schema"), info("custom"), info("backend"), info("loading"), info("broken"), info("disabled", false), ...(managedInstalled ? [{ ...info("managed", false), repository: listing.repository }] : [])], directory: "/fixtures/plugins", communityEnabled, conflicts: [{ id: "schema", error: "Community schema skipped: reserved Core plugin ID" }] });
 		},
 		importModule: async url => modules[decodeURIComponent(url.split("/")[3]!)]!,
 		pathname: () => "/", navigate() {},
@@ -162,6 +169,14 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await act(async () => { await owner.manager.reload(); });
 		assert.ok(document.querySelector(browse)); assert.equal(document.querySelector(dialog), null); assert.equal(catalogReads, 2);
 		await click(browse);
+		await click(`${dialog} [aria-label="Open ZZZ Managed"]`);
+		const uninstall = `${detail} [aria-label="Uninstall ZZZ Managed"]`;
+		assert.equal(document.querySelector(uninstall)?.hasAttribute("disabled"), false);
+		await click(uninstall);
+		assert.equal(managedInstalled, false);
+		assert.equal(document.querySelector(uninstall), null);
+		assert.ok(document.querySelector(`${detail} [aria-label="Install ZZZ Managed"]`));
+		assert.doesNotMatch(document.querySelector(dialog)!.textContent!, /was uninstalled/);
 		await click(`${dialog} [aria-label="Open ZZ Backend"]`);
 		assert.equal(document.querySelector(`${detail} [role="switch"]`)?.getAttribute("aria-checked"), "true");
 		assert.match(document.querySelector(detail)!.textContent!, /Installed v1\.0\.0 \(not from this catalog source\)/);

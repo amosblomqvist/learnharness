@@ -546,6 +546,20 @@ export class PluginFrontendManager {
 			this.publish({ catalogOperation: { id, phase: "error", message: `Could not ${action.toLowerCase()} ${name}: ${message(error)}` } });
 		}
 	}
+	async uninstallFromCatalog({ listing, uninstallable }: CommunityOffer, revision: string) {
+		if (this.disposed || !this.snapshot.communityEnabled || this.snapshot.communityChanging || !uninstallable || this.snapshot.catalogOperation?.phase === "pending" || this.pending.has(listing.id)) return;
+		const { id, name, repository } = listing;
+		this.publish({ catalogOperation: { id, phase: "pending", message: `Uninstalling ${name}…` } });
+		try {
+			await this.json(`/api/plugin-catalog/${encodeURIComponent(id)}`, {
+				method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ repository, revision }),
+			});
+			this.publish({ catalogOperation: { id, phase: "success", message: `${name} was uninstalled. Its saved data was kept.` } });
+			await this.reload(false);
+		} catch (error) {
+			this.publish({ catalogOperation: { id, phase: "error", message: `Could not uninstall ${name}: ${message(error)}` } });
+		}
+	}
 	async refresh() {
 		if (this.disposed || this.snapshot.refreshing || this.mutations) return;
 		this.mutations++; this.requestGeneration++;

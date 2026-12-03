@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_ZIP_LIMIT, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
+import { COMMUNITY_FEED_LIMIT, COMMUNITY_FEED_URL, COMMUNITY_ZIP_LIMIT, communityReleaseAsset, compatibleCommunityRelease, parseCommunityFeed, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityOffer, type CommunityRelease } from "../core/community-catalog.ts";
 import { PLUGIN_API_VERSION, PLUGIN_ID_PATTERN, parsePluginManifest } from "../core/plugins.ts";
 import { PluginHostError } from "./plugin-host.ts";
 import { readCommunityPluginZip } from "./community-plugin-zip.ts";
@@ -82,7 +82,7 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			const { plugins } = await feed(request.signal);
 			const offers: CommunityOffer[] = plugins.map(listing => {
 				const release = releaseFor(listing);
-				return { listing, release, action: release ? host.catalogAction(listing, release) : null };
+				return { listing, release, action: release ? host.catalogAction(listing, release) : null, uninstallable: host.catalogUninstallable(listing.id, listing.repository) };
 			});
 			return json({ offers });
 		}),
@@ -100,8 +100,19 @@ export function createCommunityPluginCatalog(deps: { fetch?: typeof fetch; getHo
 			if (host.catalogAction(listing, release) !== action) throw new PluginHostError(409, "This plugin cannot be installed or updated in its current state. Refresh Browse.");
 			const files = await build(listing, release, request.signal);
 			if (request.signal.aborted) throw new PluginHostError(409, "Installation was cancelled.");
-			await host.installFromCatalog(listing, release, action, files, request.signal);
-			return json({ restartRequired: action === "Update" });
+			const restartRequired = await host.installFromCatalog(listing, release, action, files, request.signal);
+			return json({ restartRequired });
+		}),
+		uninstall: (id: string, request: Request) => handle(async () => {
+			let selection: unknown;
+			try { selection = await request.json(); } catch { throw new PluginHostError(400, "Invalid uninstall request"); }
+			const revision = selection && typeof selection === "object" ? Reflect.get(selection, "revision") : undefined;
+			const repository = selection && typeof selection === "object" ? Reflect.get(selection, "repository") : undefined;
+			if (id.length > 80 || !PLUGIN_ID_PATTERN.test(id) || typeof revision !== "string" || !SHA256_PATTERN.test(revision) || typeof repository !== "string" || !REPOSITORY_PATTERN.test(repository)) throw new PluginHostError(400, "Invalid uninstall request");
+			// Removal is a local operation. It never depends on a remote listing
+			// still existing, and can only touch the selected attested build.
+			await (await deps.getHost()).uninstallFromCatalog(id, repository, revision, request.signal);
+			return json({ ok: true });
 		}),
 	};
 }

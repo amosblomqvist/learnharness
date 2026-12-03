@@ -89,6 +89,16 @@ restart. There is no hot replacement, separate development registration, runtime
 installation, root-manifest fallback or automatic community updater. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
 
+Catalog Uninstall removes only the verified, unchanged build of a disabled community
+plugin. The host retains its catalog provenance and disabled choice; a directory left
+with saved data but no build is not an installed plugin. Installing the same catalog
+source again publishes a new `dist/` alongside retained data, never overwriting sibling
+files. If code from the removed build was admitted in the current process, restart
+before enabling a reinstallation. Manual or locally modified builds are not removed
+by the catalog. Uninstall does not remotely revoke any code and cannot undo prior
+plugin effects; these are local, single-host lifecycle operations, not filesystem
+transactions.
+
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,
 widgets and cooperative work; async late results are fenced by instance/generation.

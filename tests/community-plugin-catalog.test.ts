@@ -10,7 +10,7 @@ import { createCommunityPluginCatalog } from "../src/server/community-plugin-cat
 import { createPluginHost, type PluginHostDependencies } from "../src/server/plugin-host.ts";
 import { createPluginTransport } from "../src/server/plugin-transport.ts";
 import { readCommunityPluginZip } from "../src/server/community-plugin-zip.ts";
-import { publishCatalogFiles } from "../src/server/community-plugin-files.ts";
+import { publishCatalogFiles, removeCatalogFiles } from "../src/server/community-plugin-files.ts";
 import seed from "../plugin-catalog/community-plugins.json";
 import coreIds from "../core-plugins.json";
 
@@ -72,6 +72,7 @@ function fixture(t: TestContext) {
 		async restart() { await host.dispose(); host = newHost(); await host.initialize(); },
 		async browse() { const response = await catalog.list(request()); return { status: response.status, body: await response.json() }; },
 		install(action = "Install", sha256 = current.sha256) { return catalog.install(id, new Request(request(), { method: "POST", body: JSON.stringify({ action, sha256 }) })); },
+		uninstall(revision = host.list().find(p => p.id === id)?.revision ?? "a".repeat(64), repository = repo) { return catalog.uninstall(id, new Request(request(), { method: "DELETE", body: JSON.stringify({ revision, repository }) })); },
 		setBuild(zipBytes: Buffer, version?: string) { bytes = zipBytes; current = release(bytes, version); },
 		setResponse(response?: Response) { assetResponse = response; }, delist() { delisted = true; },
 	};
@@ -200,6 +201,51 @@ test("browse, install, update and restart do not execute a downloaded build befo
 	assert.equal(f.host.list().find(p => p.id === id)?.manifest?.version, "1.1.0");
 });
 
+test("uninstall removes only an unchanged disabled catalog build; retained data survives refresh, restart and reinstall", async t => {
+	const f = fixture(t); await f.host.setCommunityEnabled(true);
+	assert.equal((await f.install()).status, 200);
+	const root = path.join(f.directory, id), dist = path.join(root, "dist"), data = path.join(root, "data", "kept.txt");
+	fs.mkdirSync(path.dirname(data)); fs.writeFileSync(data, "preserved");
+	fs.writeFileSync(path.join(root, "other.txt"), "also preserved");
+	assert.equal((await f.browse()).body.offers[0].uninstallable, true);
+	assert.equal((await f.uninstall("0".repeat(64))).status, 409);
+	assert.equal((await f.uninstall(undefined, "different/repository")).status, 409);
+	const requests = f.fetched.length;
+	assert.equal((await f.uninstall()).status, 200);
+	assert.equal(f.fetched.length, requests, "uninstall is a local operation");
+	assert.equal(fs.existsSync(dist), false);
+	assert.equal(fs.readFileSync(data, "utf8"), "preserved");
+	assert.equal(fs.readFileSync(path.join(root, "other.txt"), "utf8"), "also preserved");
+	await f.host.refresh(); assert.equal(f.host.list().some(p => p.id === id), false);
+	const offer = (await f.browse()).body.offers[0];
+	assert.equal(offer.action, "Install"); assert.equal(offer.uninstallable, false);
+	assert.equal(f.host.catalogAction({ ...offer.listing, repository: "different/repository" }, offer.release), null, "retained data is not implicitly associated with another source");
+	// No admitted code: a same-process reinstall remains an ordinary disabled install.
+	assert.deepEqual(await (await f.install()).json(), { restartRequired: false });
+	assert.equal(f.host.list().find(p => p.id === id)?.enabled, false);
+	await f.host.setEnabled(id, true);
+	assert.equal((await f.uninstall()).status, 409);
+	await f.host.setEnabled(id, false);
+	assert.equal((await f.uninstall()).status, 200);
+	assert.deepEqual(await (await f.install()).json(), { restartRequired: true });
+	await assert.rejects(f.host.setEnabled(id, true), /Restart required/);
+	await f.restart(); assert.equal(f.host.list().find(p => p.id === id)?.enabled, false);
+	assert.equal(fs.readFileSync(data, "utf8"), "preserved");
+	f.delist(); assert.equal((await f.uninstall()).status, 200, "delisting does not prevent local removal");
+	await f.restart(); assert.equal(f.host.list().some(p => p.id === id), false);
+	assert.equal(fs.readFileSync(data, "utf8"), "preserved");
+});
+
+test("catalog uninstall refuses an unowned manually installed build", async t => {
+	const f = fixture(t); await f.host.setCommunityEnabled(true);
+	const dist = path.join(f.directory, id, "dist"); fs.mkdirSync(dist, { recursive: true });
+	for (const [file, contents] of readCommunityPluginZip(build(), id)) fs.writeFileSync(path.join(dist, file), contents);
+	await f.host.refresh();
+	assert.equal((await f.browse()).body.offers[0].uninstallable, false);
+	assert.equal((await f.uninstall()).status, 409);
+	assert.equal(fs.readFileSync(path.join(dist, "manifest.json"), "utf8"), manifest("1.0.0"));
+});
+
 test("bad feed selection, partial data, unexpected redirects and invalid packages leave no new files; locally edited builds are not overwritten", async t => {
 	const f = fixture(t); await f.host.setCommunityEnabled(true);
 	assert.equal((await f.install("Install", "0".repeat(64))).status, 409);
@@ -213,6 +259,8 @@ test("bad feed selection, partial data, unexpected redirects and invalid package
 	f.setBuild(build("1.1.0"), "1.1.0");
 	const local = path.join(f.directory, id, "dist", "local.txt"); fs.writeFileSync(local, "local change");
 	assert.equal((await f.browse()).body.offers[0].action, null);
+	assert.equal((await f.browse()).body.offers[0].uninstallable, false);
+	assert.equal((await f.uninstall()).status, 409);
 	const requests = f.fetched.length;
 	assert.equal((await f.install("Update")).status, 409);
 	assert.deepEqual(f.fetched.slice(requests), [COMMUNITY_FEED_URL]);
@@ -241,7 +289,14 @@ test("staged publication rolls back the old build if state commit fails", t => {
 	const f = fixture(t), dir = path.join(f.directory, id);
 	fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
 	fs.writeFileSync(path.join(dir, "dist", "old.txt"), "old");
-	assert.throws(() => publishCatalogFiles(f.directory, id, new Map([["new.txt", Buffer.from("new")]]), true, () => { throw new Error("state failure"); }), /state failure/);
+	assert.throws(() => publishCatalogFiles(f.directory, id, new Map([["new.txt", Buffer.from("new")]]), "update", () => { throw new Error("state failure"); }), /state failure/);
 	assert.deepEqual(fs.readdirSync(path.join(dir, "dist")), ["old.txt"]);
 	assert.deepEqual(fs.readdirSync(f.directory), [id]);
+	assert.throws(() => removeCatalogFiles(f.directory, id, "0".repeat(64)), /installed build changed/);
+	assert.deepEqual(fs.readdirSync(path.join(dir, "dist")), ["old.txt"], "failed removal restores the build");
+	fs.rmSync(path.join(dir, "dist"), { recursive: true });
+	fs.mkdirSync(path.join(dir, "data")); fs.writeFileSync(path.join(dir, "data", "kept.txt"), "kept");
+	assert.throws(() => publishCatalogFiles(f.directory, id, new Map([["new.txt", Buffer.from("new")]]), "reinstall", () => { throw new Error("state failure"); }), /state failure/);
+	assert.equal(fs.existsSync(path.join(dir, "dist")), false);
+	assert.equal(fs.readFileSync(path.join(dir, "data", "kept.txt"), "utf8"), "kept");
 });

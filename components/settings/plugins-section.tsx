@@ -105,7 +105,7 @@ function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string)
 		<PluginSettingsAction label="Community catalog" hint="Find and install plugins made by the community.">
 			<Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Browse</Button>
 		</PluginSettingsAction>
-		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} onOpenSettings={id => { setOpen(false); onOpenSettings?.(id); }} />
+		{open ? <CommunityPluginBrowser onClose={() => setOpen(false)} operation={snapshot.catalogOperation} onInstall={offer => void manager?.installFromCatalog(offer)} onUninstall={(offer, revision) => void manager?.uninstallFromCatalog(offer, revision)} onOpenSettings={id => { setOpen(false); onOpenSettings?.(id); }} />
 			: <CatalogOperationStatus operation={snapshot.catalogOperation} />}
 	</div>;
 }

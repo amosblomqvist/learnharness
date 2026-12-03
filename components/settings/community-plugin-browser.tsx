@@ -40,7 +40,7 @@ export function CatalogOperationStatus({ operation }: { operation?: CatalogOpera
 	return operation && operation.phase !== "success" && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 
-export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
+export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpenSettings, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; onUninstall: (offer: CommunityOffer, revision: string) => void; onOpenSettings: (id: string) => void; operation?: CatalogOperation }) {
 	const { snapshot } = usePlugins();
 	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation; revision: string } | null>(null);
 	const [query, setQuery] = useState("");
@@ -127,13 +127,13 @@ export function CommunityPluginBrowser({ onClose, onInstall, onOpenSettings, ope
 			</div>
 		</div>
 		{selected && <section ref={detailScrollRef} style={scrollPadding} id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto border-t border-border p-5 md:border-t-0">
-			<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onOpenSettings={onOpenSettings} />
+			<PluginDetails offer={selected} plugin={installed} operation={operation} actionCurrent={catalog?.revision === revision && (catalog?.completed === completed || completed?.id !== selected.listing.id)} onInstall={onInstall} onUninstall={onUninstall} onOpenSettings={onOpenSettings} />
 		</section>}
 	</HostDialog>;
 }
 
-function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onOpenSettings: (id: string) => void }) {
-	const { listing, release, action } = offer;
+function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onUninstall, onOpenSettings }: { offer: CommunityOffer; plugin?: FrontendPlugin; operation?: CatalogOperation; actionCurrent: boolean; onInstall: (offer: CommunityOffer) => void; onUninstall: (offer: CommunityOffer, revision: string) => void; onOpenSettings: (id: string) => void }) {
+	const { listing, release, action, uninstallable } = offer;
 	const source = communitySource(listing.repository);
 	const busy = operation?.phase === "pending";
 	return <>
@@ -146,6 +146,10 @@ function PluginDetails({ offer, plugin, operation, actionCurrent, onInstall, onO
 			<p className="break-words font-prose text-base text-muted-foreground">{listing.description}</p>
 			<div className="flex flex-wrap items-center gap-3">
 				{action && actionCurrent && <Button type="button" aria-label={`${action} ${listing.name}`} disabled={busy || plugin?.busy} onClick={() => onInstall(offer)}>{busy && operation.id === listing.id ? `${action === "Update" ? "Updating" : "Installing"}…` : action}</Button>}
+				{plugin?.info.repository === listing.repository && <Button type="button" variant="outline" aria-label={`Uninstall ${listing.name}`}
+					title={plugin.info.enabled ? "Disable the plugin before uninstalling" : !uninstallable ? "This build cannot be uninstalled from the catalog" : "Uninstall the build and keep its saved data"}
+					disabled={!actionCurrent || !uninstallable || busy || plugin.busy || plugin.info.enabled || plugin.info.status !== "disabled"}
+					onClick={() => onUninstall(offer, plugin.info.revision)}>Uninstall</Button>}
 				{plugin && <div className="flex flex-wrap items-center gap-2">
 					<span className="font-prose text-sm text-muted-foreground">Installed{plugin.info.manifest ? ` v${plugin.info.manifest.version}` : ""}{plugin.info.repository !== listing.repository ? " (not from this catalog source)" : ""}</span>
 					<span className="font-prose text-sm text-muted-foreground">{plugin.busy ? "Saving…" : plugin.info.enabled ? "Enabled" : "Disabled"}</span>

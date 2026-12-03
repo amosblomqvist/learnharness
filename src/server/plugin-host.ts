@@ -16,7 +16,7 @@ import type { PluginWorkerService } from "../core/plugin-workers.ts";
 import type { ServerEvent } from "../core/events.ts";
 import { safePluginDataDirectory } from "../store/plugin-data-paths.ts";
 import { compareCommunityVersions, REPOSITORY_PATTERN, SHA256_PATTERN, type CommunityListing, type CommunityRelease } from "../core/community-catalog.ts";
-import { catalogTreeDigest, COMMUNITY_STAGE_PREFIX, publishCatalogFiles } from "./community-plugin-files.ts";
+import { catalogTreeDigest, COMMUNITY_STAGE_PREFIX, publishCatalogFiles, removeCatalogFiles } from "./community-plugin-files.ts";
 
 /** Expected host/transport failure. Exceptions thrown by plugin handlers stay ordinary 500 errors. */
 export class PluginHostError extends Error {
@@ -89,6 +89,8 @@ interface Package {
 	files: Map<string, Buffer>;
 	activation?: Activation;
 	backend?: PluginBackendModule;
+	// Code admission may leave module caches even after cooperative disabling.
+	everActivated?: boolean;
 	restart?: string;
 	blocked?: boolean;
 	contributionWarning?: string;
@@ -207,6 +209,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	const coreData = core ? { directory: core.dataDirectory, ids: core.ids } : undefined;
 	let conflicts: { id: string; error: string }[] = [];
 	const packages = new Map<string, Package>();
+	const retiredCatalogIds = new Set<string>();
 	const questionControllers = new WeakMap<QuestionDefinition, AbortController>();
 	const problemControllers = new WeakMap<NativePluginProblemDefinition, AbortController>();
 	let initialized = false, disposed = false, communityEnabled = false;
@@ -248,6 +251,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return;
 		}
 		const manifest = pkg.info.manifest;
+		pkg.everActivated = true;
 		const activation: Activation = { controller: new AbortController(), cleanups: [], handlers: new Map(), instructions: new Set(), tools: new Set(), questions: new Map(), problems: new Map(), ready: false };
 		pkg.activation = activation;
 		const requireLive = () => { if (!live(pkg, activation)) throw new Error("Plugin activation is no longer active"); };
@@ -394,6 +398,18 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		}
 	}
 
+	// The existing catalog provenance is retained when only dist is removed.
+	// A data-only catalog directory is not an installed plugin, and remains
+	// available for explicit reinstallation from the same repository.
+	function retainedCatalogRoot(id: string, state: State): boolean {
+		if (!state.catalog[id]) return false;
+		const root = path.join(directory, id);
+		try { pluginRoot(root); return !exists(path.join(root, "dist")); }
+		catch { return false; }
+	}
+	function requireCatalogRestart(pkg: Package, message: string) {
+		pkg.restart = message; pkg.info.error = message; pkg.info.restartRequired = true;
+	}
 	async function discover(state: State, resumeCommunity = true): Promise<void> {
 		const installationErrors = deps.installationErrors ?? {};
 		const failed = (id: string) => Object.hasOwn(installationErrors, id);
@@ -403,7 +419,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return stat.isDirectory() || stat.isSymbolicLink();
 		});
 		conflicts = communityIds.filter(id => coreIds.has(id)).sort().map(id => ({ id, error: `Community package ${id} was skipped: this ID is reserved for a Core plugin. Its files were not changed.` }));
-		const ids = new Set([...communityIds.filter(id => !coreIds.has(id)), ...coreIds, ...Object.keys(installationErrors)]);
+		const ids = new Set([...communityIds.filter(id => !coreIds.has(id) && !retainedCatalogRoot(id, state)), ...coreIds, ...Object.keys(installationErrors)]);
 		for (const id of [...ids].sort()) {
 			const origin = coreIds.has(id) ? "core" : "community";
 			const root = path.join(/* turbopackIgnore: true */ origin === "core" ? core!.directory : directory, id);
@@ -431,6 +447,10 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			const install = state.catalog[id];
 			if (origin === "community" && candidate.info.revision && install?.revision === candidate.info.revision) candidate.info.repository = install.repository;
 			candidate.info.enabled = state.enabled[id] === true && (origin === "core" || communityEnabled);
+			if (origin === "community" && retiredCatalogIds.has(id)) {
+				requireCatalogRestart(candidate, "Restart required before enabling this reinstalled version");
+				candidate.info.enabled = false;
+			}
 			packages.set(id, candidate);
 			if (candidate.info.enabled && !candidate.blocked && (origin === "core" || resumeCommunity)) await activate(candidate);
 		}
@@ -443,7 +463,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		const gate = communityGeneration.signal;
 		for (const pkg of packages.values()) {
 			if (gate.aborted || !communityEnabled || disposed) break;
-			if (pkg.info.origin !== "community" || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked) continue;
+			if (pkg.info.origin !== "community" || state.enabled[pkg.info.id] !== true || pkg.activation || pkg.blocked || pkg.restart) continue;
 			pkg.info.enabled = true;
 			await activate(pkg);
 			if (!gate.aborted) change();
@@ -504,13 +524,22 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		if (!communityEnabled || coreIds.has(listing.id) || !PLUGIN_ID_PATTERN.test(listing.id) || Object.hasOwn(deps.installationErrors ?? {}, listing.id)) return null;
 		pluginRoot(directory);
 		const root = path.join(directory, listing.id);
-		const pkg = packages.get(listing.id);
-		if (!exists(root)) return pkg && (!pkg.blocked || pkg.info.manifest) ? null : "Install";
+		const pkg = packages.get(listing.id), state = readState(stateFile), previous = state.catalog[listing.id];
+		const retained = retainedCatalogRoot(listing.id, state);
+		if (!exists(root) || (retained && previous?.repository === listing.repository)) return pkg && (!pkg.blocked || pkg.info.manifest) ? null : "Install";
 		if (!pkg?.info.manifest || pkg.info.enabled || pkg.activation || pkg.restart || pkg.blocked) return null;
-		const state = readState(stateFile), previous = state.catalog[listing.id];
 		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
 		try { pluginRoot(root); } catch { return null; }
 		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
+	}
+	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
+		if (!communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || Object.hasOwn(deps.installationErrors ?? {}, id)) return false;
+		const pkg = packages.get(id), previous = state.catalog[id];
+		if (!pkg?.info.manifest || pkg.blocked || previous?.repository !== repository || previous.revision !== pkg.info.revision) return false;
+		const root = path.join(directory, id);
+		try { pluginRoot(directory); pluginRoot(root); }
+		catch { return false; }
+		return catalogTreeDigest(path.join(root, "dist")) === previous.tree;
 	}
 
 	/** One synchronous per-turn snapshot. Failed packages contribute nothing, not even instructions. */
@@ -659,31 +688,46 @@ export function createPluginHost(deps: PluginHostDependencies) {
 		},
 		communityEnabled: () => communityEnabled,
 		catalogAction,
-		installFromCatalog(listing: CommunityListing, release: CommunityRelease, action: "Install" | "Update", files: ReadonlyMap<string, Buffer>, signal: AbortSignal): Promise<void> {
+		catalogUninstallable,
+		installFromCatalog(listing: CommunityListing, release: CommunityRelease, action: "Install" | "Update", files: ReadonlyMap<string, Buffer>, signal: AbortSignal): Promise<boolean> {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
 				const state = readState(stateFile), root = path.join(directory, listing.id), update = action === "Update";
+				const mode = update ? "update" : exists(root) ? "reinstall" : "new";
 				if (!state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
 				// catalogAction above rechecks the on-disk build under the host queue.
 				// Clear any orphaned prior enable bit BEFORE the new code can appear on disk.
 				if (state.enabled[listing.id] !== false) { state.enabled[listing.id] = false; writeState(stateFile, state); }
 				let candidate: Package | undefined;
 				try {
-					publishCatalogFiles(directory, listing.id, files, update, tree => {
+					publishCatalogFiles(directory, listing.id, files, mode, tree => {
 						candidate = snapshot(root, listing.id, deps.appVersion, "community");
 						state.catalog[listing.id] = { repository: listing.repository, revision: candidate.info.revision, tree };
 						writeState(stateFile, state);
 					});
 				} catch (error) { throw new PluginHostError(500, `Could not publish the plugin build: ${errorText(error)}`); }
 				candidate!.info.repository = listing.repository;
-				if (update) {
-					candidate!.restart = "Restart required before enabling this updated version";
-					candidate!.info.error = candidate!.restart;
-					candidate!.info.restartRequired = true;
-				}
+				if (update || retiredCatalogIds.has(listing.id)) requireCatalogRestart(candidate!, `Restart required before enabling this ${update ? "updated" : "reinstalled"} version`);
 				packages.set(listing.id, candidate!);
 				change(); // Deliberately no discovery or activation here.
+				return candidate!.info.restartRequired === true;
+			});
+		},
+		uninstallFromCatalog(id: string, repository: string, revision: string, signal: AbortSignal): Promise<void> {
+			return enqueue(async () => {
+				assertOpen(); await initializeInternal();
+				const state = readState(stateFile);
+				const pkg = packages.get(id);
+				if (signal.aborted || !pkg || pkg.info.revision !== revision || !catalogUninstallable(id, repository, state)) throw new PluginHostError(409, "This catalog build cannot be uninstalled in its current state. Refresh Browse.");
+				if (pkg.info.enabled || pkg.activation || pkg.retiring || state.enabled[id] === true || pkg.info.status !== "disabled") throw new PluginHostError(409, "Disable the plugin and let it finish stopping before uninstalling.");
+				// Keep the existing disabled choice/provenance for its retained data.
+				// No persisted file other than the build needs to be changed.
+				try { removeCatalogFiles(directory, id, state.catalog[id]!.tree); }
+				catch (error) { throw new PluginHostError(500, `Could not uninstall the plugin build: ${errorText(error)}`); }
+				if (pkg.everActivated || pkg.restart) retiredCatalogIds.add(id);
+				packages.delete(id);
+				change();
 			});
 		},
 		async setCommunityEnabled(enabled: boolean, options?: { background: boolean }): Promise<void> {
