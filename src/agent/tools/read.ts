@@ -17,6 +17,8 @@ import { detectSupportedImageMimeTypeFromFile, processImage } from "../image-pro
  * - text files: utf-8, offset (1-indexed) / limit slicing, and the
  *   2000-line / 50KB truncation ceiling with actionable "use offset=N"
  *   continuation notices — a huge file never silently floods the context.
+ *   If even the first requested line exceeds the byte cap, return its
+ *   prefix, note the omitted remainder, and continue at the next line.
  * - image files (jpg/png/gif/webp/bmp): returned as native image content
  *   parts so the vision-capable model actually SEES them (teacher's
  *   glm-5.3-flash accepts image input per pi's zai catalog; tool-execute's
@@ -84,7 +86,7 @@ function readTextSlice(text: string, offset: number | undefined, limit: number |
 			const head = truncateUtf8Bytes(allLines[startLine]!, MAX_BYTES);
 			const nextOffset = startLine + 2;
 			const continuation = nextOffset <= totalLines ? ` Use offset=${nextOffset} to continue.` : "";
-			return `${head}\n\n[Showing line ${startLine + 1} of ${totalLines} (truncated at ${formatSize(MAX_BYTES)} limit).${continuation}]`;
+			return `${head}\n\n[Showing line ${startLine + 1} of ${totalLines} (truncated at ${formatSize(MAX_BYTES)} limit; remainder of line omitted).${continuation}]`;
 		}
 		truncatedBy = "bytes";
 	}

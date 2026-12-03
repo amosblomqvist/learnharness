@@ -94,8 +94,8 @@ describe("read tool — text semantics", () => {
 	it("truncates an over-50KB single-line file without returning empty output or looping offset", async () => {
 		const file = write("single-long.txt", "a".repeat(60_000));
 		const out = (await run({ path: file })).text;
-		assert.ok(out.startsWith("a".repeat(51_200)), "returns the first 50KB of the line instead of empty text");
-		assert.match(out, /Showing line 1 of 1 \(truncated at 50\.0KB limit\)\./);
+		assert.equal(out.split("\n")[0], "a".repeat(51_200), "returns exactly the first 50KB of the line");
+		assert.match(out, /Showing line 1 of 1 \(truncated at 50\.0KB limit; remainder of line omitted\)\./);
 		assert.doesNotMatch(out, /Use offset=/, "a 1-line file must not instruct a non-existent or looping offset");
 	});
 
@@ -107,9 +107,17 @@ describe("read tool — text semantics", () => {
 		assert.equal(first.split("\n")[0], "a" + "😀".repeat(12_799));
 		assert.ok(Buffer.byteLength(first.split("\n")[0]!, "utf8") <= 51_200);
 		assert.ok(!first.includes("\uFFFD"), "truncation must not split multi-byte UTF-8 characters");
-		assert.match(first, /Showing line 1 of 3 \(truncated at 50\.0KB limit\)\. Use offset=2 to continue\./);
+		assert.match(first, /Showing line 1 of 3 \(truncated at 50\.0KB limit; remainder of line omitted\)\. Use offset=2 to continue\./);
 		const second = (await run({ path: file, offset: 2 })).text;
 		assert.equal(second, "second line\nthird line");
+	});
+
+	it("truncates a long line at a later offset with an explicit limit", async () => {
+		const file = write("later-long.txt", `first line\n${"b".repeat(60_000)}\nlast line`);
+		const out = (await run({ path: file, offset: 2, limit: 1 })).text;
+		assert.equal(out.split("\n")[0], "b".repeat(51_200));
+		assert.match(out, /Showing line 2 of 3 \(truncated at 50\.0KB limit; remainder of line omitted\)\. Use offset=3 to continue\./);
+		assert.equal((await run({ path: file, offset: 3 })).text, "last line");
 	});
 
 	it("an explicit limit that stops short gets a remaining-lines notice", async () => {
