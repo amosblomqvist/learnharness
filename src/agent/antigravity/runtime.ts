@@ -663,6 +663,7 @@ export class AntigravityRuntime {
 			if (profile) {
 				env.GEMINI_HOME = profile.geminiDir;
 				env.AGY_ACP_FORCE_FILE_STORAGE = "1";
+				env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1";
 			}
 			child = this.launch(args, { cwd: workspace, env });
 		} catch (error) {

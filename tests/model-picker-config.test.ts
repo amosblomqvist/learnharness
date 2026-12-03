@@ -199,6 +199,7 @@ describe("model-picker config store & multi-account runtimes", () => {
 		assert.deepEqual(capturedArgs, ["acp", "--sandbox", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"]);
 		assert.equal(capturedEnv?.GEMINI_HOME, profileDir);
 		assert.equal(capturedEnv?.AGY_ACP_FORCE_FILE_STORAGE, "1");
+		assert.equal(capturedEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, "1");
 		assert.equal(fs.statSync(path.join(profileDir, "antigravity-acp")).isDirectory(), true);
 
 		// Pointing directly at an inner `antigravity-acp` folder splits parent + subdir name.
