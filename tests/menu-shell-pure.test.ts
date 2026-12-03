@@ -79,6 +79,19 @@ describe("computeMenuPlacement — cap + position", () => {
 		assert.equal(p.style.left, 100);
 		assert.ok(!("right" in p.style));
 	});
+
+	it("a measured width keeps the whole menu on screen (the Ask popover under a selection at the left edge)", () => {
+		// Right-aligned to x=300, 320 wide: its left edge would sit at −20.
+		const p = computeMenuPlacement(rect(400, 440), viewport(800), 300, "down", "right", 320);
+		assert.equal(1280 - (p.style.right as number) - 320, 8, "left edge at the viewport floor");
+		// A menu that fits stays keyed to its anchor.
+		assert.equal(computeMenuPlacement(rect(400, 440), viewport(800), 300, "down", "right", 200).style.right, 1280 - 300);
+		// Left-aligned near the right edge: pulled back in.
+		const q = computeMenuPlacement({ top: 400, bottom: 440, left: 1100, right: 1200 }, viewport(800), 300, "down", "left", 320);
+		assert.equal(q.style.left, 1280 - 8 - 320);
+		// Wider than the viewport: the aligned edge stays in view.
+		assert.equal(computeMenuPlacement(rect(400, 440), viewport(800), 300, "down", "right", 2000).style.right, 8);
+	});
 });
 describe("menuAnchorRect — the anchor seam", () => {
 	const doc = { querySelector: () => ({ getBoundingClientRect: () => ({ top: 1, bottom: 2, left: 3, right: 4 }) }) } as unknown as Pick<Document, "querySelector">;

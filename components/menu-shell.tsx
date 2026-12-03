@@ -76,6 +76,8 @@ export function computeMenuPlacement(
 	contentHeight: number,
 	preferredSide: MenuSide,
 	align: MenuAlign,
+	/** The menu's rendered width; 0 (not measured) skips the horizontal clamp. */
+	contentWidth = 0,
 ): MenuPlacement {
 	const availDown = viewport.height - EDGE - (rect.bottom + GAP);
 	const availUp = rect.top - GAP - EDGE;
@@ -91,8 +93,14 @@ export function computeMenuPlacement(
 	}
 	const avail = side === "down" ? availDown : availUp;
 	const maxHeight = Math.max(MIN_USABLE, Math.min(CAP_VH * viewport.height, avail));
+	// Keep the whole width on screen (owner, 2026-12-04): a menu keyed to an
+	// anchor near the far edge — the Ask popover under a selection at the
+	// transcript's left — slid out of the window. The near edge wins when
+	// the menu is wider than the viewport.
+	const farthest = Math.max(EDGE, viewport.width - EDGE - contentWidth);
+	const clamp = (offset: number) => (contentWidth > 0 ? Math.max(EDGE, Math.min(offset, farthest)) : offset);
 	const horizontal: Record<string, number> =
-		align === "right" ? { right: viewport.width - rect.right } : { left: rect.left };
+		align === "right" ? { right: clamp(viewport.width - rect.right) } : { left: clamp(rect.left) };
 	const vertical: Record<string, number> =
 		side === "down" ? { top: rect.bottom + GAP } : { bottom: viewport.height - rect.top + GAP };
 	return { side, style: { ...horizontal, ...vertical }, maxHeight };
@@ -235,6 +243,7 @@ export function MenuShell({
 				menuRef.current.scrollHeight,
 				preferredSide,
 				align,
+				menuRef.current.offsetWidth,
 			);
 			setPlaced(p);
 		};
