@@ -20,7 +20,7 @@
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory, stores } from "@/src/server";
+import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -116,16 +116,13 @@ export async function POST(request: Request) {
 			const next = queue.shift();
 			if (!next) return;
 			const { file, requestIndex, filePath } = next;
-			let sourceAlreadyExisted = false;
 			try {
 				const notes = await readNotesFile(file);
 				if (notes.kind === "refused") {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;
 				}
-				sourceAlreadyExisted = stores.graphStore.readSources().some((source) => source.filePath === filePath);
-				const stats = await extraction.importNotes({ filePath, text: notes.text });
-				sourceDirectory.registerImport(filePath, sourceAlreadyExisted);
+				const stats = await extraction.importNotes({ filePath, text: notes.text }, () => sourceDirectory.registerImport(filePath));
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
@@ -135,9 +132,6 @@ export async function POST(request: Request) {
 					results.push({ filePath, ok: false, requestIndex, outcome: "failed", error: err.envelope.error,
 						code: PROVIDER_KEY_MISSING_CODE, provider: err.envelope.provider, slots: err.envelope.slots });
 				} else {
-					if (err instanceof NotesImportError && err.outcome !== "busy" && stores.graphStore.readSources().some((s) => s.filePath === filePath)) {
-						sourceDirectory.registerImport(filePath, sourceAlreadyExisted);
-					}
 					results.push({ filePath, requestIndex, ok: false,
 						outcome: err instanceof NotesImportError ? err.outcome : "failed",
 						...(err instanceof NotesImportError ? { stats: err.partialStats } : {}),
