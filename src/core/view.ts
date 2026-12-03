@@ -34,7 +34,7 @@
 
 import type { AssistantMessage, ImageContent, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
-import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
+import { modelSolutionForConclude, PRACTICE_CONCLUDE_TOOL, problemInputForConclude, recapTextBlocks, SEND_TO_USER_TOOL, sendToUserText, pluginQuestionResultMatches } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionCancellation, type PluginQuestionAnnotationRead } from "./plugin-questions.ts";
 import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
@@ -65,6 +65,10 @@ export interface LhViewPart extends Record<string, unknown> {
 	/** Native result retained for public plugin renderers and readable fallbacks. */
 	result?: Pick<ToolResultMessage, "content" | "details" | "isError">;
 	data?: unknown;
+	/** A reasoning part folded from ordinary text after a delivered
+	 *  send_to_user (recapTextBlocks): its row always starts collapsed,
+	 *  whatever the Agent thinking setting says (owner, 2026-12-02). */
+	recap?: boolean;
 }
 
 /** A view message: user (bubble) or assistant (one continuous run). */
@@ -103,6 +107,23 @@ export interface LiveTurnState {
 
 function textPart(text: string): LhViewPart {
 	return { type: "text", text, state: "done" };
+}
+
+/** May the text block at `next` continue the text block at `prior` as ONE Markdown document? Display
+ *  only: the stored blocks (and what is echoed to the provider) stay separate. Adjacent text blocks
+ *  join: one reply split across blocks (a citation-bearing reply, a fallback model's continuation)
+ *  is one piece of prose, and a cut inside a code fence or a $$ block must not break the rest.
+ *  Across a mid-output model fallback the continuing model may think first, so text blocks separated
+ *  only by thinking blocks join when a recorded seam lies between them (the thinking shows above). */
+export function continuesText(content: AssistantMessage["content"], seams: readonly number[], prior: number, next: number): boolean {
+	for (let i = prior + 1; i < next; i++) if (content[i]!.type !== "thinking") return false;
+	return next === prior + 1 || seams.some((seam) => seam > prior && seam <= next);
+}
+
+/** The recorded fallback seams of a message; a malformed stored value reads as none. */
+export function seamsOf(m: LhMessage): readonly number[] {
+	const raw: unknown = m.lhSeams;
+	return Array.isArray(raw) ? raw.filter((n): n is number => typeof n === "number") : [];
 }
 
 /** The result a tool part should show, from a native toolResult. */
@@ -149,6 +170,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			outputErrors.set(message.toolCallId, message);
 		}
 	}
+	// Ordinary text after a delivered send_to_user (the model's recap of
+	// what it already sent) renders inside the thinking row, not as prose.
+	const recap = recapTextBlocks(messages);
 
 	const lastAssistant = (): LhViewMessage | undefined => {
 		const last = out[out.length - 1];
@@ -236,6 +260,9 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			const reasoning: LhViewPart[] = [];
 			let textN = 0;
 			let reasoningN = 0;
+			// The last text part a text BLOCK made, for joining a continuation into it.
+			let lastText: { part: LhViewPart; contentIndex: number } | undefined;
+			const seams = seamsOf(m);
 			// LIVE IS POSITIVE EVIDENCE (owner, 2026-10-05): a call renders
 			// live ONLY when its own message is streaming THIS turn — session
 			// busyness alone can never resurrect a settled call (the practice
@@ -243,9 +270,21 @@ export function projectView(messages: readonly LhMessage[], live?: LiveTurnState
 			// back to a spinner mid-transcript; live cards belong at the
 			// bottom, and this gate is what puts them there by construction).
 			const streamingMessage = live?.streamingIds.has(m.id) === true;
+			const recapIndexes = recap.get(m.id);
 			for (const [contentIndex, block] of assistant.content.entries()) {
+				if (block.type === "text" && recapIndexes?.has(contentIndex)) {
+					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.text, state: "done", recap: true });
+					continue;
+				}
 				if (block.type === "text") {
-					rest.push({ type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" });
+					if (lastText && continuesText(assistant.content, seams, lastText.contentIndex, contentIndex)) {
+						lastText.part.text += block.text;
+						lastText.contentIndex = contentIndex;
+						continue;
+					}
+					const part: LhViewPart = { type: "text", id: `${m.id}-t${textN++}`, text: block.text, state: "done" };
+					rest.push(part);
+					lastText = { part, contentIndex };
 				} else if (block.type === "thinking") {
 					reasoning.push({ type: "reasoning", id: `${m.id}-r${reasoningN++}`, text: block.thinking, state: "done" });
 				} else if (block.type === "toolCall") {

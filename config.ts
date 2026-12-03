@@ -1,5 +1,6 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_PROJECT_ID, isProjectId } from "./src/core/contracts/projects.ts";
 
 /** Repository root (this file is at <root>/config.ts). */
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -56,7 +57,15 @@ export type ModelRole =
 	| "pdfReader"
 	| "extractor"
 	| "auditor"
-	| "sideQuestion";
+	| "sideQuestion"
+	// Personal memory: the one-instruction manager (foreground, strong slot)
+	// and the after-session maintenance worker (background, cheap slot).
+	| "memoryManager"
+	| "memoryWorker"
+	// The one-shot that names a session (cheap slot, lowest thinking level).
+	| "sessionTitle"
+	// The helper that gives a learner a hint on an open question (cheap slot).
+	| "questionAssist";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction
@@ -98,6 +107,64 @@ export const RENDER_SETTINGS_FILE = path.join(/* turbopackIgnore: true */ PATHS.
  *  graph-family write creates it. positions.json is REBUILDABLE and rides
  *  along unversioned by design (owner ruling). */
 export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.graph, "format.json");
+
+/**
+ * Projects (src/core/contracts/projects.ts): the registry file, and the
+ * directory holding every non-default project's own data
+ * (data/projects/<id>/graph). The default project keeps data/graph, so the
+ * constants above are the default project's graph files.
+ */
+export const PROJECTS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "projects.json");
+export const PROJECTS_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "projects");
+
+/** One project's graph files — the same family as the constants above. */
+export interface GraphPaths {
+	dir: string;
+	ledgers: { nodes: string; chains: string; sessions: string; coverage: string };
+	sources: string;
+	sourceOrganization: string;
+	positions: string;
+	format: string;
+}
+
+/** A project's own directory (data/projects/<id>); the default project has
+ *  none — its data predates projects and stays where it was. */
+export function projectDir(projectId: string): string {
+	if (!isProjectId(projectId) || projectId === DEFAULT_PROJECT_ID) throw new Error(`No project directory for: ${projectId}`);
+	return path.join(/* turbopackIgnore: true */ PROJECTS_DIR, projectId);
+}
+
+/** Where a project's graph lives: data/graph for the default project,
+ *  data/projects/<id>/graph for the others. The id names a directory, so
+ *  anything that is not a valid project id throws before a path is built. */
+export function graphPaths(projectId: string): GraphPaths {
+	if (!isProjectId(projectId)) throw new Error(`Invalid project id: ${projectId}`);
+	const dir = projectId === DEFAULT_PROJECT_ID
+		? PATHS.graph
+		: path.join(/* turbopackIgnore: true */ projectDir(projectId), "graph");
+	return {
+		dir,
+		ledgers: {
+			nodes: path.join(/* turbopackIgnore: true */ dir, "nodes.jsonl"),
+			chains: path.join(/* turbopackIgnore: true */ dir, "chains.jsonl"),
+			sessions: path.join(/* turbopackIgnore: true */ dir, "sessions.jsonl"),
+			coverage: path.join(/* turbopackIgnore: true */ dir, "coverage.jsonl"),
+		},
+		sources: path.join(/* turbopackIgnore: true */ dir, "sources.json"),
+		sourceOrganization: path.join(/* turbopackIgnore: true */ dir, "source-organization.json"),
+		positions: path.join(/* turbopackIgnore: true */ dir, "positions.json"),
+		format: path.join(/* turbopackIgnore: true */ dir, "format.json"),
+	};
+}
+
+/**
+ * Personal memory (src/core/memory.ts): the learner's Profile and topics in
+ * one JSON file, read-modify-write, plus an append-only usage log for the
+ * memory agents that run outside any session transcript.
+ */
+export const MEMORY_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "memory");
+export const MEMORY_FILE = path.join(/* turbopackIgnore: true */ MEMORY_DIR, "memory.json");
+export const MEMORY_USAGE_FILE = path.join(/* turbopackIgnore: true */ MEMORY_DIR, "usage.jsonl");
 
 /**
  * THE USER SETTINGS RECORD (settings-storage wave, 2026-09-19): one

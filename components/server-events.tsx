@@ -112,6 +112,19 @@ export function wireSource(source: NotifySource, hub: ReturnType<typeof createNo
 	return () => source.close();
 }
 
+/** A title written by the title model reaches views through the same window
+ *  event a rename by hand uses (lh:chat-renamed {id, title}): the chat header,
+ *  sidebar rows, graph labels and plugin views already listen for it. Returns
+ *  the unsubscribe. */
+export function bridgeChatTitleEvents(
+	hub: ReturnType<typeof createNotifyHub>,
+	dispatch: (event: Event) => void = (event) => window.dispatchEvent(event),
+): () => void {
+	return hub.subscribe("chat-title-changed", ({ chatId, title }) => {
+		dispatch(new CustomEvent("lh:chat-renamed", { detail: { id: chatId, title } }));
+	});
+}
+
 // ── the React glue ──────────────────────────────────────────────────────────
 
 const EventsContext = createContext<ReturnType<typeof createNotifyHub> | null>(null);
@@ -121,7 +134,11 @@ export function useNotifyHub() { return useContext(EventsContext); }
 
 export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
+	useEffect(() => {
+		const stopBridge = bridgeChatTitleEvents(hub);
+		const stopSource = wireSource((connect ?? openEventsChannel)(), hub);
+		return () => { stopBridge(); stopSource(); };
+	}, [hub, connect]);
 	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
 }
 

@@ -53,10 +53,12 @@ export interface ActivityPluginWorker extends PluginWorkerActivity {
  *  jobs (owner, 2026-09-28): a multi-chunk source owns SEVERAL rows — id
  *  is the unique job key (source id, or "src#i"), chatId stays the SOURCE
  *  id (abort + chat links are source-scoped), and the title carries the
- *  "· i/N" part suffix. */
+ *  "· i/N" part suffix. The feed lists every project's runs; projectId says
+ *  whose graph the run writes (the same notes path can run in two). */
 export interface ActivityExtraction {
 	id: string;
 	chatId: string;
+	projectId: string;
 	part?: { i: number; n: number };
 	title: string;
 	phase: ExtractionPhase;
@@ -72,8 +74,9 @@ export interface ActivityExtraction {
  *  graph data files — see server/graph.ts) so any view can detect "the
  *  graph changed underneath me" (a merge landed, a deletion purged) and
  *  refetch clusters/layout. Reads never move it; the DELETE response
- *  returns the same stamp. */
-export function activityFeed(): {
+ *  returns the same stamp. The revision is one project's (the one the
+ *  asking view shows); the processes are every project's. */
+export function activityFeed(projectId: string): {
 	jobs: ActivityJob[];
 	pluginWorkers: ActivityPluginWorker[];
 	extractions: ActivityExtraction[];
@@ -95,8 +98,9 @@ export function activityFeed(): {
 		}
 	}
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
-		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
+		id: `${run.projectId}/${run.part ? `${run.chatId}#${run.part.i}` : run.chatId}`,
 		chatId: run.chatId,
+		projectId: run.projectId,
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the chat store's title, or the bare id for notes
@@ -123,6 +127,6 @@ export function activityFeed(): {
 		jobs,
 		pluginWorkers,
 		extractions: extractions.sort((a, b) => a.startedAt - b.startedAt),
-		graphRevision: graphRevision(),
+		graphRevision: graphRevision(projectId),
 	};
 }

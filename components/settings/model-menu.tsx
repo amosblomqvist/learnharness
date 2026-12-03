@@ -21,8 +21,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ModelCatalogEntry } from "@/src/core";
-import { CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
-import { formatTokens } from "@/components/usage-format";
+import { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_ROUTED_PROVIDER, CUSTOM_PROVIDER, fuzzyScore, subscriptionLabel } from "@/src/core";
+import { formatTokens, shortModelName } from "@/components/usage-format";
+import { THINKING_LABEL } from "@/components/thinking-default";
+import { MenuRowHint } from "@/components/menu-row-hint";
+import { EFFORT_HINTS } from "@/components/model-hints";
+import { shortlistKey, useModelShortlist } from "@/components/model-shortlist";
 import { SearchMenuList } from "./search-menu-list";
 
 function priceLabel(cost: ModelCatalogEntry["cost"]): string {
@@ -66,15 +70,51 @@ export function ModelMenuList({
 	const visionItems = vision
 		? models?.filter((m) => m.input.includes("image") || m.provider === CUSTOM_PROVIDER.id)
 		: models;
+	// The shortlist: ticked models are all the menu lists until the user
+	// searches or asks for everything. The ticks as they stood when this menu
+	// opened decide the order and stay listed, so rows neither jump nor vanish
+	// while ticking; the next opening starts from the saved ticks. The saved
+	// ticks are read from the settings record on a window's first opening —
+	// until they are known the menu is loading, like a catalog still on its way.
+	const { shortlist, toggle } = useModelShortlist();
+	const [openedWith, setOpenedWith] = useState(shortlist);
+	if (openedWith === undefined && shortlist) setOpenedWith(shortlist);
+	const items = openedWith && shortlist ? visionItems : undefined;
+	// Decided once the catalog and the ticks are known: this opening is short
+	// when a ticked model is on offer here, else it lists everything (nothing
+	// ticked, or none of them fits this list) and stays that way — the bar
+	// never appears mid-opening, so ticking the first models cannot shift the rows.
+	const [startedShort, setStartedShort] = useState<boolean>();
+	const [showAll, setShowAll] = useState(false);
+	if (startedShort === undefined && items && openedWith) setStartedShort(items.some((m) => openedWith.has(shortlistKey(m))));
+	const short = startedShort === true && !showAll;
+	const isSelected = (m: ModelCatalogEntry) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider);
+	const isTicked = (m: ModelCatalogEntry) => shortlist?.has(shortlistKey(m)) ?? false;
+	const openedTicked = (m: ModelCatalogEntry) => openedWith?.has(shortlistKey(m)) ?? false;
+	const ticked = items?.filter(isTicked).length ?? 0;
 	return (
 		<>
 			<SearchMenuList
-				items={visionItems}
+				items={items}
 				itemKey={(m) => `${m.provider}/${m.id}`}
 				searchTerms={(m) => [m.provider, m.id, m.name]}
 				compare={(a, b) => a.id.localeCompare(b.id)}
-				prioritize={vision ? (m) => m.input.includes("image") : undefined}
-				isSelected={(m) => m.id === effectiveId && m.provider === (effectiveProvider ?? m.provider)}
+				prioritize={(m) => (openedTicked(m) ? 2 : 0) + (vision && m.input.includes("image") ? 1 : 0)}
+				// The model in use stays listed even when it is not ticked.
+				idleFilter={short ? (m) => isTicked(m) || openedTicked(m) || isSelected(m) : undefined}
+				isSelected={isSelected}
+				rowAction={(m) => (
+					<input
+						type="checkbox"
+						data-testid={`model-shortlist-${m.id.replace(/[^a-z0-9-]/gi, "_")}`}
+						aria-label={`Keep ${m.name} in the short list`}
+						checked={isTicked(m)}
+						onChange={() => toggle(m)}
+						// Focus stays in the search field (the keyboard machine's home).
+						onMouseDown={(e) => e.preventDefault()}
+						className="size-3.5 shrink-0 cursor-pointer accent-primary"
+					/>
+				)}
 				onPick={onPick}
 				searchTestid="model-search"
 				listTestid="model-list"
@@ -84,19 +124,32 @@ export function ModelMenuList({
 				empty="No models match."
 				renderItem={(m) => <>
 					<span className="flex items-center justify-between gap-2">
-						<span className="truncate text-card-foreground">{m.name}</span>
-						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER ? "Billing is determined by your Claude Code configuration; LearnHarness does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
-							{m.provider === CLAUDE_CODE_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost)}
+						<span className="truncate text-card-foreground">{shortModelName(m.name, m.id)}</span>
+						<span className="shrink-0 tabular-nums text-muted-foreground" title={m.provider === CLAUDE_CODE_PROVIDER || m.route === CLAUDE_CODE_PROVIDER ? "Billing is determined by your Claude Code configuration; LearnHarness does not estimate it." : subscriptionLabel(`${m.provider}:${m.id}`) ? "Subscription connection" : m.cost ? "USD per 1M tokens in/out" : "Price unavailable"}>
+							{m.provider === CLAUDE_CODE_PROVIDER || m.route === CLAUDE_CODE_PROVIDER ? "CLI billing" : subscriptionLabel(`${m.provider}:${m.id}`) ?? priceLabel(m.cost)}
 						</span>
 					</span>
 					<span className="flex items-center justify-between gap-2 text-muted-foreground">
-						<span className="truncate">{subscriptionLabel(`${m.provider}:${m.id}`) ? `${subscriptionLabel(`${m.provider}:${m.id}`)} (subscription)` : m.provider} · {m.id}</span>
+						{/* Claude models show one identity; their route is in the menu's hover hint. */}
+						<span className="truncate">{m.provider === CLAUDE_CODE_ROUTED_PROVIDER ? m.id : `${subscriptionLabel(`${m.provider}:${m.id}`) ? `${subscriptionLabel(`${m.provider}:${m.id}`)} (subscription)` : m.provider} · ${m.id}`}</span>
 						<span className="shrink-0 tabular-nums">{m.contextWindow === null ? "—" : formatTokens(m.contextWindow)}</span>
 					</span>
 				</>}
 			/>
+			{items && startedShort && (
+				<div data-testid="model-shortlist-bar" className="mt-1 flex items-center justify-between gap-2 border-t px-2 pt-1.5 text-xs text-muted-foreground">
+					<span>{short ? `${ticked} checked` : `Showing all ${items.length}`}</span>
+					<button
+						type="button"
+						data-testid="model-shortlist-toggle"
+						onClick={() => setShowAll(!showAll)}
+						onMouseDown={(e) => e.preventDefault()}
+						className="transition-colors hover:text-foreground"
+					>{short ? `Show all ${items.length}` : "Checked only"}</button>
+				</div>
+			)}
 			{footer && (
-				<div className="mt-1 border-t px-2 pt-1.5 text-xs text-muted-foreground">{footer}</div>
+				<div className={`px-2 pt-1.5 text-xs text-muted-foreground${items && startedShort ? "" : " mt-1 border-t"}`}>{footer}</div>
 			)}
 		</>
 	);
@@ -110,6 +163,7 @@ export function ThinkingMenuList({
 	onPick,
 	empty,
 	footer,
+	hintSide,
 }: {
 	levels: string[];
 	effectiveLevel: string | undefined;
@@ -117,6 +171,8 @@ export function ThinkingMenuList({
 	/** Shown instead of the list when there are no levels. */
 	empty?: string;
 	footer?: string;
+	/** Hover hints per level (the model menu flyout), on this side of the menu. */
+	hintSide?: "left" | "right";
 }) {
 	return (
 		<>
@@ -124,6 +180,7 @@ export function ThinkingMenuList({
 				<div className="px-2 py-3 text-center text-muted-foreground">{empty ?? "No thinking levels."}</div>
 			) : (
 				levels.map((level) => (
+					<MenuRowHint key={level} text={hintSide ? EFFORT_HINTS[level] : undefined} side={hintSide}>
 					<button
 						key={level}
 						type="button"
@@ -133,9 +190,10 @@ export function ThinkingMenuList({
 							level === effectiveLevel ? "bg-muted/60 text-card-foreground" : "text-card-foreground"
 						}`}
 					>
-						<span>{level}</span>
+						<span>{THINKING_LABEL[level] ?? level}</span>
 						{level === effectiveLevel && <span aria-hidden>✓</span>}
 					</button>
+					</MenuRowHint>
 				))
 			)}
 			{footer && (

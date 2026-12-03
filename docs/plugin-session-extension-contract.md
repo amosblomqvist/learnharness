@@ -12,7 +12,13 @@ Frontend interceptors prepare actual learner content; they do not provide native
 steer methods, mutable agents, backend hook registration or generic model-context events.
 Existing action placements launch UI. Only explicit native image data is an image: paths
 retain their ordinary text/attachment behavior. There is no image store, native file-picker/
-clipboard/drop importer, editable drawing format or new export-asset service.
+clipboard/drop importer, editable drawing format or new export-asset service for plugins.
+
+The host's own editors take pasted images (a screenshot, a copied image) as that explicit
+native image data. They reach an interceptor already in the submission: `content.images`
+of a `text` or `thinking` submission, `answer.images` of a builtin text answer, and
+`thinking.images` of a builtin or plugin question. Append to them; do not assume they
+are empty.
 
 The host owns routing, exact occurrences, derived builtin grading, acceptance and model
 capability. Plugins own external input, intentional transformations, UI and persistence.
@@ -50,7 +56,7 @@ coercion, trimming or truthiness filtering.
 | --- | --- |
 | `text` | `channels:["content"]` |
 | `thinking` | `problem:{occurrence,statement}`, `channels:["content"]` |
-| `answer` | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType`, actual displayed options/stable values; applicable answer/thinking/reading channels |
+| `answer` | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType` (`predict`, `check` or `challenge`, on teach-phase multiple-choice and free-response questions), actual displayed options/stable values; applicable answer/thinking/reading channels |
 | `plugin-question-answer` | `question:{questionId,occurrence,pluginId,typeId,contractVersion,label,variant,showThinking}`; applicable answer/thinking/reading channels |
 | `plugin-problem-submission` | `problem:{problemId,occurrence,pluginId,typeId,contractVersion,label,statement}`; `channels:["submission","thinking"]` |
 

@@ -414,11 +414,22 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 			{ path: "teacher/05-method.md", sourceText: "t1", overrideText: null, enabled: false, shared: false },
 			{ path: "teacher/10-planning.md", sourceText: "t2", overrideText: null, enabled: false, shared: false },
 		],
+		intake: [
+			{ path: "intake/00-base.md", sourceText: "i1", overrideText: null, enabled: false, shared: false },
+			{ path: "shared/10-personality.md", sourceText: "s1", overrideText: "custom", enabled: true, shared: true },
+		],
 	};
 
-	it("the approved order: Teacher, Prober, Practice, Shared — Shared last", () => {
+	it("the approved order: Teacher, Prober, Practice, Intake, Shared — Shared last", () => {
 		const ids = sectionedSegments(view).map((s) => s.id);
-		assert.deepEqual(ids, ["teacher", "prober", "practice", "shared"]);
+		assert.deepEqual(ids, ["teacher", "prober", "practice", "intake", "shared"]);
+	});
+
+	it("a response from before the intake agent existed still renders, with an empty Intake section", () => {
+		const { intake: _intake, ...older } = view;
+		const sections = sectionedSegments(older);
+		assert.deepEqual(sections.map((s) => s.id), ["teacher", "prober", "practice", "intake", "shared"]);
+		assert.deepEqual(sections[3]!.segments, []);
 	});
 
 	it("shared chunks appear exactly ONCE across all sections (no duplication)", () => {
@@ -430,8 +441,9 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 	});
 
 	it("the Shared section holds the shared chunks in assembly order; the agents' sections hold their own", () => {
-		const [teacher, prober, practice, shared] = sectionedSegments(view);
-		assert.ok(teacher && prober && practice && shared, "all four sections present");
+		const [teacher, prober, practice, intake, shared] = sectionedSegments(view);
+		assert.ok(teacher && prober && practice && intake && shared, "all five sections present");
+		assert.deepEqual(intake.segments.map((s) => s.path), ["intake/00-base.md"]);
 		assert.deepEqual(teacher.segments.map((s) => s.path), ["teacher/05-method.md", "teacher/10-planning.md"]);
 		assert.deepEqual(prober.segments.map((s) => s.path), ["prober/10-probe-doctrine.md"]);
 		// assembly order: the base file first, then the shared fragments
@@ -445,7 +457,7 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 	it("labels each shared fragment from actual membership, independently of override state", () => {
 		const shared = sectionedSegments(view).at(-1)!;
 		assert.equal(shared.segments[0]!.usageHint, "Used by Teacher and Prober");
-		assert.equal(shared.segments[2]!.usageHint, "Used by Teacher, Prober and Practice");
+		assert.equal(shared.segments[2]!.usageHint, "Used by Teacher, Prober, Practice and Intake");
 		assert.equal(shared.segments[2]!.enabled, true, "in-use state is not replaced by usage");
 		// A synthetic new path/membership proves there is no duplicated allowlist.
 		const fragment = { path: "shared/99-new.md", sourceText: "new", overrideText: null, enabled: false, shared: true };
@@ -470,6 +482,18 @@ describe("composeQuizMechanics (the segmented control's write)", () => {
 		for (const after of [free, choice]) {
 			assert.equal(after.tools?.research, false, "the research toggle carries verbatim");
 			assert.deepEqual(after.prompts, before.prompts, "the prompts map carries verbatim");
+		}
+	});
+
+	it("Mixed writes mixed:true together with explain:true; the other picks clear mixed", () => {
+		const before: AgentSettings = { tools: { research: false, mixed: true } } as AgentSettings;
+		const mixed = composeQuizMechanics(before, "mixed");
+		assert.deepEqual(mixed.tools, { research: false, explain: true, mixed: true });
+		for (const pick of ["free", "choice"] as const) {
+			const after = composeQuizMechanics(before, pick);
+			assert.equal(after.tools?.mixed, false, `${pick} clears mixed`);
+			assert.equal(after.tools?.explain, pick === "free");
+			assert.equal(after.tools?.research, false);
 		}
 	});
 });

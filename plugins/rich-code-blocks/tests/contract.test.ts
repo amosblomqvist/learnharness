@@ -36,6 +36,7 @@ test("technical-diagram instructions cover the observed TeX authoring failures",
   assert.match(instructions, /bundled PGFPlots version is 1\.16/);
   assert.ok(instructions.includes("\\pgfplotsset{compat=1.16}"));
   assert.match(instructions, /do not request 1\.18 or another newer version/);
+  assert.ok(instructions.includes("Labels inside a diagram must use ASCII text and LaTeX math only — never Chinese or other CJK characters (the engine has no CJK fonts). Put a Chinese caption or explanation in your prose outside the code block."));
 });
 
 test("UTF-8 source/output bounds are enforced without trimming valid payloads", () => {

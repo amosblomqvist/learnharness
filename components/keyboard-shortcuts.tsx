@@ -140,8 +140,8 @@ export function KeyboardShortcuts() {
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
 				case "toggle-question-thread":
-					// The chat view owns it (only while a question waits); claim the
-					// chord so a browser tab's own ⌘J (Downloads) never fires too.
+					// The chat view owns it (the question's ask box, else the composer);
+					// claim the chord so a browser tab's own ⌘J (Downloads) never fires too.
 					e.preventDefault();
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 					break;

@@ -51,6 +51,18 @@ const worker = await build({
         deleteEverything();
         throw failure;`), loader: "js" };
     });
+    builder.onLoad({ filter: /isomorphic-tikzjax[/\\]dist[/\\]library\.js$/ }, ({ path: file }) => {
+      const original = fs.readFileSync(file, "utf8");
+      const metrics = "        buffer = Uint8Array.from(tfmData(filename.replace(/\\.tfm$/, '')));";
+      if (original.split(metrics).length !== 2) throw new Error("Pinned TeX font-metric adaptation no longer matches; review the dependency before building.");
+      return { contents: original.replace(metrics, `        // A font the bundle lacks is "not found", so TeX stops with its own
+        // error. A throw here escapes the engine's file-open callback and
+        // leaves the compilation pending until the Worker deadline.
+        let metrics;
+        try { metrics = tfmData(filename.replace(/\\.tfm$/, '')); }
+        catch { files.push({ filename: filename, erstat: 1 }); return files.length - 1; }
+        buffer = Uint8Array.from(metrics);`), loader: "js" };
+    });
     builder.onLoad({ filter: /@prinsss[/\\]dvi2html[/\\]lib[/\\]html\.js$/ }, ({ path: file }) => {
       const original = fs.readFileSync(file, "utf8");
       const emission = "htmlText += String.fromCharCode(c);";

@@ -10,6 +10,24 @@ Generated figures keep their own colors and existing inversion controls. Plugins
 that use the app's CSS tokens inherit them; plugin-specific palettes and artwork
 are not rewritten.
 
+## Interface style
+
+**Settings → Appearance → Interface style** picks the app's shapes and type,
+independent of the theme's colors:
+
+- **Classic** (default): JetBrains Mono chrome, uppercase tracked labels.
+- **Claude**: Inter for chrome, reading text and session names (Chinese in
+  Noto Sans SC, then Microsoft YaHei / PingFang SC); page titles in CMU Serif
+  with Noto Serif SC for Chinese; sentence-case labels; rounded session rows;
+  softer, shadowed cards and menus; Send / Submit in the theme accent; a quiet
+  model / effort / dictation row; and a shorter fade above the dock. Code
+  stays in JetBrains Mono.
+
+While Claude is selected it sets the reading and title fonts itself, so the
+**Reading font** and **Session names in serif** rows gray out. Their saved
+values return when you switch back to Classic. The style lives in
+`app/claude-style.css`, scoped under `html.lh-style-claude`.
+
 ## Overriding single colors
 
 The **Colors** block under the theme grid has one field per theme color. A filled

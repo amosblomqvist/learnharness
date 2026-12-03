@@ -853,3 +853,13 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+/* Question attachments beside or above the card: a figure wider than its box
+   (a rendered diagram's svg, an image in markdown) scales down to fit instead
+   of scrolling sideways; its viewBox keeps the proportions. Math glyphs keep
+   KaTeX's own sizing. */
+:is([data-testid="question-attachments-flank"], [data-testid="question-attachments-inline"])
+	:is(svg:not(.katex svg), img) {
+	max-width: 100%;
+	height: auto;
+}

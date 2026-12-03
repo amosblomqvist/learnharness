@@ -1,5 +1,6 @@
 "use client";
 
+import { QuestionAttachmentList } from "@/components/question-attachments";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceRail } from "@/components/confidence-rail";
 import { GlyphMark } from "@/components/ui/glyph-mark";
@@ -10,8 +11,9 @@ import { useDisclosure } from "@/components/disclosure-store";
 import { PathText } from "@/components/file-path-chip";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
-import type { QuestionAnswerData } from "@/src/core";
-import { answeredOptionLetters, answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
+import type { QuestionAnswerData, QuestionHintSnapshot } from "@/src/core";
+import { answeredOptionLetters, answerForPresentation, parseAskInput, parseExplainInput, parseQuizInput } from "@/src/core";
+import { AnswerAssistStrip } from "@/components/answer-assist-strip";
 import { useAppearance } from "@/components/settings/appearance";
 import { questionCardLabel, questionCardStandIn } from "@/components/question-dock";
 import {
@@ -31,6 +33,34 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
+/** "Hints used (n)": the hints he was given on this question, collapsed.
+ *  Plain local state: not one of the Mod+T / Mod+Y / Appearance disclosures. */
+function HintsUsed({ hints }: { hints: QuestionHintSnapshot[] }) {
+	const [open, setOpen] = useState(false);
+	return (
+		<div className="mt-2" data-testid="hints-used">
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => setOpen((v) => !v)}
+				className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+			>
+				{open ? "Hide hints" : `Hints used (${hints.length})`}
+			</button>
+			{open && (
+				<ol className="mt-1.5 flex flex-col gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-foreground/80">
+					{hints.map((hint, i) => (
+						<li key={`${hint.at}-${i}`} data-testid="used-hint">
+							<span className="mr-1 font-medium text-muted-foreground">Hint {i + 1}:</span>
+							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{hint.text}</ToolContentResponse>
+						</li>
+					))}
+				</ol>
+			)}
+		</div>
+	);
+}
+
 /**
  * Static rendering of an answered question (tool part in `output-available`).
  *
@@ -39,7 +69,10 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
  * (The v1 bug this pins: ask answers must never get quiz grading UI.)
  * Explain answers are graded by the MODEL in its next reply, not by the
  * client — the card reveals his answer, the committed correct answer, and
- * the explanation, with NO verdict chips (owner ruling 2026-09-27).
+ * the explanation, with NO verdict chips (owner ruling 2026-09-27). The
+ * exceptions are the answers the question helper graded (a numeric answer,
+ * a free-answer challenge): they show its verdict and sentence, or that
+ * nobody graded them. A challenge also lists its earlier attempts.
  */
 export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answer: QuestionAnswerData; input?: unknown; toolCallId?: string }) {
 	const answer = answerForPresentation(savedAnswer, input);
@@ -59,7 +92,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const questionTextRef = useRef<HTMLDivElement>(null);
 	const detailsRef = useRef<HTMLDivElement>(null);
 	const optionsRef = useRef<HTMLDivElement>(null);
-	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed
+	const adaptable = appearance.adaptiveQuestions && !!toolCallId && !answer.dismissed && !answer.aside
 		&& (answer.kind === "quiz" || answer.kind === "ask") && (answer.options?.length ?? 0) > 0;
 	const [near, setNear] = useState(false);
 	const [cardInner, setCardInner] = useState(0);
@@ -93,7 +126,12 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		? { available: cardInner, base: geometry.base, floor: geometry.floor, key: fontKey }
 		: null;
 	const multiSelect = (answer.kind === "quiz" ? parseQuizInput(input)?.multiSelect : parseAskInput(input)?.multiSelect) ?? false;
-	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType);
+	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType, answer.format);
+	// The question helper's part: a challenge's attempts, its give-up, a grade.
+	const assist = savedAnswer.assist;
+	const attemptsStrip = assist?.attempts?.length
+		? <AnswerAssistStrip attempts={assist.attempts} letterOf={(index) => optionLetters.get(index)} className="mt-3 text-sm" />
+		: null;
 	const layout = useQuestionLayout({
 		cacheId: `answered|${toolCallId ?? ""}`,
 		request,
@@ -128,12 +166,32 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
 				<span className="font-medium">{answer.questionText}</span> — skipped
+				{attemptsStrip}
+				{answer.hints?.length ? <HintsUsed hints={answer.hints} /> : null}
+			</div>
+		);
+	}
+
+	// A paused question (he stopped to ask the teacher): no key, options,
+	// verdict or confidence — never in the record, never on the card.
+	if (answer.aside) {
+		return (
+			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground" data-testid="paused-card">
+				<span className="font-medium">{answer.questionText}</span> — paused{answer.aside.role === "asked" ? ": you asked the teacher" : ""}
+				{answer.hints?.length ? <HintsUsed hints={answer.hints} /> : null}
 			</div>
 		);
 	}
 
 	const isQuiz = answer.kind === "quiz";
 	const isExplain = answer.kind === "explain";
+	const gaveUp = assist?.gaveUp === true;
+	const grade = assist?.grade;
+	const graded = grade && !("error" in grade) ? grade : undefined;
+	// Hints he used on a challenge: after misses and asked for.
+	const hintCount = (assist?.attempts ?? []).filter((attempt) => attempt.hint).length + (answer.hints?.length ?? 0);
+	// A numeric question reveals its committed value; the worked answer is its why.
+	const finalAnswer = isExplain && answer.format === "numeric" ? (parseExplainInput(input) as { finalAnswer?: string } | undefined)?.finalAnswer?.trim() : undefined;
 	const selectedIdx = new Set(answer.answers.map((a) => a.index));
 	const correctIdx = new Set(answer.correctIndices ?? []);
 	// The question's own context rides the ORIGINAL CALL, not the answer
@@ -154,7 +212,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 		    ThinkingBlock, instead of an inset inside the answer. Same muted
 		    rail as before; the label is now plain "Your thinking". */}
 		{(answer.readingThinking || answer.images?.readingThinking?.length) && (
-			<ThinkingBlock testId="reading-thinking-block" label="YOUR THINKING" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
+			<ThinkingBlock testId="reading-thinking-block" label="Your thinking" text={answer.readingThinking ?? ""} images={answer.images?.readingThinking} />
 		)}
 		{/* [&>*:last-child]:mb-0 (owner round, 2026-10-07): on ask cards the
 		    thinking row is the last child — its my-3 stacked with the card's
@@ -177,15 +235,20 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			    cards label Probe/Recall — the phase boundary visible in the
 			    transcript. No `tool` on old records: kind labels as before. */}
 				{label}
-				{isQuiz &&
+				{gaveUp ? (
+					<StatusBadge text="showed answer" />
+				) : (isQuiz || (isExplain && typeof answer.correct === "boolean")) &&
 					(answer.dontKnow ? (
 						<StatusBadge text="didn't know" />
 					) : answer.correct ? (
-						<StatusBadge text="correct" color="var(--lh-success)" />
+						<StatusBadge text={answer.questionType === "challenge" && hintCount > 0 ? `correct · ${hintCount} ${hintCount === 1 ? "hint" : "hints"}` : "correct"} color="var(--lh-success)" />
 					) : (
 						<StatusBadge text="incorrect" color="var(--lh-error)" />
 					))}
 			</div>
+			{/* The question's attachments (owner 2026-12-02): above its text,
+			    re-rendered from the original call and the session's snapshots. */}
+			{toolCallId && <QuestionAttachmentList toolCallId={toolCallId} input={input} variant="answered" />}
 			<div ref={questionTextRef} className="mb-3 font-medium">
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 			</div>
@@ -264,6 +327,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			)}
 
 			{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+			{graded?.feedback && <div data-testid="grader-feedback" className="mt-1.5 text-sm text-muted-foreground">{graded.feedback}</div>}
+			{grade && "error" in grade && <div data-testid="not-graded" className="mt-1.5 text-xs text-muted-foreground">Not graded automatically</div>}
 			<SubmittedImages images={answer.images?.answer} />
 
 			{/* The confidence record (owner round 6): the slider's rail, disc
@@ -288,6 +353,8 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			</div>
 			</div>
 
+			{attemptsStrip}
+
 			{((answer.thinking ?? answer.note) || answer.images?.thinking?.length) && (
 				/* The SAME unified row (owner round, 2026-10-05): the quiz answer's
 				    thinking is the identical collapsible ThinkingBlock — one
@@ -295,7 +362,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 				    the accent lift read too light); rail only, heights identical. */
 				<ThinkingBlock
 					testId="your-thinking"
-					label="YOUR THINKING"
+					label="Your thinking"
 					text={answer.thinking ?? answer.note ?? ""}
 					images={answer.images?.thinking}
 					inCard
@@ -333,13 +400,39 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			{/* The explain reveal (owner ruling 2026-09-27): the committed answer
 			    — one field, reasoning included — shown on submit; no verdict,
 			    the model's next reply IS the grading. */}
-			{isExplain && answer.committed && (
+			{isExplain && finalAnswer && (
+				<div data-testid="numeric-reveal" className="mt-3">
+					<div className="rounded-lg bg-muted py-2 text-sm text-muted-foreground">
+						<span className="font-medium text-foreground">The answer: </span>
+						<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{finalAnswer}</ToolContentResponse>
+					</div>
+					{answer.committed && (
+						<div className="mt-2">
+							<button
+								type="button"
+								onClick={() => setWhyOpen((v) => !v)}
+								className="text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+							>
+								{whyOpen ? "Hide why" : "Why"}
+							</button>
+							{whyOpen && (
+								<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
+									<span className="font-medium text-muted-foreground">Why: </span>
+									<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
+								</div>
+							)}
+						</div>
+					)}
+				</div>
+			)}
+			{isExplain && !finalAnswer && answer.committed && (
 				<div className="mt-3 rounded-lg bg-muted py-2 text-sm text-muted-foreground">
 					<span className="font-medium text-foreground">The answer: </span>
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{answer.committed}</ToolContentResponse>
 				</div>
 			)}
 		</div>
+		{answer.hints?.length ? <HintsUsed hints={answer.hints} /> : null}
 		</>
 	);
 }

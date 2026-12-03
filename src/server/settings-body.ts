@@ -26,14 +26,17 @@ import type {
 	DictationSettings,
 	GraphSettings,
 	ModelsSettings,
+	ModelShortlistSettings,
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, isUiStyle, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM, UI_STYLES } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage } from "../core/dictation.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
+import { MEMORY_CAPACITY_TOKENS_FLOOR } from "../core/memory.ts";
+import type { MemorySettings } from "../core/settings.ts";
 
 /** Parsed-or-rejected — `ok: false` carries the 400's error message. */
 export type SettingsBodyResult<T> =
@@ -47,6 +50,7 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 	const raw = body as {
 		model?: { provider?: unknown; id?: unknown };
 		thinkingLevel?: unknown;
+		fastMode?: unknown;
 	};
 	const settings: ChatSettings = {};
 	if (raw.model !== undefined) {
@@ -65,6 +69,12 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 			return { ok: false, error: "thinkingLevel must be a string" };
 		}
 		settings.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
+	}
+	if (raw.fastMode !== undefined) {
+		if (typeof raw.fastMode !== "boolean") {
+			return { ok: false, error: "fastMode must be true or false" };
+		}
+		settings.fastMode = raw.fastMode;
 	}
 	// Wave 7 killed the graph-context injection (owner: zero configuration
 	// beyond chat models — the prober reads its map through tools now); its
@@ -183,8 +193,8 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 		// Unknown tool keys are rejected at WRITE time (user decision
 		// 2026-09-19): the delta is inert while unread, but once the bridge
 		// honors it a persisted bogus key would drift. The writable set is
-		// the job tools + the quizzing-mechanics switch (explain, owner
-		// 2026-09-27). The read-side sanitizer stays lenient for
+		// the job tools + the quizzing-mechanics switches (explain + mixed,
+		// owner 2026-09-27). The read-side sanitizer stays lenient for
 		// forward-compat.
 		const supported = WRITABLE_TOOL_KEYS as readonly string[];
 		for (const key of Object.keys(tools.map)) {
@@ -240,7 +250,7 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 }
 
 /** appearance: { theme?, background?, colors?, fontFamily?,
- *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
+ *  proseFontSize?, codeLigatures?, sessionNameSerif?, uiStyle?, compactSessionList?, mdRendering?,
  *  expandByDefault? } —
  *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
@@ -298,6 +308,12 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 			return { ok: false, error: "sessionNameSerif must be a boolean" };
 		}
 		settings.sessionNameSerif = raw.sessionNameSerif;
+	}
+	if (raw.uiStyle !== undefined) {
+		if (!isUiStyle(raw.uiStyle)) {
+			return { ok: false, error: `uiStyle must be one of: ${UI_STYLES.join(", ")}` };
+		}
+		settings.uiStyle = raw.uiStyle;
 	}
 	if (raw.compactSessionList !== undefined) {
 		if (typeof raw.compactSessionList !== "boolean") {
@@ -436,6 +452,18 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
 			}
 			slot.cacheRetention = retention as ModelSlot["cacheRetention"];
 		}
+		const keepWarm = (raw[key] as Record<string, unknown>).keepWarm;
+		if (keepWarm !== undefined) {
+			if (key !== "strong") return { ok: false, error: `${key}.keepWarm is not supported (keep-warm applies to the strong slot only)` };
+			if (typeof keepWarm !== "boolean") return { ok: false, error: "strong.keepWarm must be true or false" };
+			slot.keepWarm = keepWarm;
+		}
+		const fastMode = (raw[key] as Record<string, unknown>).fastMode;
+		if (fastMode !== undefined) {
+			if (key !== "strong") return { ok: false, error: `${key}.fastMode is not supported (fast mode applies to the strong slot only)` };
+			if (typeof fastMode !== "boolean") return { ok: false, error: "strong.fastMode must be true or false" };
+			slot.fastMode = fastMode;
+		}
 		settings[key as (typeof MODEL_SLOTS)[number]] = slot;
 	}
 	return { ok: true, settings };
@@ -447,7 +475,7 @@ export function parseModelsSettingsBody(body: unknown): SettingsBodyResult<Model
  *  thresholdTokens must be a number at or above the floor (the floor is
  *  anti-churn: each compaction keeps a ~20k-token recent tail, so a
  *  smaller threshold would re-summarize the tail it just wrote). Absent =
- *  factory default 150k at resolution. Replace-whole, like every
+ *  factory default 400k at resolution. Replace-whole, like every
  *  section. */
 export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<CompactionSettings> {
 	const raw = asRecord(body);
@@ -475,6 +503,31 @@ export function parseCompactionSettingsBody(body: unknown): SettingsBodyResult<C
 	return { ok: true, settings };
 }
 
+/** memory: the master switch, the worker switch, the worker's chunk budget,
+ *  the capacity and the dismissed-invitation flag. Strict write side: a
+ *  present number must be at or above its floor (the read side clamps).
+ *  Replace-whole, like every section. */
+export function parseMemorySettingsBody(body: unknown): SettingsBodyResult<MemorySettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	const settings: MemorySettings = {};
+	for (const key of ["enabled", "autoUpdate", "intakeDismissed"] as const) {
+		if (raw[key] === undefined) continue;
+		if (typeof raw[key] !== "boolean") return { ok: false, error: `${key} must be a boolean` };
+		settings[key] = raw[key];
+	}
+	const floors = { updateChunkTokens: MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, capacityTokens: MEMORY_CAPACITY_TOKENS_FLOOR } as const;
+	for (const key of ["updateChunkTokens", "capacityTokens"] as const) {
+		const value = raw[key];
+		if (value === undefined) continue;
+		if (typeof value !== "number" || !Number.isFinite(value)) return { ok: false, error: `${key} must be a number` };
+		const floored = Math.floor(value);
+		if (floored < floors[key]) return { ok: false, error: `${key} must be at least ${floors[key]}` };
+		settings[key] = floored;
+	}
+	return { ok: true, settings };
+}
+
 /** dictation: { language?: one of Nova-3's supported language codes } */
 export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<DictationSettings> {
 	const raw = asRecord(body);
@@ -482,6 +535,27 @@ export function parseDictationSettingsBody(body: unknown): SettingsBodyResult<Di
 	if (raw.language === undefined) return { ok: true, settings: {} };
 	if (!isDictationLanguage(raw.language)) return { ok: false, error: "Unsupported dictation language" };
 	return { ok: true, settings: { language: raw.language } };
+}
+
+/** modelShortlist: { models?: {provider, id}[] } — the model menu's whole
+ *  ticked list, replace-whole ({} clears it). Strict write side: every entry
+ *  must carry both coordinates as non-empty strings. NOT checked against the
+ *  catalog — ticks for a disconnected provider are kept on purpose. */
+export function parseModelShortlistSettingsBody(body: unknown): SettingsBodyResult<ModelShortlistSettings> {
+	const raw = asRecord(body);
+	if (!raw) return { ok: false, error: "Invalid JSON body" };
+	if (raw.models === undefined) return { ok: true, settings: {} };
+	const error = "models must be an array of {provider, id}";
+	if (!Array.isArray(raw.models)) return { ok: false, error };
+	const models: { provider: string; id: string }[] = [];
+	for (const value of raw.models) {
+		const entry = asRecord(value);
+		if (!entry || typeof entry.provider !== "string" || !entry.provider || typeof entry.id !== "string" || !entry.id) {
+			return { ok: false, error };
+		}
+		models.push({ provider: entry.provider, id: entry.id });
+	}
+	return { ok: true, settings: { models } };
 }
 
 /** The custom endpoint's per-model pins (PATCH /api/custom-provider): the
@@ -532,9 +606,11 @@ export const SETTINGS_SECTIONS = {
 	appearance: parseAppearanceSettingsBody,
 	graph: parseGraphSettingsBody,
 	compaction: parseCompactionSettingsBody,
+	memory: parseMemorySettingsBody,
 	models: parseModelsSettingsBody,
 	dictation: parseDictationSettingsBody,
 	claudeCode: parseClaudeCodeSettingsBody,
+	modelShortlist: parseModelShortlistSettingsBody,
 } as const;
 
 export type SettingsSectionName = keyof typeof SETTINGS_SECTIONS;

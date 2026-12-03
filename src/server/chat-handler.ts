@@ -1,19 +1,22 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import {
 	createPracticeAgent,
+	createIntakeAgent,
 	createProberAgent,
 	createTeacherAgent,
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
-import { connectionBackgroundAllowed as subscriptionBackgroundAllowed, connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
+import { connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
 import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
 import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
-import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
+import { runFigureCropper } from "../agent/subagents/figure-cropper.ts";
+import type { PdfFigureSource } from "../agent/tools/pdf-figure.ts";
+import { createExtractionPipeline, type ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
@@ -32,17 +35,25 @@ import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
-import { effectiveSettings, stores } from "./stores.ts";
+import { effectiveSettings, graphStoreFor, stores } from "./stores.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { providerKeyPresent } from "./keys.ts";
+import { connectionBackgroundAllowed } from "./role-engine.ts";
+import { triggerSessionTitle } from "./session-title.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import { projectIdOf } from "../core/contracts/projects.ts";
+import { composeSessionContext, projectContextOf } from "../core/projects.ts";
+import { sessionProject } from "../agent/tools/memory.ts";
+import { memoryLimits } from "../core/memory.ts";
 import {
 	extractionEnabled,
 	graphToolsEnabled,
+	memoryAutoUpdateEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
@@ -54,11 +65,13 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { persistTurn, triggerExtraction, triggerMemoryUpdate, TurnPersistenceError } from "./turn-service.ts";
+import { createMemoryWorker } from "../agent/subagents/memory-worker.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { armKeepWarm, discardKeepWarm, keepWarmEngine } from "./cache-keep-warm.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
@@ -73,10 +86,12 @@ import {
 	parseChatInput,
 	questionRecoveryAppends,
 	retryDrops,
+	sideEntriesFollowAppends,
 	type TurnInput,
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
+import { callUsageSteps } from "../core/fallback-usage.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -96,12 +111,6 @@ import type {CallUsage} from "../core/contracts.ts";
  * wake pipeline's server-side steers (src/server/jobs.ts) — one code path
  * for write-ahead persistence, turn liveness, and the turn services.
  */
-
-/** Fresh check only at new background-run admission; never cancel a run
- * already in progress when the opt-in is switched off. */
-function connectionBackgroundAllowed(provider: string): boolean {
-	return subscriptionBackgroundAllowed(provider) && (provider !== CLAUDE_CODE_PROVIDER || providerKeyPresent(provider));
-}
 
 function settlementErrorText(error: unknown): string {
 	return error instanceof TurnPersistenceError ? error.message : "An error occurred.";
@@ -129,20 +138,41 @@ const jobRunner = createJobRunner({
 	// same signal so keyless servers never see the research tool at all.
 	searchProvider,
 });
-/** The app's ONE extraction pipeline instance — both front doors share it:
- *  quiz-triggered session runs (turn-service) and notes imports
- *  (/api/graph/import) hit the same single-flight registry. */
-export const extraction = createExtractionPipeline({
-	...stores,
-	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
-	// role override → slot → NOTHING — read FRESH per stage call; an empty
-	// chain flows through as undefined and the pipeline refuses the run
-	// with the typed ModelsNotConfiguredError. Direct test values still win.
-	engineFor: (role) =>
-		resolveEngine(role),
-	// Key-presence gate (provider-key interlude, 2026-09-25): same check
-	// the job runner gets — a stage engine whose provider key is gone
-	// refuses BEFORE any batch runs (the typed throw), never mid-run.
+const extractionPipelines = new Map<string, ExtractionPipeline>();
+/** One extraction pipeline per project, over that project's graph — both
+ *  front doors share it: quiz-triggered session runs (turn-service) and
+ *  notes imports (/api/graph/import). Every pipeline shares the one
+ *  process-wide run registry and audit lock (extraction.ts). */
+export function extractionFor(projectId: string): ExtractionPipeline {
+	let pipeline = extractionPipelines.get(projectId);
+	if (!pipeline) extractionPipelines.set(projectId, pipeline = createExtractionPipeline({
+		chatStore: stores.chatStore,
+		graphStore: graphStoreFor(projectId),
+		projectId,
+		// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
+		// role override → slot → NOTHING — read FRESH per stage call; an empty
+		// chain flows through as undefined and the pipeline refuses the run
+		// with the typed ModelsNotConfiguredError. Direct test values still win.
+		engineFor: (role) =>
+			resolveEngine(role),
+		// Key-presence gate (provider-key interlude, 2026-09-25): same check
+		// the job runner gets — a stage engine whose provider key is gone
+		// refuses BEFORE any batch runs (the typed throw), never mid-run.
+		providerKeyMissing: (provider, tier) =>
+			providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+	}));
+	return pipeline;
+}
+
+/** The app's ONE memory worker (personal memory): the cheap-slot background
+ *  run that maintains the learner's memory after turns settle. Same engine
+ *  resolution and key gate as the extraction stages. */
+export const memoryWorker = createMemoryWorker({
+	chatStore: stores.chatStore,
+	memoryStore: stores.memoryStore,
+	limits: () => memoryLimits(effectiveSettings().memory.capacityTokens),
+	getChunkTokens: () => effectiveSettings().memory.updateChunkTokens,
+	engineFor: () => resolveEngine("memoryWorker"),
 	providerKeyMissing: (provider, tier) =>
 		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
 });
@@ -163,9 +193,23 @@ setTurnRunner(async (chatId, input) => {
  *  the chain (role override → slot → NOTHING) may end empty, and undefined
  *  flows through to the per-need refusal gates (runner/extraction), read
  *  FRESH so a settings PUT between dispatch and spawn lands. */
+/** Which composed prompt a session kind runs on, for token estimates. A
+ *  teaching session counts the teacher's prompt in both of its phases. */
+function promptKindOf(kind: ChatRecord["kind"]): "practice" | "intake" | "teacher" {
+	return kind === "practice" ? "practice" : kind === "intake" ? "intake" : "teacher";
+}
+
 function resolveEngine(role: ModelRole): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role])) : undefined;
+}
+
+/** Question attachments' background pdf crop (owner 2026-12-02): the visual
+ *  maker's engine, resolved fresh per crop like a job's; no engine = the
+ *  whole page stays. */
+function cropQuestionFigure(source: PdfFigureSource, figure: string, chatId: string) {
+	const engine = resolveEngine("visualMaker");
+	return engine ? runFigureCropper(source, figure, { engine, chatId }) : Promise.resolve(null);
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -225,7 +269,7 @@ export async function handleChatInput(
 	let record = initialRecord;
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
-	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
+	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "question-aside" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input);
 		if (input.type !== "steers") assertNativeSubmissionTarget(record.messages, input);
@@ -285,6 +329,22 @@ export async function handleChatInput(
 	// write-ahead persist (nothing durable changes), and every downstream
 	// resolution (jobs/extraction gate per-need on their own tiers).
 	const effective = effectiveSettings();
+	// The learner-memory index this session was born with (core/memory.ts):
+	// composed into the system prompt every turn while memory is on, with
+	// memory_read registered beside it, reading the session's project as its
+	// record says at call time. Intake sessions carry no snapshot; they read
+	// memory live.
+	const memoryContext = effective.memory.enabled && record.memorySnapshot ? record.memorySnapshot.text : undefined;
+	const memoryTools = memoryContext
+		? { memory: { memoryStore: stores.memoryStore, projectId: sessionProject(stores.chatStore, chatId, record) } }
+		: {};
+	// The project's instructions frozen at birth follow the memory index —
+	// whatever the memory switch says. Without them the context is exactly
+	// the memory text, as before projects. The session's own project's graph
+	// serves every graph read and write of this turn.
+	const sessionContext = composeSessionContext(memoryContext, projectContextOf(record));
+	const sessionProjectId = projectIdOf(record);
+	const sessionGraph = graphStoreFor(sessionProjectId);
 	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
 	if (!conversation) {
 		const envelope = modelsNotConfigured(["strong"]);
@@ -344,7 +404,7 @@ export async function handleChatInput(
 	const capturedConversation = JSON.stringify(conversation);
 	try {
 		switch (input.type) {
-			case "text": case "thinking":
+			case "text": case "thinking": case "question-aside":
 				input = { ...input, images: await prepareSubmissionImages(input.images, conversationEngine) };
 				break;
 			case "answer":
@@ -364,7 +424,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = Math.ceil(composeInstructions(record.kind === "practice" ? "practice" : "teacher").length / 4);
+	const systemPromptTokens = Math.ceil((composeInstructions(promptKindOf(record.kind)).length + (sessionContext?.length ?? 0)) / 4);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const fitsSideContext = (messages: readonly LhMessage[]) => {
 		const live = messages.filter((message) => (message as { role: string }).role !== "system");
@@ -416,7 +476,7 @@ export async function handleChatInput(
 					if (hasUnresolvedQuestion(after)) return current.messages;
 					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
 					if (!updates.length) return current.messages;
-					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
+					const projected = [...current.messages, ...(sideEntriesFollowAppends(input.type) ? [...next, ...updates] : [...updates, ...next])];
 					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
 					return projected.filter((message) => !omitted.has(message.id));
 				} catch (error) {
@@ -580,7 +640,7 @@ export async function handleChatInput(
 	const sideQuestions = hasUnresolvedQuestion(afterInput) ? [] : sideConversationEntries({
 		messages: record.messages, sideChats: sideContextSnapshots,
 	}, afterInput);
-	const withSideQuestions = input.type === "answer" || input.type === "retry-question" || input.type === "plugin-question-answer" ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
+	const withSideQuestions = sideEntriesFollowAppends(input.type) ? [...appends, ...sideQuestions] : [...sideQuestions, ...appends];
 	const prospective = [...record.messages, ...withSideQuestions].filter((message) => !retryOmissions.has(message.id));
 	const sideContextBlocked = sideQuestions.length > 0 && !fitsSideContext(prospective);
 	// An automatic batch has not been admitted; refuse it without persisting
@@ -622,17 +682,8 @@ export async function handleChatInput(
 	// append-only turns log at onFinish — idempotent per turn id.
 	const turnUsageId = crypto.randomUUID();
 	const steps: CallUsage[] = [];
-	const collectUsage = (usage: Usage) => {
-		steps.push({
-			inputTokens: usage.input,
-			outputTokens: usage.output,
-			cacheReadTokens: usage.cacheRead,
-			cacheWriteTokens: usage.cacheWrite,
-			cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
-			// Optional in pi's Usage — persisted as 0, never dropped.
-			reasoningTokens: usage.reasoning ?? 0,
-		});
-	};
+	// A server-side fallback adds the served model and the declined attempt (core/fallback-usage.ts).
+	const collectUsage = (usage: Usage) => { steps.push(...callUsageSteps(usage, modelId)); };
 
 	// AGENT CONSTRUCTION BRANCH (docs/archive/probe-teach-split.md §2): the transcript
 	// is the seam — a probe_done call in the record means the probe is
@@ -644,8 +695,9 @@ export async function handleChatInput(
 	// BYOK (owner, 2026-09-22): the conversation chain was resolved by the
 	// turn gate above (chat.model override → strong slot → refused) — the
 	// engine build is pure from here; thinking levels clamp natively.
-	// (Built once above the compaction gate; reused verbatim.)
-	const engine = conversationEngine;
+	// (Built once above the compaction gate; reused verbatim.) Every request
+	// it dispatches is captured for prompt-cache keep-warm (cache-keep-warm.ts).
+	const engine = keepWarmEngine(chatId, conversationEngine);
 	// Provider-qualified stamp (model slots wave): matches the price table's
 	// provider:id keys.
 	const modelId = `${engine.model.provider}:${engine.model.id}`;
@@ -725,6 +777,7 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
+		sessionContext,
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -733,6 +786,29 @@ export async function handleChatInput(
 	// uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching })
+		: record.kind === "intake"
+			// INTAKE BRANCH (personal memory): the intake agent from turn 1 —
+			// the learner's files, earlier sessions through the map readers
+			// (same settings gate as the prober's), and the memory writer.
+			? createIntakeAgent(
+					{
+						chatId,
+						chatStore: stores.chatStore,
+						memory: {
+							memoryStore: stores.memoryStore,
+							limits: () => memoryLimits(effectiveSettings().memory.capacityTokens),
+						},
+						jobs: {
+							chatId,
+							jobStore: stores.jobStore,
+							spawn: (job, input) => void jobRunner.runJob(job.id, input),
+							searchAvailable,
+						},
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: sessionGraph } } : {}),
+						attachments: { chatId, chatStore: stores.chatStore, jobStore: stores.jobStore, cropFigure: cropQuestionFigure },
+					},
+					agentOpts,
+				)
 		: record.kind === "practice"
 			? createPracticeAgent(
 					{
@@ -742,7 +818,7 @@ export async function handleChatInput(
 						// WHOLE graph fresh per pose — targets validate against every
 						// proposition, not just the session's picks (pickless sessions
 						// and future graph-tools poses stay valid).
-						graphNodes: () => stores.graphStore.readNodes(),
+						graphNodes: () => sessionGraph.readNodes(),
 						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
 						// (same runner/gating as the teacher's — research honestly
 						// absent when no engine is live) and the map readers behind
@@ -753,7 +829,8 @@ export async function handleChatInput(
 							spawn: (job, input) => void jobRunner.runJob(job.id, input),
 							searchAvailable,
 						},
-						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
+						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: sessionGraph } } : {}),
+						...memoryTools,
 					},
 					agentOpts,
 				)
@@ -767,6 +844,8 @@ export async function handleChatInput(
 						// The registry drop's signal (2026-09-20): no live engine
 						// = no research tool in the teacher's registry.
 						searchAvailable,
+						cropFigure: cropQuestionFigure,
+						...memoryTools,
 					},
 					agentOpts,
 				)
@@ -781,10 +860,12 @@ export async function handleChatInput(
 						jobStore: stores.jobStore,
 						spawn: (job, input) => void jobRunner.runJob(job.id, input),
 						searchAvailable,
+						cropFigure: cropQuestionFigure,
 						// The map reader (wave 7): the prober reads the learner's
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
-						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						...(graphToolsEnabled(effective) ? { graphStore: sessionGraph } : {}),
+						...memoryTools,
 					},
 					agentOpts,
 				);
@@ -844,6 +925,7 @@ export async function handleChatInput(
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
+				discardKeepWarm(chatId);
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
@@ -884,12 +966,24 @@ export async function handleChatInput(
 				// PRACTICE (owner, 2026-10-04): practice sessions write nothing —
 				// no extraction, no graph, no coverage (v1: the session itself
 				// is the deliverable).
-				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && extractionEnabled(effective.graph)) {
+				// Teaching sessions only: practice outcomes and intake interviews
+				// are not lesson prose for the graph.
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "practice" && record.kind !== "intake" && extractionEnabled(effective.graph)) {
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
+					triggerExtraction({ chatStore: stores.chatStore, graphStore: sessionGraph }, extractionFor(sessionProjectId), chatId, effective.graph.extractionChunkTokens);
 				}
+				// THE MEMORY WORKER: teaching and practice sessions both feed the
+				// learner's memory; an intake writes it directly. Same dispatch
+				// gate as extraction (a turn that never reached a model taught
+				// nothing new).
+				if ((!requestCycle || requestCycle.dispatched) && record.kind !== "intake" && memoryAutoUpdateEnabled(effective.memory)) {
+					triggerMemoryUpdate(memoryWorker, chatId);
+				}
+				// THE SESSION TITLE: once a turn that reached a model settles
+				// without an abort, the first message gives way to a model title.
+				triggerSessionTitle(chatId, { dispatched: !requestCycle || requestCycle.dispatched, aborted: isAborted });
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
 				// persistTurn has landed the turn's messages, apply it against
@@ -943,9 +1037,14 @@ export async function handleChatInput(
 								fresh.compaction?.thresholdTokens,
 								catalogContextLimits().get(kickModelId),
 							),
-							systemPromptTokens: Math.ceil(composeInstructions(freshRecord.kind === "practice" ? "practice" : "teacher").length / 4),
+							systemPromptTokens: Math.ceil((composeInstructions(promptKindOf(freshRecord.kind)).length
+								+ (composeSessionContext(fresh.memory.enabled ? freshRecord.memorySnapshot?.text : undefined, projectContextOf(freshRecord))?.length ?? 0)) / 4),
 						};
 					}, chatId);
+				// KEEP-WARM (feedback plan §3): the session now waits for the
+				// learner — keep its last request's cached prompt alive. After the
+				// settle kick, which marks a compaction in flight synchronously.
+				armKeepWarm(chatId);
 			},
 		});
 		// The turn is now a live background object: register it so any view

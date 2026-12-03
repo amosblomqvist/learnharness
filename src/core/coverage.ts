@@ -22,7 +22,8 @@
 import { createHash } from "node:crypto";
 
 import type { CoverageEntry } from "./contracts/graph.ts";
-import { failedOutputCallIds, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { failedOutputCallIds, recapTextBlocks, userFacingTextOf, type LhMessage } from "./native-messages.ts";
+import { estimateTextTokens } from "./token-estimate.ts";
 
 export type { CoverageEntry };
 
@@ -33,16 +34,19 @@ export type { CoverageEntry };
  * line per learner-facing prose block; everything else (user messages,
  * tool results, markers) yields NOTHING and is invisible to coverage.
  * `mid` is the message id — part of the hash input, so the same prose in two messages
- * is two slots (per-message coverage).
+ * is two slots (per-message coverage). `recapIndexes` (this message’s entry of
+ * recapTextBlocks over the whole record) drops a folded recap: it renders as
+ * thinking, so the extractor never sees it.
  */
 export function messageViewLines(
 	message: LhMessage,
 	mid: string,
 	failedOutputCalls: ReadonlySet<string> = failedOutputCallIds([message]),
+	recapIndexes?: ReadonlySet<number>,
 ): string[] {
 	const lines: string[] = [];
 	if ((message as { role?: string }).role !== "assistant") return lines;
-	for (const text of userFacingTextOf((message as { content: unknown }).content, failedOutputCalls)) {
+	for (const text of userFacingTextOf((message as { content: unknown }).content, failedOutputCalls, recapIndexes)) {
 		lines.push(`TEACHER [${mid}] ${text.trim()}`);
 	}
 	return lines;
@@ -57,16 +61,21 @@ export function messageViewLines(
 export function teacherProseBlocks(messages: ReadonlyArray<LhMessage>): string[] {
 	const out: string[] = [];
 	const failedOutputCalls = failedOutputCallIds(messages);
+	const recap = recapTextBlocks(messages, failedOutputCalls);
 	for (const message of messages) {
 		if ((message as { role?: string }).role !== "assistant") continue;
-		for (const text of userFacingTextOf((message as { content: unknown }).content, failedOutputCalls)) out.push(text.trim());
+		for (const text of userFacingTextOf((message as { content: unknown }).content, failedOutputCalls, recap.get(message.id))) out.push(text.trim());
 	}
 	return out;
 }
 
-/** Tokens of a message's view — chars/4, ceil, the app-wide estimate. */
+/** Tokens of a message's view — the CJK-aware estimate memory uses
+ *  (src/core/token-estimate.ts; owner, 2026-12-01): a flat chars/4
+ *  undercounted Chinese prose about 2.5x, so Chinese sessions never reached
+ *  the chunk threshold. One number feeds the ring, the trigger and the
+ *  batcher. */
 export function viewTokens(lines: string[]): number {
-	return Math.ceil(lines.join("\n").length / 4);
+	return estimateTextTokens(lines.join("\n"));
 }
 
 /**
@@ -74,9 +83,9 @@ export function viewTokens(lines: string[]): number {
  * teacher prose, with the message id as the tag). Changes exactly when
  * the teacher prose of the message changes — nothing else can re-open it.
  */
-export function messageFingerprint(message: LhMessage, failedOutputCalls?: ReadonlySet<string>): string {
+export function messageFingerprint(message: LhMessage, failedOutputCalls?: ReadonlySet<string>, recapIndexes?: ReadonlySet<number>): string {
 	const h = createHash("sha256");
-	h.update(JSON.stringify([(message as { role?: string }).role, messageViewLines(message, message.id, failedOutputCalls)]));
+	h.update(JSON.stringify([(message as { role?: string }).role, messageViewLines(message, message.id, failedOutputCalls, recapIndexes)]));
 	return h.digest("hex");
 }
 
@@ -91,10 +100,11 @@ export interface CoverageSlot {
  *  and the coverage view — one derivation everywhere). */
 export function coverageSlots(messages: ReadonlyArray<LhMessage>): CoverageSlot[] {
 	const failedOutputCalls = failedOutputCallIds(messages);
+	const recap = recapTextBlocks(messages, failedOutputCalls);
 	return messages.map((message) => ({
 		message,
-		fp: messageFingerprint(message, failedOutputCalls),
-		tokens: viewTokens(messageViewLines(message, message.id, failedOutputCalls)),
+		fp: messageFingerprint(message, failedOutputCalls, recap.get(message.id)),
+		tokens: viewTokens(messageViewLines(message, message.id, failedOutputCalls, recap.get(message.id))),
 	}));
 }
 

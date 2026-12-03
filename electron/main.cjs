@@ -536,9 +536,27 @@ function installUpdateNow() {
 	autoUpdater?.quitAndInstall();
 }
 
+/** LOCAL FORK BUILD: packaging with `-c.extraMetadata.lhLocalBuild=true`
+ * stamps the bundled package.json. Such a build carries local changes that
+ * an official release would replace, so it runs no updater at all — the same
+ * surface as a dev build. Official builds carry no stamp. */
+function isLocalForkBuild() {
+	try {
+		const stamp = require("../package.json").lhLocalBuild;
+		return stamp === true || stamp === "true";
+	} catch {
+		return false;
+	}
+}
+
 function setupAutoUpdater() {
 	if (!app.isPackaged) {
 		log("auto-update: dev build — updater disabled");
+		reportUpdateStatus("disabled");
+		return;
+	}
+	if (isLocalForkBuild()) {
+		log("auto-update: local fork build — updater disabled");
 		reportUpdateStatus("disabled");
 		return;
 	}

@@ -18,7 +18,10 @@ installed plugins use the same host/APIs. No special Flashcards, Coding Question
 Drawing Pad domain logic belongs in host infrastructure.
 
 Backend learning APIs share native record interpretation and are read-only, not mandatory
-filesystem access control. Cross-file reads are not transactional. Native user-driven
+filesystem access control. Cross-file reads are not transactional. Graph reads are one
+project's: they take an optional project ID and default to the project the app currently
+shows (the default project's graph is `graph/`, any other's `projects/<id>/graph/`), while
+the session list covers every project and carries each session's project ID. Native user-driven
 source management in the knowledge picker is not a programmable graph-write API.
 
 ## Source map
@@ -133,7 +136,9 @@ See [action shortcuts](plugin-authoring.md#action-shortcuts) for the public cont
 Knowledge pickers capture opening origin. Page/surface origins use a main-pane view;
 modal/Settings origins use a full-viewport modal with the parent still painted/inert.
 Origin/widget lifetime and pending-load invalidation prevent stale graph loads from
-opening on a successor view. Existing user source organization stays host-owned.
+opening on a successor view. The picker shows the graph of the project its window shows
+and reports that project to the plugin; switching project closes it and drops its cached
+graph. Existing user source organization stays host-owned.
 
 Page-body surfaces capture one live boundary (targetless) or use an explicit opaque
 native target. Top bar/sidebar remain usable. Covered pages/surfaces remain mounted;

@@ -11,6 +11,8 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { PathInput } from "@/components/path-input";
 import type { PrepareThinkingSubmission } from "./plugin-submission-adapters";
+import { DraftImageStrip, useDraftImages } from "@/components/draft-images";
+import { imagesOf, type DraftImage } from "@/components/pasted-images";
 import { cn } from "@/lib/utils";
 
 /**
@@ -77,6 +79,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 	// the tail, never a stale closure.
 	const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
 	const editRevision = useRef(0);
+	// Images pasted into the native thinking field: sent with the thinking.
+	const images = useDraftImages();
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = () => thinkingRef.current;
@@ -101,11 +105,13 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 		if (compactionRunning || preparing) return;
 		const prepare = customInput?.prepare ?? onPrepareSubmission;
 		if (prepare) {
-			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput)) return;
+			if (customInput ? !customInput.ready : (!thinkingRef.current.trim() && !hasPendingInput && images.read().length === 0)) return;
 			let capturedRevision = editRevision.current;
+			let sentImages: readonly DraftImage[] = [];
 			prepare(() => { capturedRevision = editRevision.current; return customInput ? thinkingRef.current : thinkingRef.current.trim(); }, captured => {
 				if (editRevision.current === capturedRevision && (customInput ? thinkingRef.current : thinkingRef.current.trim()) === captured) { thinkingRef.current = ""; setThinking(""); }
-			});
+				images.removeSent(sentImages);
+			}, customInput ? undefined : () => { sentImages = images.read(); return imagesOf(sentImages); });
 			return;
 		}
 		const text = thinkingRef.current.trim();
@@ -162,10 +168,12 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					YOUR THINKING
+					Your thinking
 				</div>
+				{!customInput && <DraftImageStrip images={images.images} onRemove={images.remove} className="px-2.5 pt-1.5" />}
 				<PathInput
 					value={thinking}
+					onPasteImages={customInput ? undefined : images.add}
 					onValueChange={(value) => {
 						thinkingRef.current = value; editRevision.current++;
 						setThinking(value);
@@ -204,7 +212,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 					<Button
 						type="button"
 						data-testid="practice-send"
-						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput)) || compactionRunning || preparing}
+						data-lh-primary=""
+						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && images.images.length === 0)) || compactionRunning || preparing}
 						onClick={() => submit()}
 						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>

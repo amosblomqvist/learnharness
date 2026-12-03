@@ -1,6 +1,6 @@
 /**
  * GraphStore — the fs JSONL adapter: the append-only ledgers at
- * config.LEDGER_FILES (contracts.ts "v1 emission").
+ * config.ts graphPaths(projectId).ledgers (contracts.ts "v1 emission").
  *   nodes.jsonl     GraphNode        — one line per node write: the FIRST
  *                                      line for an id defines it; a later
  *                                      line with a REPEATED id is a
@@ -20,12 +20,16 @@
  * build is deleted once, here, at adapter load (same doctrine as the
  * events-ledger purge below).
  *
- * Plus config.SOURCES_FILE (sources.json): the imported-notes bookkeeping
- * (NOT a ledger) — one JSON map, src-id → NotesSource, read-modify-write
- * like a chat file. The format-agnostic front door (2026-09-13).
+ * Plus sources.json (graphPaths(projectId).sources): the imported-notes
+ * bookkeeping (NOT a ledger) — one JSON map, src-id → NotesSource,
+ * read-modify-write like a chat file. The format-agnostic front door
+ * (2026-09-13).
  *
- * Implements core/ports.ts GraphStore. data/graph/* is exclusively this
- * adapter's. Reads are strict against the contracts.ts shapes (the 2026-09-02
+ * Implements core/ports.ts GraphStore. One instance per project graph
+ * directory (createGraphStore over config.ts graphPaths — data/graph for the
+ * default project, data/projects/<id>/graph for the others); every file in
+ * those directories is exclusively this adapter's. Reads are strict against
+ * the contracts.ts shapes (the 2026-09-02
  * graph redesign): corrupt lines are skipped, never guessed at — the ledgers
  * are the source of truth and everything else is derived (core/graph.ts,
  * which takes this port as a parameter). Same idioms as src/store/chats.ts:
@@ -34,7 +38,8 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
+import { graphPaths, type GraphPaths } from "../../config.ts";
+import { DEFAULT_PROJECT_ID } from "../core/contracts/projects.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import type {
@@ -51,9 +56,9 @@ import type { GraphStore } from "../core/ports.ts";
 
 // ─── JSONL primitives ────────────────────────────────────────────────────────
 
-function appendLine<T>(file: string, record: T): void {
+function appendLine<T>(file: string, record: T, formatFile: string): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
-	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	ensureGraphFormat(formatFile); // the lazy format stamp (graph-format.ts)
 	fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf-8");
 }
 
@@ -85,8 +90,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 const isString = (v: unknown): v is string => typeof v === "string";
 
 /** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
-function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
-	assertGraphFormat(); // honest refusal on a newer-stamped data dir
+function readValid<T>(file: string, isValid: (v: unknown) => v is T, formatFile: string): T[] {
+	assertGraphFormat(formatFile); // honest refusal on a newer-stamped data dir
 	return readRawLines(file).filter(isValid);
 }
 
@@ -129,119 +134,125 @@ const isCoverageEntry = (v: unknown): v is CoverageEntry =>
 
 // ─── the port implementation ────────────────────────────────────────────────
 
-export const graphStore: GraphStore = {
-	appendNode(node: GraphNode): void {
-		appendLine(LEDGER_FILES.nodes, node);
-	},
-	/** Raw node lines in append order. A node id may appear on more than
-	 *  one line (a later session's LINK-append: phrasings + provenance); the
-	 *  derivation (core/graph.ts getGraph) merges lines by id. */
-	readNodes(): GraphNode[] {
-		return readValid(LEDGER_FILES.nodes, isGraphNode);
-	},
+/** The adapter over one project's graph directory. Stateless: every call
+ *  reads or writes the files fresh, so two instances over the same paths
+ *  behave as one. */
+export function createGraphStore(paths: GraphPaths): GraphStore {
+	const { ledgers, format } = paths;
+	return {
+		appendNode(node: GraphNode): void {
+			appendLine(ledgers.nodes, node, format);
+		},
+		/** Raw node lines in append order. A node id may appear on more than
+		 *  one line (a later session's LINK-append: phrasings + provenance); the
+		 *  derivation (core/graph.ts getGraph) merges lines by id. */
+		readNodes(): GraphNode[] {
+			return readValid(ledgers.nodes, isGraphNode, format);
+		},
 
-	/** Append one chain ASSERTION; readers merge lines by (premises,
-	 *  conclusion). */
-	appendChain(assertion: GraphChain): void {
-		appendLine(LEDGER_FILES.chains, assertion);
-	},
-	readChains(): GraphChain[] {
-		return readValid(LEDGER_FILES.chains, isGraphChain);
-	},
+		/** Append one chain ASSERTION; readers merge lines by (premises,
+		 *  conclusion). */
+		appendChain(assertion: GraphChain): void {
+			appendLine(ledgers.chains, assertion, format);
+		},
+		readChains(): GraphChain[] {
+			return readValid(ledgers.chains, isGraphChain, format);
+		},
 
-	appendCheckpoint(checkpoint: SessionCheckpoint): void {
-		appendLine(LEDGER_FILES.sessions, checkpoint);
-	},
-	readCheckpoints(): SessionCheckpoint[] {
-		return readValid(LEDGER_FILES.sessions, isCheckpoint);
-	},
+		appendCheckpoint(checkpoint: SessionCheckpoint): void {
+			appendLine(ledgers.sessions, checkpoint, format);
+		},
+		readCheckpoints(): SessionCheckpoint[] {
+			return readValid(ledgers.sessions, isCheckpoint, format);
+		},
 
-	appendCoverage(entry: CoverageEntry): void {
-		appendLine(LEDGER_FILES.coverage, entry);
-	},
-	readCoverage(): CoverageEntry[] {
-		return readValid(LEDGER_FILES.coverage, isCoverageEntry);
-	},
+		appendCoverage(entry: CoverageEntry): void {
+			appendLine(ledgers.coverage, entry, format);
+		},
+		readCoverage(): CoverageEntry[] {
+			return readValid(ledgers.coverage, isCoverageEntry, format);
+		},
 
-	// ── imported-notes bookkeeping (config.SOURCES_FILE — a JSON map) ──
+		// ── imported-notes bookkeeping (sources.json — a JSON map) ──
 
-	/** Upsert: keeps the existing record's usage log when re-importing. */
-	upsertSource(source: NotesSource): void {
-		const all = readSourceMap();
-		const prev = all[source.id];
-		all[source.id] = prev ? { ...source, extractions: prev.extractions } : source;
-		writeSourceMap(all);
-	},
-	readSources(): NotesSource[] {
-		return Object.values(readSourceMap());
-	},
-	deleteSources(ids: ReadonlySet<string>): number {
-		if (ids.size === 0) return 0;
-		const all = readSourceMap();
-		let removed = 0;
-		for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
-		if (removed === 0) return 0;
-		writeFileAtomicSync(SOURCES_FILE, JSON.stringify(all, null, "\t"));
-		removeLeftoverTemps(SOURCES_FILE); // crash leftovers would still hold the deleted sources
-		return removed;
-	},
-	/** Idempotent per startedAt — same discipline as chats.appendExtractionUsage. */
-	appendSourceUsage(id: string, entry: ExtractionRunUsage): void {
-		const all = readSourceMap();
-		const source = all[id];
-		if (!source) return; // no such source — nothing to bill against
-		source.extractions = source.extractions?.some((r) => r.startedAt === entry.startedAt)
-			? source.extractions
-			: [...(source.extractions ?? []), entry];
-		writeSourceMap(all);
-	},
+		/** Upsert: keeps the existing record's usage log when re-importing. */
+		upsertSource(source: NotesSource): void {
+			const all = readSourceMap(paths);
+			const prev = all[source.id];
+			all[source.id] = prev ? { ...source, extractions: prev.extractions } : source;
+			writeSourceMap(paths, all);
+		},
+		readSources(): NotesSource[] {
+			return Object.values(readSourceMap(paths));
+		},
+		deleteSources(ids: ReadonlySet<string>): number {
+			if (ids.size === 0) return 0;
+			const all = readSourceMap(paths);
+			let removed = 0;
+			for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
+			if (removed === 0) return 0;
+			writeFileAtomicSync(paths.sources, JSON.stringify(all, null, "\t"));
+			removeLeftoverTemps(paths.sources); // crash leftovers would still hold the deleted sources
+			return removed;
+		},
+		/** Idempotent per startedAt — same discipline as chats.appendExtractionUsage. */
+		appendSourceUsage(id: string, entry: ExtractionRunUsage): void {
+			const all = readSourceMap(paths);
+			const source = all[id];
+			if (!source) return; // no such source — nothing to bill against
+			source.extractions = source.extractions?.some((r) => r.startedAt === entry.startedAt)
+				? source.extractions
+				: [...(source.extractions ?? []), entry];
+			writeSourceMap(paths, all);
+		},
 
-	// ── the layout ledger (config.POSITIONS_FILE — a JSON map) ──
-	readPositions(): Record<string, Position> {
-		return readPositionMap();
-	},
-	writePositions(positions: Record<string, Position>): void {
-		writePositionMap(positions);
-	},
+		// ── the layout ledger (positions.json — a JSON map) ──
+		readPositions(): Record<string, Position> {
+			return readPositionMap(paths.positions);
+		},
+		writePositions(positions: Record<string, Position>): void {
+			writePositionMap(paths.positions, positions);
+		},
 
-	/** THE DESTRUCTIVE SEAM (wave 6 session deletion): atomic full-content
-	 *  replacement per provided ledger (atomic-write.ts: crashes mid-write
-	 *  leave the original ledger and orphan .tmp-* files, never torn
-	 *  ledger). Empty arrays write an empty file — a purged ledger reads
-	 *  as "nothing yet", same as never-emitted. */
-	rewriteLedgers(next: {
-		nodes?: GraphNode[];
-		chains?: GraphChain[];
-		coverage?: CoverageEntry[];
-		checkpoints?: SessionCheckpoint[];
-	}): void {
-		const files = {
-			nodes: LEDGER_FILES.nodes,
-			chains: LEDGER_FILES.chains,
-			coverage: LEDGER_FILES.coverage,
-			checkpoints: LEDGER_FILES.sessions,
-		} as const;
-		for (const [key, records] of Object.entries(next) as [keyof typeof files, unknown[]][]) {
-			const file = files[key];
-			fs.mkdirSync(path.dirname(file), { recursive: true });
-			// JSONL: one record per line, trailing newline — the reader
-			// must see exactly what appendLine would have written.
-			const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length > 0 ? "\n" : "");
-			writeFileAtomicSync(file, body);
-			removeLeftoverTemps(file); // crash leftovers would still hold the purged records
-		}
-	},
-};
+		/** THE DESTRUCTIVE SEAM (wave 6 session deletion): atomic full-content
+		 *  replacement per provided ledger (atomic-write.ts: crashes mid-write
+		 *  leave the original ledger and orphan .tmp-* files, never torn
+		 *  ledger). Empty arrays write an empty file — a purged ledger reads
+		 *  as "nothing yet", same as never-emitted. */
+		rewriteLedgers(next: {
+			nodes?: GraphNode[];
+			chains?: GraphChain[];
+			coverage?: CoverageEntry[];
+			checkpoints?: SessionCheckpoint[];
+		}): void {
+			const files = {
+				nodes: ledgers.nodes,
+				chains: ledgers.chains,
+				coverage: ledgers.coverage,
+				checkpoints: ledgers.sessions,
+			} as const;
+			for (const [key, records] of Object.entries(next) as [keyof typeof files, unknown[]][]) {
+				const file = files[key];
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				// JSONL: one record per line, trailing newline — the reader
+				// must see exactly what appendLine would have written.
+				const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length > 0 ? "\n" : "");
+				writeFileAtomicSync(file, body);
+				removeLeftoverTemps(file); // crash leftovers would still hold the purged records
+			}
+		},
+	};
+}
 
 /** positions.json — { positions, updatedAt }. Read-modify-write, NOT
  *  append-only: the settle is a full-graph computation, so it replaces the
  *  whole map. The updatedAt stamp exists for future live-physics conflict
  *  handling (a browser commit must be able to detect "the graph changed
  *  underneath me"); reads just return the map. */
-function readPositionMap(): Record<string, Position> {
+function readPositionMap(file: string): Record<string, Position> {
 	let raw: string;
 	try {
-		raw = fs.readFileSync(POSITIONS_FILE, "utf-8");
+		raw = fs.readFileSync(file, "utf-8");
 	} catch {
 		return {}; // no ledger yet — nothing has ever settled
 	}
@@ -258,9 +269,9 @@ function readPositionMap(): Record<string, Position> {
 	}
 }
 
-function writePositionMap(positions: Record<string, Position>): void {
-	fs.mkdirSync(path.dirname(POSITIONS_FILE), { recursive: true });
-	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
+function writePositionMap(file: string, positions: Record<string, Position>): void {
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	writeFileAtomicSync(file, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
 }
 
 const isPosition = (v: unknown): v is Position =>
@@ -268,11 +279,11 @@ const isPosition = (v: unknown): v is Position =>
 
 /** sources.json — { id: NotesSource }. Read-modify-write, NOT append-only:
  *  the usage log lives inside the record (like a chat's JSON file). */
-function readSourceMap(): Record<string, NotesSource> {
-	assertGraphFormat(); // honest refusal on a newer-stamped data dir
+function readSourceMap(paths: GraphPaths): Record<string, NotesSource> {
+	assertGraphFormat(paths.format); // honest refusal on a newer-stamped data dir
 	let raw: string;
 	try {
-		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
+		raw = fs.readFileSync(paths.sources, "utf-8");
 	} catch {
 		return {};
 	}
@@ -289,17 +300,18 @@ function readSourceMap(): Record<string, NotesSource> {
 	}
 }
 
-function writeSourceMap(map: Record<string, NotesSource>): void {
-	fs.mkdirSync(path.dirname(SOURCES_FILE), { recursive: true });
-	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
-	writeFileAtomicSync(SOURCES_FILE, JSON.stringify(map, null, "\t"), { allowInPlaceFallback: true });
+function writeSourceMap(paths: GraphPaths, map: Record<string, NotesSource>): void {
+	fs.mkdirSync(path.dirname(paths.sources), { recursive: true });
+	ensureGraphFormat(paths.format); // the lazy format stamp (graph-format.ts)
+	writeFileAtomicSync(paths.sources, JSON.stringify(map, null, "\t"), { allowInPlaceFallback: true });
 }
 
 // ─── one-way purges at adapter load: dead ledgers are exactly the confusion
 // the cleanup removes (owner doctrine — nothing reads them, nothing writes
-// them, a stale file lying around is a lie). ────────────────────────────────
+// them, a stale file lying around is a lie). Only the default project's
+// directory can hold them: every other project's graph postdates them. ──────
 {
-	const graphDir = path.dirname(LEDGER_FILES.nodes);
+	const graphDir = graphPaths(DEFAULT_PROJECT_ID).dir;
 	for (const legacy of ["edges.jsonl", "events.jsonl"]) {
 		// Runtime user records are not assets for instrumentation's build trace.
 		const file = path.join(/* turbopackIgnore: true */ graphDir, legacy);

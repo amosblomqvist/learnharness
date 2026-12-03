@@ -444,6 +444,23 @@ describe("append-only main-request delivery", () => {
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages.slice(2, 5).map((message) => message.role), ["assistant", "toolResult", "toolResult"]);
 	});
 
+	it("delivers pending helper exchanges on a question-aside turn, after the paused results and never between the call and its results", async () => {
+		const f = fixture();
+		const thread: SideChatThread = { id: "side_explanation", anchor: f.anchor, open: true, createdAt: at, messages: [
+			{ id: "q", role: "user", text: "A clarification while the check was open", at },
+			{ id: "a", role: "assistant", text: "The helper's reply", at },
+		] };
+		chatStore.updateSideChats(f.chatId, () => [thread]);
+		const asked = await mainInput(f.chatId, { type: "question-aside", toolCallId: "check", text: "Why is this ambiguous?", working: "maybe B" }, f.service);
+		assert.equal(asked.response.status, 200);
+		assert.match(JSON.stringify(asked.contexts), /A clarification while the check was open/, "the aside turn carries the helper exchange");
+		const roles = chatStore.getChat(f.chatId)!.messages.map((message) => message.role === "custom" ? `custom:${(message as { customType?: string }).customType}` : message.role);
+		assert.deepEqual(roles.slice(0, 5), ["user", "assistant", "assistant", "toolResult", "user"], "the result sits right after its call, then his message");
+		assert.equal(roles.slice(5).filter((role) => role === "custom:side-question").length > 0, true, "the exchange follows them");
+		assert.equal(roles.at(-1), "assistant");
+		assert.deepEqual(sideConversationEntries(chatStore.getChat(f.chatId)!), [], "delivered once");
+	});
+
 	it("captures updates arriving after HTTP write-ahead on the first native model call, without an extra call", async () => {
 		const f = fixture();
 		const thread: SideChatThread = { id: "side_explanation", anchor: f.anchor, open: true, createdAt: at,

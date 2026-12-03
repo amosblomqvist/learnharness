@@ -1500,8 +1500,9 @@ export interface PluginLearningData {
     readonly directory: string;
     listSessions(): ChatListItem[];
     getSession(id: string): ChatRecord | null;
-    graph(): GraphSnapshot;
-    readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
+    currentProjectId(): string;
+    graph(projectId?: string): GraphSnapshot;
+    readGraphFile<K extends keyof PluginGraphFileData>(name: K, projectId?: string): PluginGraphFileData[K];
 }
 ```
 
@@ -1512,6 +1513,7 @@ export interface PluginLearningData {
 - [directory](#pluginlearningdata-directory)
 - [listSessions](#pluginlearningdata-listsessions)
 - [getSession](#pluginlearningdata-getsession)
+- [currentProjectId](#pluginlearningdata-currentprojectid)
 - [graph](#pluginlearningdata-graph)
 - [readGraphFile](#pluginlearningdata-readgraphfile)
 
@@ -1526,6 +1528,7 @@ readonly directory: string;
 ### PluginLearningData listSessions
 
 List saved session summaries with current busy/compacting flags; no model work.
+Every project's sessions are listed; each item carries its projectId.
 
 ```ts
 listSessions(): ChatListItem[];
@@ -1548,29 +1551,49 @@ getSession(id: string): ChatRecord | null;
 
 **Returns:** `ChatRecord \| null`.
 
-### PluginLearningData graph
+### PluginLearningData currentProjectId
 
-Read the current graph projection and raw records, without a second query
-language. This is not a complete learner-response transcript.
+The id of the project the app currently shows, read fresh on every call.
+A plugin that keeps data per project stamps and filters with it; the
+"projects-changed" event says when it may have changed.
 
 ```ts
-graph(): GraphSnapshot;
+currentProjectId(): string;
 ```
+
+**Returns:** `string`.
+
+### PluginLearningData graph
+
+Read one project's graph projection and raw records, without a second query
+language. projectId defaults to the project the app currently shows; an
+unknown project throws. This is not a complete learner-response transcript.
+
+```ts
+graph(projectId?: string): GraphSnapshot;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `projectId?` | `string` |
 
 **Returns:** `GraphSnapshot`.
 
 ### PluginLearningData readGraphFile
 
-Read graph ledger/metadata JSON using the host's current file interpretation.
-Host validation/version guards apply; unknown file names throw.
+Read one project's graph ledger/metadata JSON using the host's current file
+interpretation. projectId defaults to the current project; an unknown project
+throws. Render settings are shared by every project. Host validation/version
+guards apply; unknown file names throw.
 
 ```ts
-readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
+readGraphFile<K extends keyof PluginGraphFileData>(name: K, projectId?: string): PluginGraphFileData[K];
 ```
 
 | Parameter | Type |
 | --- | --- |
 | `name` | `K` |
+| `projectId?` | `string` |
 
 **Returns:** `PluginGraphFileData[K]`.
 

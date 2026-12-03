@@ -5,6 +5,9 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { DraftImageStrip } from "@/components/draft-images";
+import type { DraftImage } from "@/components/pasted-images";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
@@ -61,6 +64,9 @@ export function ChatSessionComposer({
 	nextProblem,
 	onNext,
 	pendingInput = false,
+	images,
+	onPasteImages,
+	onRemoveImage,
 }: {
 	busy: boolean;
 	value: string;
@@ -77,10 +83,14 @@ export function ChatSessionComposer({
 	nextProblem?: boolean;
 	onNext?: () => void;
 	pendingInput?: boolean;
+	/** Pasted images waiting to be sent with the message (the page owns them). */
+	images?: readonly DraftImage[];
+	onPasteImages?: (images: ImageContent[]) => void;
+	onRemoveImage?: (id: string) => void;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput);
+	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput || (images?.length ?? 0) > 0);
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
@@ -100,6 +110,9 @@ export function ChatSessionComposer({
 			placeholder={placeholder}
 			nextProblem={nextProblem}
 			onNext={onNext}
+			images={images}
+			onPasteImages={onPasteImages}
+			onRemoveImage={onRemoveImage}
 		/>
 	);
 }
@@ -119,6 +132,9 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	images,
+	onPasteImages,
+	onRemoveImage,
 }: {
 	busy: boolean;
 	value: string;
@@ -147,6 +163,11 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	/** Pasted images shown above the text; with a paste handler the field
+	 *  takes pathless images (screenshots). Absent: no images here. */
+	images?: readonly DraftImage[];
+	onPasteImages?: (images: ImageContent[]) => void;
+	onRemoveImage?: (id: string) => void;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const act = () => {
@@ -160,18 +181,21 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
-			className="flex items-end gap-1.5 p-1.5"
+			className="p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
+			{images && onRemoveImage && <DraftImageStrip images={images} onRemove={onRemoveImage} className="px-1 pt-0.5 pb-1.5" />}
+			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
 				value={value}
 				onValueChange={onChange}
 				defaultDropTarget={defaultDropTarget}
 				fileInsertion={fileInsertion}
+				onPasteImages={onPasteImages}
 				onKeyDown={(e) => {
 					if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
 					// Esc ends dictation before anything else Esc might someday mean
@@ -226,6 +250,7 @@ export function Composer({
 					<button
 						type="submit"
 						aria-label={busy && !canSend ? "Stop" : "Send"}
+						data-lh-primary={busy && !canSend ? undefined : ""}
 						disabled={!busy && !canSend}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
@@ -237,6 +262,7 @@ export function Composer({
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
+			</div>
 		</form>
 	);
 }

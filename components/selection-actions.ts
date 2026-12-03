@@ -92,7 +92,9 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 		if (shown || timer !== undefined) dismiss("interaction");
 		pointerDown = true;
 		const target = event.target as Element | null;
-		gesture = event.button === 0 && !event.defaultPrevented && element.contains(target) && !target?.closest("button, [role=button]");
+		gesture = event.button === 0 && !event.defaultPrevented && element.contains(target)
+			// A question option is a button, but its label is a marked text source: a drag starting there is a selection gesture.
+			&& (!target?.closest("button, [role=button]") || !!target?.closest("[data-question-source]"));
 	};
 	const mouseUp = (event: MouseEvent) => {
 		pointerDown = false;

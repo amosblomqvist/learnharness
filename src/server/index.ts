@@ -10,6 +10,11 @@ export * from "./chats.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
+// Projects: the registry service and request resolution, moving a session.
+// The per-project graph resolvers (graphStoreFor, sourceOrganizationStoreFor)
+// come with ./stores.ts, extractionFor with ./chat-handler.ts.
+export * from "./projects.ts";
+export * from "./project-move.ts";
 export { NotesImportError } from "../agent/subagents/extraction.ts";
 export { convertPdf } from "../agent/subagents/pdf-ops.ts";
 export { joinPages } from "../agent/subagents/pdf-markdown.ts";
@@ -49,6 +54,10 @@ export * from "./turn-liveness.ts";
 export * from "./turn-runs.ts";
 export * from "./dismissal-park.ts";
 export * from "./compaction.ts";
+// Personal memory: the Settings view, the learner's edits and the manager.
+export * from "./memory.ts";
+export { triggerSessionTitle, regenerateSessionTitle } from "./session-title.ts";
+export { questionAssist, createQuestionAssistService, type QuestionAssistService, type QuestionAssistDeps } from "./question-assist.ts";
 export { sideChats, createSideChatService, type SideChatService, type SideChatDeps, type SideStreamEvent } from "./side-chat.ts";
 export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from "./pi/ui-stream.ts";
 export * from "./observability.ts";
@@ -61,7 +70,7 @@ export { initializePlugins, getPluginHost, getPluginAgentContributions, getPlugi
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
-export { claudeCodeInstallationResponse } from "./claude-code.ts";
+export { claudeCodeAuthResponse, claudeCodeInstallationResponse } from "./claude-code.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

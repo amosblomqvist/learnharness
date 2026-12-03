@@ -17,8 +17,10 @@ function catalogModel(id: string) {
 	return piModels().getModel(id.slice(0, colon), id.slice(colon + 1));
 }
 
+/** One call at its own model's rates: `call.model` when a server-side fallback served or declined it,
+ *  else the turn's `modelId`. */
 export function callCost(call: Partial<CallUsage>, modelId: string): number | null {
-	const model = catalogModel(modelId);
+	const model = catalogModel(call.model ?? modelId);
 	if (!model || call.inputTokens === undefined || call.outputTokens === undefined) return null;
 	const input = call.inputTokens;
 	const output = call.outputTokens;

@@ -178,6 +178,8 @@ Place the diagram environment directly inside `document`, without an outer
 `\[...\]`, `$$...$$`, or `equation` wrapper. TikZ node labels can use `$...$`;
 `tikzcd` cells already use math mode. The bundled PGFPlots version is **1.16**:
 use `\pgfplotsset{compat=1.16}`, not `compat=1.18` or a newer version.
+The engine has no CJK fonts: labels inside a diagram use ASCII text and LaTeX math
+only, and Chinese captions or explanations go in the prose outside the block.
 These requirements are also included in the prober/teacher/practice system
 instructions when technical diagrams are enabled. Upstream also includes supporting
 math/array/3D/chemfig packages, but those are not additional advertised families.
@@ -194,6 +196,19 @@ authored packages preserves explicit package options. Class/style options are
 not applied; they do not select an alternative document class. Comments, grouped
 commands and document content are not stripped. Token-changing TeX primitives
 are not expanded or guessed at. Other packages/libraries still need declarations.
+When the literal preamble loads `circuitikz`, the copy sets symbol fonts right
+after the declaration that loads it (after any package options, package list or
+release date, on that same line): every amplifier (`op amp`, `fd op amp`,
+`en amp`, `gm amp`, `inst amp`, `fd inst amp`, `inst amp ra`) gets
+`\normalsize` and the electrolytic capacitor's `+` (`eC`, `ecapacitor`, `elko`)
+gets `\scriptsize`. circuitikz 1.0's bold math defaults
+(`\fontsize{10}{12}\selectfont\boldmath`, `\fontsize{6}{7}\selectfont\boldmath`)
+need 5 pt bold math fonts the engine does not ship; the regular 7 pt `+` stays
+close to the bold 6 pt one. Fonts the author sets later in the preamble or inside
+the diagram still apply, and a preamble with `\def`, `\let` or other
+token-changing primitives after that declaration is covered too. The
+ohmmeter's bold `\Omega` has no font key, so it still stops with the engine's
+missing-font error.
 
 The original code block, saved chat history and model instructions are unchanged.
 There is no model repair request or retry loop. Genuine compilation failures show
@@ -201,6 +216,14 @@ a bounded plain-text TeX diagnostic and, when available, the corresponding origi
 source line beside the host's readable-source fallback. Full TeX transcripts and
 source dumps are not written to persistent logs. Diagnostic messages are limited
 to **2 KiB UTF-8**; normal Worker deadlines and output checks still apply.
+Chinese, Japanese or Korean text in a diagram (ideographs, kana, Hangul, CJK
+punctuation, full-width or half-width forms, circled, parenthesized or squared
+kana and Hangul, or CJK compatibility symbols such as `㎡`) reports "Chinese,
+Japanese and Korean characters are not supported inside diagrams — keep labels in
+ASCII/LaTeX and put that text outside the block." with its source line, instead
+of the package's byte-level `inputenc` error. A font the bundle lacks stops TeX
+at once with its own "not loadable" error rather than running into the Worker
+deadline.
 
 ## Lifetimes, limits and safety
 

@@ -242,7 +242,7 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(out.agent?.tools, { quiz: false, demo: true });
 	});
 
-	it("BACKGROUND_MODEL_ROLES matches the six override roles (practice trio deleted 2026-10-04, sideQuestion added)", () => {
+	it("BACKGROUND_MODEL_ROLES matches the override roles (practice trio deleted 2026-10-04, sideQuestion and the memory pair added)", () => {
 		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
 			"researcher",
 			"demoBuilder",
@@ -250,6 +250,30 @@ describe("sanitizeUserSettings", () => {
 			"extractor",
 			"auditor",
 			"sideQuestion",
+			"memoryManager",
+			"memoryWorker",
 		]);
+	});
+});
+
+describe("modelShortlist (the model menu's ticked models)", () => {
+	it("keeps well-formed {provider, id} entries in order and drops duplicates and junk", () => {
+		const out = sanitizeUserSettings({ modelShortlist: { models: [
+			{ provider: "p1", id: "a:b" },
+			{ provider: "p1", id: "a:b" },
+			{ provider: "p1:a", id: "b" },
+			{ provider: "", id: "x" },
+			{ provider: "p2" },
+			"p1:c",
+			null,
+		] } });
+		assert.deepEqual(out?.modelShortlist, { models: [{ provider: "p1", id: "a:b" }, { provider: "p1:a", id: "b" }] });
+	});
+
+	it("an empty or malformed section means nothing ticked, never raw junk", () => {
+		assert.deepEqual(sanitizeUserSettings({ modelShortlist: { models: [] } })?.modelShortlist, {});
+		assert.deepEqual(sanitizeUserSettings({ modelShortlist: { models: "p1:a" } })?.modelShortlist, {});
+		assert.deepEqual(sanitizeUserSettings({ modelShortlist: "{" })?.modelShortlist, {});
+		assert.equal(sanitizeUserSettings({})?.modelShortlist, undefined);
 	});
 });

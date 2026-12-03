@@ -1,7 +1,8 @@
 /**
  * Live app notifications for turn, job, record and availability changes.
  * Consumers fetch authoritative state after a notification and refetch on
- * reconnect; notifications are not a durable replay log. The plugin-message
+ * reconnect (chat-title-changed also carries the new title); notifications
+ * are not a durable replay log. The plugin-message
  * channel additionally carries plugin-scoped JSON data, with the same
  * live-only delivery limitation.
  */
@@ -21,6 +22,10 @@ export interface ServerEvents {
 	"activity-changed": Record<string, never>;
 	/** The session list changed (create, delete, title). */
 	"chats-changed": Record<string, never>;
+	/** The title model replaced a session's title. Unlike the other
+	 *  notifications this one carries the new title, so open views patch it in
+	 *  place without a fetch. A rename by hand does not use it. */
+	"chat-title-changed": { chatId: string; title: string };
 	/** Source inventory, display names, or organizational folders changed. */
 	"sources-changed": Record<string, never>;
 	/** Web subscription state changed. No account or credential data on the bus. */
@@ -36,6 +41,18 @@ export interface ServerEvents {
 	/** A side conversation changed. Notify-then-fetch: open views refetch
 	 *  GET /api/chats/:id/side-chats. Closing never deletes it. */
 	"side-chats-changed": { chatId: string };
+	/** A question-helper entry (hint, grade) was saved. Open views refetch
+	 *  GET /api/chats/:id/question-assist. */
+	"question-assist-changed": { chatId: string };
+	/** A question's resolved attachments changed (snapshot saved, crop
+	 *  finished). Open views refetch GET /api/chats/:id/question-attachments. */
+	"question-attachments-changed": { chatId: string };
+	/** Personal memory changed (any writer). Refetch GET /api/memory. */
+	"memory-changed": Record<string, never>;
+	/** The project registry changed (a project created, renamed, its
+	 *  instructions edited or deleted, or the current project switched).
+	 *  Refetch GET /api/projects. */
+	"projects-changed": Record<string, never>;
 	/** Plugin availability/lifecycle changed; refetch installed packages. */
 	"plugins-changed": Record<string, never>;
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
@@ -53,11 +70,16 @@ export const SERVER_EVENT_TYPES = [
 	"jobs-changed",
 	"activity-changed",
 	"chats-changed",
+	"chat-title-changed",
 	"sources-changed",
 	"subscriptions-changed",
 	"record-changed",
 	"compaction-changed",
 	"side-chats-changed",
+	"question-assist-changed",
+	"question-attachments-changed",
+	"memory-changed",
+	"projects-changed",
 	"plugins-changed",
 	"plugin-message",
 ] as const satisfies readonly ServerEventType[];

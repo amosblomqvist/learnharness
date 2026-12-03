@@ -21,7 +21,9 @@ declare const BACKGROUND_MODEL_ROLES: readonly [
     "visualMaker",
     "extractor",
     "auditor",
-    "sideQuestion"
+    "sideQuestion",
+    "memoryManager",
+    "memoryWorker"
 ];
 ```
 
@@ -58,6 +60,7 @@ A thinking level alone does not select an implicit fallback model.
 ```ts
 export interface ModelSlot {
     cacheRetention?: CacheRetention;
+    keepWarm?: boolean;
     model?: {
         provider: string;
         id: string;
@@ -69,6 +72,7 @@ export interface ModelSlot {
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [cacheRetention](#modelslot-cacheretention)
+- [keepWarm](#modelslot-keepwarm)
 - [model](#modelslot-model)
 - [model.provider](#modelslot-modelprovider)
 - [model.id](#modelslot-modelid)
@@ -80,6 +84,19 @@ Native Pi preference. Absent leaves Pi/environment behavior unchanged.
 
 ```ts
 cacheRetention?: CacheRetention;
+```
+
+### ModelSlot keepWarm
+
+Strong slot only: keep a waiting session's cached prompt warm. While a
+session waits for the learner, its last conversation request is replayed
+with a one-token output cap about every 4.5 minutes, for up to 30 minutes
+after the turn, so the provider's cache entry does not expire. Each ping
+is billed as a cache read. Applies to Anthropic API-key models only.
+Absent means on; `false` turns it off. Ignored on the other slots.
+
+```ts
+keepWarm?: boolean;
 ```
 
 ### ModelSlot model

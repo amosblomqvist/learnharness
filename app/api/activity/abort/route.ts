@@ -15,9 +15,13 @@
  * abort" — the caller refetches), aborted -> 200 (partial persists via
  * the usual settle path, every subscriber closes cleanly).
  * Extraction abort is idempotent by design (aborting with nothing in
- * flight is success — the blob is gone either way) -> 200.
+ * flight is success — the blob is gone either way) -> 200. An extraction
+ * abort may name the run's project ({..., projectId}, the feed row's):
+ * then only that project's run of the source stops — the same notes path
+ * can be importing into two projects. Without it, every project's.
  */
 import { abortExtraction, abortJob, abortPluginWorkerActivity, abortTurn } from "@/src/server";
+import { isProjectId } from "@/src/core";
 
 export async function POST(req: Request) {
 	let body: unknown;
@@ -26,12 +30,15 @@ export async function POST(req: Request) {
 	} catch {
 		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	}
-	const { kind, id } = (body ?? {}) as { kind?: string; id?: string };
+	const { kind, id, projectId } = (body ?? {}) as { kind?: string; id?: string; projectId?: unknown };
 	if ((kind !== "job" && kind !== "plugin-worker" && kind !== "extraction" && kind !== "turn") || typeof id !== "string" || id === "") {
 		return Response.json({ error: 'Body must be {kind: "job"|"plugin-worker"|"extraction"|"turn", id: string}' }, { status: 400 });
 	}
 	if (!/^[A-Za-z0-9:_-]+$/.test(id)) {
 		return Response.json({ error: "Invalid id" }, { status: 400 });
+	}
+	if (projectId !== undefined && !isProjectId(projectId)) {
+		return Response.json({ error: "Invalid projectId" }, { status: 400 });
 	}
 
 	if (kind === "job") {
@@ -53,6 +60,6 @@ export async function POST(req: Request) {
 	}
 	// kind === "extraction": true cancellation; idempotent (nothing in
 	// flight is success — same dock outcome)
-	abortExtraction(id);
+	abortExtraction(id, projectId);
 	return Response.json({ ok: true });
 }

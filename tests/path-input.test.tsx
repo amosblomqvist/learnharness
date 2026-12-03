@@ -11,6 +11,7 @@ import {
 } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
 import { serializeCitation } from "../src/core/citations.ts";
+import { ATTACHMENT_NOTICE_EVENT, PASTE_NOTICE, bytesToBase64, classifyPastedFiles, draftImage, fileToImageContent, imagesOf, sniffInlineImageType } from "../components/pasted-images.ts";
 
 function editor() {
 	const { document } = parseHTML("<html><body><div id='editor'></div></body></html>");
@@ -151,7 +152,7 @@ afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
 /** linkedom has no Selection/default editing actions. The shim tests our offset
  * contract, NOT browser caret navigation or the native IME implementation. */
-async function fixture(initial: string, singleLine = false) {
+async function fixture(initial: string, singleLine = false, extra: Partial<React.ComponentProps<typeof PathInput>> = {}) {
 	const { window: win, document: doc } = parseHTML("<html><body><div id='root'></div><button id='elsewhere'></button></body></html>");
 	let active: Element = doc.body;
 	Object.defineProperty(doc, "activeElement", { get: () => active });
@@ -175,7 +176,7 @@ async function fixture(initial: string, singleLine = false) {
 	const writes: string[] = [];
 	let keys = 0;
 	function draw() {
-		reactRoot.render(<PathInput ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
+		reactRoot.render(<PathInput {...extra} ref={ref} singleLine={singleLine} value={value} onValueChange={(next) => { writes.push(next); value = next; draw(); }} onKeyDown={() => { keys++; }} />);
 	}
 	await act(async () => { draw(); });
 	cleanup = async () => {
@@ -198,7 +199,7 @@ async function fixture(initial: string, singleLine = false) {
 		return event;
 	}
 	return {
-		root, doc, select, event, writes, selection,
+		root, doc, win, select, event, writes, selection,
 		get value() { return value; }, get keys() { return keys; },
 		async external(next: string) { await act(async () => { value = next; draw(); }); },
 		async nativeText(next: string, inputType = "insertText") {
@@ -710,4 +711,157 @@ test("Backspace after a citation chip deletes the whole link", async () => {
 	f.select(2 + link.length);
 	await f.event("keydown", { key: "Backspace" });
 	assert.equal(f.value, "a ");
+});
+
+// ─── pasting files and images ────────────────────────────────────────────────
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5]);
+const pngFile = (name = "image.png") => new File([PNG_BYTES], name, { type: "image/png" });
+/** A paste with no text: files only, as a screenshot or a copied file gives. */
+const filesClipboard = (files: File[], directories: boolean[] = []) => ({
+	types: ["Files"], getData: () => "", files,
+	items: files.map((_, index) => ({ kind: "file", webkitGetAsEntry: () => ({ isDirectory: directories[index] === true }) })),
+});
+/** The pasted images arrive after the files are read. */
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
+function notices(f: Awaited<ReturnType<typeof fixture>>): string[] {
+	const seen: string[] = [];
+	f.doc.addEventListener(ATTACHMENT_NOTICE_EVENT, (event: Event) => { seen.push((event as CustomEvent<string>).detail); });
+	return seen;
+}
+/** The desktop bridge: files named in `paths` have a local path, others none. */
+function desktop(f: Awaited<ReturnType<typeof fixture>>, paths: Record<string, string>) {
+	Object.assign(f.win, { lh: { getPathForFile: (file: File) => paths[file.name] ?? "" } });
+}
+
+test("a pasted file with a local path becomes a chip at the caret, a folder with its trailing separator", async () => {
+	const f = await fixture("see ");
+	desktop(f, { "notes.pdf": "/course/notes.pdf", "week 1": "/course/week 1" });
+	const seen = notices(f);
+	f.select(4);
+	const paste = await f.event("paste", { clipboardData: filesClipboard([new File(["x"], "notes.pdf", { type: "application/pdf" }), new File([], "week 1")], [false, true]) });
+	assert.equal(paste.defaultPrevented, true);
+	assert.equal(f.value, `see ${quoteFilePath("/course/notes.pdf")} ${quoteFilePath("/course/week 1/")}`);
+	assert.equal(f.root.querySelectorAll(`[${PATH_SOURCE_ATTRIBUTE}]`).length, 2);
+	assert.deepEqual(seen, []);
+});
+
+test("an image file that has a local path is a chip too, never an inline image", async () => {
+	const images: unknown[] = [];
+	const f = await fixture("", false, { onPasteImages: (pasted) => { images.push(...pasted); } });
+	desktop(f, { "figure.png": "/course/figure.png" });
+	await f.event("paste", { clipboardData: filesClipboard([pngFile("figure.png")]) });
+	await settle();
+	assert.equal(f.value, quoteFilePath("/course/figure.png"));
+	assert.deepEqual(images, []);
+});
+
+test("a pasted image with no path goes to the owner as native image data, the text untouched", async () => {
+	const images: Array<{ type: string; data: string; mimeType: string }> = [];
+	const f = await fixture("draft", false, { onPasteImages: (pasted) => { images.push(...pasted); } });
+	desktop(f, {});
+	const seen = notices(f);
+	const paste = await f.event("paste", { clipboardData: filesClipboard([pngFile(), pngFile()]) });
+	assert.equal(paste.defaultPrevented, true);
+	await settle();
+	assert.equal(f.value, "draft");
+	assert.deepEqual(images, [1, 2].map(() => ({ type: "image", data: Buffer.from(PNG_BYTES).toString("base64"), mimeType: "image/png" })));
+	assert.deepEqual(seen, []);
+});
+
+test("a browser has no local paths: a pasted image is still taken inline", async () => {
+	const images: unknown[] = [];
+	const f = await fixture("", false, { onPasteImages: (pasted) => { images.push(...pasted); } });
+	await f.event("paste", { clipboardData: filesClipboard([pngFile()]) });
+	await settle();
+	assert.equal(images.length, 1);
+	assert.equal(f.value, "");
+});
+
+test("text beside an image pastes the text only", async () => {
+	const images: unknown[] = [];
+	const f = await fixture("", false, { onPasteImages: (pasted) => { images.push(...pasted); } });
+	await f.event("paste", { clipboardData: { ...filesClipboard([pngFile()]), getData: (type: string) => type === "text/plain" ? "A1\tB1" : "" } });
+	await settle();
+	assert.equal(f.value, "A1\tB1");
+	assert.deepEqual(images, []);
+});
+
+test("what cannot be attached is refused with a notice, and the rest of the paste still lands", async () => {
+	const images: unknown[] = [];
+	const f = await fixture("", false, { onPasteImages: (pasted) => { images.push(...pasted); } });
+	desktop(f, { "notes.pdf": "/course/notes.pdf" });
+	const seen = notices(f);
+	await f.event("paste", { clipboardData: filesClipboard([
+		new File(["BM"], "old.bmp", { type: "image/bmp" }), new File(["x"], "notes.pdf", { type: "application/pdf" }),
+		new File(["x"], "loose.txt", { type: "text/plain" }), pngFile(),
+	]) });
+	await settle();
+	assert.equal(f.value, quoteFilePath("/course/notes.pdf"));
+	assert.equal(images.length, 1);
+	assert.deepEqual(seen, [`${PASTE_NOTICE.format} ${PASTE_NOTICE.noPath}`]);
+});
+
+test("a field that takes no images says so; an image whose bytes are not an image is reported unreadable", async () => {
+	const plain = await fixture("kept", true);
+	const refused = notices(plain);
+	await plain.event("paste", { clipboardData: filesClipboard([pngFile()]) });
+	await settle();
+	assert.equal(plain.value, "kept");
+	assert.deepEqual(refused, [PASTE_NOTICE.field]);
+	await cleanup?.(); cleanup = undefined;
+
+	const images: unknown[] = [];
+	const f = await fixture("", false, { onPasteImages: (pasted) => { images.push(...pasted); } });
+	const seen = notices(f);
+	await f.event("paste", { clipboardData: filesClipboard([new File(["not a png"], "fake.png", { type: "image/png" })]) });
+	await settle();
+	assert.deepEqual(images, []);
+	assert.deepEqual(seen, [PASTE_NOTICE.unreadable]);
+});
+
+test("an editor that opted out of files, and a read-only one, leave a pasted file alone in silence", async () => {
+	const optedOut = await fixture("kept", false, { fileInsertion: false });
+	desktop(optedOut, { "notes.pdf": "/course/notes.pdf" });
+	const quiet = notices(optedOut);
+	const paste = await optedOut.event("paste", { clipboardData: filesClipboard([new File(["x"], "notes.pdf"), pngFile()]) });
+	assert.equal(paste.defaultPrevented, true);
+	await settle();
+	assert.equal(optedOut.value, "kept");
+	assert.deepEqual(quiet, []);
+	await cleanup?.(); cleanup = undefined;
+
+	const images: unknown[] = [];
+	const locked = await fixture("kept", false, { readOnly: true, onPasteImages: (pasted) => { images.push(...pasted); } });
+	desktop(locked, { "notes.pdf": "/course/notes.pdf" });
+	await locked.event("paste", { clipboardData: filesClipboard([new File(["x"], "notes.pdf"), pngFile()]) });
+	await settle();
+	assert.equal(locked.value, "kept");
+	assert.deepEqual(images, []);
+});
+
+test("pasted-image helpers: canonical base64, sniffed formats, and the sorting rule", async () => {
+	for (const bytes of [[], [1], [1, 2], [1, 2, 3], [255, 254, 253, 252]]) {
+		assert.equal(bytesToBase64(new Uint8Array(bytes)), Buffer.from(bytes).toString("base64"));
+	}
+	assert.equal(sniffInlineImageType(PNG_BYTES), "image/png");
+	assert.equal(sniffInlineImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
+	assert.equal(sniffInlineImageType(new TextEncoder().encode("GIF89a...")), "image/gif");
+	assert.equal(sniffInlineImageType(new TextEncoder().encode("RIFF1234WEBPVP8 ")), "image/webp");
+	assert.equal(sniffInlineImageType(new TextEncoder().encode("BM......")), null);
+	// The bytes decide the declared type, whatever the clipboard called the file.
+	assert.equal((await fileToImageContent(new File([PNG_BYTES], "x", { type: "image/jpeg" }))).mimeType, "image/png");
+	await assert.rejects(fileToImageContent(new File([], "empty.png", { type: "image/png" })));
+
+	const png = pngFile(), doc = new File(["x"], "a.pdf");
+	assert.deepEqual(classifyPastedFiles([png, doc], { acceptsPaths: true, acceptsImages: true }), { paths: [], images: [png], notices: [PASTE_NOTICE.noPath] });
+	assert.deepEqual(
+		classifyPastedFiles([png, doc], { resolvePath: (file) => file === doc ? "relative.pdf" : "", acceptsPaths: true, acceptsImages: false }),
+		{ paths: [], images: [], notices: [PASTE_NOTICE.field, PASTE_NOTICE.noPath] }, "a path that is not rooted is no path",
+	);
+	const first = draftImage({ type: "image", data: "AA==", mimeType: "image/png" });
+	const second = draftImage({ type: "image", data: "AA==", mimeType: "image/png" });
+	assert.notEqual(first.id, second.id);
+	assert.deepEqual(imagesOf([first]), [{ type: "image", data: "AA==", mimeType: "image/png" }]);
+	assert.notEqual(imagesOf([first])[0], first.image, "a send gets detached copies");
 });

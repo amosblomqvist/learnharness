@@ -28,6 +28,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [contracts-jobs](contracts-jobs.md)
 - [contracts-models](contracts-models.md)
 - [contracts-plan](contracts-plan.md)
+- [contracts-projects](contracts-projects.md)
 - [events](events.md)
 - [native-messages](native-messages.md)
 - [phases](phases.md)
@@ -198,13 +199,18 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [ChatKind](contracts-chat.md#chatkind) — `contracts-chat`
 - [ChatSettings](contracts-chat.md#chatsettings) — `contracts-chat`
 - [ChatSummary](contracts-chat.md#chatsummary) — `contracts-chat`
+- [ChatTitleSource](contracts-chat.md#chattitlesource) — `contracts-chat`
 - [ExtractionRunUsage](contracts-chat.md#extractionrunusage) — `contracts-chat`
 - [ExtractionStageUsage](contracts-chat.md#extractionstageusage) — `contracts-chat`
 - [ImageSnapshot](contracts-chat.md#imagesnapshot) — `contracts-chat`
+- [MemorySnapshot](contracts-chat.md#memorysnapshot) — `contracts-chat`
+- [QuestionAssistAnswer](contracts-chat.md#questionassistanswer) — `contracts-chat`
+- [QuestionAssistEntry](contracts-chat.md#questionassistentry) — `contracts-chat`
 - [SideChatAnchor](contracts-chat.md#sidechatanchor) — `contracts-chat`
 - [SideChatMessage](contracts-chat.md#sidechatmessage) — `contracts-chat`
 - [SideChatThread](contracts-chat.md#sidechatthread) — `contracts-chat`
 - [TurnUsage](contracts-chat.md#turnusage) — `contracts-chat`
+- [TurnUsageKind](contracts-chat.md#turnusagekind) — `contracts-chat`
 - [Cluster](contracts-graph.md#cluster) — `contracts-graph`
 - [EmissionStats](contracts-graph.md#emissionstats) — `contracts-graph`
 - [GraphEdge](contracts-graph.md#graphedge) — `contracts-graph`
@@ -218,6 +224,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [PlanEdge](contracts-plan.md#planedge) — `contracts-plan`
 - [PlanNode](contracts-plan.md#plannode) — `contracts-plan`
 - [PlanTree](contracts-plan.md#plantree) — `contracts-plan`
+- [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot) — `contracts-projects`
 - [ServerEvent](events.md#serverevent) — `events`
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
@@ -256,4 +263,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **57 supporting declarations**, **894 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **140 public types**, **63 supporting declarations**, **945 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

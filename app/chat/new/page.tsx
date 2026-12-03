@@ -1,4 +1,5 @@
 import { NewSession } from "@/components/new-session";
+import { sessionModeOf } from "@/components/session-modes";
 import { readSettingsRecord } from "@/src/server";
 import { slotsConfigured } from "@/src/core";
 
@@ -24,7 +25,7 @@ export default async function NewSessionPage({
 	return (
 		<NewSession
 			initialConfigured={slotsConfigured(readSettingsRecord()?.models)}
-			mode={mode === "practice" ? "practice" : "teach"}
+			mode={sessionModeOf(mode)}
 		/>
 	);
 }

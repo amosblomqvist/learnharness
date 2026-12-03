@@ -103,7 +103,10 @@ fp: string;
 
 ### CoverageEntry tokens
 
-chars/4 estimate of the message's view — display + budgeting.
+Token estimate of the view `fp` hashes (the run's start-time
+snapshot) — display + budgeting. CJK-aware (a CJK character is one
+token, any other character a quarter); rows written before that
+estimate hold chars/4.
 
 ```ts
 tokens: number;

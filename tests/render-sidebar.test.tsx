@@ -22,6 +22,7 @@ function item(overrides: Partial<ChatListItem>): ChatListItem {
 		id: "c1",
 		title: "Test session",
 		kind: "teach",
+		projectId: "default",
 		createdAt: "2026-01-01T00:00:00.000Z",
 		updatedAt: "2026-01-02T00:00:00.000Z",
 		messageCount: 4,
@@ -175,5 +176,15 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+describe("SessionRow while its title is being regenerated", () => {
+	it("pulses the title only while pending", () => {
+		const chat = item({ title: "Naming me" });
+		const idle = renderToStaticMarkup(<SessionRow chat={chat} active={false} onOpen={() => {}} />);
+		const pending = renderToStaticMarkup(<SessionRow chat={chat} active={false} titlePending onOpen={() => {}} />);
+		assert.doesNotMatch(idle, /animate-pulse/);
+		assert.match(pending, /animate-pulse[^>]*>Naming me/);
 	});
 });

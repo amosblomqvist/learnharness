@@ -19,9 +19,10 @@ export function conversationForReuse(messages: Message[]): unknown[] {
 	});
 }
 
-export function configurationForReuse(model: Model<Api>, context: TranscriptContext, effort: string): unknown {
+export function configurationForReuse(model: Model<Api>, context: TranscriptContext, effort: string, fastMode = false): unknown {
 	const systemPrompt = getCurrentSystemPrompt(context.messages);
 	const tools = getCurrentTools(context.messages);
 	// The wire is JSON: TypeBox's schema symbols are not CLI configuration.
-	return JSON.parse(JSON.stringify({ model, effort, systemPrompt, tools })) as unknown;
+	// Fast mode is a launch flag, so toggling it must start a new process.
+	return JSON.parse(JSON.stringify({ model, effort, fastMode, systemPrompt, tools })) as unknown;
 }

@@ -31,7 +31,8 @@ it("same-mode theme/override changes feed new paint to the mounted graph without
 			getPropertyValue: (name: string) => (element as HTMLElement).style.getPropertyValue(name),
 		}),
 		fetch: async (input: unknown) => {
-			switch (String(input)) {
+			// Project-scoped reads carry ?projectId=: route on the path.
+			switch (String(input).split("?")[0]) {
 				case "/api/themes": return Response.json({ themes: BUILTIN_THEMES });
 				case "/api/graph": graphReads++; return Response.json(snapshot);
 				case "/api/graph/render-settings": return Response.json({});

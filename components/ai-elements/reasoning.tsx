@@ -49,6 +49,10 @@ export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOp
   isStreaming?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Starts collapsed and keeps its own state, outside the Agent thinking
+   *  setting and its toggle-all shortcut: a folded recap of prose the
+   *  learner already has (owner, 2026-12-02). A click still opens it. */
+  startCollapsed?: boolean;
 };
 
 const AUTO_CLOSE_DELAY = 1000;
@@ -59,6 +63,7 @@ export const Reasoning = memo(
     isStreaming = false,
     open,
     onOpenChange,
+    startCollapsed = false,
     children,
     ...props
   }: ReasoningProps) => {
@@ -66,7 +71,10 @@ export const Reasoning = memo(
     // and never auto-opens on streaming (owner, streaming round
     // 2026-10-01): an auto-open effect re-fought a manual collapse, so
     // the block "wasn't collapsible until it finished".
-    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
+    const [kindRowOpen, setKindRowOpen] = useDisclosure("agentThinking");
+    const [loneOpen, setLoneOpen] = useState(false);
+    const ownOpen = startCollapsed ? loneOpen : kindRowOpen;
+    const setOwnOpen = startCollapsed ? setLoneOpen : setKindRowOpen;
     const expandByDefault = useAppearance().appearance.expandByDefault.agentThinking;
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(
@@ -143,7 +151,7 @@ const defaultGetThinkingMessage = (isStreaming: boolean) => {
   if (isStreaming) {
     return <Shimmer duration={1}>Thinking...</Shimmer>;
   }
-  return <p>AGENT’S THINKING</p>;
+  return <p>Agent’s thinking</p>;
 };
 
 export const ReasoningTrigger = memo(
@@ -205,20 +213,25 @@ export type ReasoningContentProps = ComponentProps<
 // remark-breaks) — reasoning renders the same contract as message text.
 
 export const ReasoningContent = memo(
-  ({ className, children, ...props }: ReasoningContentProps) => (
-    <CollapsibleContent
-      className={cn(
-        "mt-4 text-sm",
-        "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
-        className
-      )}
-      {...props}
-    >
-      <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend}>
-        {transformMathDelimiters(children)}
-      </Streamdown>
-    </CollapsibleContent>
-  )
+  ({ className, children, ...props }: ReasoningContentProps) => {
+    // While this block still streams, its trailing open fence shows source,
+    // never a compile on every delta (TikZ, Mermaid).
+    const { isStreaming } = useReasoning();
+    return (
+      <CollapsibleContent
+        className={cn(
+          "mt-4 text-sm",
+          "data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2 text-muted-foreground outline-none data-[state=closed]:animate-out data-[state=open]:animate-in",
+          className
+        )}
+        {...props}
+      >
+        <Streamdown components={mdComponents} plugins={streamdownPlugins} rehypePlugins={streamdownRehypePlugins} remend={streamdownRemend} isAnimating={isStreaming}>
+          {transformMathDelimiters(children)}
+        </Streamdown>
+      </CollapsibleContent>
+    );
+  }
 );
 
 Reasoning.displayName = "Reasoning";

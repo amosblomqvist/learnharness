@@ -99,6 +99,54 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 	}
 }
 
+// 2d) Hashed external aliases (.next/node_modules/<pkg>-<hash>) are symlinks
+// into the traced node_modules. Packaging may copy them as plain folders
+// (electron-builder on Windows does), and a copy cut off from its original
+// place can no longer resolve the packages installed NEXT to it: shiki, nested
+// under @streamdown/code/node_modules, lost @shikijs/core ("Failed to load
+// external module shiki-…"). An alias whose target sits in a nested
+// node_modules becomes a real copy carrying those neighbours in its own
+// node_modules/; aliases of top-level packages resolve fine and stay links.
+const aliasRoot = path.join(STANDALONE, ".next", "node_modules");
+const topModules = path.join(STANDALONE, "node_modules");
+if (exists(aliasRoot)) {
+	for (const name of fs.readdirSync(aliasRoot)) {
+		const alias = path.join(aliasRoot, name);
+		if (!fs.lstatSync(alias).isSymbolicLink()) continue;
+		const target = fs.realpathSync(alias);
+		// The node_modules dirs Node searches from the original location,
+		// nearest first, stopping before the top level (reachable anyway).
+		const neighbours = [];
+		for (let dir = path.dirname(target); dir.startsWith(topModules + path.sep); dir = path.dirname(dir)) {
+			if (path.basename(dir) === "node_modules") neighbours.push(dir);
+		}
+		if (neighbours.length === 0) continue;
+		fs.rmSync(alias, { force: true });
+		fs.cpSync(target, alias, { recursive: true, dereference: true });
+		const own = path.join(alias, "node_modules");
+		for (const dir of neighbours) {
+			// Packages one level down, scoped ones as @scope/name.
+			const packages = fs.readdirSync(dir).flatMap((entry) =>
+				entry.startsWith("@") ? fs.readdirSync(path.join(dir, entry)).map((child) => path.join(entry, child)) : [entry],
+			);
+			for (const pkg of packages) {
+				const from = path.join(dir, pkg);
+				const to = path.join(own, pkg);
+				// Skip the package itself and the .bin shims; nearer wins.
+				if (from === target || pkg === ".bin" || exists(to)) continue;
+				fs.cpSync(from, to, { recursive: true, dereference: true });
+			}
+		}
+		const deps = Object.keys(JSON.parse(fs.readFileSync(path.join(alias, "package.json"), "utf8")).dependencies ?? {});
+		const missing = deps.filter((dep) => !dep.startsWith("@types/") && !exists(path.join(own, dep)) && !exists(path.join(topModules, dep)));
+		if (missing.length > 0) {
+			console.error(`[build-server] external alias ${name} cannot resolve: ${missing.join(", ")}`);
+			process.exit(1);
+		}
+		console.log(`[build-server] materialized external alias ${name} with its nested dependencies`);
+	}
+}
+
 // 3) Sanity: the runtime-read prompt assets must be present (the teacher
 //    agent reads them from disk at request time).
 for (const asset of [
@@ -108,6 +156,8 @@ for (const asset of [
 	path.join("src", "agent", "prompts", "teacher", "20-teaching.md"),
 	path.join("src", "agent", "prompts", "side-chat", "00-base.md"),
 	path.join("src", "agent", "prompts", "side-chat", "90-style.md"),
+	path.join("src", "agent", "prompts", "question-assist", "hint.md"),
+	path.join("src", "agent", "prompts", "question-assist", "grade.md"),
 ]) {
 	if (!exists(path.join(STANDALONE, asset))) {
 		console.error(`[build-server] prompt asset missing from the trace: ${asset}`);

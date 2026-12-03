@@ -13,8 +13,10 @@ import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
 import { emit } from "../core/events.ts";
 import type { ChatStore } from "../core/ports.ts";
-import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
-import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
+import type { ChatRecord, ChatSettings, ChatSummary, ChatTitleSource, ExtractionRunUsage, ImageSnapshot, MemorySnapshot, PlanTree, ProjectInstructionsSnapshot, QuestionAssistEntry, SideChatThread, TurnUsage } from "../core/contracts.ts";
+import type { QuestionAttachmentRecords } from "../core/question-attachments.ts";
+import { CURRENT_CHAT_VERSION, projectIdOf } from "../core/contracts.ts";
+import { canonicalModelRef } from "../core/contracts/claude-code.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
@@ -26,25 +28,30 @@ function chatFile(id: string): string {
 }
 
 /** THE SILENCE LAW (push S6, 2026-10-02): chats-changed announces ONLY
- *  list-SHAPE mutations — createChat, renameChat, deleteChat (below,
- *  each emits post-write). The content writers (saveMessages,
+ *  list-SHAPE mutations — createChat, renameChat, deleteChat, moveChat
+ *  (below, each emits post-write; setGeneratedTitle is a list-shape write
+ *  too and also emits chat-title-changed). The content writers (saveMessages,
  *  appendTurnUsage, appendExtractionUsage, saveSettings, saveTree) are
  *  DELIBERATELY SILENT: saveMessages fires per turn-persist and would
  *  spam the bus, and every list-visible change it causes (title, order,
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice"): ChatRecord {
+function createChat(title: string, kind?: "practice" | "intake", projectId?: string): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
 		title: title.trim() || "Untitled session",
+		titleSource: "prompt",
 		createdAt: now,
 		updatedAt: now,
 		messages: [],
 		// Practice sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).
-		...(kind === "practice" ? { kind: "practice" as const } : {}),
+		...(kind === "practice" || kind === "intake" ? { kind } : {}),
+		// New sessions name their project explicitly; only records written
+		// before projects existed lack it (they belong to the default one).
+		...(projectId !== undefined ? { projectId } : {}),
 	};
 	fs.mkdirSync(PATHS.chats, { recursive: true });
 	writeChat(record);
@@ -75,7 +82,14 @@ function getChat(id: string): ChatRecord | null {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
-	return parsed as ChatRecord;
+	const record = parsed as ChatRecord;
+	// Old Claude Code alias choices read as the same model's one identity;
+	// the next settings write persists it.
+	const model = record.settings?.model;
+	if (model && typeof model.provider === "string" && typeof model.id === "string") {
+		record.settings = { ...record.settings, model: canonicalModelRef(model) };
+	}
+	return record;
 }
 
 function listChats(): ChatSummary[] {
@@ -86,7 +100,7 @@ function listChats(): ChatSummary[] {
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is ChatRecord => r !== null)
-			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary }) => {
+			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, questionAssists: _questionAssists, questionAttachments: _questionAttachments, memorySnapshot: _memorySnapshot, projectInstructions: _projectInstructions, ...summary }) => {
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the
@@ -99,6 +113,8 @@ function listChats(): ChatSummary[] {
 						...summary,
 						// Normalized kind: absent record field reads as teach.
 						kind: summary.kind ?? "teach",
+						// Normalized project: absent reads as the default project.
+						projectId: projectIdOf(summary),
 						messageCount: messages.length,
 						// Record-derived status for the session picker: phase from the
 						// transcript's explicit events (probe_done concluded / verdict
@@ -189,6 +205,45 @@ function saveSettings(id: string, settings: ChatSettings): void {
 	writeChat(record);
 }
 
+/** Stamp the birth memory snapshot. Like saveSettings, not conversation
+ * activity: updatedAt stays put. */
+function saveMemorySnapshot(id: string, snapshot: MemorySnapshot): void {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	record.memorySnapshot = snapshot;
+	writeChat(record);
+}
+
+/** Stamp the birth project-instructions snapshot. Silent and not
+ * conversation activity, like saveMemorySnapshot. */
+function saveProjectInstructions(id: string, snapshot: ProjectInstructionsSnapshot): void {
+	const record = getChat(id);
+	if (!record) throw new Error(`Chat not found: ${id}`);
+	record.projectInstructions = snapshot;
+	writeChat(record);
+}
+
+/** Move a session to another project: projectId and both frozen snapshots
+ * change in one write (an absent snapshot is removed). The graph and
+ * folder bookkeeping are the caller's choreography (server/project-move.ts).
+ * A list-shape write, so it announces chats-changed; not conversation
+ * activity, so updatedAt stays put. */
+function moveChat(
+	id: string,
+	move: { projectId: string; projectInstructions?: ProjectInstructionsSnapshot; memorySnapshot?: MemorySnapshot },
+): ChatRecord | null {
+	const record = getChat(id);
+	if (!record) return null;
+	record.projectId = move.projectId;
+	if (move.projectInstructions) record.projectInstructions = move.projectInstructions;
+	else delete record.projectInstructions;
+	if (move.memorySnapshot) record.memorySnapshot = move.memorySnapshot;
+	else delete record.memorySnapshot;
+	writeChat(record);
+	emit("chats-changed", {});
+	return record;
+}
+
 /** Rename a session (the header's click-to-edit title, 2026-09-17). Like
  * saveSettings, a rename is NOT conversation activity: updatedAt stays put
  * so sidebar order never churns. Same fallback as createChat — the empty
@@ -197,10 +252,35 @@ function saveSettings(id: string, settings: ChatSettings): void {
 function renameChat(id: string, title: string): ChatRecord {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.title = title.trim() || "Untitled session";
+	const next = title.trim() || "Untitled session";
+	// Only a real change is a rename by hand: opening the rename box and
+	// submitting it untouched must not turn off the automatic title.
+	if (next !== record.title) {
+		record.title = next;
+		record.titleSource = "user";
+	}
 	writeChat(record);
 	emit("chats-changed", {});
 	return record;
+}
+
+/** The title model's write: one synchronous compare-and-set against what the
+ * run started from, so a rename (or a second writer) during the model call
+ * wins. Not conversation activity: updatedAt stays put. */
+function setGeneratedTitle(
+	id: string,
+	title: string,
+	expected: { title: string; titleSource: ChatTitleSource | undefined },
+): { status: "written"; record: ChatRecord } | { status: "gone" } | { status: "superseded" } {
+	const record = getChat(id);
+	if (!record) return { status: "gone" };
+	if (record.title !== expected.title || record.titleSource !== expected.titleSource) return { status: "superseded" };
+	record.title = title;
+	record.titleSource = "generated";
+	writeChat(record);
+	emit("chats-changed", {});
+	emit("chat-title-changed", { chatId: id, title });
+	return { status: "written", record };
 }
 
 /** Delete the session record file entirely (session-deletion wave 6,
@@ -243,6 +323,28 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	return next;
 }
 
+/** The question helper's saved calls: the updateSideChats discipline. */
+function updateQuestionAssists(id: string, update: (entries: QuestionAssistEntry[]) => QuestionAssistEntry[]): QuestionAssistEntry[] | null {
+	const record = getChat(id);
+	if (!record) return null;
+	const next = update(record.questionAssists ?? []);
+	if (next.length > 0) record.questionAssists = next;
+	else delete record.questionAssists;
+	writeChat(record);
+	return next;
+}
+
+/** Resolved question attachments: the updateSideChats discipline. */
+function updateQuestionAttachments(id: string, update: (records: QuestionAttachmentRecords) => QuestionAttachmentRecords): QuestionAttachmentRecords | null {
+	const record = getChat(id);
+	if (!record) return null;
+	const next = update(record.questionAttachments ?? {});
+	if (Object.keys(next).length > 0) record.questionAttachments = next;
+	else delete record.questionAttachments;
+	writeChat(record);
+	return next;
+}
+
 export const chatStore: ChatStore = {
 	createChat,
 	getChat,
@@ -251,9 +353,15 @@ export const chatStore: ChatStore = {
 	saveImageSnapshot,
 	saveTree,
 	saveSettings,
+	saveMemorySnapshot,
+	saveProjectInstructions,
+	moveChat,
 	renameChat,
+	setGeneratedTitle,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,
 	updateSideChats,
+	updateQuestionAssists,
+	updateQuestionAttachments,
 };

@@ -25,9 +25,11 @@ import type {
 import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
+import { DEFAULT_PROJECT_ID, projectIdOf } from "../../core/contracts/projects.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
+import { callUsageSteps } from "../../core/fallback-usage.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
-import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
+import { failedOutputCallIds, recapTextBlocks, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
 
@@ -135,8 +137,9 @@ function proseView(
 	messages: ReadonlyArray<LhMessage>,
 	title?: string,
 	failedOutputCalls: ReadonlySet<string> = failedOutputCallIds(messages),
+	recap: ReadonlyMap<string, ReadonlySet<number>> = recapTextBlocks(messages, failedOutputCalls),
 ): string {
-	const lines = messages.flatMap((message) => messageViewLines(message, message.id, failedOutputCalls));
+	const lines = messages.flatMap((message) => messageViewLines(message, message.id, failedOutputCalls, recap.get(message.id)));
 	const head = title && title.length > 0 ? `# ${title}\n\n` : "";
 	return head + lines.join("\n\n");
 }
@@ -634,6 +637,10 @@ export interface RunningExtraction {
 	 *  multi-chunk source owns several entries); this field stays the
 	 *  source id so the feed's reveal logic and abort stay source-scoped. */
 	chatId: string;
+	/** The project whose graph the run reads and writes (one pipeline per
+	 *  project). The same notes path imported into two projects is two
+	 *  runs: the registry keys carry the project. */
+	projectId: string;
 	/** PER-CHUNK JOBS (owner, 2026-09-28): which chunk of how many this
 	 *  job is — present only when the source fanned out (n > 1). Drives
 	 *  the feed row's "· i/N" suffix. */
@@ -660,9 +667,11 @@ export interface RunningExtraction {
 
 interface LhExtractionGlobal {
 	__lhExtractionRuns?: {
-		/** In-flight pipeline runs, keyed chatId (chat) / src id (notes). */
+		/** In-flight pipeline runs, keyed "<projectId>/<source id>" (plus
+		 *  "#i" for chunk jobs) — sourceKey below. */
 		running: Map<string, RunningExtraction>;
-		/** The single-flight guard, shared by every pipeline instance. */
+		/** The single-flight guard, shared by every pipeline instance; keyed
+		 *  like the runs, so it is per source per project. */
 		inFlight: Set<string>;
 		/** Last minted startedAt — kept monotonic so two runs starting in the
 		 *  same millisecond never collide on the usage idempotency key. */
@@ -688,23 +697,41 @@ function runs(): NonNullable<LhExtractionGlobal["__lhExtractionRuns"]> {
 	return (g.__lhExtractionRuns ??= { running: new Map(), inFlight: new Set(), lastStartedAt: 0 });
 }
 
+/** The registry key of one source in one project ("#i" is appended for
+ *  chunk jobs). Project ids never contain "/" or "#" (contracts/projects.ts). */
+function sourceKey(projectId: string, sourceId: string): string {
+	return `${projectId}/${sourceId}`;
+}
+
 /** In-flight pipeline runs (oldest first) — the /api/graph/status payload. */
 export function extractionStatuses(): RunningExtraction[] {
 	return [...runs().running.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/** True while any import or extraction in this project is registered or
+ *  holds its single-flight slot (between chunks too) — the project
+ *  deletion gate. */
+export function projectExtractionBusy(projectId: string): boolean {
+	const prefix = sourceKey(projectId, "");
+	const R = runs();
+	return [...R.running.values()].some((run) => run.projectId === projectId) || [...R.inFlight].some((key) => key.startsWith(prefix));
 }
 
 /** True cancellation of the in-flight run for a chat (the dock's abort
  *  button): the pending model call receives the signal — the provider
  *  cancels the request, spend stops — and the run ends like a failure:
  *  nothing merged, nothing checkpointed, partial usage still persisted.
- *  Returns false when no run is in flight (idempotent no-op). */
-export function abortExtraction(chatId: string): boolean {
+ *  Returns false when no run is in flight (idempotent no-op). With a
+ *  projectId only that project's run of the source is aborted; without
+ *  one, the source's runs in every project (chat ids are unique anyway). */
+export function abortExtraction(chatId: string, projectId?: string): boolean {
 	// PER-CHUNK JOBS (owner, 2026-09-28): a source may own several registry
 	// entries (one per chunk/batch) — aborting the source aborts EVERY
 	// job of its fan-out.
 	let found = false;
 	for (const run of runs().running.values()) {
 		if (run.chatId !== chatId) continue;
+		if (projectId !== undefined && run.projectId !== projectId) continue;
 		run.controller.abort();
 		found = true;
 	}
@@ -734,6 +761,10 @@ export interface ExtractionModels {
 }
 
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+	/** The project this pipeline's graphStore belongs to (default: the
+	 *  default project). Its runs register under it, and a chat run merges
+	 *  only while the chat still belongs to it. */
+	projectId?: string;
 	/** The chunk budget — the transcript-token share of the extractor's
 	 *  context; batches fill to it (the trigger fires on the same number,
 	 *  read fresh per turn by the composition root). OPTIONAL with the
@@ -795,6 +826,8 @@ export function callUsage(usage: Usage): CallUsage {
 
 export function createExtractionPipeline(deps: ExtractionPipelineDeps): ExtractionPipeline {
 	const { chatStore, graphStore } = deps;
+	const projectId = deps.projectId ?? DEFAULT_PROJECT_ID;
+	const keyOf = (sourceId: string) => sourceKey(projectId, sourceId);
 	// Stage-engine resolution: a direct test value wins; otherwise the
 	// engineFor chain (role override → slot → nothing, resolved FRESH per
 	// stage call server-side) — the job runner's exact treatment. undefined
@@ -845,7 +878,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const prev = runningExtractions.get(jobKey);
 		if (!prev) R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
 		runningExtractions.set(jobKey, {
-			chatId: prev?.chatId ?? jobKey.split("#")[0]!,
+			chatId: prev?.chatId ?? jobKey.slice(keyOf("").length).split("#")[0]!,
+			projectId,
 			part: prev?.part ?? part, // phase changes never lose the part
 			kind,
 			label: prev?.label ?? label, // phase changes never lose the label
@@ -868,11 +902,12 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	}
 
 	/** Accumulate one billed step into the run's registry entry (live). */
-	function recordStep(jobKey: string, stage: "extractor" | "auditor", usage: CallUsage, model: string): void {
+	function recordStep(jobKey: string, stage: "extractor" | "auditor", usage: Usage, model: string): void {
 		const run = runningExtractions.get(jobKey);
 		if (!run) return; // not running (tests driving stages directly)
 		run.usage[stage] ??= { model, steps: [] };
-		run.usage[stage]!.steps.push(usage);
+		// A server-side fallback adds the served model and the declined attempt (core/fallback-usage.ts).
+		run.usage[stage]!.steps.push(...callUsageSteps(usage, model));
 	}
 
 	/** SERIALIZED AUDIT (owner 2026-09-28): the auditor explores the LIVE
@@ -948,7 +983,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			batchIds,
 			signal,
 			(usage, model, step, finishReason, tools) => {
-				recordStep(jobKey, "extractor", callUsage(usage), model);
+				recordStep(jobKey, "extractor", usage, model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 		);
@@ -992,7 +1027,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				)}`,
 			signal,
 			(usage, model, step, finishReason, tools) => {
-				recordStep(jobKey, "auditor", callUsage(usage), model);
+				recordStep(jobKey, "auditor", usage, model);
 				console.info(`[extraction] auditor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 			review.tools,
@@ -1044,7 +1079,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		source: { id: string; kind: "chat" | "notes"; label?: string; part?: { i: number; n: number } },
 		body: (jobKey: string) => Promise<EmissionStats>,
 	): Promise<EmissionStats> {
-		const jobKey = source.part ? `${source.id}#${source.part.i}` : source.id;
+		const jobKey = source.part ? `${keyOf(source.id)}#${source.part.i}` : keyOf(source.id);
 		const t0 = performance.now();
 		try {
 			const stats = await body(jobKey);
@@ -1094,8 +1129,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	}
 
 	async function runExtraction(chatId: string): Promise<EmissionStats> {
-		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
-		inFlight.add(chatId);
+		if (inFlight.has(keyOf(chatId))) return { nodes: 0, chains: 0 };
+		inFlight.add(keyOf(chatId));
 		const t0 = performance.now();
 		// COVERAGE (vision-extraction-coverage.md, 2026-09-15): extract ONLY
 		// what the per-chat coverage ledger doesn't already hold — never the
@@ -1107,6 +1142,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		try {
 			const record = chatStore.getChat(chatId);
 			if (!record) throw new Error(`Chat not found: ${chatId}`);
+			// A session is extracted only into its own project's graph.
+			if (projectIdOf(record) !== projectId) throw new Error(`Chat ${chatId} belongs to another project`);
 			// BYOK per-need gate (owner, 2026-09-22) + key presence
 			// (2026-09-25): the write channel needs extractor + auditor
 			// engines AND their providers' keys; a refusal lands BEFORE any
@@ -1114,14 +1151,18 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			refuseIfStagesUnready();
 			const covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
 			const failedOutputCalls = failedOutputCallIds(record.messages);
+			// Folded recaps are judged against the WHOLE record (the batch
+			// slice lacks the delivering send_to_user), like the fingerprints.
+			const recap = recapTextBlocks(record.messages, failedOutputCalls);
 			if (covered.uncovered.length === 0) {
 				console.info(`[extraction ${chatId}] nothing uncovered — no-op`);
 				return { nodes: 0, chains: 0 };
 			}
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
-			// The batcher's one rule (owner, Wave D): a tool-call message and
-			// its result message(s) are INSEPARABLE — one chunk, covered
-			// together, read together (core/coverage.ts batchRuns).
+			// The batcher (core/coverage.ts batchRuns): the uncovered
+			// teacher-prose messages, oldest first, greedily filled up to the
+			// chunk budget by their CJK-aware token estimate — a message is
+			// never split; one larger than the budget is a batch of its own.
 			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
@@ -1149,14 +1190,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 							// fingerprints' messageViewLines ("TEACHER [id] text"), one
 							// shared seam.
 							const messages = batch.map((slot) => slot.message);
-							const view = proseView(messages, record.title, failedOutputCalls);
+							const view = proseView(messages, record.title, failedOutputCalls, recap);
 							// The batch's teacher-prose ids — the ONLY anchors this
 							// job's submit may name (validateSessionAnchors at the
 							// submit seam refuses anything else: ids from other
 							// batches — even real ones of this chat — other chats,
 							// and non-prose messages).
 							const batchIds = new Set(
-								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
+								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls, recap.get(m.id)).length > 0).map((m) => m.id),
 							);
 							setPhase(jobKey, "extracting", "chat", undefined, part);
 							const findings = await extract(jobKey, chatId, view, batchIds);
@@ -1173,8 +1214,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								// as one sync block; this closes the last window — a run that slipped
 								// past the wind-down finds the chat gone HERE and rides the existing
 								// abort path (info, not error): nothing merged, nothing checkpointed.
-								if (!chatStore.getChat(chatId)) {
-									const gone = new Error(`chat deleted mid-run: ${chatId}`);
+								// The same holds for a chat moved to another project mid-run: its
+								// findings belong to neither graph any more.
+								const current = chatStore.getChat(chatId);
+								if (!current || projectIdOf(current) !== projectId) {
+									const gone = new Error(`chat ${current ? "moved" : "deleted"} mid-run: ${chatId}`);
 									gone.name = "AbortError";
 									throw gone;
 								}
@@ -1222,8 +1266,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			throw err;
 		} finally {
-			inFlight.delete(chatId);
-			finishExtraction(chatId); // done or failed — no longer running
+			inFlight.delete(keyOf(chatId));
+			finishExtraction(keyOf(chatId)); // done or failed — no longer running
 		}
 	}
 
@@ -1239,8 +1283,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	/** Chunk the notes text under the same budget the chat path uses
 	 * (owner, 2026-09-28: the whole-file-in-one-call design collapsed a
 	 * weak model — 26 propositions, structure bleed mid-emission).
-	 * Greedy by line, chars/4 like every other estimate in the app; a
-	 * single over-budget line rides alone (never split a line). */
+	 * Greedy by line, by a flat chars/4 — deliberately: coverage and
+	 * personal memory use the CJK-aware estimate (src/core/token-estimate.ts),
+	 * notes chunking keeps chars/4 (owner, 2026-12-01). A single over-budget
+	 * line rides alone (never split a line). */
 	function chunkNotes(text: string, budget: number): string[] {
 		if (text.trim().length === 0) return [];
 		const out: string[] = [];
@@ -1285,7 +1331,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			new Set(graph.nodes.map((n) => n.id)),
 			signal,
 			(usage, model, step, finishReason, tools) => {
-				recordStep(jobKey, "extractor", callUsage(usage), model);
+				recordStep(jobKey, "extractor", usage, model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 		);
@@ -1401,7 +1447,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
-			finishExtraction(id); // done or failed — no longer running
+			finishExtraction(keyOf(id)); // done or failed — no longer running
 		}
 	}
 
@@ -1410,8 +1456,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	async function importNotes(input: NotesImportInput): Promise<EmissionStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
 		// Acquire BEFORE source upsert: overlapping contents must not alter metadata.
-		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
-		inFlight.add(id);
+		if (inFlight.has(keyOf(id))) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
+		inFlight.add(keyOf(id));
 		try {
 			const importedAt = new Date().toISOString();
 			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
@@ -1420,7 +1466,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
-			inFlight.delete(id);
+			inFlight.delete(keyOf(id));
 		}
 	}
 

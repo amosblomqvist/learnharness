@@ -330,12 +330,46 @@ describe("the compaction service", () => {
 		assert.deepEqual(events, ["true", "record", "false"]);
 	});
 
+	it("a summary call that fell back records the declined attempt and the served model as steps", async () => {
+		const chatId = overThresholdChat("compact: fallback usage");
+		const base = depsOf(chatId, 40_000);
+		const deps: CompactionDeps = {
+			...base,
+			summarize: async (prompt, engine) => {
+				const result = await base.summarize!(prompt, engine);
+				const usage = { ...result.usage, lhFallback: { served: "claude-opus-5", declined: [{ model: "claude-fable-5-2", input: 7, output: 3, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }] } };
+				return { ...result, usage } as typeof result;
+			},
+		};
+		await ensureCompacted(deps, chatId);
+		const marker = activeCompactionOf(chatStore.getChat(chatId)!.messages)!;
+		const turn = chatStore.getChat(chatId)!.turns!.find((t) => t.messageId === marker.id)!;
+		assert.equal(turn.steps.length, 2);
+		assert.equal(turn.steps[0]!.fallbackDeclined, true);
+		assert.equal(turn.steps[0]!.model, "faux:claude-fable-5-2");
+		assert.equal(turn.steps[1]!.model, "faux:claude-opus-5");
+		assert.equal(turn.steps[1]!.fallbackDeclined, undefined);
+	});
+
 	it("under-threshold record → a no-op (no marker, no summary call)", async () => {
 		const chatId = overThresholdChat("compact: under");
 		const before = summarizeCalls;
 		await ensureCompacted(depsOf(chatId, 10_000_000), chatId);
 		assert.equal(summarizeCalls, before);
 		assert.equal(activeCompactionOf(chatStore.getChat(chatId)!.messages), null);
+	});
+
+	it("compacts a record whose learner messages carry images: the summary reads their text and an [image] marker, never the image data", async () => {
+		const chat = chatStore.createChat("compact: learner images");
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT", mimeType: "image/png" };
+		const filler = "x".repeat(100 * 1024);
+		chatStore.saveMessages(chat.id, ["m1", "m2", "m3"].map((label) => newUserMessage(`${label}: ${filler}`, [image])).concat(newUserMessage("recent")));
+		const deps = depsOf(chat.id, 40_000);
+		let summarized = "";
+		await ensureCompacted({ ...deps, summarize: async (prompt, engine) => { summarized = prompt; return deps.summarize!(prompt, engine); } }, chat.id);
+		assert.ok(activeCompactionOf(chatStore.getChat(chat.id)!.messages), "the marker landed (serializing the span did not throw)");
+		assert.ok(summarized.includes(`[LEARNER] m1: ${filler}\n[image]`));
+		assert.ok(!summarized.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
 	});
 
 	it("includes prospective side cargo in the trigger but never records or summarizes that undelivered cargo", async () => {
@@ -626,8 +660,10 @@ describe("the compaction service", () => {
 	it("effectiveThresholdTokens: the setting rules big windows; the window rule binds small ones", () => {
 		assert.equal(effectiveThresholdTokens(150_000, 200_000), 150_000);
 		assert.equal(effectiveThresholdTokens(150_000, 100_000), 100_000 - 16_384);
-		assert.equal(effectiveThresholdTokens(undefined, 200_000), 150_000);
-		assert.equal(effectiveThresholdTokens(undefined, undefined), 150_000);
+		// The factory default (400k) rules a 1M window; a 200k window binds below it.
+		assert.equal(effectiveThresholdTokens(undefined, 1_000_000), 400_000);
+		assert.equal(effectiveThresholdTokens(undefined, 200_000), 200_000 - 16_384);
+		assert.equal(effectiveThresholdTokens(undefined, undefined), 400_000);
 	});
 
 	it("kickCompaction: fire-and-forget, registry-set, over-threshold only", async () => {

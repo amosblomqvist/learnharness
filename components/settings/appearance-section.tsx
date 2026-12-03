@@ -52,7 +52,12 @@ import { Hint } from "@/components/ui/hint";
 import { BUNDLED_READING_FONTS, useAppearance } from "./appearance.tsx";
 import { FontMenuList } from "./model-menu";
 import { ThemeCards } from "./theme-cards.tsx";
-import { CommitInput, SettingsMenuTrigger, SettingsRow, Toggle } from "./controls.tsx";
+import { CommitInput, SettingsMenuTrigger, SettingsRow, SettingsSegmentedControl, Toggle } from "./controls.tsx";
+
+const UI_STYLE_OPTIONS = [
+	{ value: "classic", label: "Classic" },
+	{ value: "claude", label: "Claude" },
+] as const;
 
 /** The slider position past the last width step: Full (no cap). */
 const TRANSCRIPT_FULL_POSITION = TRANSCRIPT_WIDTH_MAX_REM + TRANSCRIPT_WIDTH_STEP_REM;
@@ -257,6 +262,8 @@ export function AppearanceSection({
 }) {
 	const { appearance: resolved, activeTheme, colors, themes, refreshThemes } = useAppearance();
 	const md = appearance?.mdRendering;
+	// Claude style owns the reading and title fonts: their rows gray out.
+	const claudeStyle = resolved.uiStyle === "claude";
 
 	// The font dropdown's open state + its enumeration cache. undefined =
 	// not enumerated yet (desktop: click-bound queryLocalFonts pending);
@@ -385,9 +392,23 @@ export function AppearanceSection({
 			</div>
 			<p className="mt-5 mb-2 text-xs uppercase tracking-widest text-muted-foreground">Typography</p>
 			<SettingsRow
+				label="Interface style"
+				hint={claudeStyle ? "Sans-serif chrome, sentence case, rounded cards" : "Monospace chrome, uppercase labels"}
+				testid="row-ui-style"
+			>
+				<SettingsSegmentedControl
+					label="Interface style"
+					options={UI_STYLE_OPTIONS}
+					value={resolved.uiStyle}
+					testidPrefix="ui-style"
+					onChange={(uiStyle) => onSectionChange({ ...appearance, uiStyle })}
+				/>
+			</SettingsRow>
+			<SettingsRow
 				label="Reading font"
-				hint={`Empty = ${DEFAULT_READING_FONT}`}
+				hint={claudeStyle ? "Set by the Claude interface style" : `Empty = ${DEFAULT_READING_FONT}`}
 				testid="row-font"
+				dimmed={claudeStyle}
 			>
 				<span ref={fontMenuOpen ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
 					{/* The shared Agent/Appearance collapsed-menu trigger.
@@ -403,6 +424,7 @@ export function AppearanceSection({
 								aria-label="Reading font"
 								aria-expanded={fontMenuOpen}
 								data-testid="font-trigger"
+								disabled={claudeStyle}
 								onClick={openFontMenu}
 								className="min-w-20"
 							/>
@@ -468,9 +490,15 @@ export function AppearanceSection({
 					onChange={(on) => onSectionChange({ ...appearance, codeLigatures: on })}
 				/>
 			</SettingsRow>
-			<SettingsRow label="Session names in serif" testid="row-session-serif">
+			<SettingsRow
+				label="Session names in serif"
+				hint={claudeStyle ? "Set by the Claude interface style" : undefined}
+				testid="row-session-serif"
+				dimmed={claudeStyle}
+			>
 				<Toggle
 					checked={appearance?.sessionNameSerif ?? true}
+					disabled={claudeStyle}
 					label="session names serif"
 					onChange={(on) => onSectionChange({ ...appearance, sessionNameSerif: on })}
 				/>

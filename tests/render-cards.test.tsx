@@ -24,7 +24,9 @@ import { ChatActionsContext } from "../components/chat.tsx";
 import type { JobRecord } from "../src/core/contracts.ts";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import {
+	asideAnswer,
 	buildAnswer,
+	dismissedAnswer,
 	normalizeOptions,
 	resolveCorrect,
 	questionNeedsReveal,
@@ -276,6 +278,34 @@ describe("render smoke tests", () => {
 		assert.ok(!html.includes("innermost"), "explanation hidden until opened");
 		// Glyph-shaped SVG marks (owner preference) — pinned via data-mark.
 		assert.ok(html.includes('data-mark="check"') && html.includes('data-mark="x"'));
+	});
+
+	it("AnsweredCard shows a paused question as one muted line: no options, verdict, key or explanation", () => {
+		const hint = { text: "Re-check the definition.", at: "2026-01-01T00:00:00Z" };
+		const asked = asideAnswer("quiz", "quiz", quizInput.question, "asked", { working: "maybe Venus", readingThinking: "reading note", hints: [hint] });
+		const html = renderToStaticMarkup(<AnsweredCard answer={asked} input={quizInput} toolCallId="q1" />);
+		assert.match(html, /data-testid="paused-card"/);
+		assert.match(html, /paused: you asked the teacher/);
+		assert.match(html, /Hints used \(1\)/);
+		assert.doesNotMatch(html, /Re-check the definition/, "the hints stay collapsed");
+		for (const hidden of ["Venus", "Mercury", "innermost", "incorrect", "correct", "answered-confidence", "tucked-explanation", "data-mark"]) assert.ok(!html.includes(hidden), hidden);
+		const batch = asideAnswer("quiz", "quiz", quizInput.question, "batch");
+		const batchHtml = renderToStaticMarkup(<AnsweredCard answer={batch} input={quizInput} toolCallId="q2" />);
+		assert.match(batchHtml, /— paused/);
+		assert.doesNotMatch(batchHtml, /you asked the teacher|Hints used/);
+	});
+
+	it("AnsweredCard puts a Hints used disclosure under a normal answer and a skip, and none without hints", () => {
+		const hints = [{ text: "First nudge.", at: "t1" }, { text: "Second nudge.", at: "t2" }];
+		const answer = { ...buildAnswer(quizQD(), { values: ["Mercury"] }), hints };
+		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
+		assert.match(html, /data-testid="hints-used"/);
+		assert.match(html, /Hints used \(2\)/);
+		assert.match(html, /correct/, "the verdict still shows");
+		const skipped = renderToStaticMarkup(<AnsweredCard answer={{ ...dismissedAnswer("quiz", quizInput.question), hints }} />);
+		assert.match(skipped, /skipped/);
+		assert.match(skipped, /Hints used \(2\)/);
+		assert.ok(!renderToStaticMarkup(<AnsweredCard answer={buildAnswer(quizQD(), { values: ["Mercury"] })} />).includes("hints-used"));
 	});
 
 	it("AnsweredCard shows the confidence rail on quiz answers (record, no disc)", () => {

@@ -20,12 +20,19 @@ export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
 export * from "./source-organization.ts";
+// memory.ts (personal memory): types, limits, the operation reducer and the
+// reading views. Pure, browser-safe.
+export * from "./memory.ts";
 export * from "./source-selection.ts";
 export * from "./session-folders.ts";
 export * from "./source-label.ts";
 export * from "./render-settings.ts";
 
 export * from "./question-core.ts";
+export * from "./question-attachments.ts";
+export * from "./question-assist.ts";
+export * from "./answer-assist.ts";
+export * from "./practice-offer.ts";
 // The event bus (push architecture, 2026-10-02): vocabulary + emit/subscribe
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/src/core only).
@@ -60,12 +67,14 @@ export * from "./view.ts";
 export * from "./tool-parts.ts";
 export * from "./answer-presentation.ts";
 export * from "./prices.ts";
+export * from "./cache-expiry.ts";
 export * from "./context-usage.ts";
 export type { ChatGPTStatus, ChatGPTControlBridge } from "./contracts/chatgpt.ts";
 export { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeSubscriptionStatus, NativeSubscriptionSnapshot, NativeSubscriptionScope, NativeSubscriptionControlBridge, SubscriptionInteraction, SubscriptionPrompt } from "./contracts/subscriptions.ts";
 export * from "./cost-summary.ts";
-export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, type ClaudeCodeStatus } from "./contracts/claude-code.ts";
+export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_ROUTED_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, claudeCodeFastMode, canonicalModelRef, type ClaudeCodeStatus, type ClaudeCodeAuthMethod, type ClaudeCodeAuthStatus, type ClaudeCodeAuthOperation } from "./contracts/claude-code.ts";
+export { ANTHROPIC_FAST_MODE_MODELS, anthropicFastMode, fastModeSupported } from "./fast-mode.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):
 // the user-settings record's shape/sanitizer (pure) and its fully-resolved

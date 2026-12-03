@@ -5,6 +5,7 @@ import { FileSymlinkIcon, XIcon } from "lucide-react";
 import { directoryReferencePath, quoteFilePath } from "@/src/core";
 import { appendToPrimaryInput } from "@/components/dictation";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
+import { ATTACHMENT_NOTICE_EVENT } from "@/components/pasted-images";
 
 export const BROWSER_NOTICE = "Local file paths can only be attached in the desktop app. You can paste a full path instead.";
 
@@ -25,6 +26,16 @@ export function FilePathDropZone({ children, className, onContentRoot }: {
 	const [notice, setNotice] = useState("");
 	const hasFiles = (event: React.DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
 	const clearDrag = () => { depth.current = 0; setDragging(false); };
+	useEffect(() => {
+		// An editor refused part of a paste (components/pasted-images.ts).
+		const element = root.current;
+		const show = (event: Event) => {
+			const message: unknown = (event as CustomEvent<unknown>).detail;
+			if (typeof message === "string" && message) setNotice(message);
+		};
+		element?.addEventListener(ATTACHMENT_NOTICE_EVENT, show);
+		return () => element?.removeEventListener(ATTACHMENT_NOTICE_EVENT, show);
+	}, []);
 	useEffect(() => {
 		// The sidebar remains a non-target, but dropping a file there must not
 		// navigate the app away. No indicator or attachment is produced there.

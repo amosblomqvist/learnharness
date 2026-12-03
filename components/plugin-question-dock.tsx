@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ChatInput } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
@@ -8,6 +8,8 @@ import type { QuestionRendererRegistration } from "./plugin-manager";
 import { usePlugins } from "./plugins";
 import { QuestionDockBar } from "./question-dock";
 import { PathInput } from "./path-input";
+import { DraftImageStrip } from "./draft-images";
+import { draftImage, imagesOf } from "./pasted-images";
 import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from "./dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -24,7 +26,7 @@ interface PluginQuestionDockProps {
 	viewReader?: import("./session-view-readers").ViewReaderRef<{ available: boolean }>;
 	snapshot: PluginQuestionSnapshot; chatId: string; draft: PluginQuestionDraft; expanded: boolean; reveal: boolean; onExpand(): void;
 	prepareSubmission?: PreparePluginQuestionSubmission;
-	ready: boolean; reconciliation: "ready" | "syncing" | "failed"; available: boolean; readingRef: RefObject<HTMLDivElement | null>;
+	ready: boolean; reconciliation: "ready" | "syncing" | "failed"; available: boolean;
 	onMicAvailable(available: boolean): void; send(input: ChatInput): Promise<boolean>; dismiss(): Promise<void>;
 }
 export function PluginQuestionDock(props: PluginQuestionDockProps) {
@@ -34,7 +36,7 @@ export function PluginQuestionDock(props: PluginQuestionDockProps) {
 }
 
 /** Host-only component seam for deterministic DOM/capture fixtures, not SDK. */
-export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, readingRef, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
+export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
 	const controller = useOptionalInteractionLayers();
 	const root = useRef<HTMLDivElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
@@ -54,7 +56,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		viewReader.current = read;
 		return () => { if (viewReader.current === read) viewReader.current = null; };
 	}, [viewReader]);
-	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, draft.answer, draft.thinking, draft.readingThinking, failed, available, registration]);
+	useLayoutEffect(() => { viewReader?.changed?.(); }, [viewReader, draft.answer, draft.thinking, failed, available, registration]);
 	const key = pluginQuestionOccurrenceKey(snapshot.occurrence);
 	const canonicalReady = reconciliation === "ready";
 	// Unknown availability during reconciliation is not revocation. Retain
@@ -98,7 +100,8 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 				if (!valid() || now.draft.answer.status !== "ready") throw new Error("Question is no longer ready");
 				return { type: "plugin-question-answer", questionId: now.snapshot.questionId, occurrence: now.snapshot.occurrence, answer: now.draft.answer.value,
 					...(now.snapshot.showThinking ? { thinking: now.draft.thinking } : {}),
-					...(now.snapshot.variant === "teach" && now.snapshot.input.type === "check" ? { readingThinking: now.draft.readingThinking } : {}),
+					// Images pasted into the host's thinking field ride its channel.
+					...(now.snapshot.showThinking && now.draft.thinkingImages?.length ? { images: { thinking: imagesOf(now.draft.thinkingImages) } } : {}),
 				};
 			};
 			if (prepareSubmission) await prepareSubmission(capture, valid);
@@ -116,9 +119,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 		submit: () => { void latestSubmit.current(); },
 		cycle: key => {
 			const active = document.activeElement;
-			const hasReading = current.current.snapshot.variant === "teach" && current.current.snapshot.input.type === "check";
 			const chain = [
-				...(hasReading && readingRef.current ? [{ contains: () => readingRef.current === active || !!readingRef.current?.contains(active), focus: () => readingRef.current?.focus() }] : []),
 				...(current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && lease.current?.mounted ? [{ contains: () => !!editor.current?.contains(active), focus: () => lease.current?.focus() }] : []),
 				...(current.current.snapshot.showThinking && thinking.current ? [{ contains: () => thinking.current === active || !!thinking.current?.contains(active), focus: () => thinking.current?.focus() }] : []),
 			];
@@ -128,7 +129,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 			if (key === "Escape" && chain.length === 1) { if (active instanceof HTMLElement) active.blur(); return; }
 			const index = chain.findIndex(field => field.contains()); chain[(index + 1) % chain.length]!.focus();
 		},
-	}), [controller, readingRef]);
+	}), [controller]);
 
 	const speechLease = snapshot.showThinking ? null : lease.current;
 	const append = useCallback(async (text: string) => {
@@ -160,7 +161,9 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 					className={snapshot.showThinking ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>
-						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
+						<DraftImageStrip images={draft.thinkingImages ?? []} onRemove={id => { draft.thinkingImages = (draft.thinkingImages ?? []).filter(entry => entry.id !== id); render(); }} className="px-2.5 pt-1.5" />
+						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }}
+							onPasteImages={images => { draft.thinkingImages = [...(draft.thinkingImages ?? []), ...images.map(draftImage)]; render(); }} onKeyDown={event => {
 							if (composingQuestionKey(event) || pluginQuestionKeySuppressed(event)) return;
 							if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
 							if (event.key === "Enter" && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
@@ -169,7 +172,7 @@ export function PluginQuestionDockContent({ viewReader, snapshot, chatId, draft,
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">↵ submits · ⇧↵ newline</span>
 						{unavailable && <Button type="button" variant="ghost" disabled={!ready || submitting} onClick={() => { if (latch.current) return; latch.current = true; void finishDictation().then(dismiss).catch(() => {}).finally(() => { latch.current = false; }); }}>Dismiss question</Button>}
-						<Button type="submit" disabled={!canSubmit} className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>
+						<Button type="submit" data-lh-primary="" disabled={!canSubmit} className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>
 					</div>
 				</div>
 			</form>

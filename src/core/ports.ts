@@ -10,11 +10,14 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import type { QuestionAttachmentRecords } from "./question-attachments.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
 	ChatRecord,
+	ChatTitleSource,
 	ImageSnapshot,
+	MemorySnapshot,
 	ChatSettings,
 	ChatSummary,
 	GraphChain,
@@ -28,8 +31,10 @@ import type {
 	CoverageEntry,
 	SessionCheckpoint,
 	SideChatThread,
+	QuestionAssistEntry,
 	TurnUsage,
 	NotesSource,
+	ProjectInstructionsSnapshot,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
@@ -54,9 +59,11 @@ export interface PluginTaskRecordStore {
 
 export interface ChatStore {
 	/** Create a session record (persisted immediately). */
-	/** Create a session record; kind "practice" marks a practice session
-	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice"): ChatRecord;
+	/** Create a session record; kind "practice" marks a practice session and
+	 *  "intake" a memory intake session (absent = teach, the default). The
+	 *  record is born with titleSource "prompt", and with projectId when one
+	 *  is given (absent = a record of the default project). */
+	createChat(title: string, kind?: "practice" | "intake", projectId?: string): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -78,10 +85,33 @@ export interface ChatStore {
 	/** Persist the per-chat model/thinking settings (the model control).
 	 *  Replace-whole: the picker sends the complete settings object. */
 	saveSettings(id: string, settings: ChatSettings): void;
+	/** Stamp the session's birth memory snapshot. Not conversation activity:
+	 *  updatedAt stays put, like saveSettings. */
+	saveMemorySnapshot(id: string, snapshot: MemorySnapshot): void;
+	/** Stamp the session's birth project-instructions snapshot. Like
+	 *  saveMemorySnapshot: silent, and updatedAt stays put. */
+	saveProjectInstructions(id: string, snapshot: ProjectInstructionsSnapshot): void;
+	/** Move a session to another project in one write: its projectId and
+	 *  both frozen snapshots are replaced (an absent snapshot is removed).
+	 *  A list-shape change: announces chats-changed. updatedAt stays put.
+	 *  Null when the chat is unknown. */
+	moveChat(id: string, move: { projectId: string; projectInstructions?: ProjectInstructionsSnapshot; memorySnapshot?: MemorySnapshot }): ChatRecord | null;
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
-	 * stays put, so sidebar order never churns on a rename. */
+	 * stays put, so sidebar order never churns on a rename. A rename that
+	 * changes the title stamps titleSource "user"; one that leaves it as it
+	 * is (the rename box submitted unchanged) is not a rename by hand. */
 	renameChat(id: string, title: string): ChatRecord;
+	/** Write a model-generated title, but only if the record still has the
+	 *  title and titleSource the generation started from (one synchronous
+	 *  compare-and-set: a rename during the run wins). Stamps titleSource
+	 *  "generated", leaves updatedAt alone, and announces chats-changed and
+	 *  chat-title-changed. "superseded" and "gone" write and announce nothing. */
+	setGeneratedTitle(
+		id: string,
+		title: string,
+		expected: { title: string; titleSource: ChatTitleSource | undefined },
+	): { status: "written"; record: ChatRecord } | { status: "gone" } | { status: "superseded" };
 	/** Delete the session record entirely (session-deletion wave 6, owner
 	 *  2026-09-22). False when the id is unknown. The graph-ledger purge and
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +
@@ -95,6 +125,13 @@ export interface ChatStore {
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
 	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+	/** The same read-modify-write for the question helper's saved calls
+	 *  (hints, grades). Null when the chat is unknown. Silent and not
+	 *  conversation activity, like updateSideChats. */
+	updateQuestionAssists(id: string, update: (entries: QuestionAssistEntry[]) => QuestionAssistEntry[]): QuestionAssistEntry[] | null;
+	/** The same read-modify-write for resolved question attachments.
+	 *  Null when the chat is unknown. Silent, like updateQuestionAssists. */
+	updateQuestionAttachments(id: string, update: (records: QuestionAttachmentRecords) => QuestionAttachmentRecords): QuestionAttachmentRecords | null;
 }
 
 // ─── GraphStore — the append-only evidence ledgers (data/graph) ──────────────
@@ -162,10 +199,38 @@ export interface GraphStore {
 	}): void;
 }
 
+/** The project registry (data/projects.json): one JSON file, replace-whole.
+ *  The default project is always present in what read() returns, whether or
+ *  not the file names it. */
+export interface ProjectStore {
+	/** The registry; only the default project when no file exists yet.
+	 *  Throws on an invalid or newer file rather than letting a write
+	 *  replace it. */
+	read(): import("./contracts/projects.ts").ProjectsState;
+	/** Replace the registry; announces projects-changed. */
+	write(state: import("./contracts/projects.ts").ProjectsState): void;
+}
+
 /** Separate from graph ledgers and source identity, for future shared views. */
 export interface SourceOrganizationStore {
 	read(): import("./source-organization.ts").SourceOrganization;
 	write(state: import("./source-organization.ts").SourceOrganization): void;
+}
+
+// ─── MemoryStore — the learner's personal memory (data/memory) ──────────────
+
+/** One JSON file, replace-whole, plus an append-only usage log. Writers
+ *  read, apply operations and write in one synchronous step, so concurrent
+ *  agents never lose each other's changes within a server process. */
+export interface MemoryStore {
+	/** The stored memory; an empty one when none exists yet. Throws on
+	 *  invalid or newer data rather than letting a write replace it. */
+	read(): import("./memory.ts").MemoryState;
+	write(state: import("./memory.ts").MemoryState): void;
+	/** Record one memory-agent model run (worker or manager). */
+	appendUsage(entry: import("./memory.ts").MemoryUsageEntry): void;
+	/** Every recorded run; unreadable lines are skipped. */
+	readUsage(): import("./memory.ts").MemoryUsageEntry[];
 }
 
 // ─── JobStore — background sub-agent jobs (data/jobs) ─────────────────────────

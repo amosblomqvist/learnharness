@@ -1,0 +1,69 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { ToolContentResponse } from "@/components/ai-elements/message";
+import { PathText } from "@/components/file-path-chip";
+import type { ChallengeAttempt, QuestionAssistAnswer } from "@/src/core";
+
+/** One earlier answer, as short as it can be said: the option letters he
+ *  saw (labels when the options carry no letters), "I don't know", or his
+ *  typed words. */
+function AttemptAnswer({ answer, letterOf }: { answer: QuestionAssistAnswer; letterOf?: (index: number) => string | undefined }) {
+	if (answer.dontKnow) return <span>“I don't know”</span>;
+	if (answer.answers?.length) {
+		const letters = answer.answers.map((a) => letterOf?.(a.index));
+		if (letters.every(Boolean)) return <span data-testid="challenge-attempt-letters">{letters.join(", ")}</span>;
+		return (
+			<span className="inline-flex flex-wrap gap-x-1">
+				{answer.answers.map((a, i) => (
+					<ToolContentResponse key={a.value} className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{`${a.label}${i < answer.answers!.length - 1 ? ";" : ""}`}</ToolContentResponse>
+				))}
+			</span>
+		);
+	}
+	return <span>“<PathText text={answer.text ?? ""} />”</span>;
+}
+
+/**
+ * A challenge's earlier wrong attempts, oldest first: what he answered, the
+ * grader's sentence on a typed answer, and the hint he was shown after it.
+ * The live dock (with its notice row as children) and the answered card
+ * both render it, full width and outside the adaptive layout's measured
+ * parts. Renders nothing when there is nothing to show.
+ */
+export function AnswerAssistStrip({ attempts, letterOf, children, className }: {
+	attempts: readonly ChallengeAttempt[];
+	/** The displayed letter of a one-based option position (none for unlettered options). */
+	letterOf?: (index: number) => string | undefined;
+	/** A row under the attempts (the dock's checking or failure notice). */
+	children?: ReactNode;
+	className?: string;
+}) {
+	if (attempts.length === 0 && !children) return null;
+	return (
+		<div data-testid="challenge-attempts" className={className ?? "border-t border-border/60 px-4 py-2 text-sm"}>
+			{attempts.length > 0 && (
+				<ol className="flex flex-col gap-2">
+					{attempts.map((attempt, i) => (
+						<li key={`${attempt.at}-${i}`} data-testid="challenge-attempt">
+							<div className="flex flex-wrap items-baseline gap-x-1.5 text-sm">
+								<span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Attempt {i + 1}</span>
+								<span className="text-muted-foreground">·</span>
+								<AttemptAnswer answer={attempt.answer} letterOf={letterOf} />
+								<span className="text-xs text-error">— not correct</span>
+							</div>
+							{attempt.feedback && <div data-testid="challenge-attempt-feedback" className="text-xs text-muted-foreground">{attempt.feedback}</div>}
+							{attempt.hint && (
+								<div data-testid="challenge-attempt-hint" className="mt-0.5">
+									<span className="mr-1 font-medium text-muted-foreground">Hint:</span>
+									<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{attempt.hint}</ToolContentResponse>
+								</div>
+							)}
+						</li>
+					))}
+				</ol>
+			)}
+			{children}
+		</div>
+	);
+}

@@ -1,20 +1,24 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
+import { Inter, JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+import "./claude-style.css";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
 import UpdateBanner from "@/components/update-banner";
 import { PluginsProvider } from "@/components/plugins";
-import { readThemeBoot } from "@/src/server";
+import { ProjectProvider } from "@/components/project-context";
+import { listProjects, readThemeBoot } from "@/src/server";
 
 // Chrome = JetBrains Mono, teaching prose = Source Sans 3, titles = CMU
 // Serif (the bundled lh-cmu @font-face in globals.css — no CDN).
 const ui = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });
+// Claude style's sans (app/claude-style.css): chrome, reading text and the sidebar.
+const claudeSans = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
 	title: "Learning Harness",
@@ -28,10 +32,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// prerendered route (settings) would bake the BUILD machine's record.
 	await connection();
 	const { appearance, theme, vars } = readThemeBoot();
+	// The project the app last showed, server-rendered like the theme: the
+	// sidebar's first frame already names the right one.
+	const projects = listProjects();
 	return (
 		<html
 			lang="en"
-			className={`${theme.mode} ${ui.variable} ${prose.variable}`}
+			className={`${theme.mode}${appearance?.uiStyle === "claude" ? " lh-style-claude" : ""} ${ui.variable} ${prose.variable} ${claudeSans.variable}`}
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>
@@ -41,11 +48,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			<ServerEventsProvider>
 				<PluginsProvider>
 					<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
-						<SidebarProvider>
-							<ActivityProvider>
-								<AppShell>{children}</AppShell>
-							</ActivityProvider>
-						</SidebarProvider>
+						<ProjectProvider initial={projects}>
+							<SidebarProvider>
+								<ActivityProvider>
+									<AppShell>{children}</AppShell>
+								</ActivityProvider>
+							</SidebarProvider>
+						</ProjectProvider>
 					</AppearanceProvider>
 				</PluginsProvider>
 			</ServerEventsProvider>

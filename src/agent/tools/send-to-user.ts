@@ -12,13 +12,15 @@ export function needsSendToUser(model: { provider: string; id: string }): boolea
 }
 
 /** One availability rule for the tool and its teacher-only delivery guard.
- * Practice uses ordinary final prose; explicit registries remain caller-owned. */
+ * Practice uses ordinary final prose; explicit registries remain caller-owned.
+ * Intake gets the tool for the same reason the prober does: it shows the
+ * learner a draft in prose before asking them to confirm it. */
 export function sendToUserApplies(
 	kind: string,
 	model: { provider: string; id: string },
 	toolsOverridden: boolean,
 ): boolean {
-	return (kind === "prober" || kind === "teacher") && !toolsOverridden && needsSendToUser(model);
+	return (kind === "prober" || kind === "teacher" || kind === "intake") && !toolsOverridden && needsSendToUser(model);
 }
 
 const sendToUserInput = Type.Object({
@@ -42,6 +44,8 @@ export const sendToUserTool: AgentTool<typeof sendToUserInput> = {
 		"There is no exception for short messages or the end of a turn.\n\n" +
 		"Ordinary response text may be converted into summarized thinking instead of reaching the learner. " +
 		"**Never rely on ordinary response text to communicate with the learner. Thinking is not delivery.**\n\n" +
+		"No one else reads your ordinary response text: there is no operator or reviewer to report to. " +
+		"Never restate, summarize, or translate a message you already sent.\n\n" +
 		"Put the complete message in `message`. Markdown and LaTeX are supported. " +
 		"Do not duplicate it in ordinary response text.\n\n" +
 		"Question content still belongs in the appropriate question tool; send any accompanying teaching or " +
@@ -50,5 +54,5 @@ export const sendToUserTool: AgentTool<typeof sendToUserInput> = {
 		"After delivering your final message, end the turn without additional ordinary response text.",
 	parameters: sendToUserInput,
 	executionMode: "sequential",
-	execute: serverExecute(SEND_TO_USER_TOOL, sendToUserInput, () => "Message received for display."),
+	execute: serverExecute(SEND_TO_USER_TOOL, sendToUserInput, () => "Delivered to the learner. Don't repeat, summarize, or translate it; when your turn is done, end it with no further text."),
 };

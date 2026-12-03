@@ -28,6 +28,10 @@ export interface PluginModelPickerProps {
 export interface PluginKnowledgePickerProps {
 	value: readonly string[];
 	onChange: PluginUiCallback<readonly string[]>;
+	/** Called with the id of the project whose graph the picker shows, each time
+	 * the picker opens and once its graph has loaded. Selected ids belong to that
+	 * project: pass it as projectId to learning.graph() / readGraphFile(). */
+	onProject?: PluginUiCallback<string>;
 	disabled?: boolean;
 }
 export interface PluginThinkingPickerProps {
@@ -174,7 +178,9 @@ export interface PluginUi {
 	mountThinkingPicker(container: HTMLElement, props: PluginThinkingPickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginThinkingPickerProps>;
 	/** Mount the native knowledge-selection bubble/Chains picker. Reflect onChange
 	 * immediately via the returned handle; Done/X/Escape do not discard selection.
-	 * Host manages origin, focus and selector lifetime; no graph-write API is added. */
+	 * Host manages origin, focus and selector lifetime; no graph-write API is added.
+	 * The picker shows the graph of the project this window shows; onProject names
+	 * it, and a project switch closes the picker and discards its cached graph. */
 	mountKnowledgePicker(container: HTMLElement, props: PluginKnowledgePickerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginKnowledgePickerProps>;
 	/** Mount a controlled text composer with send/stop callbacks and return its
 	 * handle. No default attachment/drop handling or model dispatch is added;

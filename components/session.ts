@@ -26,14 +26,16 @@ export interface UseChatSessionOptions {
 	initialError?: string;
 	/** Reattach on mount: a turn is running server-side with no live view. */
 	initiallyInFlight?: boolean;
+	/** The session offers the ask box on an open question (teaching only). */
+	asksDuringQuestion?: boolean;
 }
 
-export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight }: UseChatSessionOptions) {
+export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, asksDuringQuestion }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
 	if (modelRef.current === null) {
-		modelRef.current = new SessionModel({ chatId, initialMessages, initialError });
+		modelRef.current = new SessionModel({ chatId, initialMessages, initialError, asksDuringQuestion });
 	}
 	const model = modelRef.current;
 	// The render VERSION — bumped by every model change, so the state memo
@@ -119,6 +121,15 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
+	const askAboutQuestion = useCallback((req: Parameters<SessionModel["askAboutQuestion"]>[0], onAccepted?: () => void) => model.askAboutQuestion(req, onAccepted), [model]);
+	const adoptAsideDraft = useCallback((pending: Parameters<SessionModel["adoptAsideDraft"]>[0]) => model.adoptAsideDraft(pending), [model]);
+	// The question helper: stable per session, so hooks can hold it.
+	const questionAssist = useMemo(() => ({
+		fetchQuestionAssists: (toolCallId?: string) => model.fetchQuestionAssists(toolCallId),
+		setQuestionAssists: (entries: Parameters<SessionModel["setQuestionAssists"]>[0]) => model.setQuestionAssists(entries),
+		requestQuestionHint: (req: Parameters<SessionModel["requestQuestionHint"]>[0]) => model.requestQuestionHint(req),
+		requestQuestionGrade: (req: Parameters<SessionModel["requestQuestionGrade"]>[0]) => model.requestQuestionGrade(req),
+	}), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);
 	const setMessages = useCallback((record: LhMessage[], turnError?: string, availability?: Parameters<SessionModel["setMessages"]>[2], problemAvailability?: Parameters<SessionModel["setMessages"]>[3]) => model.setMessages(record, turnError, availability, problemAvailability), [model]);
 	const reconcile = useCallback(() => model.reconcile(), [model]);
@@ -148,6 +159,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		hasConfirmedConversation: state.hasConfirmedConversation,
 		contextTokens: state.contextTokens,
 		status: state.status,
+		streamingMessageId: state.streamingMessageId,
 		evaluating: state.evaluating,
 		error: state.error,
 		steerQueue: state.steerQueue,
@@ -159,6 +171,9 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		dismissProblem,
 		questionDraft,
 		saveQuestionDraft,
+		askAboutQuestion,
+		adoptAsideDraft,
+		questionAssist,
 		setMessages,
 		adoptRecord,
 		stop,

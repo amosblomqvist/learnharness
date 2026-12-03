@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { BookUserIcon, DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -19,10 +19,21 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { buildSessionTree, flattenSessionTree, folderDeletionScope, placementOf, type FolderDeletionScope, type SessionTreeNode } from "@/src/core";
 import { useSourceDirectory } from "@/components/source-directory";
+import { useProject } from "@/components/project-context";
+import { ProjectSwitcher } from "@/components/project-switcher";
+import { projectFetch } from "@/components/project-fetch";
+import { projectAfterMove, turnStartNeedsRefresh } from "@/components/project-navigation";
+import { moveSessionToProject, moveTargets } from "@/components/move-session";
+import { MoveToProjectItems } from "@/components/move-to-project-menu";
+import { batchMoveNotice, runBatchMove } from "@/components/batch-move";
+import { dragSessionIds } from "@/components/session-drag";
+import { SESSION_MOVED_EVENT, announceSessionMoved, type SessionMovedDetail } from "@/components/session-moved";
+import { pruneSelection, rangeSelection, rowClickAction, selectedInOrder, toggleSelection } from "@/components/session-selection";
 import { NewFolderRow, SidebarFolderRow, SidebarFolderRule, SIDEBAR_COMPACT_ROW, sidebarNameFont, sidebarRail, sidebarRowBox, useOpenFolders, useSidebarDrop } from "@/components/sidebar-folders";
 import { useAppearance } from "@/components/settings/appearance";
 import { SourceDragRow } from "@/components/source-folder-tree";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
+import { isUntouchedRename, regenerateTitle } from "@/components/regenerate-title";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
@@ -308,14 +319,20 @@ export function SessionRow({
 	active,
 	onOpen,
 	kbdSelected = false,
+	multiSelected = false,
 	onContextMenu,
 	depth = 0,
 	compact = false,
+	titlePending = false,
 }: {
 	chat: ChatListItem;
 	compact?: boolean;
+	/** Regenerate title is running for this session: the title pulses. */
+	titlePending?: boolean;
 	active: boolean;
-	onOpen: () => void;
+	onOpen: (e: React.MouseEvent<HTMLButtonElement>) => void;
+	/** Part of the sidebar's multi-selection (Ctrl/Cmd+click, Shift+click). */
+	multiSelected?: boolean;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
 	depth?: number;
 	/** Keyboard-cycle highlight (shortcut wave A: Alt+↑/↓ + Alt+Enter) —
@@ -331,17 +348,19 @@ export function SessionRow({
 			onContextMenu={onContextMenu}
 			data-testid={kbdSelected ? "session-row-kbd" : "session-row"}
 			data-session-id={chat.id}
+			data-multi-selected={multiSelected ? "true" : undefined}
 			className={cn(
 				"relative flex w-full items-center gap-2 pr-3 text-left hover:bg-accent",
 				compact ? SIDEBAR_COMPACT_ROW : "py-2",
 				active && "bg-accent",
 				kbdSelected && !active && "bg-accent/60 ring-1 ring-inset ring-border",
+				multiSelected && "bg-primary/10 ring-1 ring-inset ring-primary/40",
 			)}
 			style={{ paddingLeft: sidebarRowBox(depth).paddingLeft }}
 		>
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
-				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
+				<span className={cn("block truncate", sidebarNameFont(compact), titlePending && "animate-pulse")}>{chat.title}</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
@@ -349,6 +368,9 @@ export function SessionRow({
 			    the teaching rows and reads cleaner. */}
 			{(chat.kind ?? "teach") === "practice" && (
 				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
+			)}
+			{chat.kind === "intake" && (
+				<BookUserIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Intake session" />
 			)}
 		</button>
 	);
@@ -360,6 +382,9 @@ export function SessionRow({
  *  The row retains the list's density mid-edit. */
 export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void; depth?: number; compact?: boolean }) {
 	const [draft, setDraft] = useState(chat.title);
+	// The title the editor opened with: submitting it untouched changes
+	// nothing, even if a generated title has replaced the row's title since.
+	const openedTitle = useRef(chat.title);
 	const interactions = useOptionalInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	useEffect(() => {
@@ -388,7 +413,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 					value={draft}
 					spellCheck={false}
 					onChange={(e) => setDraft(e.target.value)}
-					onBlur={() => onCommit(draft)}
+					onBlur={() => (isUntouchedRename(draft, openedTitle.current) ? onCancel() : onCommit(draft))}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") e.currentTarget.blur();
 						if (e.key === "Escape") {
@@ -413,6 +438,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
  *  snapshot, persisted in localStorage, defaulting to All. */
 export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
+const NO_SELECTION: ReadonlySet<string> = new Set();
 
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
@@ -432,6 +458,12 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
+	// The list, the folders and the search all belong to the current project.
+	const { current: projectId, projects, switchProject } = useProject();
+	const projectRef = useRef(projectId);
+	projectRef.current = projectId;
+	const pathnameRef = useRef(pathname);
+	pathnameRef.current = pathname;
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -484,17 +516,26 @@ function SessionsSidebar() {
 		// with the next event's fetch.
 		if (refreshInFlightRef.current) return;
 		refreshInFlightRef.current = true;
+		const asked = projectRef.current;
+		let switchedMeanwhile = false;
 		try {
-			const res = await fetch("/api/chats", { cache: "no-store" });
+			const res = await projectFetch(asked, "/api/chats", { cache: "no-store" });
 			const d = (await res.json()) as { chats: ChatListItem[] };
-			setChats(d.chats);
+			// A project switch while this was in flight: the answer is the old
+			// project's — drop it and ask again for the new one.
+			if (asked !== projectRef.current) switchedMeanwhile = true;
+			else setChats(d.chats);
 		} catch {
 			// a transient failure keeps the last snapshot
-			setChats((prev) => prev ?? []);
+			if (asked === projectRef.current) setChats((prev) => prev ?? []);
+			else switchedMeanwhile = true;
 		} finally {
 			refreshInFlightRef.current = false;
 		}
+		if (switchedMeanwhile) void refreshAgainRef.current();
 	}, []);
+	const refreshAgainRef = useRef<() => Promise<void>>(async () => {});
+	refreshAgainRef.current = refresh;
 
 	/* Instant rename propagation (2026-09-17): the chat header's rename
 	   commits dispatch lh:chat-renamed; patch the snapshot in place instead
@@ -520,13 +561,16 @@ function SessionsSidebar() {
 	   immediate refresh instead of a patch. */
 	const chatsRef = useRef(chats);
 	chatsRef.current = chats;
+	// Ids a turn start already asked about: a session the refetch still does
+	// not list belongs to another project, so it is not asked about again.
+	const askedTurnIdsRef = useRef(new Set<string>());
 	useEffect(() => {
 		const onTurnState = (e: Event) => {
 			const { id, running } = (e as CustomEvent<{ id: string; running: boolean }>).detail;
 			if (running) {
 				if (chatsRef.current?.some((c) => c.id === id)) {
 					setChats((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, busy: true } : c)) : prev));
-				} else {
+				} else if (turnStartNeedsRefresh(id, chatsRef.current, askedTurnIdsRef.current)) {
 					void refresh(); // the brand-new session: it isn't in the snapshot yet
 				}
 				return;
@@ -594,12 +638,63 @@ function SessionsSidebar() {
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
+	// Regenerate title: sessions being named (their rows pulse) and the last failure.
+	const [regeneratingIds, setRegeneratingIds] = useState<ReadonlySet<string>>(new Set());
+	const [titleFailure, setTitleFailure] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
+	// Move to project: the context menu's expandable project list, and the
+	// server's refusal line (a running turn, job or extraction) until dismissed.
+	const [moveOpen, setMoveOpen] = useState(false);
+	const [moveFailure, setMoveFailure] = useState<string | null>(null);
+	// The outcome of a batch move ("Moved 3 sessions to X; 1 skipped (busy).").
+	const [moveNotice, setMoveNotice] = useState<{ text: string; skipped: boolean } | null>(null);
+
+	/* Multi-select (Ctrl/Cmd+click toggles, Shift+click ranges from the anchor,
+	   Esc clears): the selected rows are moved to a project as a batch. */
+	const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
+	const selectionAnchorRef = useRef<string | null>(null);
+	const asideRef = useRef<HTMLElement>(null);
+	const shownIds = useMemo(() => shown?.map((s) => s.id) ?? [], [shown]);
+	const [ctxBatch, setCtxBatch] = useState(false);
+
+	const onRowClick = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
+		setKbdIndex(null);
+		const action = rowClickAction(e);
+		if (action === "open") {
+			setSelected(NO_SELECTION);
+			router.push(`/chat/${chat.id}`);
+			return;
+		}
+		const next = action === "toggle" ? toggleSelection(selected, chat.id) : rangeSelection(shownIds, selectionAnchorRef.current, chat.id);
+		selectionAnchorRef.current = next.anchor;
+		setSelected(next.selected);
+	};
+
+	// A session that left the list (moved, deleted, filtered out) leaves the selection.
+	useEffect(() => { if (shown) setSelected((prev) => pruneSelection(prev, shownIds)); }, [shown, shownIds]);
+
+	// Esc clears the selection — unless a layer or field owns that Esc, or focus
+	// is out in the page (there Esc keeps its usual job).
+	useEffect(() => {
+		if (selected.size === 0) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== "Escape" || e.defaultPrevented || interactions.isEscapeOwned(e)) return;
+			const focused = document.activeElement;
+			if (focused && focused !== document.body && !asideRef.current?.contains(focused)) return;
+			interactions.claimEscape(e);
+			setSelected(NO_SELECTION);
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [selected, interactions]);
 
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
 		e.preventDefault(); // suppress the native menu
 		ctxAnchorRef.current = e.currentTarget;
 		setCtxFolderId(null);
+		setMoveOpen(false);
+		// Right-click inside a 2+ selection: the batch menu (when there is a project to move to).
+		setCtxBatch(selected.size >= 2 && selected.has(chat.id) && moveTargets(projects, projectId).length > 0);
 		setCtxChatId(chat.id);
 	};
 
@@ -642,6 +737,17 @@ function SessionsSidebar() {
 		}
 	}, []);
 
+	// Regenerate title (the context menu): the title model names the session
+	// again; success patches every view through lh:chat-renamed (inside
+	// regenerateTitle), failure shows the server's message in the error bar.
+	const regenerateSessionTitle = useCallback(async (id: string) => {
+		setTitleFailure(null);
+		setRegeneratingIds((prev) => new Set(prev).add(id));
+		const result = await regenerateTitle(id);
+		setRegeneratingIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
+		if (!result.ok) setTitleFailure(result.error);
+	}, []);
+
 	// Delete success: patch the list instantly (the poll is the backstop),
 	// navigate home if the open session died (the chat view unmounts —
 	// drafts die with it, no orphan bubbles), and announce the graph
@@ -656,6 +762,59 @@ function SessionsSidebar() {
 		},
 		[pathname, router],
 	);
+
+	// Move success: the row leaves this project's list at once (the events
+	// channel is the backstop), and the graph views refetch — the old
+	// project lost the session's contribution. Moving the OPEN session makes
+	// the target project current: it stays open and the list follows it.
+	const dropMovedFromList = useCallback((ids: readonly string[], graphRevision: number) => {
+		const gone = new Set(ids);
+		setChats((prev) => (prev ? prev.filter((c) => !gone.has(c.id)) : prev));
+		window.dispatchEvent(new CustomEvent("lh:graph-revision", { detail: { revision: graphRevision } }));
+	}, []);
+	const followMoved = useCallback((ids: readonly string[], target: string) => {
+		const follow = ids.map((id) => projectAfterMove(pathnameRef.current, id, target, projectRef.current)).find((p) => p !== null);
+		if (follow) void switchProject(follow);
+	}, [switchProject]);
+	const moveSession = useCallback(async (id: string, target: string) => {
+		setMoveFailure(null);
+		setMoveNotice(null);
+		const outcome = await moveSessionToProject(id, target);
+		if (!outcome.ok) { setMoveFailure(outcome.error); return; }
+		if (outcome.moved) {
+			dropMovedFromList([id], outcome.graphRevision);
+			announceSessionMoved({ id, projectId: target, graphRevision: outcome.graphRevision, source: "sidebar" });
+			followMoved([id], target);
+		}
+	}, [dropMovedFromList, followMoved]);
+
+	// Several sessions (the selection, or a multi-row drag): one move each, the
+	// refused ones skipped, one notice for the lot. Moving the open session
+	// makes the target project current, as for a single move.
+	const moveSessions = useCallback(async (ids: readonly string[], target: string) => {
+		if (ids.length === 1) { setSelected(NO_SELECTION); await moveSession(ids[0]!, target); return; }
+		setMoveFailure(null);
+		setMoveNotice(null);
+		const result = await runBatchMove(ids, target, moveSessionToProject);
+		setSelected(NO_SELECTION);
+		if (result.moved.length > 0) {
+			dropMovedFromList(result.moved, result.graphRevision);
+			for (const id of result.moved) announceSessionMoved({ id, projectId: target, graphRevision: result.graphRevision, source: "sidebar" });
+			followMoved(result.moved, target);
+		}
+		const name = projects.find((p) => p.id === target)?.name ?? target;
+		setMoveNotice({ text: batchMoveNotice(result, name), skipped: result.skipped.length > 0 });
+	}, [moveSession, dropMovedFromList, followMoved, projects]);
+
+	// The top bar's project chip moved the open session: this list drops it.
+	useEffect(() => {
+		const onMoved = (e: Event) => {
+			const detail = (e as CustomEvent<SessionMovedDetail>).detail;
+			if (detail.source === "top-bar") dropMovedFromList([detail.id], detail.graphRevision);
+		};
+		window.addEventListener(SESSION_MOVED_EVENT, onMoved);
+		return () => window.removeEventListener(SESSION_MOVED_EVENT, onMoved);
+	}, [dropMovedFromList]);
 
 	useEffect(() => {
 		const onFocusSearch = () => {
@@ -682,6 +841,20 @@ function SessionsSidebar() {
 		// Opening + navigation refetch; while open, the events channel owns
 		// freshness (S6) — no interval, nothing standing.
 	}, [open, pathname, refresh]);
+
+	// Another project: its sessions replace the list at once (never the old
+	// project's rows under the new name), and the rest of this sidebar's
+	// per-project state starts over.
+	const shownProjectRef = useRef(projectId);
+	useEffect(() => {
+		if (shownProjectRef.current === projectId) return;
+		shownProjectRef.current = projectId;
+		setChats(null);
+		setKbdIndex(null);
+		setSelected(NO_SELECTION);
+		askedTurnIdsRef.current.clear();
+		void refresh();
+	}, [projectId, refresh]);
 
 	/* ── Folders (approved plan): drag to move, right-click a folder for
 	   Rename / New subfolder / Delete. ── */
@@ -732,7 +905,7 @@ function SessionsSidebar() {
 		setCtxFolderId(null);
 		clearFolderFailure();
 		if (scope.chatIds.length === 0) {
-			void fetch(`/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve-graph`, {
+			void projectFetch(projectId, `/api/graph/sources/folders/${encodeURIComponent(id)}?mode=preserve-graph`, {
 				method: "DELETE",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(scope),
@@ -756,7 +929,8 @@ function SessionsSidebar() {
 			const placedIn = organization ? placementOf(organization, c.id)?.folderId ?? null : null;
 			return (
 				<SourceDragRow key={c.id} kind="source" id={c.id} name={c.title} enabled={Boolean(organization) && renamingId !== c.id}
-					className="relative" style={{ marginLeft: sidebarRowBox(depth).marginLeft }} {...folderDrop.dropProps(placedIn)}>
+					sessionDragIds={dragSessionIds(shownIds, selected, c.id)}
+						className="relative" style={{ marginLeft: sidebarRowBox(depth).marginLeft }} {...folderDrop.dropProps(placedIn)}>
 					{renamingId === c.id ? (
 						<RenameRow
 							chat={c}
@@ -772,10 +946,9 @@ function SessionsSidebar() {
 							compact={compactSessionList}
 							active={pathname === `/chat/${c.id}`}
 							kbdSelected={kbdId === c.id}
-							onOpen={() => {
-								setKbdIndex(null);
-								router.push(`/chat/${c.id}`);
-							}}
+							multiSelected={selected.has(c.id)}
+							titlePending={regeneratingIds.has(c.id)}
+							onOpen={(e) => onRowClick(e, c)}
 							onContextMenu={(e) => openContext(e, c)}
 						/>
 					)}
@@ -821,6 +994,7 @@ function SessionsSidebar() {
 
 	return (
 		<aside
+			ref={asideRef}
 			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
@@ -865,6 +1039,10 @@ function SessionsSidebar() {
 						</Button>
 					</Hint>
 				</div>
+
+				{/* The project switcher: which project's sessions, graph and memory
+				    topics the whole window shows. */}
+				<ProjectSwitcher onDropSessions={(target, ids) => void moveSessions(ids, target)} />
 
 				{/* Core doors always lead explicit plugin sidebar placements. */}
 				<PluginSidebarActions>
@@ -1003,6 +1181,27 @@ function SessionsSidebar() {
 					</div>
 				)}
 
+				{moveFailure && (
+					<div role="alert" data-testid="sidebar-move-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
+						<span className="min-w-0 flex-1">{moveFailure}</span>
+						<button type="button" onClick={() => setMoveFailure(null)} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+					</div>
+				)}
+
+				{moveNotice && (
+					<div role="status" data-testid="sidebar-move-notice" className={cn("mx-3 mt-2 flex items-start gap-2 text-xs", moveNotice.skipped ? "text-error" : "text-muted-foreground")}>
+						<span className="min-w-0 flex-1">{moveNotice.text}</span>
+						<button type="button" onClick={() => setMoveNotice(null)} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+					</div>
+				)}
+
+				{titleFailure && (
+					<div role="alert" data-testid="sidebar-title-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
+						<span className="min-w-0 flex-1">{titleFailure}</span>
+						<button type="button" onClick={() => setTitleFailure(null)} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+					</div>
+				)}
+
 				{/* The bar overlays the rows (owner polish round): rules and
 				    highlights run to the edge; it shows while scrolling/hovering. */}
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
@@ -1056,10 +1255,31 @@ function SessionsSidebar() {
 				</div>
 
 				{/* The context menu (wave 6 + the extraction-UX redesign): the
-				    coverage block above, then exactly two management actions
-				    (owner ruling — no more). MenuShell owns placement/focus/arrow
+				    coverage block above, then the management actions (Rename and
+				    Regenerate title, Export, Delete). MenuShell owns placement/focus/arrow
 				    cycling; the dismissal effect above owns the contract. */}
-				{ctxChatId !== null && (
+				{ctxChatId !== null && ctxBatch && (
+					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
+						anchorRef={ctxAnchorRef}
+						testid="session-context-menu"
+						preferredSide="down"
+						menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					>
+						{/* Several rows selected: the one batch action (no batch rename/delete). */}
+						<MoveToProjectItems
+							projects={projects}
+							sessionProjectId={projectId}
+							expanded={moveOpen}
+							onToggle={() => setMoveOpen((o) => !o)}
+							label={`Move ${selected.size} sessions to project`}
+							onMove={(target) => {
+								setCtxChatId(null);
+								void moveSessions(selectedInOrder(shownIds, selected), target);
+							}}
+						/>
+					</MenuShell>
+				)}
+				{ctxChatId !== null && !ctxBatch && (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
 						anchorRef={ctxAnchorRef}
 						testid="session-context-menu"
@@ -1083,6 +1303,18 @@ function SessionsSidebar() {
 						>
 							Rename
 						</button>
+						<button
+							type="button"
+							data-testid="ctx-regenerate-title"
+							onClick={() => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void regenerateSessionTitle(chatId);
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+						>
+							Regenerate title
+						</button>
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
 						    anchor download; the route's Content-Disposition names the
@@ -1105,6 +1337,17 @@ function SessionsSidebar() {
 						>
 							Export as Markdown…
 						</button>
+						<MoveToProjectItems
+							projects={projects}
+							sessionProjectId={projectId}
+							expanded={moveOpen}
+							onToggle={() => setMoveOpen((o) => !o)}
+							onMove={(target) => {
+								const chatId = ctxChatId;
+								setCtxChatId(null);
+								void moveSession(chatId, target);
+							}}
+						/>
 						<button
 							type="button"
 							data-testid="ctx-delete"

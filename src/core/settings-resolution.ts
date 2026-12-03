@@ -25,6 +25,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
+import { canonicalModelRef } from "./contracts/claude-code.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
@@ -43,6 +44,7 @@ import {
 	type CustomModel,
 	type CustomModelOverride,
 	type GraphSettings,
+	type MemorySettings,
 	type ModelSlot,
 	type ModelSlotName,
 	type RoleModelOverride,
@@ -56,6 +58,8 @@ import {
  *  present; a level-only slot is inert (kept on disk, resolved as null). */
 export interface EffectiveSlot {
 	cacheRetention?: ModelSlot["cacheRetention"];
+	keepWarm?: ModelSlot["keepWarm"];
+	fastMode?: ModelSlot["fastMode"];
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
@@ -68,6 +72,8 @@ export interface EffectiveModelSpec {
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
+	/** Claude Code fast mode; only the conversation chain carries it. */
+	fastMode?: boolean;
 }
 
 /** The concrete appearance view — same shape as the factory's. */
@@ -105,8 +111,10 @@ export interface EffectiveSettings {
 	appearance: EffectiveAppearance;
 	graph: Required<GraphSettings>;
 	/** Compaction (owner round 14): resolved concrete — absent record
-	 *  section resolves to the factory 150k. */
+	 *  section resolves to the factory 400k. */
 	compaction: Required<CompactionSettings>;
+	/** Personal memory: every knob concrete over its factory default. */
+	memory: Required<MemorySettings>;
 	/** Custom endpoint, resolved concrete: baseUrl defaults "", models and
 	 *  user pins default to empty. */
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
@@ -121,12 +129,14 @@ export function resolveConversationSpec(
 	chat: ChatSettings | undefined,
 	strong: EffectiveSlot | null,
 ): EffectiveModelSpec | null {
-	const model = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
-	if (!model) return null;
+	const chosen = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
+	if (!chosen) return null;
+	const model = canonicalModelRef(chosen);
 	return {
 		provider: model.provider,
 		id: model.id,
 		thinkingLevel: chat?.thinkingLevel ?? strong?.thinkingLevel,
+		...((chat?.fastMode ?? strong?.fastMode) ? { fastMode: true } : {}),
 	};
 }
 
@@ -137,7 +147,9 @@ export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: 
 	const override = record?.agent?.models?.sideQuestion;
 	const model = override?.model ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
 	if (!model) return null;
-	return { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? conversation?.thinkingLevel };
+	// Fast mode rides the conversation chain only when no override swaps the model.
+	const fastMode = !override?.model && conversation?.fastMode;
+	return { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? conversation?.thinkingLevel, ...(fastMode ? { fastMode: true } : {}) };
 }
 
 /** Full-chain resolution for ANY role (BYOK, owner 2026-09-22):
@@ -161,6 +173,8 @@ export function resolveSlot(slot: ModelSlot | undefined): EffectiveSlot | null {
 	return {
 		provider: slot.model.provider, id: slot.model.id, thinkingLevel: slot.thinkingLevel,
 		...(slot.cacheRetention !== undefined ? { cacheRetention: slot.cacheRetention } : {}),
+		...(slot.keepWarm !== undefined ? { keepWarm: slot.keepWarm } : {}),
+		...(slot.fastMode !== undefined ? { fastMode: slot.fastMode } : {}),
 	};
 }
 
@@ -230,6 +244,7 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 			proseFontSize: appearance.proseFontSize ?? factoryAppearance.proseFontSize,
 			codeLigatures: appearance.codeLigatures ?? factoryAppearance.codeLigatures,
 			sessionNameSerif: appearance.sessionNameSerif ?? factoryAppearance.sessionNameSerif,
+			uiStyle: appearance.uiStyle ?? factoryAppearance.uiStyle,
 			compactSessionList: appearance.compactSessionList ?? factoryAppearance.compactSessionList,
 			transcriptMaxWidth: appearance.transcriptMaxWidth ?? factoryAppearance.transcriptMaxWidth,
 			adaptiveQuestions: appearance.adaptiveQuestions ?? factoryAppearance.adaptiveQuestions,
@@ -256,6 +271,13 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 		compaction: {
 			thresholdTokens: record?.compaction?.thresholdTokens ?? FACTORY_SETTINGS.compaction.thresholdTokens,
 			includeReasoning: record?.compaction?.includeReasoning ?? FACTORY_SETTINGS.compaction.includeReasoning,
+		},
+		memory: {
+			enabled: record?.memory?.enabled ?? FACTORY_SETTINGS.memory.enabled,
+			autoUpdate: record?.memory?.autoUpdate ?? FACTORY_SETTINGS.memory.autoUpdate,
+			updateChunkTokens: record?.memory?.updateChunkTokens ?? FACTORY_SETTINGS.memory.updateChunkTokens,
+			capacityTokens: record?.memory?.capacityTokens ?? FACTORY_SETTINGS.memory.capacityTokens,
+			intakeDismissed: record?.memory?.intakeDismissed ?? FACTORY_SETTINGS.memory.intakeDismissed,
 		},
 		customProvider: {
 			baseUrl: record?.customProvider?.baseUrl ?? "",
@@ -300,4 +322,10 @@ export function graphToolsEnabled(effective: {
 	return effective.graph.enabled && (effective.agent.graphTools.enabled ?? true);
 }
 
-
+/**
+ * The MEMORY WORKER gate: the after-session maintenance run needs the master
+ * switch and its own switch. Used by the chat-handler's post-turn trigger.
+ */
+export function memoryAutoUpdateEnabled(memory: { enabled: boolean; autoUpdate: boolean }): boolean {
+	return memory.enabled && memory.autoUpdate;
+}

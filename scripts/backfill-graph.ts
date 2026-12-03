@@ -1,23 +1,30 @@
 /**
  * One-time backfill: wipe the legacy ledgers and re-extract every chat with
  * the redesigned pipeline (vision §1, commit b07c907). Run from the master
- * tree only — data never crosses trees:
+ * tree only — data never crosses trees. The default project only (its
+ * sessions, data/graph):
  *
  *   npx tsx --env-file=.env.local scripts/backfill-graph.ts
  */
 import { chatStore } from "../src/store/chats.ts";
-import { graphStore } from "../src/store/graph.ts";
+import { createGraphStore } from "../src/store/graph.ts";
+import { graphPaths } from "../config.ts";
+import { DEFAULT_PROJECT_ID } from "../src/core/contracts/projects.ts";
 import { createExtractionPipeline } from "../src/agent/subagents/extraction.ts";
 import { getGraph } from "../src/core/graph.ts";
 import { effectiveSettings } from "../src/server/stores.ts";
 
+const graphStore = createGraphStore(graphPaths(DEFAULT_PROJECT_ID));
+
 async function main() {
 	const only = process.argv[2]; // optional: extract just one chat id
-	const chats = only ? chatStore.listChats().filter((c) => c.id === only) : chatStore.listChats();
+	const own = chatStore.listChats().filter((c) => c.projectId === DEFAULT_PROJECT_ID);
+	const chats = only ? own.filter((c) => c.id === only) : own;
 	console.log(`[backfill] ${chats.length} chats to extract`);
 	const pipeline = createExtractionPipeline({
 		chatStore,
 		graphStore,
+		projectId: DEFAULT_PROJECT_ID,
 		// Live budget: the graph section's setting, same as the app's trigger
 		getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	});

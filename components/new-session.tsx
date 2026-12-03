@@ -1,5 +1,6 @@
 "use client";
 
+import { SESSION_MODE_PLACEHOLDER, type SessionMode } from "@/components/session-modes";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
@@ -17,6 +18,11 @@ import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
+import { useDraftImages } from "@/components/draft-images";
+import type { DraftImage } from "@/components/pasted-images";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { useProject } from "@/components/project-context";
+import { projectFetch } from "@/components/project-fetch";
 import type { ChatSettings, GraphSnapshot } from "@/src/core";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
@@ -27,7 +33,8 @@ export type DraftPick = { id: string; name: string; statement: string };
  * The sessionless draft view at /chat/new (owner, 2026-09-13): "+ New
  * session" opens THIS, never a created record — a session comes to exist
  * only when the learner sends the first message, and that message becomes
- * the session's title (the exact create-then-redirect contract the home
+ * the session's interim title, which a model-written one replaces after the
+ * first turn (the exact create-then-redirect contract the home
  * composer established). Visually identical to a fresh chat: same header
  * (title + probe chip), the same empty state, the same composer blob +
  * stats dock. The draft's model control binds the strong slot (the
@@ -46,23 +53,27 @@ const DOCK = "mx-auto w-full max-w-[46rem] px-4";
 export async function startDraftSession(
 	text: string,
 	fetchLike: typeof fetch,
-	mode?: "practice",
+	mode?: "practice" | "intake",
 	picks?: readonly DraftPick[],
 	starter = new SessionStarter(),
 	settingsIdentity?: string,
+	projectId?: string,
+	images: readonly DraftImage[] = [],
 ): Promise<string | null> {
 	const t = text.trim();
-	if (!t) return null;
+	if (!t && images.length === 0) return null;
 	// THE PICKS RIDE THE CREATE (owner round 10): a practice draft seeded
 	// from the pick bar creates its session WITH the graph context — the
 	// same contract as the home screen's practice send (the marker with
 	// [id] name: statement lines, target validation's truth set).
+	const project = projectId === undefined ? {} : { projectId };
 	return starter.start(
 		mode === "practice"
-			? { title: t, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
-			: { title: t },
+			? { title: t, ...project, kind: "practice", ...(picks && picks.length > 0 ? { graphContext: { propositions: picks } } : {}) }
+			: mode === "intake" ? { title: t, ...project, kind: "intake" } : { title: t, ...project },
 		fetchLike,
 		settingsIdentity,
+		images,
 	);
 }
 
@@ -83,16 +94,23 @@ export function DraftShell({
 	onOpenPicker,
 	onClearPicks,
 	overlay,
+	images,
+	onPasteImages,
+	onRemoveImage,
 }: {
 	busy: boolean;
 	text: string;
 	onChange: (v: string) => void;
 	onSend: () => void;
+	/** Images pasted into the draft: the opening message carries them. */
+	images?: readonly DraftImage[];
+	onPasteImages?: (images: ImageContent[]) => void;
+	onRemoveImage?: (id: string) => void;
 	startError?: boolean;
 	/** The practice draft (owner, 2026-10-04): ?mode=practice — the
 	 *  created session carries kind:"practice" and the copy changes
 	 *  (the practice agent opens; no probing). */
-	mode?: "teach" | "practice";
+	mode?: SessionMode;
 	/** The first-run CTA (fix wave chunk B): the same "Set up your models"
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
@@ -132,7 +150,7 @@ export function DraftShell({
 	// round, owner 2026-10-01): the spoken text is deferred in the run's
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
-	const canSend = text.trim().length > 0 || dictation.active;
+	const canSend = text.trim().length > 0 || dictation.active || (images?.length ?? 0) > 0;
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -178,10 +196,12 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={mode === "practice" ? "New practice session" : "New session"}
+									title={mode === "practice" ? "New practice session" : mode === "intake" ? "New intake" : "New session"}
 									description={
 										mode === "practice"
 											? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+											: mode === "intake"
+											? "The intake reads what you attach, asks a few questions, and saves what it learns to Memory."
 											: "The teacher will open by probing what you already know."
 									}
 								/>
@@ -212,7 +232,10 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={SESSION_MODE_PLACEHOLDER[mode]}
+										images={images}
+										onPasteImages={onPasteImages}
+										onRemoveImage={onRemoveImage}
 									/>
 								</div>
 								<StatsBar
@@ -239,7 +262,7 @@ export function DraftShell({
 	);
 }
 
-export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: "teach" | "practice" }) {
+export function NewSession({ initialConfigured, mode = "teach" }: { initialConfigured: boolean; mode?: SessionMode }) {
 	const router = useRouter();
 	const [text, setText] = useState("");
 	/* The draft MIRROR ("nothing gets lost" round, 2026-10-01): the shell's
@@ -251,6 +274,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		textRef.current = v;
 		setText(v);
 	};
+	const draftImages = useDraftImages();
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
@@ -258,6 +282,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
 	// is fetched on FIRST open only, then reused.
+	// The draft's project: where the first send creates the session, and
+	// whose graph the pick bar reads.
+	const { current: projectId } = useProject();
 	const [picks, setPicks] = useState<DraftPick[]>([]);
 	const picksRef = useRef<DraftPick[]>([]);
 	const applyPicks = (next: DraftPick[]) => {
@@ -266,12 +293,22 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	};
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
+	// Another project: its graph, not the old one's picks and snapshot.
+	const shownProject = useRef(projectId);
+	useEffect(() => {
+		if (shownProject.current === projectId) return;
+		shownProject.current = projectId;
+		picksRef.current = [];
+		setPicks([]);
+		setSnapshot(null);
+		setPickerOpen(false);
+	}, [projectId]);
 	const openPicker = () => {
 		if (snapshot) {
 			setPickerOpen(true);
 			return;
 		}
-		void fetch("/api/graph")
+		void projectFetch(projectId, "/api/graph")
 			.then((r) => r.json() as Promise<GraphSnapshot>)
 			.then((snap) => {
 				setSnapshot(snap);
@@ -292,7 +329,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
-		if (!draft || startingRef.current) return;
+		const images = draftImages.read();
+		if ((!draft && images.length === 0) || startingRef.current) return;
 		if (!configured) {
 			setSetupOpen(true);
 			return;
@@ -315,8 +353,8 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		startingRef.current = true;
 		setBusy(true);
 		setStartError(false);
-		void startDraftSession(draft, fetch, mode === "practice" ? "practice" : undefined, mode === "practice" ? picksRef.current : undefined,
-			starterRef.current, JSON.stringify(catalog?.slots.strong))
+		void startDraftSession(draft, fetch, mode === "teach" ? undefined : mode, mode === "practice" ? picksRef.current : undefined,
+			starterRef.current, JSON.stringify(catalog?.slots.strong), projectId, images)
 			.then((target) => {
 				if (target) router.push(target);
 				else { startingRef.current = false; setBusy(false); }
@@ -326,7 +364,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, mode, projectId, draftImages.read]);
 
 	return (
 		<>
@@ -336,6 +374,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				text={text}
 				onChange={applyText}
 				onSend={send}
+				images={draftImages.images}
+				onPasteImages={draftImages.add}
+				onRemoveImage={draftImages.remove}
 				mode={mode}
 				picks={picks}
 				onOpenPicker={openPicker}

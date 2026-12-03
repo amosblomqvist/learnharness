@@ -12,6 +12,7 @@ export const NARRATION_BLOCK_REASON =
 export const SEND_TO_USER_DELIVERY_RULE =
 	"## Delivering your prose\n\n" +
 	"Deliver learner-facing prose through `send_to_user`; ordinary response text may be converted into summarized thinking instead of reaching the learner. " +
+	"No one else reads your ordinary response text: there is no operator or reviewer to report to. Never restate, summarize, or translate a message you already sent. " +
 	"Send the complete explanation, example, or commentary before calling the accompanying question tool. " +
 	"Question-only turns do not require an extra message. " +
 	"A question whose response contains narration but no delivered prose may be rejected so you can deliver the missing explanation and retry.";

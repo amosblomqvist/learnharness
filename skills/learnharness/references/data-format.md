@@ -2,8 +2,9 @@
 
 The files are the user's record, not an import format to rewrite. Work read-only.
 The bundled readers make common views convenient; they are not required for custom
-analysis. This reference describes native session/graph format **1**. An absent
-version stamp means v1. Older fields within that format are described below;
+analysis. This reference describes native session formats **1 and 2** (2 adds the
+side-question ledger; messages read the same) and graph/projects format **1**. An
+absent version stamp means v1. Older fields within that format are described below;
 pre-native `parts`/UIMessage transcripts are a different, unsupported dialect.
 
 ## File map
@@ -12,6 +13,7 @@ Paths below are relative to the selected **data** directory:
 
 ```text
 chats/<session-id>.json    Full session: messages, optional plan, usage metadata
+projects.json             Project registry: current project and each project's name and instructions
 graph/nodes.jsonl          Proposition assertions; IDs can repeat
 graph/chains.jsonl         Reasoning-chain assertions; logical chains can repeat
 graph/sources.json        Imported-note source metadata, keyed by source ID
@@ -20,6 +22,7 @@ graph/sessions.jsonl       Extraction checkpoints, NOT the session index
 graph/coverage.jsonl       Extraction fingerprints, NOT learner assessment
 graph/positions.json      Canvas layout, not semantic relationships
 graph/render-settings.json  Presentation preferences, not learning evidence
+projects/<project-id>/graph/   Another project's graph folder, same files as graph/ (not the default project's)
 jobs/<job-id>.json        Background work records; delivered artifacts also appear in sessions
 ```
 
@@ -35,8 +38,14 @@ Each `chats/*.json` file is an object with:
 | Field | Meaning |
 | --- | --- |
 | `id`, `title` | Stable session identity and user-visible name |
+| `titleSource` | Who set `title`: `prompt` (the learner's first message), `generated` (the title model) or `user` (renamed by hand). Absent on older sessions, which are never titled automatically |
 | `createdAt`, `updatedAt` | ISO date strings for the session, not a date for every idea |
-| `kind` | `teach` or `practice`; absent means `teach` |
+| `kind` | `teach`, `practice` or `intake`; absent means `teach`. An intake session is the memory interview, not a lesson |
+| `memorySnapshot` | Optional `{at, text}`: the learner-memory index a teaching or practice session started with. Fixed for the session's life |
+| `projectId` | The project the session belongs to; absent means the default project (`default`) |
+| `projectInstructions` | Optional `{at, text}`: the project's instructions as they were when the session was created or last moved. Fixed for the session's life |
+| `questionAssists` | Optional saved calls of the question helper while a question was open: a hint (`op: hint`; `hint`, plus the learner's `request` and highlighted `focus`) or a check of a submitted answer (`op: grade`; the `answer` checked, the `grade` `{correct, feedback}`, and on a challenge `attempt: true` for a wrong try that did not end it, with the `hint` shown after it), each with its `toolCallId`, `at` and `model` (absent when no model was called). Hints used on a question are also copied onto its answer as `hints`, and a challenge's attempts as `assist.attempts` |
+| `questionAttachments` | Optional, by question `toolCallId`: what the server resolved for the question's `image`/`pdf` attachments — `index` (position in the call's `attachments`), the image `snapshotId` (in `imageSnapshots`), `width`, `height`, and for a pdf item with `figure` the background `crop` state (`running`, `done`, or `failed`, when the whole page stays). Text and visual attachments live only in the call arguments |
 | `version` | Format stamp; absent means v1 |
 | `messages` | Complete stored chronological history, including custom app markers |
 | `tree` | Optional session plan: nodes, prerequisite edges, revision number |
@@ -108,16 +117,19 @@ Important answer-detail fields:
 | Field | Meaning |
 | --- | --- |
 | `kind` | `quiz`, `ask`, or `explain` |
-| `tool`, `questionType` | Optional tool/role snapshots; a quiz can be `predict` or `check` |
+| `tool`, `questionType`, `format` | Optional tool/role snapshots; a quiz or explain can be `predict`, `check` or `challenge`; `format: numeric` marks a one-value explain answer |
 | `questionText`, `options` | Question and displayed-option snapshots |
 | `answers` | Selected `{label, value, index}` tuples; index is 1-based **display order** |
 | `text`, `other` | Free-text response or ask's Other answer |
 | `dontKnow`, `dismissed` | Explicit don't-know or skipped state |
+| `aside` | Present when the learner paused the question to ask the teacher: `{role: asked or batch, opened?, working?}`. This is not an answer: it has no selection, grading, key or confidence, and the teacher's reply follows the learner's message |
+| `hints` | Hints the learner used on this question: `{text, request?, focus?, at}` in order. Present on answers, skips and paused questions |
+| `assist` | The question helper's part: `attempts` (a challenge's earlier wrong tries `{answer, feedback?, hint?, at}`, also on a skip), `gaveUp` (he pressed Show answer), `grade` (`{correct, feedback}` for a typed answer the helper graded, or `{error}` when it went ungraded) |
 | `thinking` | Learner reasoning about the question |
 | `note` | Legacy name for that same channel; use `thinking ?? note` |
 | `readingThinking` | Separate learner thinking while reading the teaching |
 | `confidence` | Self-reported 0–100 probability that the selected quiz answer is correct |
-| `correct`, `correctIndices` | Mechanical quiz grading in displayed-option order |
+| `correct`, `correctIndices` | Mechanical quiz grading in displayed-option order; on an explain answer, `correct` is the helper's grade of a numeric or challenge answer |
 | `committed`, `explanation` | Teacher's committed answer / quiz explanation, not learner speech |
 | `answeredAt` | ISO answer timestamp |
 
@@ -170,6 +182,22 @@ Readable briefs and notes belong to the learning record. Demo HTML and SVG are
 artifacts to describe, not commands to execute while reading. Binary/image blocks
 can be large; their existence should be noted without dumping encoded bytes. No
 reader needs to open the original PDF or notes file merely to read these records.
+
+## Projects
+
+`projects.json` is `{"version": 1, "current": <id>, "projects": [{id, name, instructions,
+createdAt, updatedAt}]}`. `current` is the project the app last showed; it is a UI
+position, not a statement about any session. A missing file means only the default
+project (`default`, named "Default" until renamed). The default project always exists
+and keeps the original `graph/` folder; every other project's graph is
+`projects/<id>/graph/` with the same files. A session belongs to the project in its
+`projectId` (absent: default), and its graph contributions are in that project's graph
+only: moving a session removes them from the old project and re-extracts them in the
+new one. `render-settings.json` exists once, in `graph/`, for every project. Memory
+topics (outside this skill's readers) are also per project, except the Profile.
+
+`projects.json` instructions are the live text; a session's own `projectInstructions`
+is what it was given. They can differ after the project's instructions were edited.
 
 ## The graph: assertions must be merged, not counted as unique lines
 

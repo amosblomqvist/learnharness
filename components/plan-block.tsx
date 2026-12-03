@@ -22,6 +22,7 @@ import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
+import { PlanCommentEditor } from "./plan-approval-card";
 
 /**
  * PLAN BLOCKS — the plan lives in the chat (wave 4): persisted
@@ -317,6 +318,8 @@ export function PlanDiagram({
 	naturalSize,
 	monochrome,
 	fill,
+	onNodeClick,
+	commentedIds,
 }: {
 	/** usePlanLayout's result for these same nodes + edges. */
 	layout: PlanLayout;
@@ -346,6 +349,10 @@ export function PlanDiagram({
 	 *  dock band's marginalia mode, where the diagram must fit BOTH the
 	 *  flank's width and the band's height rather than run width-first. */
 	fill?: boolean;
+	/** The plan card's commenting mode (popup only): nodes become buttons. */
+	onNodeClick?: (id: string) => void;
+	/** Nodes carrying a learner comment get a dot on their corner. */
+	commentedIds?: ReadonlySet<string>;
 }) {
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
@@ -373,7 +380,7 @@ export function PlanDiagram({
 						? { width: `${vbW}px` }
 						: {}),
 			}}
-			role="img"
+			role={onNodeClick ? "group" : "img"}
 			aria-label="Plan diagram"
 		>
 			<defs>
@@ -461,12 +468,24 @@ export function PlanDiagram({
 						transform={`translate(${layout.x.get(n.id) ?? 0}, ${layout.y.get(n.id) ?? 0})`}
 						data-testid={`plan-node-${n.id}`}
 						data-status={status}
+						data-plan-node={onNodeClick ? n.id : undefined}
+						role={onNodeClick ? "button" : undefined}
+						tabIndex={onNodeClick ? 0 : undefined}
+						aria-label={onNodeClick ? `Comment on ${n.title}` : undefined}
+						className={onNodeClick ? "group cursor-pointer outline-none" : undefined}
+						onClick={onNodeClick ? () => onNodeClick(n.id) : undefined}
+						onKeyDown={onNodeClick ? (e) => {
+							if (e.key !== "Enter" && e.key !== " ") return;
+							e.preventDefault();
+							e.stopPropagation();
+							onNodeClick(n.id);
+						} : undefined}
 					>
 						{/* Rectangular — no corner rounding (owner). */}
 						<rect
 							width={w}
 							height={h}
-							className={monochrome ? MONO_BOX : BOX[status]}
+							className={cn(monochrome ? MONO_BOX : BOX[status], onNodeClick && "transition-colors group-hover:stroke-primary group-focus-visible:stroke-primary")}
 							strokeWidth={STROKE_W}
 						/>
 						{glow && (
@@ -496,6 +515,9 @@ export function PlanDiagram({
 								{line}
 							</text>
 						))}
+						{commentedIds?.has(n.id) && (
+							<circle cx={w} cy={0} r={5} className="fill-primary stroke-background" strokeWidth={2} data-testid={`plan-node-commented-${n.id}`} />
+						)}
 					</g>
 				);
 			})}
@@ -589,8 +611,27 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessage[]; onClose: () => void }) {
+/** The plan card's commenting mode for the popup (owner, 2026-12-02):
+ *  while the presented plan awaits approval, clicking a node opens a
+ *  comment editor beside it; the card holds the comments. */
+export interface PlanCommenting {
+	/** nodeId → comment text. */
+	comments: ReadonlyMap<string, string>;
+	/** Save (text) or remove (null) a node's comment. */
+	onChange: (nodeId: string, title: string, text: string | null) => void;
+	/** Open with this node's editor already showing (a card chip click). */
+	initialNodeId?: string | null;
+}
+
+const EDITOR_W = 288;
+const EDITOR_GAP = 8;
+/** Room the editor needs below a node before it flips above it. */
+const EDITOR_ROOM = 170;
+
+export function PlanPopup({ messages, onClose, commenting }: { messages: readonly PopupMessage[]; onClose: () => void; commenting?: PlanCommenting }) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
+	const [editing, setEditing] = useState<string | null>(commenting?.initialNodeId ?? null);
+	const commentedIds = useMemo(() => commenting ? new Set(commenting.comments.keys()) : undefined, [commenting]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
 		[tree, messages],
@@ -674,6 +715,9 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 	const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
 		if ((e.target as HTMLElement).closest("button")) return;
+		// A commentable node is a click target, never a pan handle — a
+		// captured pointer would swallow the node's click.
+		if ((e.target as Element).closest("[data-plan-node]")) return;
 		if (atFloor) return;
 		dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y, moved: false };
 		setPanning(true);
@@ -728,7 +772,9 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 		>
 			<div className="mb-2 flex items-center gap-2">
 				<span className="text-sm font-medium">The plan</span>
-				<span className="text-xs text-muted-foreground">live — statuses derive from your check outcomes</span>
+				<span className="text-xs text-muted-foreground">
+					{commenting ? "click a node to comment on it" : "live — statuses derive from your check outcomes"}
+				</span>
 				<Hint label="Close" binding="escape" side="left">
 <button
 					type="button"
@@ -779,9 +825,39 @@ export function PlanPopup({ messages, onClose }: { messages: readonly PopupMessa
 								markerId={markerId}
 								pad={POPUP_PAD}
 								naturalSize
+								onNodeClick={commenting ? setEditing : undefined}
+								commentedIds={commentedIds}
 							/>
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />
+						{commenting && editing && (() => {
+							const node = tree.nodes.find((n) => n.id === editing);
+							const nx = layout.x.get(editing);
+							const ny = layout.y.get(editing);
+							if (!node || nx === undefined || ny === undefined) return null;
+							// Diagram units → viewport px: the svg's origin sits at the
+							// padded ink origin, then the pan/zoom transform applies.
+							const left = view.x + (nx - (layout.originX ?? 0) + POPUP_PAD) * view.zoom;
+							const top = view.y + (ny - (layout.originY ?? 0) + POPUP_PAD) * view.zoom;
+							const bottom = top + (layout.nodeH.get(editing) ?? 0) * view.zoom;
+							const below = bottom + EDITOR_GAP + EDITOR_ROOM <= size.h || top < size.h / 2;
+							const x = Math.max(EDITOR_GAP, Math.min(left, size.w - EDITOR_W - EDITOR_GAP));
+							return (
+								<PlanCommentEditor
+									key={editing}
+									title={node.title}
+									initial={commenting.comments.get(editing) ?? ""}
+									style={below
+										? { left: x, top: Math.max(EDITOR_GAP, bottom + EDITOR_GAP) }
+										: { left: x, bottom: Math.max(EDITOR_GAP, size.h - top + EDITOR_GAP) }}
+									onSave={(text) => {
+										commenting.onChange(editing, node.title, text || null);
+										setEditing(null);
+									}}
+									onCancel={() => setEditing(null)}
+								/>
+							);
+						})()}
 						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
 							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
 							<div className="flex gap-1">

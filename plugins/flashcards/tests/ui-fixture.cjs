@@ -74,7 +74,7 @@ function fixture(document) {
     async call(operation, input) {
       calls.push([operation, input]);
       if (overrides[operation]) return overrides[operation](input);
-      if (operation === 'get-state' || operation === 'resume-results') return clone(state);
+      if (operation === 'get-state' || operation === 'resume-results' || operation === 'set-project') return clone(state);
       if (operation === 'get-catalog') return clone(catalog);
       if (operation === 'preflight') return { id: 'pf', propositionCount: input.propositionIds.length, chunkCount: 1, estimatedTokens: 123, modelLabel: 'Test model' };
       if (operation === 'preflight-file' || operation === 'preflight-file-retry') {
@@ -240,7 +240,7 @@ function fixture(document) {
     unmount() { viewController?.abort(); viewCleanup?.(); },
     mountSettings() { this.unmountSettings(); settingsController = new AbortController(); settingsCleanup = settingsMount(settings, settingsController.signal); },
     unmountSettings() { settingsController?.abort(); settingsCleanup?.(); settingsCleanup = undefined; },
-    notify() { for (const fn of listeners) fn({ pluginId: 'flashcards', topic: 'changed' }); },
+    notify(topic = 'changed') { for (const fn of listeners) fn({ pluginId: 'flashcards', topic }); },
     resync() { for (const fn of resync) fn(); },
     appEvent(type) { for (const fn of appEvents) fn({ type }); },
     dispose() { this.unmount(); this.unmountSettings(); controller.abort(); for (const fn of cleanups) fn(); app.remove(); settings.remove(); },

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { FolderIcon, FunnelIcon } from "lucide-react";
-import { graphFolderCheck, toggleGraphFolder, type SourceFolder, type SourceOrganization } from "@/src/core";
+import { DEFAULT_PROJECT_ID, graphFolderCheck, toggleGraphFolder, type SourceFolder, type SourceOrganization } from "@/src/core";
+import { useProject } from "@/components/project-context";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useInteractionLayers, type CloseReason } from "@/components/interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -19,24 +20,38 @@ import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "lh.graph.folder-filter.v1";
 
+/** The remembered choice is per project (folder ids belong to one project's
+ *  organization). The default project keeps the key used before projects
+ *  existed, so its choice survives. */
+export function folderFilterStorageKey(projectId: string): string {
+	return projectId === DEFAULT_PROJECT_ID ? STORAGE_KEY : `${STORAGE_KEY}.${projectId}`;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
 export function useGraphFolderSelection(organization: SourceOrganization | undefined) {
-	const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+	const { current: projectId } = useProject();
+	const key = folderFilterStorageKey(projectId);
+	// Tagged with its storage key: another project's choice is never shown
+	// (or pruned against this project's folders) while it loads.
+	const [held, setHeld] = useState<{ key: string; ids: ReadonlySet<string> }>({ key, ids: NONE });
+	const selected = held.key === key ? held.ids : NONE;
 	useEffect(() => {
 		try {
-			const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
-			if (Array.isArray(raw)) setSelected(new Set(raw.filter((id): id is string => typeof id === "string")));
-		} catch { /* corrupt → no filter */ }
-	}, []);
+			const raw: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+			setHeld({ key, ids: Array.isArray(raw) ? new Set(raw.filter((id): id is string => typeof id === "string")) : NONE });
+		} catch { setHeld({ key, ids: NONE }); /* corrupt → no filter */ }
+	}, [key]);
 	const save = useCallback((next: ReadonlySet<string>) => {
-		setSelected(next);
-		try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...next])); } catch { /* storage denied */ }
-	}, []);
+		setHeld({ key, ids: next });
+		try { window.localStorage.setItem(key, JSON.stringify([...next])); } catch { /* storage denied */ }
+	}, [key]);
 	// Drop folders deleted since (only once the organization is known).
 	useEffect(() => {
-		if (!organization) return;
+		if (!organization || held.key !== key) return;
 		const existing = new Set(organization.folders.map((f) => f.id));
 		if ([...selected].some((id) => !existing.has(id))) save(new Set([...selected].filter((id) => existing.has(id))));
-	}, [organization, selected, save]);
+	}, [organization, selected, save, held.key, key]);
 	return { selected, setSelected: save };
 }
 

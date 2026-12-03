@@ -873,6 +873,58 @@ describe("truncated stream recovery", () => {
 		assert.equal(m.getState().error, null);
 		assert.equal(m.getState().messages.at(-1)!.parts.at(-1)!.text, "complete");
 	});
+
+	it("the recovery replay owns the streaming slot: the partial keeps it while the record refetches, then one replayed message holds it", async () => {
+		let streams = 0;
+		const record = Promise.withResolvers<Response>();
+		let push: (e: unknown) => void = () => {};
+		const enc = new TextEncoder();
+		const replay = new ReadableStream<Uint8Array>({ start(controller) { push = (e) => controller.enqueue(enc.encode(sse(e))); } });
+		const m = model({ fetch: async (url) => {
+			if (String(url) === "/api/chats/chat_x") return record.promise;
+			if (String(url).endsWith("/stream")) return ++streams === 1 ? truncated() : new Response(replay, { status: 200 });
+			throw new Error(`unexpected fetch: ${String(url)}`);
+		} });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		const attached = m.resumeStream(false);
+		await settle();
+		const dropped = m.getState().nativeMessages.at(-1)!.id;
+		assert.equal(m.getState().status, "submitted", "recovering: the record refetch is in flight");
+		assert.equal(m.getState().streamingMessageId, dropped, "the partial being recovered is still unfinished");
+		record.resolve(Response.json({ messages: [] }));
+		await settle();
+		push({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{circ" }] } });
+		await settle();
+		const assistants = m.getState().nativeMessages.filter((message) => message.role === "assistant");
+		assert.equal(assistants.length, 1, "the replay replaces the dropped partial, never doubles it");
+		assert.equal(m.getState().streamingMessageId, assistants[0]!.id);
+		push({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{circuitikz}" }], stopReason: "stop" } });
+		push("[DONE]");
+		await attached;
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().streamingMessageId, null);
+	});
+
+	it("a consume that dies mid-message releases its slot, so the next send does not revive it", async () => {
+		const post = Promise.withResolvers<Response>();
+		const m = model({ fetch: async (url) => {
+			if (String(url) === "/api/chats/chat_x") return Response.json({ messages: [] });
+			if (String(url).endsWith("/stream")) return truncated();
+			if (String(url) === "/api/chat") return post.promise;
+			throw new Error(`unexpected fetch: ${String(url)}`);
+		} });
+		await m.resumeStream(false);
+		assert.equal(m.getState().status, "error");
+		assert.equal(m.getState().streamingMessageId, null);
+		assert.equal(m.getState().nativeMessages.at(-1)!.role, "assistant", "the dropped partial stays visible");
+		const sent = m.send({ type: "text", text: "again" });
+		await new Promise((r) => setTimeout(r, 0));
+		assert.equal(m.getState().status, "submitted");
+		assert.equal(m.getState().streamingMessageId, null, "the dead partial is finished, even while the next POST waits");
+		m.stop();
+		post.resolve(Response.json({ ok: true }));
+		await sent;
+	});
 });
 
 describe("automatic continuation after recovery failure", () => {
@@ -1391,6 +1443,68 @@ describe("resumeStream (the reattach path)", () => {
 			.getState()
 			.messages.flatMap((msg) => msg.parts.filter((p) => p.type === "text").map((p) => (p as { text?: string }).text));
 		assert.deepEqual(texts, ["part one"], "the replayed turn appears exactly ONCE — no doubles");
+	});
+
+	it("streamingMessageId names only the message between its start and end, on a reattach replay too", async () => {
+		// Markdown treats exactly this message's trailing open fence as unfinished.
+		let push: (e: unknown) => void = () => {};
+		const enc = new TextEncoder();
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				push = (e) => controller.enqueue(enc.encode(sse(e)));
+			},
+		});
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/chats/chat_x/stream") return new Response(body, { status: 200 });
+			if (url === "/api/chats/chat_x") return Response.json({ messages: [assistantMsg("saved-1", "one"), assistantMsg("saved-2", "two")] });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model({ initialMessages: [assistantMsg("settled", "```tikz\n\\begin{")] });
+		const settle = () => new Promise((r) => setTimeout(r, 0));
+		assert.equal(m.getState().streamingMessageId, null, "nothing streams at rest, not even a settled half fence");
+		const attached = m.resumeStream(false);
+		await settle();
+		assert.equal(m.getState().streamingMessageId, null, "attached, no message started yet");
+		push({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{" }] } });
+		await settle();
+		const first = m.getState().nativeMessages.at(-1)!.id;
+		assert.equal(m.getState().streamingMessageId, first);
+		// One view group holds both messages; each text part still names its own source.
+		assert.deepEqual(m.getState().messages.at(-1)!.parts.filter((p) => p.type === "text").map((p) => p.id), ["settled-t0", `${first}-t0`]);
+		push(partial([{ type: "text", text: "```tikz\n\\usepackage{circuitikz}" }]));
+		await settle();
+		assert.equal(m.getState().streamingMessageId, first, "updates keep the same slot");
+		push({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "```tikz\n\\usepackage{circuitikz}" }], stopReason: "toolUse" } });
+		await settle();
+		assert.equal(m.getState().streamingMessageId, null, "an ended message is complete, even with an open fence");
+		push({ type: "message_start", message: { role: "assistant", content: [] } });
+		await settle();
+		const second = m.getState().nativeMessages.at(-1)!.id;
+		assert.notEqual(second, first);
+		assert.equal(m.getState().streamingMessageId, second);
+		push({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "two" }], stopReason: "stop" } });
+		push("[DONE]");
+		await attached;
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().streamingMessageId, null);
+	});
+
+	it("a detached view streams nothing, even mid-message", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url === "/api/chats/chat_x/stream") return new Response(new ReadableStream<Uint8Array>({
+				start(controller) { controller.enqueue(new TextEncoder().encode(sse({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "```tikz" }] } }))); },
+			}), { status: 200 });
+			throw new Error(`unexpected fetch: ${url}`);
+		}) as typeof globalThis.fetch;
+		const m = model();
+		void m.resumeStream(false);
+		await new Promise((r) => setTimeout(r, 10));
+		assert.notEqual(m.getState().streamingMessageId, null);
+		m.stop();
+		assert.equal(m.getState().status, "ready");
+		assert.equal(m.getState().streamingMessageId, null);
 	});
 
 	it("turn-settled fires the settle hook and ends cleanly", async () => {
@@ -1922,5 +2036,176 @@ describe("absorbed — the custom role (the doubled thinking card)", () => {
 		const customs = m.getState().nativeMessages.filter((x) => (x as { role?: string }).role === "custom");
 		assert.equal(customs.length, 1, "the server copy replaced the optimistic one — no doubling");
 		assert.equal((customs[0] as { id?: string }).id, "srv_1");
+	});
+});
+
+// ─── asking while a question is open (the aside) ─────────────────────────────
+
+describe("asking about the open question", () => {
+	const args = { type: "check", nodeId: "n1", question: "Which is continuous?", options: [{ label: "Alpha", value: "a" }, { label: "Beta", value: "b" }, { label: "Gamma", value: "c" }], correctAnswer: "b", explanation: "e" };
+	const posed = (id: string, callId: string, input: Record<string, unknown> = args): LhMessage => ({
+		...assistantMsg(id, "Teaching."),
+		content: [{ type: "text", text: "Teaching." }, { type: "toolCall", id: callId, name: "quiz", arguments: input }],
+		stopReason: "toolUse",
+	} as unknown as LhMessage);
+	const question = posed("question", "q1");
+	const request = (extra: Record<string, unknown> = {}) => ({
+		key: "q1", toolCallId: "q1", text: "What does closest mean?", opened: true, working: "maybe Beta", readingThinking: "reading notes",
+		form: { values: ["b"], dontKnow: false, otherSelected: false, other: "", text: "", thinking: "my reasoning", confidence: 70 }, ...extra,
+	});
+
+	it("shows the paused question and his message at once, then runs the turn", async () => {
+		const sent: ChatInput[] = [];
+		let accepted = 0;
+		const m = model({ initialMessages: [question], fetch: async (url, init) => {
+			if (String(url) === "/api/chat") { sent.push(JSON.parse(String(init?.body)).input); return Response.json({ ok: true }); }
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return Response.json({ messages: [question], turnInFlight: false });
+		} });
+		m.saveQuestionDraft("q1", { ask: "stale" });
+		assert.ok(pendingQuestionOf(m.getState().nativeMessages));
+		const pending = m.askAboutQuestion(request(), () => { accepted++; });
+		assert.equal(pendingQuestionOf(m.getState().nativeMessages), null, "the dock's question resolves immediately");
+		const optimistic = m.getState().nativeMessages;
+		assert.deepEqual(optimistic.map((message) => message.role), ["assistant", "toolResult", "user"]);
+		assert.equal((optimistic[1] as unknown as { details: { aside: { role: string } } }).details.aside.role, "asked");
+		await pending;
+		assert.equal(accepted, 1);
+		assert.deepEqual(sent, [{ type: "question-aside", toolCallId: "q1", text: "What does closest mean?", opened: true, working: "maybe Beta", readingThinking: "reading notes" }]);
+		assert.equal(m.questionDraft("q1")?.ask, undefined, "the box clears on acceptance");
+	});
+
+	it("sends the box's pasted images with the message (alone too), shows them at once and clears only what it sent", async () => {
+		const image = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
+		const sentImage = { id: "draft-a", image }, pastedLater = { id: "draft-b", image };
+		const sent: ChatInput[] = [];
+		const m = model({ initialMessages: [question], fetch: async (url, init) => {
+			if (String(url) === "/api/chat") { sent.push(JSON.parse(String(init?.body)).input); return Response.json({ ok: true }); }
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return Response.json({ messages: [question], turnInFlight: false });
+		} });
+		assert.equal(await m.askAboutQuestion(request({ text: "   " })), false, "nothing to ask");
+		m.saveQuestionDraft("q1", { askImages: [sentImage, pastedLater] });
+		const pending = m.askAboutQuestion(request({ text: "", images: [sentImage] }));
+		const optimistic = m.getState().nativeMessages;
+		assert.deepEqual(optimistic.map((message) => message.role), ["assistant", "toolResult", "user"]);
+		assert.deepEqual((optimistic[2] as { content: unknown }).content, [image], "his message is the image");
+		assert.equal(await pending, true);
+		assert.deepEqual(sent, [{ type: "question-aside", toolCallId: "q1", text: "", opened: true, images: [image], working: "maybe Beta", readingThinking: "reading notes" }]);
+		assert.deepEqual(m.questionDraft("q1")?.askImages, [pastedLater], "an image pasted after the click stays");
+	});
+
+	it("keeps the box's images when the pause is refused", async () => {
+		const pasted = [{ id: "draft-a", image: { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" } }];
+		const m = model({ initialMessages: [question], fetch: async () => Response.json({ error: "The selected model does not support images. Your input has been kept." }, { status: 400 }) });
+		m.saveQuestionDraft("q1", { askImages: pasted });
+		assert.equal(await m.askAboutQuestion(request({ images: pasted })), false);
+		assert.deepEqual(m.questionDraft("q1")?.askImages, pasted);
+		assert.equal(m.questionDraft("q1")?.ask, "What does closest mean?");
+	});
+
+	it("rolls the optimistic messages back on a 400 and gives every field back", async () => {
+		const m = model({ initialMessages: [question], fetch: async () => Response.json({ error: "This question is no longer pending. Sync the saved session before trying again." }, { status: 400 }) });
+		const accepted = await m.askAboutQuestion(request());
+		assert.equal(accepted, false);
+		assert.deepEqual(m.getState().nativeMessages.map((message) => message.role), ["assistant"]);
+		assert.equal(pendingQuestionOf(m.getState().nativeMessages)?.toolCallId, "q1", "the question is back");
+		assert.equal(m.status, "error");
+		assert.match(m.getState().error?.message ?? "", /no longer pending/);
+		assert.doesNotMatch(m.getState().error?.message ?? "", /^\{/, "guidance, not JSON syntax");
+		const draft = m.questionDraft("q1")!;
+		assert.equal(draft.ask, "What does closest mean?", "the box text is restored");
+		assert.equal(draft.readingThinking, "reading notes");
+		assert.equal(draft.form?.thinking, "my reasoning");
+		assert.equal(draft.form?.selection.selected.size, 1);
+		assert.equal(m.adoptAsideDraft({ key: "q2", tool: "quiz", input: args, toolCallId: "q2" }), null, "a refused pause leaves nothing to give back");
+	});
+
+	it("gives the draft back on an identical re-pose, remapped to the new option order, and not on a different question", async () => {
+		const m = model({ initialMessages: [question], fetch: async (url) => {
+			if (String(url) === "/api/chat") return Response.json({ ok: true });
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return Response.json({ messages: [question], turnInFlight: false });
+		} });
+		await m.askAboutQuestion(request({ opened: false }));
+		const different = { ...args, question: "Which is smooth?" };
+		assert.equal(m.adoptAsideDraft({ key: "q9", tool: "quiz", input: different, toolCallId: "q9" }), null);
+		const reposed = { ...args, nodeId: "n2", explanation: "reworded", options: [...args.options].reverse() };
+		assert.deepEqual(m.adoptAsideDraft({ key: "q2", tool: "quiz", input: reposed, toolCallId: "q2" }), { opened: false });
+		const draft = m.questionDraft("q2")!;
+		assert.equal(draft.readingThinking, "reading notes");
+		assert.equal(draft.form?.thinking, "my reasoning");
+		assert.equal(draft.form?.confidenceIndex, 3);
+		assert.equal(draft.form?.selection.selected.size, 1, "his selection followed its option");
+		assert.deepEqual(m.adoptAsideDraft({ key: "q2", tool: "quiz", input: reposed, toolCallId: "q2" }), { opened: false }, "idempotent for the same question");
+		assert.equal(m.adoptAsideDraft({ key: "q3", tool: "quiz", input: reposed, toolCallId: "q3" }), null, "taken once");
+	});
+
+	it("drops the stash when he sends anything else", async () => {
+		const m = model({ initialMessages: [question], fetch: async (url) => {
+			if (String(url) === "/api/chat") return Response.json({ ok: true });
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return Response.json({ messages: [question], turnInFlight: false });
+		} });
+		await m.askAboutQuestion(request());
+		m.setMessages([question, { ...newUserMessage("done") }]);
+		await m.send({ type: "text", text: "something else" });
+		assert.equal(m.adoptAsideDraft({ key: "q2", tool: "quiz", input: args, toolCallId: "q2" }), null);
+	});
+
+	it("never POSTs plain text from a steer that lost the race while a builtin question is open", async () => {
+		const calls: string[] = [];
+		const m = model({ initialMessages: [question], fetch: async (url) => {
+			calls.push(String(url));
+			return String(url).endsWith("/steer") ? new Response("settled", { status: 409 }) : Response.json({ ok: true });
+		} });
+		m.saveQuestionDraft("q1", { ask: "already typed" });
+		let cleared = 0;
+		const delivered = await m.steer("typed while the teacher was writing", undefined, () => { cleared++; });
+		assert.deepEqual(calls, ["/api/chats/chat_x/steer"], "no /api/chat text POST");
+		assert.equal(delivered, true);
+		assert.equal(cleared, 1, "the composer line is cleared: the words moved");
+		assert.equal(m.questionDraft("q1")?.ask, "already typed\n\ntyped while the teacher was writing");
+		assert.equal(m.getState().steerQueue.length, 0);
+	});
+
+	it("still falls back to a plain text send when no question is open", async () => {
+		const calls: string[] = [];
+		const m = model({ initialMessages: [assistantMsg("a", "hi")], fetch: async (url) => {
+			calls.push(String(url));
+			if (String(url).endsWith("/steer")) return new Response("settled", { status: 409 });
+			if (String(url).endsWith("/stream")) return sseResponse("[DONE]");
+			return String(url) === "/api/chat" ? Response.json({ ok: true }) : Response.json({ messages: [assistantMsg("a", "hi")], turnInFlight: false });
+		} });
+		await m.steer("hello again");
+		assert.ok(calls.includes("/api/chat"));
+	});
+
+	it("requests a hint without touching the session status, and maps refusals", async () => {
+		const bodies: unknown[] = [];
+		const entry = { id: "qa_1", requestId: "r", toolCallId: "q1", tool: "quiz", op: "hint", at: "t", model: "m", hint: "Look again." };
+		let mode: "ok" | "late" | "down" = "ok";
+		const m = model({ initialMessages: [question], fetch: async (url, init) => {
+			assert.equal(String(url), "/api/chats/chat_x/question-assist");
+			bodies.push(JSON.parse(String(init?.body)));
+			if (mode === "down") throw new TypeError("offline");
+			return mode === "ok" ? Response.json({ entry }) : Response.json({ error: "This question is no longer pending.", code: "question-not-pending" }, { status: 409 });
+		} });
+		assert.deepEqual(await m.requestQuestionHint({ requestId: "r", toolCallId: "q1", working: "w" }), { ok: true, entry });
+		assert.deepEqual(bodies[0], { op: "hint", requestId: "r", toolCallId: "q1", working: "w" });
+		assert.equal(m.status, "ready");
+		mode = "late";
+		assert.deepEqual(await m.requestQuestionHint({ requestId: "r2", toolCallId: "q1" }), { ok: false, status: 409, error: "This question is no longer pending.", code: "question-not-pending" });
+		mode = "down";
+		assert.deepEqual(await m.requestQuestionHint({ requestId: "r3", toolCallId: "q1" }), { ok: false, status: 0, error: "offline" });
+		assert.equal(m.status, "ready");
+	});
+
+	it("an optimistic pause carries the hints the view knows", async () => {
+		const m = model({ initialMessages: [question], fetch: async () => { throw new TypeError("offline"); } });
+		m.setQuestionAssists([{ id: "qa_1", requestId: "r", toolCallId: "q1", tool: "quiz", op: "hint", at: "2026-01-01T00:00:00Z", model: "m", hint: "Look again." }]);
+		void m.askAboutQuestion(request());
+		const result = m.getState().nativeMessages[1] as unknown as { details: { hints: Array<{ text: string }> } };
+		assert.equal(result.details.hints[0]!.text, "Look again.");
 	});
 });

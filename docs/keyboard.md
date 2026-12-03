@@ -20,6 +20,7 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Toggle all your thinking in the session | Mod+T |
 | Toggle all Why explanations in the session | Mod+Y |
 | Toggle all agent thinking in the session | Unbound |
+| Question · ask the teacher: focus the open question's ask box, else the composer | Mod+J |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
 
@@ -53,8 +54,8 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
 
 - **Tab** does not use the browser's normal focus traversal. On composer-bearing
   pages it cycles the live text fields forward, wrapping to the first. In a
-  session the order is reading-thinking → active dock fields → composer,
-  including only fields currently mounted. From elsewhere it enters the first
+  session the order is active dock fields → the question's
+  ask box → composer, including only fields currently mounted. From elsewhere it enters the first
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
   not backward focus traversal. Connection dialogs can own their own Tab trap.
@@ -83,8 +84,8 @@ fallback Esc cancellation.
   pointer-clicked transcript button does not steal this submit. Keyboard-focused
   buttons and buttons in open menus/dialogs retain native Enter activation.
 - When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+  hidden answer. Starting dictation also opens it; the speech lands in its
+  **Your thinking**.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields own their Enter; Find navigation never submits an answer.
 
@@ -107,6 +108,22 @@ While a select question is expanded and active:
 
 Text-only questions have no answer-row machine; their answer field uses the
 submission conventions above.
+
+## Question ask box
+
+The box under a builtin question in a teaching session, in every card state:
+
+- **Enter** or **Mod+Enter** asks the teacher with the box text. Enter is always
+  claimed here: an empty box asks nothing and never submits the answer.
+  **Shift+Enter** inserts a newline.
+- **Esc** is claimed: it stops dictation and never opens the dismiss dialog.
+- **Hint** is a button only. Pressing it or **Ask teacher** keeps focus, and
+  the dictation claim, in the box.
+- The box owns dictation while focused; the card or the reading field takes it
+  back on blur. The answer-row machine ignores keys typed in the box.
+- **Mod+J** focuses the box. Tab reaches it after the card's own field, except
+  that an expanded select question keeps its rows ↔ thinking Tab toggle.
+- **Cite** never inserts into the box.
 
 ## Chains view
 
@@ -135,6 +152,10 @@ submission conventions above.
   search field. **↑/↓** walk the filtered sessions with wrap; **Enter** opens the
   walked row, or the first match if none was walked, then leaves the field.
   **Esc** leaves the field without clearing the query.
+- **Session list selection:** **Ctrl/Cmd+click** toggles a session row in a multi-selection,
+  **Shift+click** selects the range from the last clicked row, and a plain click opens the
+  session and clears the selection. **Esc** clears it (unless a field or layer owns that Esc,
+  or focus is outside the sidebar). Right-click a selected row to move the selection to a project.
 - **Model search menus:** focus stays in search. **↑/↓** walk filtered results
   without wrap; the first ↓ starts at the first result, the first ↑ at the last.
   **Enter** picks the walked result or the first result. Editing the query resets

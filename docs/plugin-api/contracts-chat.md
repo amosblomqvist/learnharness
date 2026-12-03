@@ -10,13 +10,18 @@
 - [ChatRecord](#chatrecord)
 - [ChatSettings](#chatsettings) — supporting declaration
 - [ChatSummary](#chatsummary) — supporting declaration
+- [ChatTitleSource](#chattitlesource) — supporting declaration
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
+- [MemorySnapshot](#memorysnapshot) — supporting declaration
+- [QuestionAssistAnswer](#questionassistanswer) — supporting declaration
+- [QuestionAssistEntry](#questionassistentry) — supporting declaration
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
 - [TurnUsage](#turnusage) — supporting declaration
+- [TurnUsageKind](#turnusagekind) — supporting declaration
 
 ## CallUsage
 
@@ -33,6 +38,8 @@ export interface CallUsage {
     cacheWriteTokens: number | undefined;
     cacheWrite1hTokens?: number;
     reasoningTokens: number | undefined;
+    model?: string;
+    fallbackDeclined?: true;
 }
 ```
 
@@ -44,6 +51,8 @@ export interface CallUsage {
 - [cacheWriteTokens](#callusage-cachewritetokens)
 - [cacheWrite1hTokens](#callusage-cachewrite1htokens)
 - [reasoningTokens](#callusage-reasoningtokens)
+- [model](#callusage-model)
+- [fallbackDeclined](#callusage-fallbackdeclined)
 
 ### CallUsage inputTokens
 
@@ -92,16 +101,38 @@ The reasoning portion of the output tokens.
 reasoningTokens: number | undefined;
 ```
 
+### CallUsage model
+
+The model that served this call, provider-qualified like `TurnUsage.model`. Set only when it
+differs from the turn's model (the provider's server-side fallback answered instead); the
+call is priced with it. Absent means the turn's model.
+
+```ts
+model?: string;
+```
+
+### CallUsage fallbackDeclined
+
+Marks an extra step that records an attempt the provider ran on a model that then declined
+(a server-side fallback cut it off) and billed anyway. Its `model` is the declined model. The
+served call is a separate step; both count toward cost and cache ratios.
+
+```ts
+fallbackDeclined?: true;
+```
+
 ## ChatKind
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
 Session kind: teach is the default when a saved record omits kind.
 Practice uses the adaptive-practice agent without teaching extraction or
-graph writes. Reading an absent kind does not require a record migration.
+graph writes. Intake is the personal-memory interview: its own agent, no
+extraction, no memory snapshot (it reads memory live and writes it).
+Reading an absent kind does not require a record migration.
 
 ```ts
-export type ChatKind = "teach" | "practice";
+export type ChatKind = "teach" | "practice" | "intake";
 ```
 
 ## ChatListItem
@@ -153,6 +184,7 @@ Usage, images, plan state and side conversations are session-owned records.
 export interface ChatRecord {
     id: string;
     title: string;
+    titleSource?: ChatTitleSource;
     createdAt: string;
     updatedAt: string;
     messages: LhMessage[];
@@ -162,17 +194,22 @@ export interface ChatRecord {
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
     settings?: ChatSettings;
+    memorySnapshot?: MemorySnapshot;
+    projectId?: string;
+    projectInstructions?: ProjectInstructionsSnapshot;
     sideChats?: SideChatThread[];
+    questionAssists?: QuestionAssistEntry[];
     version?: number;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ChatTitleSource](contracts-chat.md#chattitlesource), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [MemorySnapshot](contracts-chat.md#memorysnapshot), [PlanTree](contracts-plan.md#plantree), [ProjectInstructionsSnapshot](contracts-projects.md#projectinstructionssnapshot), [QuestionAssistEntry](contracts-chat.md#questionassistentry), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#chatrecord-id)
 - [title](#chatrecord-title)
+- [titleSource](#chatrecord-titlesource)
 - [createdAt](#chatrecord-createdat)
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
@@ -182,7 +219,11 @@ export interface ChatRecord {
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
 - [settings](#chatrecord-settings)
+- [memorySnapshot](#chatrecord-memorysnapshot)
+- [projectId](#chatrecord-projectid)
+- [projectInstructions](#chatrecord-projectinstructions)
 - [sideChats](#chatrecord-sidechats)
+- [questionAssists](#chatrecord-questionassists)
 - [version](#chatrecord-version)
 
 ### ChatRecord id
@@ -195,6 +236,14 @@ id: string;
 
 ```ts
 title: string;
+```
+
+### ChatRecord titleSource
+
+Who set `title`; see `ChatTitleSource`. Absent on older records.
+
+```ts
+titleSource?: ChatTitleSource;
 ```
 
 ### ChatRecord createdAt
@@ -267,6 +316,36 @@ Per-chat model/thinking overrides for the conversation agents.
 settings?: ChatSettings;
 ```
 
+### ChatRecord memorySnapshot
+
+The learner-memory index this session was born with (the Profile and
+the topic index, core/memory.ts). Stamped once at creation and never
+rewritten, so the system prompt it composes into stays byte-stable for
+the session's life. Absent on sessions created with memory off or
+empty, and on intake sessions, which read memory live.
+
+```ts
+memorySnapshot?: MemorySnapshot;
+```
+
+### ChatRecord projectId
+
+The project this session belongs to (contracts/projects.ts); absent
+means the default project.
+
+```ts
+projectId?: string;
+```
+
+### ChatRecord projectInstructions
+
+The project's instructions frozen at creation (re-stamped only on a
+move); absent when the project had none.
+
+```ts
+projectInstructions?: ProjectInstructionsSnapshot;
+```
+
 ### ChatRecord sideChats
 
 Durable clarification threads. Each explanation and associated check
@@ -275,6 +354,17 @@ all threads; already-recorded teacher history is never rewritten.
 
 ```ts
 sideChats?: SideChatThread[];
+```
+
+### ChatRecord questionAssists
+
+Calls made by the question helper while the learner works on a
+question (hints, and checks of submitted answers). Only successful calls
+are saved. Hints used on a question and a challenge's earlier attempts
+travel to the teacher with the learner's answer.
+
+```ts
+questionAssists?: QuestionAssistEntry[];
 ```
 
 ### ChatRecord version
@@ -362,6 +452,7 @@ export interface ChatSummary {
     createdAt: string;
     updatedAt: string;
     kind: ChatKind;
+    projectId: string;
     messageCount: number;
     phase: Phase3;
     pendingQuestion: boolean;
@@ -379,6 +470,7 @@ export interface ChatSummary {
 - [createdAt](#chatsummary-createdat)
 - [updatedAt](#chatsummary-updatedat)
 - [kind](#chatsummary-kind)
+- [projectId](#chatsummary-projectid)
 - [messageCount](#chatsummary-messagecount)
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
@@ -415,6 +507,15 @@ Normalized kind (absent record field reads as teach).
 
 ```ts
 kind: ChatKind;
+```
+
+### ChatSummary projectId
+
+Normalized project (an absent record field reads as the default
+project, contracts/projects.ts).
+
+```ts
+projectId: string;
 ```
 
 ### ChatSummary messageCount
@@ -454,6 +555,23 @@ Saved per-session model/thinking choices included in the list payload.
 
 ```ts
 settings?: ChatSettings;
+```
+
+## ChatTitleSource
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Where a session's title came from.
+- `"prompt"`: the learner's first message, set at creation. The title model
+ may still replace it.
+- `"generated"`: written by the title model (after the first turn, or by
+ Regenerate title). Never replaced automatically again.
+- `"user"`: renamed by hand. Never replaced automatically.
+A record without the field predates it: it is never titled automatically,
+and Regenerate title still works on it.
+
+```ts
+export type ChatTitleSource = "prompt" | "generated" | "user";
 ```
 
 ## ExtractionRunUsage
@@ -623,6 +741,316 @@ width: number;
 
 ```ts
 height: number;
+```
+
+## MemorySnapshot
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+The learner-memory index a tutoring session is born with: the Profile in
+full and one line per topic (core/memory.ts builds it). Defined here, with
+the record that carries it, so the record's contract does not pull the
+memory module's own types along.
+
+```ts
+export interface MemorySnapshot {
+    at: string;
+    text: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [at](#memorysnapshot-at)
+- [text](#memorysnapshot-text)
+
+### MemorySnapshot at
+
+When the snapshot was taken (ISO).
+
+```ts
+at: string;
+```
+
+### MemorySnapshot text
+
+The text appended to the session's system prompt, unchanged for its whole life.
+
+```ts
+text: string;
+```
+
+## QuestionAssistAnswer
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+A learner's answer as the question helper checked it.
+
+```ts
+export interface QuestionAssistAnswer {
+    answers?: {
+        index: number;
+        label: string;
+        value: string;
+    }[];
+    dontKnow?: true;
+    text?: string;
+    confidence?: number;
+    thinking?: string;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [answers](#questionassistanswer-answers)
+- [dontKnow](#questionassistanswer-dontknow)
+- [text](#questionassistanswer-text)
+- [confidence](#questionassistanswer-confidence)
+- [thinking](#questionassistanswer-thinking)
+
+### QuestionAssistAnswer answers
+
+Multiple choice: the options he picked, in display order.
+
+```ts
+answers?: {
+    index: number;
+    label: string;
+    value: string;
+}[];
+```
+
+### QuestionAssistAnswer dontKnow
+
+Multiple choice: he chose "I don't know".
+
+```ts
+dontKnow?: true;
+```
+
+### QuestionAssistAnswer text
+
+A typed answer (free answer or numeric).
+
+```ts
+text?: string;
+```
+
+### QuestionAssistAnswer confidence
+
+Multiple choice: his stated confidence (0-100).
+
+```ts
+confidence?: number;
+```
+
+### QuestionAssistAnswer thinking
+
+His reasoning when he submitted it.
+
+```ts
+thinking?: string;
+```
+
+## QuestionAssistEntry
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+One saved call of the question helper: a model that sees the open
+question and its hidden answer and helps the learner without revealing it.
+
+```ts
+export interface QuestionAssistEntry {
+    id: string;
+    requestId: string;
+    toolCallId: string;
+    messageId?: string;
+    tool: "quiz" | "probe" | "explain" | "recall";
+    op: "hint" | "grade";
+    at: string;
+    model?: string;
+    request?: string;
+    focus?: {
+        text: string;
+        part: "question" | "context" | "option";
+    };
+    hint?: string;
+    answer?: QuestionAssistAnswer;
+    grade?: {
+        correct: boolean;
+        feedback: string;
+    };
+    attempt?: true;
+}
+```
+
+**Related types:** [QuestionAssistAnswer](contracts-chat.md#questionassistanswer).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#questionassistentry-id)
+- [requestId](#questionassistentry-requestid)
+- [toolCallId](#questionassistentry-toolcallid)
+- [messageId](#questionassistentry-messageid)
+- [tool](#questionassistentry-tool)
+- [op](#questionassistentry-op)
+- [at](#questionassistentry-at)
+- [model](#questionassistentry-model)
+- [request](#questionassistentry-request)
+- [focus](#questionassistentry-focus)
+- [focus.text](#questionassistentry-focustext)
+- [focus.part](#questionassistentry-focuspart)
+- [hint](#questionassistentry-hint)
+- [answer](#questionassistentry-answer)
+- [grade](#questionassistentry-grade)
+- [grade.correct](#questionassistentry-gradecorrect)
+- [grade.feedback](#questionassistentry-gradefeedback)
+- [attempt](#questionassistentry-attempt)
+
+### QuestionAssistEntry id
+
+`qa_<base36 time>_<8 hex>`. Also the `id` and `messageId` of the call's `TurnUsage`.
+
+```ts
+id: string;
+```
+
+### QuestionAssistEntry requestId
+
+Client-minted idempotency key: a repeated request returns this entry.
+
+```ts
+requestId: string;
+```
+
+### QuestionAssistEntry toolCallId
+
+The open question call the helper was asked about.
+
+```ts
+toolCallId: string;
+```
+
+### QuestionAssistEntry messageId
+
+The assistant message that posed the call; call ids can repeat across messages.
+
+```ts
+messageId?: string;
+```
+
+### QuestionAssistEntry tool
+
+```ts
+tool: "quiz" | "probe" | "explain" | "recall";
+```
+
+### QuestionAssistEntry op
+
+`hint`: a hint he asked for. `grade`: a submitted answer checked
+(a numeric answer, or any answer to a challenge problem).
+
+```ts
+op: "hint" | "grade";
+```
+
+### QuestionAssistEntry at
+
+ISO time.
+
+```ts
+at: string;
+```
+
+### QuestionAssistEntry model
+
+Provider-qualified model that answered ("provider:id"). Absent when no
+model was called: a multiple-choice challenge answer is checked against
+the key, and one that gets no hint involves no model.
+
+```ts
+model?: string;
+```
+
+### QuestionAssistEntry request
+
+Hint: what the learner wrote with the request.
+
+```ts
+request?: string;
+```
+
+### QuestionAssistEntry focus
+
+Hint: the part of the question the learner highlighted.
+
+```ts
+focus?: {
+    text: string;
+    part: "question" | "context" | "option";
+};
+```
+
+### QuestionAssistEntry focus.text
+
+```ts
+text: string;
+```
+
+### QuestionAssistEntry focus.part
+
+```ts
+part: "question" | "context" | "option";
+```
+
+### QuestionAssistEntry hint
+
+The hint he was shown: one he asked for (`op: "hint"`), or the one that
+followed a wrong challenge answer (`op: "grade"`).
+
+```ts
+hint?: string;
+```
+
+### QuestionAssistEntry answer
+
+`op: "grade"`: the answer that was checked.
+
+```ts
+answer?: QuestionAssistAnswer;
+```
+
+### QuestionAssistEntry grade
+
+`op: "grade"`: the verdict. `feedback` is the grader's one sentence on
+a typed answer (empty for a multiple-choice answer).
+
+```ts
+grade?: {
+    correct: boolean;
+    feedback: string;
+};
+```
+
+### QuestionAssistEntry grade.correct
+
+```ts
+correct: boolean;
+```
+
+### QuestionAssistEntry grade.feedback
+
+```ts
+feedback: string;
+```
+
+### QuestionAssistEntry attempt
+
+Challenge only: `answer` was wrong and the challenge went on, so this is
+one of his earlier attempts. Absent on the answer that ended it.
+
+```ts
+attempt?: true;
 ```
 
 ## SideChatAnchor
@@ -882,11 +1310,13 @@ Supporting declaration used by a public type. This is not an additional runtime 
 Usage for one native conversation-handler invocation, including user and
 wake turns. A tool-using turn may span several separately billed model calls.
 Accounting is captured when the turn persists; cost is estimated from the
-recorded calls and model catalog at read time.
+recorded calls and model catalog at read time. Compaction summaries and
+side-chat answers are recorded here too, without a kind.
 
 ```ts
 export interface TurnUsage {
     id: string;
+    kind?: TurnUsageKind;
     messageId: string;
     at: string;
     model: string;
@@ -894,11 +1324,12 @@ export interface TurnUsage {
 }
 ```
 
-**Related types:** [CallUsage](contracts-chat.md#callusage).
+**Related types:** [CallUsage](contracts-chat.md#callusage), [TurnUsageKind](contracts-chat.md#turnusagekind).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#turnusage-id)
+- [kind](#turnusage-kind)
 - [messageId](#turnusage-messageid)
 - [at](#turnusage-at)
 - [model](#turnusage-model)
@@ -911,6 +1342,16 @@ idempotency key. Distinct from the transcript association in messageId.
 
 ```ts
 id: string;
+```
+
+### TurnUsage kind
+
+Absent for conversation turns (and for compaction summaries and side-chat
+answers). Set for the other model calls the session pays for; see
+`TurnUsageKind`.
+
+```ts
+kind?: TurnUsageKind;
 ```
 
 ### TurnUsage messageId
@@ -943,4 +1384,31 @@ One entry per agent step (model call) in this turn.
 
 ```ts
 steps: CallUsage[];
+```
+
+## TurnUsageKind
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+What produced a `TurnUsage` entry other than a conversation turn.
+- `"keep-warm"`: one prompt-cache keep-warm ping. While the session waits
+ for the learner, the app replays the last conversation request with a
+ one-token output cap so the provider's cached prompt does not expire.
+ `messageId` is the assistant message that request produced, and the
+ steps hold the ping's single call.
+- `"title"`: one session-title model call (the automatic title after the
+ first turn, or Regenerate title). `messageId` is the last transcript
+ message the title model was shown.
+- `"hint"`: one question-helper hint the learner asked for on an open
+ question. `id` and `messageId` are the helper call's entry id.
+- `"grade"`: one question-helper check of a submitted answer (a numeric
+ answer, or an answer to a challenge problem), including the hint a wrong
+ challenge answer gets. `id` and `messageId` are the entry id.
+
+Open-ended: later versions add values. Read an entry with an unrecognized
+kind as a non-conversation call: its cost still counts toward the session,
+but it is not one of the session's turns.
+
+```ts
+export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | (string & {});
 ```

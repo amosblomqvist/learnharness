@@ -5,7 +5,7 @@
 import { emit } from "../core/events.ts";
 import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
-import { failedOutputCallIds, newMessageId, userFacingTextOf } from "../core/native-messages.ts";
+import { failedOutputCallIds, newMessageId, recapTextBlocks, userFacingTextOf } from "../core/native-messages.ts";
 import {
 	newSideQuestion, newSideThread, sideSegmentId, sideChatLessonDocument,
 	sideChatModelTurns, sideThreadAwaitsAnswer, type SideAskInput,
@@ -22,6 +22,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { callUsageSteps } from "../core/fallback-usage.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
@@ -131,11 +132,12 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		if (input.threadId && !target) return Response.json({ error: "Unknown side conversation" }, { status: 404 });
 		if (!target && input.anchor) {
 			const segment = sideSegmentId(record.messages, input.anchor.messageId);
+			const failedOutputs = failedOutputCallIds(record.messages);
 			if (!segment) return Response.json({ error: "The source is not a teaching segment in this session" }, { status: 400 });
 			target = threads.find((thread) => thread.anchor.messageId === segment) ?? newSideThread({
 				...input.anchor, messageId: segment, partId: `${segment}-t0`, blockIndex: 0,
 				// The client chooses a segment, not what the tutor allegedly said.
-				blockText: userFacingTextOf(record.messages.find((message) => message.id === segment && message.role === "assistant")?.content ?? [], failedOutputCallIds(record.messages)).join("\n\n").slice(0, 4_000) || "This teaching segment and its associated question.",
+				blockText: userFacingTextOf(record.messages.find((message) => message.id === segment && message.role === "assistant")?.content ?? [], failedOutputs, segment ? recapTextBlocks(record.messages, failedOutputs).get(segment) : undefined).join("\n\n").slice(0, 4_000) || "This teaching segment and its associated question.",
 			});
 		}
 		if (!target) return Response.json({ error: "A teaching segment or threadId is required" }, { status: 400 });
@@ -212,11 +214,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				}));
 				if (result.usage && usageWasAdmitted(result.usage) && engine.sideUsageAdmitted?.() !== false) {
 					try {
-						deps.chatStore.appendTurnUsage(chatId, { id: run.answerId, messageId: answer.id, at, model: run.model, steps: [{
-							inputTokens: result.usage.input, outputTokens: result.usage.output, cacheReadTokens: result.usage.cacheRead,
-							cacheWriteTokens: result.usage.cacheWrite, cacheWrite1hTokens: result.usage.cacheWrite1h ?? 0,
-							reasoningTokens: result.usage.reasoning ?? 0,
-						}] });
+						deps.chatStore.appendTurnUsage(chatId, { id: run.answerId, messageId: answer.id, at, model: run.model, steps: callUsageSteps(result.usage, run.model) });
 					} catch { /* deleted session has no usage destination */ }
 				}
 			} catch (error) {

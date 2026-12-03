@@ -9,13 +9,16 @@ import {
 	compactionCutIndex,
 	estimateTokens,
 	keptIndexFor,
+	nativeAnswerContent,
 	newCompactionMarker,
+	newThinkingMessage,
 	newUserMessage,
 	planTreeToText,
 	serializeForSummary,
 	serializeCitation,
 	toLlmMessages,
 	COMPACTED_HISTORY_HEADER,
+	THINKING_LABEL,
 	type LhMessage,
 	type LhMarkerMessage,
 } from "../src/core/index.ts";
@@ -336,6 +339,37 @@ describe("serializeForSummary + buildCompactionPrompt", () => {
 		assert.ok(!text.toLowerCase().includes("plan-block"), "UI-only markers never serialize");
 	});
 
+	it("serializes a learner message with attached images: text kept, each image an [image] marker, no base64", () => {
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT", mimeType: "image/png" };
+		const text = serializeForSummary([newUserMessage("look at my circuit", [image, image]), assistantText("a1", "nice")]);
+		assert.ok(text.includes("[LEARNER] look at my circuit\n[image]\n[image]"));
+		assert.ok(text.includes("[TUTOR] nice"));
+		assert.ok(!text.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
+		assert.ok(serializeForSummary([newUserMessage("", [image])]).includes("[LEARNER] [image]"), "an image-only message");
+	});
+
+	it("serializes an answer result with images: each image an [image] marker, no base64, the label and truncation kept", () => {
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT".repeat(500), mimeType: "image/png" };
+		const answer = { ...resultFor("c1", ""), content: nativeAnswerContent('{"choice":"B"}', { answer: [image], thinking: [image] }) } as LhMessage;
+		const text = serializeForSummary([answer]);
+		assert.equal(text, '[RESULT for quiz] {"choice":"B"}\nAnswer images:\n[image]\nQuestion thinking images:\n[image]');
+		assert.ok(!text.includes("QkFTRTY0UElYRUxT"), "image data never reaches the summarizer");
+
+		const longResult = { ...resultFor("c2", ""), content: [{ type: "text", text: "y".repeat(5_000) }, image] } as LhMessage;
+		const truncated = serializeForSummary([longResult]);
+		assert.ok(truncated.startsWith("[RESULT for quiz] yyy"));
+		assert.ok(truncated.endsWith("…[truncated]"), "a long result still truncates");
+		assert.ok(!truncated.includes("QkFTRTY0UElYRUxT"));
+	});
+
+	it("serializes a practice-thinking note whose images live only in details: one [image] marker per image", () => {
+		const image = { type: "image" as const, data: "QkFTRTY0UElYRUxT", mimeType: "image/png" };
+		const withImages = serializeForSummary([newThinkingMessage("p1", "my sketch", [image, image])]);
+		assert.equal(withImages, `[SYSTEM NOTE] ${THINKING_LABEL}:\nmy sketch\n[image]\n[image]`);
+		assert.ok(!withImages.includes("QkFTRTY0UElYRUxT"));
+		assert.equal(serializeForSummary([newThinkingMessage("p1", "no pictures")]), `[SYSTEM NOTE] ${THINKING_LABEL}:\nno pictures`);
+	});
+
 	it("preserves legacy summary text when the caller has no separately supplied prior summary", () => {
 		const marker = newCompactionMarker("LEGACY SUMMARY", { firstKeptMessageId: "missing", tokensBefore: 1, at: "fixture" });
 		assert.ok(serializeForSummary([marker]).includes("LEGACY SUMMARY"));
@@ -494,6 +528,13 @@ describe("tutor citations leaving the record", () => {
 	it("serializes learner citations as readable quotes for the summarizer", () => {
 		const text = serializeForSummary([newUserMessage(`see ${link}`)]);
 		assert.ok(text.includes("[LEARNER] see \n\n> Tutor quote:\n> x y"));
+		assert.ok(!text.includes("lh-citation:"));
+	});
+
+	it("serializes citations inside text blocks of image-bearing learner messages as readable quotes", () => {
+		const text = serializeForSummary([newUserMessage(`see ${link}`, [{ type: "image", data: "AAAA", mimeType: "image/png" }])]);
+		assert.ok(text.includes("[LEARNER] see \n\n> Tutor quote:\n> x y"));
+		assert.ok(text.endsWith("\n[image]"));
 		assert.ok(!text.includes("lh-citation:"));
 	});
 });

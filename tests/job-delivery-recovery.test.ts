@@ -105,7 +105,7 @@ test("saved question survives absent transcript; runner ends while delivery is s
 	assert.equal(isJobLive(job.id), false, "worker registration no longer spans delivery");
 	assert.equal(stores.jobStore.getJob(job.id)!.status, "done");
 	assert.equal(stores.jobStore.getJob(job.id)!.delivery?.status, "pending");
-	assert(!activityFeed().jobs.some((item) => item.id === job.id), "no running background-agent row");
+	assert(!activityFeed("default").jobs.some((item) => item.id === job.id), "no running background-agent row");
 	const next = agent(); assert(beginTurn(owner.id)); registerLiveAgent(owner.id, next.value);
 	assert.equal(next.handed.length, 1);
 	persist(owner.id, next.handed); unregisterLiveAgent(owner.id); settleSteers(owner.id, next.handed); endTurn(owner.id);

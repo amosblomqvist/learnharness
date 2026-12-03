@@ -6,6 +6,8 @@ import type { GraphSnapshot, PluginKnowledgePickerProps } from "@/src/core";
 import { ChainTableOverlay } from "@/components/chain-table";
 import { NodePickerControl } from "@/components/composer-actions";
 import { HostDialog } from "@/components/host-dialog";
+import { useProject } from "@/components/project-context";
+import { projectFetch } from "@/components/project-fetch";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers, type InteractionLayer, type OpeningLease } from "@/components/interaction-layers";
 import { HostContentRootContext, HostRouteLifetimeContext, type HostRouteLifetime } from "./host-content-root";
 
@@ -61,7 +63,7 @@ function PanePicker({ origin, openingLease, onClose, children }: {
 }
 
 /** The practice picker, controlled by a plugin; graph/source IO remains host-owned. */
-export function PluginKnowledgePicker({ value, onChange, disabled, signal, onError }: PluginKnowledgePickerProps & {
+export function PluginKnowledgePicker({ value, onChange, onProject, disabled, signal, onError }: PluginKnowledgePickerProps & {
 	signal: AbortSignal;
 	onError: (error: unknown) => void;
 }) {
@@ -74,11 +76,17 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 	const presented = useRef<OpeningLease | null>(null);
 	const waitingForRetirement = useRef(false);
 	const graphCache = useRef<GraphSnapshot | null>(null);
+	/** The project the cached graph belongs to. */
+	const graphProject = useRef<string | null>(null);
+	// This window's project; its graph is what the picker shows.
+	const { current: projectId } = useProject();
+	const windowProject = useRef(projectId);
+	windowProject.current = projectId;
 	const trigger = useRef<HTMLButtonElement>(null);
 	const pending = useRef<AbortController | null>(null);
 	const alive = useRef(false);
-	const latest = useRef({ onChange, disabled, onError });
-	latest.current = { onChange, disabled, onError };
+	const latest = useRef({ onChange, onProject, disabled, onError });
+	latest.current = { onChange, onProject, disabled, onError };
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [open, setOpen] = useState(false);
 	const cancelLoad = () => { pending.current?.abort(); pending.current = null; };
@@ -92,13 +100,19 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		if (alive.current) setOpen(false);
 		return "closed" as const;
 	}, []);
+	const reportProject = useCallback(() => {
+		const project = graphProject.current;
+		if (project === null || !alive.current || signal.aborted) return;
+		try { void Promise.resolve(latest.current.onProject?.(project)).catch(latest.current.onError); }
+		catch (error) { latest.current.onError(error); }
+	}, [signal]);
 	const promote = useCallback(() => {
 		const owner = lease.current;
 		if (!alive.current || signal.aborted || latest.current.disabled || !graphCache.current || !owner?.owns() || presented.current === owner) return;
 		if (!owner.ready()) { waitingForRetirement.current = true; return; }
 		waitingForRetirement.current = false;
-		if (owner.activate()) { presented.current = owner; setOpen(true); }
-	}, [signal]);
+		if (owner.activate()) { presented.current = owner; setOpen(true); reportProject(); }
+	}, [signal, reportProject]);
 
 	useLayoutEffect(() => {
 		alive.current = true;
@@ -120,6 +134,12 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		};
 	}, [controller, signal, close, promote]);
 	useEffect(() => { if (disabled) close(); }, [disabled, close]);
+	// The cached graph is one project's: a project change drops it and closes
+	// the picker, so the next open reads, and reports, the new project.
+	useEffect(() => {
+		if (graphProject.current === null || graphProject.current === projectId) return;
+		close(); graphCache.current = null; graphProject.current = null; setSnapshot(null);
+	}, [projectId, close]);
 
 	const visible = open && !disabled && !signal.aborted && !!lease.current?.owns();
 	const change = (ids: readonly string[]) => {
@@ -163,13 +183,15 @@ export function PluginKnowledgePicker({ value, onChange, disabled, signal, onErr
 		if (graphCache.current) { promote(); return; }
 		const request = new AbortController();
 		pending.current = request;
+		const shown = windowProject.current;
 		void (async () => {
 			try {
-				const response = await fetch("/api/graph", { signal: request.signal });
+				const response = await projectFetch(shown, "/api/graph", { signal: request.signal });
 				if (!response.ok) throw new Error("Could not read knowledge graph.");
 				const graph = await response.json() as GraphSnapshot;
 				if (!alive.current || signal.aborted || request.signal.aborted || pending.current !== request || latest.current.disabled || !owner.owns()) return;
-				graphCache.current = graph; setSnapshot(graph); promote();
+				if (windowProject.current !== shown) { close(); return; }
+				graphCache.current = graph; graphProject.current = shown; setSnapshot(graph); promote();
 			} catch (error) {
 				if (alive.current && !signal.aborted && !request.signal.aborted && pending.current === request && owner.owns()) {
 					close(); latest.current.onError(error);

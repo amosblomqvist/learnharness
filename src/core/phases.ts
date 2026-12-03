@@ -136,6 +136,55 @@ export function phaseTimeline(messages: readonly PhaseMessage[]): Phase3[] {
 	return out;
 }
 
+// ─── the plan approval card ─────────────────────────────────────────────────
+
+/** What the plan card's Start teaching sends (owner, 2026-12-02): an
+ *  ordinary learner message, exactly as if he had typed it. */
+export const PLAN_APPROVAL_TEXT = "计划可以，开始吧。";
+
+/** One learner comment on a plan node, written in the plan popup. */
+export interface PlanNodeComment {
+	nodeId: string;
+	/** The node's title when commented (the message quotes it). */
+	title: string;
+	text: string;
+}
+
+/**
+ * Is the presented plan waiting for the learner's go-ahead? The transcript
+ * half of the plan card's gate (chat.tsx adds the live session state: idle,
+ * no question, no failed turn): still in the plan phase, a plan exists, and
+ * the teacher spoke last — compaction dividers at the tail don't count as
+ * anyone speaking. No model tool is involved: the card only sends ordinary
+ * learner messages, and teaching starts the usual way, at the first
+ * node-tagged question. Mid-lesson re-plans are in the teach phase, so the
+ * card never returns once teaching began.
+ */
+export function planAwaitsApproval(
+	messages: readonly (PhaseMessage & { role?: string })[],
+	phase: Phase3,
+	hasPlan: boolean,
+): boolean {
+	if (!hasPlan || phase !== "plan") return false;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type === "data-compaction" || p.type === "data-compaction-cut")) continue;
+		return m.role === "assistant";
+	}
+	return false;
+}
+
+/** The plan card's Revise message (owner, 2026-12-02): text alone goes as
+ *  typed; node comments become a quoted list above it. */
+export function planRevisionMessage(comments: readonly PlanNodeComment[], text: string): string {
+	const note = text.trim();
+	const lines = comments
+		.filter((c) => c.text.trim().length > 0)
+		.map((c) => `- 「${c.title}」：${c.text.trim().replace(/\s*\n\s*/g, "\n  ")}`);
+	if (lines.length === 0) return note;
+	return ["对计划的修改意见：", "", ...lines, ...(note ? ["", note] : [])].join("\n");
+}
+
 // ─── the native fold (Wave D: record-side phase over LhMessage[]) ───────────
 
 import { probeDoneResultIds, type LhMessage } from "./native-messages.ts";

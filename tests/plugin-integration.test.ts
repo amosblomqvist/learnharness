@@ -80,7 +80,7 @@ const pin = { provider: "fixture", id: "integration-model", thinkingLevel: "off"
 const catalog: ModelCatalogResponse = {
 	models: [{ provider: pin.provider, id: pin.id, name: "Offline integration fixture", reasoning: false, input: ["text"], supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 }],
 	providers: [{ id: pin.provider, envVar: "", keyPresent: true }], defaults: { model: pin, thinkingLevel: "off" },
-	rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null }, slots: { strong: { model: pin }, cheap: null, vision: null },
+	rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null, memoryManager: null, memoryWorker: null }, slots: { strong: { model: pin }, cheap: null, vision: null },
 };
 const usage = { input: 2, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 3, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const response = (content: AssistantMessage["content"]): AssistantMessage => ({ role: "assistant", api: "fixture" as never, provider: pin.provider, model: pin.id, content, stopReason: "toolUse", timestamp: 1, usage: structuredClone(usage) });
@@ -99,7 +99,7 @@ test("external native backend composes host, inference, persistent managed input
 	const learningFile = path.join(learningDirectory, "learning_fixture.json");
 	fs.writeFileSync(learningFile, JSON.stringify(learningRecord));
 	const learningBytes = fs.readFileSync(learningFile, "utf8");
-	const summaries: ChatSummary[] = [{ id: learningRecord.id, title: learningRecord.title, createdAt: learningRecord.createdAt, updatedAt: learningRecord.updatedAt, kind: "teach", messageCount: 1, phase: "probe", pendingQuestion: false, pendingProblem: false }];
+	const summaries: ChatSummary[] = [{ id: learningRecord.id, title: learningRecord.title, createdAt: learningRecord.createdAt, updatedAt: learningRecord.updatedAt, kind: "teach", projectId: "default", messageCount: 1, phase: "probe", pendingQuestion: false, pendingProblem: false }];
 	const chatReads: Pick<ChatStore, "getChat" | "listChats"> = {
 		getChat: id => id === learningRecord.id ? JSON.parse(fs.readFileSync(learningFile, "utf8")) as ChatRecord : null,
 		listChats: () => structuredClone(summaries),
@@ -107,7 +107,7 @@ test("external native backend composes host, inference, persistent managed input
 	const graphReads: Pick<GraphStore, "readNodes" | "readChains" | "readCheckpoints" | "readCoverage" | "readSources" | "readPositions"> = {
 		readNodes: () => [], readChains: () => [], readCheckpoints: () => [], readCoverage: () => [], readSources: () => [], readPositions: () => ({}),
 	};
-	const learning = createPluginLearningData({ directory: learningDirectory, chatStore: chatReads as ChatStore, graphStore: graphReads as GraphStore, isBusy: () => false, isCompacting: () => false, readMetadata: name => name === "format.json" ? { version: 1 } : null });
+	const learning = createPluginLearningData({ directory: learningDirectory, currentProjectId: () => "default", chatStore: chatReads as ChatStore, graphStore: () => graphReads as GraphStore, isBusy: () => false, isCompacting: () => false, readMetadata: name => name === "format.json" ? { version: 1 } : null });
 
 	const notifications: PluginNotification[] = [];
 	const observers = new Set<(notification: PluginNotification) => void>();

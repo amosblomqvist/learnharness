@@ -29,8 +29,11 @@
  * call's ToolResultMessage — appended natively at answer time. The
  * synthetic "question posed" placeholder is an in-memory loop device
  * (Wave A's terminate) and is never persisted: the record ends at the
- * unanswered call in the pose→answer window, where no turn can run (the
- * question gate holds steers; a POST would 409).
+ * unanswered call in the pose→answer window. Only an answer, a dismissal or
+ * an aside (the learner pauses the question to ask the teacher: a paused
+ * result for every open call, then his message) closes it; the server
+ * refuses plain text while an answerable question is open, and a steer
+ * cannot reach it (the question gate holds steers).
  */
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
@@ -110,6 +113,14 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	lhQuestions?: PluginQuestionOccurrenceMap;
 	/** Exact binding for genuine plugin-question results (details stays public envelope). */
 	lhQuestionOccurrence?: PluginQuestionOccurrence;
+	/** Content indexes where a mid-output server-side model fallback hop's output begins, recorded by
+	 * the patched Pi adapter (scripts/patch-pi.mjs). Display only: the transcript joins the prose
+	 * across each seam; never sent to a provider. */
+	lhSeams?: number[];
+	/** A classifier refusal's `stop_details` (category, explanation, recommended model; each null when
+	 * the API sent none), recorded by the patched Pi adapter (scripts/patch-pi.mjs). Display only: the
+	 * chat's error banner labels the failure with the category; never sent to a provider. */
+	lhRefusal?: { category: string | null; explanation: string | null; recommendedModel: string | null };
 };
 
 /** Latest response only: never borrow an older process/model's window when
@@ -165,14 +176,18 @@ export function sendToUserText(block: unknown): string | undefined {
 
 /** Learner-facing prose, in content order. Only the explicit output tool
  * joins ordinary text here — thinking and all other tool inputs stay out.
+ * `recapIndexes` (this message's entry of recapTextBlocks) drops the
+ * ordinary text that followed a delivered send_to_user: it projects as
+ * thinking, so it is not prose anywhere else either.
  * Shared by coverage/extraction and Markdown; native history stays intact. */
-export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>): string[] {
+export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlySet<string>, recapIndexes?: ReadonlySet<number>): string[] {
 	if (typeof content === "string") return content.trim() ? [content] : [];
 	if (!Array.isArray(content)) return [];
 	const out: string[] = [];
-	for (const block of content) {
+	for (const [index, block] of content.entries()) {
 		if (!block || typeof block !== "object") continue;
 		if (block.type === "toolCall" && failedOutputCalls?.has(block.id)) continue;
+		if (block.type === "text" && recapIndexes?.has(index)) continue;
 		const text = block.type === "text" ? block.text : sendToUserText(block);
 		if (typeof text === "string" && text.trim()) out.push(text);
 	}
@@ -194,6 +209,52 @@ export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet
 		}
 	}
 	return failed;
+}
+
+const NO_RECAP: ReadonlyMap<string, ReadonlySet<number>> = new Map();
+
+/**
+ * Ordinary text a Claude teacher wrote AFTER its prose was already delivered
+ * through send_to_user, before the learner said anything — the recap, status
+ * line or translation the tool tells it not to write (Opus reports "It's in
+ * Chinese, so here it is in English: …"). The view folds these blocks into
+ * the thinking row and every prose reader skips them; the native record and
+ * the model's history keep them.
+ *
+ * A successful send_to_user (not failed, not in an error/aborted generation,
+ * non-empty) arms the fold; learner input disarms it: a user message, a
+ * question tool's result (an answer, aside or dismissal), or any marker
+ * (steers, the probe handoff, side questions); a plugin question's result
+ * counts as an answer too. Other tool results — the
+ * send_to_user acknowledgement, reads, job dispatches — keep the turn going.
+ * Keys are message ids; values are content indexes of the folded text blocks.
+ */
+export function recapTextBlocks(
+	messages: readonly LhMessage[],
+	failedOutputCalls: ReadonlySet<string> = failedOutputCallIds(messages),
+): ReadonlyMap<string, ReadonlySet<number>> {
+	let out: Map<string, Set<number>> | undefined;
+	let delivered = false;
+	for (const message of messages) {
+		if (message.role === "assistant") {
+			const generationFailed = message.stopReason === "error" || message.stopReason === "aborted";
+			for (const [index, block] of message.content.entries()) {
+				if (block.type === "toolCall") {
+					if (!generationFailed && !failedOutputCalls.has(block.id) && sendToUserText(block) !== undefined) delivered = true;
+				} else if (block.type === "text" && delivered && block.text.trim()) {
+					out ??= new Map();
+					let indexes = out.get(message.id);
+					if (!indexes) out.set(message.id, indexes = new Set());
+					indexes.add(index);
+				}
+			}
+		} else if (message.role === "toolResult") {
+			if ((QUESTION_TOOLS as readonly string[]).includes(message.toolName) || message.lhQuestionOccurrence !== undefined) delivered = false;
+		} else {
+			delivered = false;
+		}
+	}
+	return out ?? NO_RECAP;
 }
 
 // ─── id minting ──────────────────────────────────────────────────────────────
@@ -714,7 +775,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			continue;
 		}
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
-		const { id: _id, cliContextWindow: _cliContextWindow, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, ...native } = m as LhMessage;
+		const { id: _id, cliContextWindow: _cliContextWindow, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, lhSeams: _lhSeams, lhRefusal: _lhRefusal, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.
 		out.push(role === "user" ? expandUserCitations(native as UserMessage) : (native as Message));
@@ -811,9 +872,9 @@ export const danglingPluginQuestionOf = pendingPluginQuestionOf;
  *  result in the tail — never a failed generation or malformed fragment. */
 export function danglingQuestionOf(
 	messages: readonly LhMessage[],
-): { toolCallId: string; tool: string; input: unknown } | null {
+): { toolCallId: string; messageId: string; tool: string; input: unknown } | null {
 	const question = questionCallsOf(messages).find(call => call.status === "answerable");
-	return question ? { toolCallId: question.toolCallId, tool: question.tool, input: question.input } : null;
+	return question ? { toolCallId: question.toolCallId, messageId: question.messageId, tool: question.tool, input: question.input } : null;
 }
 
 /** The same authority, retaining native boundaries for the client dock.
@@ -841,6 +902,12 @@ export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuesti
 		messageId: question.messageId, contentIndex: question.contentIndex,
 		key: occurrences > 1 ? JSON.stringify([question.messageId, question.contentIndex, question.toolCallId]) : question.toolCallId,
 	};
+}
+
+/** The history as the server will see it: the client's transient question
+ *  acknowledgements are loop devices, not results. */
+export function withoutLiveQuestionPlaceholders(messages: readonly LhMessage[]): LhMessage[] {
+	return messages.filter(message => !isLiveQuestionPlaceholder(message));
 }
 
 /** Only the transient c_ result with the questionResult contract qualifies.

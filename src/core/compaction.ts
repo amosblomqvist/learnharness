@@ -16,7 +16,7 @@
  * turn start awaits the gate. No mid-run surgery exists.
  *
  * Trigger threshold (owner ruling): effective = min(settings threshold,
- * model contextWindow − 16k reserve). Defaults: threshold 150k, kept
+ * model contextWindow − 16k reserve). Defaults: threshold 400k, kept
  * tail ~20k recent tokens (pi's defaults, owner-approved). Token
  * estimation follows pi's law (2026-10-05 incident fix): anchor on the
  * provider-reported usage of the last assistant message, chars/4 only
@@ -53,8 +53,9 @@ export const KEEP_RECENT_TOKENS = 20_000;
  * (not the user's threshold) is the binding constraint (pi's default). */
 export const COMPACTION_RESERVE_TOKENS = 16_384;
 
-/** Factory default for the settings threshold (owner ruling: 150k). */
-export const DEFAULT_COMPACTION_THRESHOLD_TOKENS = 150_000;
+/** Factory default for the settings threshold (owner ruling: 400k; was
+ *  150k, which summarized long lessons far below a 1M window). */
+export const DEFAULT_COMPACTION_THRESHOLD_TOKENS = 400_000;
 
 /** Tool-result truncation when serializing the span for the summarizer
  * (pi's mirror: long job/research results don't need verbatim inclusion
@@ -324,15 +325,41 @@ export function keptIndexFor(messages: readonly LhMessage[], marker: LhMarkerMes
 
 // ─── the summarizer input (pi's mirror: labeled text, truncated results) ─────
 
+/** A learner message's content as summary text. Content is a string, or —
+ * when the learner attached images (nativeInlineImageContent) — a block
+ * array: text blocks keep their readable citations, each image becomes an
+ * "[image]" marker (never its base64). */
+function learnerContentText(content: unknown): string {
+	if (typeof content === "string") return citationsToReadableText(content);
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const block of content as Array<string | { type?: string; text?: unknown }>) {
+		if (typeof block === "string") parts.push(citationsToReadableText(block));
+		else if (block?.type === "text" && typeof block.text === "string") parts.push(citationsToReadableText(block.text));
+		else if (block?.type === "image") parts.push("[image]");
+	}
+	return parts.join("\n");
+}
+
+/** One "[image]" marker per image a practice-thinking marker carries. Its
+ * images live only in details.images (newThinkingMessage); the content is
+ * the text alone. */
+function thinkingImageMarkers(marker: LhMarkerMessage): string[] {
+	const images = (marker.details as { images?: unknown } | null)?.images;
+	return Array.isArray(images) ? images.map(() => "[image]") : [];
+}
+
 /** Serialize a message span as labeled text for the summarizer. Tool
  * results truncate at ~2k chars (the kept tail carries them verbatim for
- * the model; the SUMMARY only needs their gist). */
+ * the model; the SUMMARY only needs their gist). Images in learner
+ * messages, tool results (answers with images) and practice-thinking notes
+ * read as "[image]", never their base64. */
 export function serializeForSummary(messages: readonly LhMessage[]): string {
 	const lines: string[] = [];
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
 		if (role === "user") {
-			lines.push(`[LEARNER] ${citationsToReadableText((m as { content: string }).content)}`);
+			lines.push(`[LEARNER] ${learnerContentText((m as { content: unknown }).content)}`);
 		} else if (role === "assistant") {
 			const assistant = m as AssistantMessage;
 			const blocks: string[] = [];
@@ -346,7 +373,7 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 		} else if (role === "toolResult") {
 			const result = m as ToolResultMessage;
 			const text = result.content
-				.map((c) => (c.type === "text" ? c.text : JSON.stringify(c)))
+				.map((c) => (c.type === "text" ? c.text : c.type === "image" ? "[image]" : JSON.stringify(c)))
 				.join("\n");
 			lines.push(
 				`[RESULT for ${result.toolName}${result.isError ? " (error)" : ""}] ${
@@ -358,7 +385,9 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 			if (marker.customType === "plan-block") continue; // UI-only
 			if (marker.customType === "side-question" && !marker.content) continue;
 			if (marker.customType === "side-question") lines.push(`[LEARNER–HELPER CONVERSATION] ${citationsToReadableText(marker.content)}`);
-			else lines.push(`[SYSTEM NOTE] ${marker.customType === "practice-thinking" ? citationsToReadableText(marker.content) : marker.content}`);
+			else if (marker.customType === "practice-thinking") {
+				lines.push(`[SYSTEM NOTE] ${[citationsToReadableText(marker.content), ...thinkingImageMarkers(marker)].join("\n")}`);
+			} else lines.push(`[SYSTEM NOTE] ${marker.content}`);
 		}
 	}
 	return lines.join("\n\n");

@@ -149,7 +149,10 @@ export interface CoverageEntry {
 	chatId: string;
 	/** sha256 of the message's view lines — "covered" means exactly this. */
 	fp: string;
-	/** chars/4 estimate of the message's view — display + budgeting. */
+	/** Token estimate of the view `fp` hashes (the run's start-time
+	 *  snapshot) — display + budgeting. CJK-aware (a CJK character is one
+	 *  token, any other character a quarter); rows written before that
+	 *  estimate hold chars/4. */
 	tokens: number;
 	/** ISO — when this message's last extraction run merged. */
 	foldedAt: string;

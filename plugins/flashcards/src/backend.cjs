@@ -16,7 +16,11 @@ const resultSchema = {
 };
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
-const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
+// Every card, deck, file source, batch and review belongs to the project it was made in.
+// Records written before projects existed carry no id: they belong to the default project.
+const DEFAULT_PROJECT = 'default';
+const projectOf = x => x.projectId ?? DEFAULT_PROJECT;
+const activeBatch = (s, projectId) => s.batches.findLast(b => projectOf(b) === projectId && ['running', 'cancelling'].includes(b.status));
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
 const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
@@ -96,7 +100,7 @@ function pack(graph, ids, state) {
 }
 
 function activate(ctx) {
-  if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
+  if (!ctx.workers?.register || !ctx.learning?.graph || !ctx.learning?.currentProjectId) fail('This app build does not provide the plugin capabilities required by Flashcards.');
   const store = openStore(ctx.dataDirectory);
   const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
   let disposed = false, sourceCleanupError = null;
@@ -118,11 +122,37 @@ function activate(ctx) {
     }
   }
   try { finishSourceCleanup(); } catch { /* expose pending cleanup in the view; retry on deletion or next activation */ }
-  function graphNow() { const g = ctx.learning.graph(); if (!Array.isArray(g.propositions) || !Array.isArray(g.chains)) fail('Could not read the knowledge graph.'); return g; }
-  const prop = (s, id) => Object.hasOwn(s.propositions, id) ? s.propositions[id] : fail('Proposition not found.');
-  const deck = (s, id) => s.decks.find(d => d.id === id) ?? fail('Deck not found.');
-  const fileSource = (s, id) => Object.hasOwn(s.fileSources ?? {}, id) ? s.fileSources[id] : fail('File source not found.');
-  function liveIds(s) { return new Set([...graphNow().propositions.map(p => p.id), ...Object.values(s.propositions).filter(isLocal).map(p => p.id)]); }
+  // Cards are per project: the library lists and reviews only the app's current
+  // project (read from the host on every call). Generation targets the project the
+  // knowledge picker showed (set-project; undefined is the current project), so the
+  // picked ids are read from that project's graph and the new cards are stamped with
+  // it. Any project change in the app puts the picker's project back to the current one.
+  let project, lastCurrent = ctx.learning.currentProjectId();
+  const current = () => ctx.learning.currentProjectId();
+  const generationProject = () => project ?? current();
+  ctx.events.on?.(event => {
+    if (event.type !== 'projects-changed') return;
+    let now; try { now = current(); } catch { return; }
+    const switched = now !== lastCurrent; lastCurrent = now;
+    if (switched || project !== undefined) { project = undefined; notify('project-reset'); }
+  });
+  function graphOf(projectId) { const g = ctx.learning.graph(projectId); if (!Array.isArray(g.propositions) || !Array.isArray(g.chains)) fail('Could not read the knowledge graph.'); return g; }
+  // A card is live against ITS OWN project's graph.
+  const propAny = (s, id) => Object.hasOwn(s.propositions, id) ? s.propositions[id] : fail('Proposition not found.');
+  const deckAny = (s, id) => s.decks.find(d => d.id === id) ?? fail('Deck not found.');
+  const fileSourceAny = (s, id) => Object.hasOwn(s.fileSources ?? {}, id) ? s.fileSources[id] : fail('File source not found.');
+  // Operations from the library act on the current project's records only.
+  const prop = (s, id) => { const p = propAny(s, id); return projectOf(p) === current() ? p : fail('Proposition not found.'); };
+  const deck = (s, id) => { const d = deckAny(s, id); return projectOf(d) === current() ? d : fail('Deck not found.'); };
+  const fileSource = (s, id) => { const x = fileSourceAny(s, id); return projectOf(x) === current() ? x : fail('File source not found.'); };
+  function liveIds(s, projectId) { return new Set([...graphOf(projectId).propositions.map(p => p.id), ...Object.values(s.propositions).filter(p => isLocal(p) && projectOf(p) === projectId).map(p => p.id)]); }
+  // The state as one project sees it, for statistics. A review with no project of its own
+  // follows its card, or the default project once the card is gone.
+  function scoped(s, projectId) {
+    const propositions = Object.fromEntries(Object.entries(s.propositions).filter(([, p]) => projectOf(p) === projectId));
+    return { ...s, propositions, decks: s.decks.filter(d => projectOf(d) === projectId),
+      reviews: s.reviews.filter(r => (r.projectId ?? (Object.hasOwn(s.propositions, r.propositionId) ? projectOf(s.propositions[r.propositionId]) : DEFAULT_PROJECT)) === projectId) };
+  }
   function counts(s, now) {
     const { start, end } = scheduler.dayBounds(now, s.settings.dayStart);
     const result = Object.fromEntries(s.decks.map(d => [d.id, 0]));
@@ -130,11 +160,11 @@ function activate(ctx) {
     return result;
   }
   function view() {
-    alive(); const s = store.get(), live = liveIds(s), now = Date.now();
+    alive(); const all = store.get(), projectId = current(), s = scoped(all, projectId), live = liveIds(s, projectId), now = Date.now();
     const newCounts = counts(s, now);
     const propositions = Object.values(s.propositions).map(p => ({ ...p, memberships: memberships(s, p.id), archived: !live.has(p.id) }));
     const decks = s.decks.map(d => ({ ...d, newToday: newCounts[d.id], due: propositions.filter(p => !p.archived && d.propositionIds.includes(p.id) && p.cues.some(c => !c.deleted) && p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart)).length }));
-    const b = s.batches.at(-1);
+    const b = all.batches.findLast(b => projectOf(b) === projectId);
     const batch = b ? { ...b, kind: b.kind ?? 'graph', chunks: b.chunks.map(c => {
       if (applicationErrors.has(c.id)) return { ...c, error: applicationErrors.get(c.id) };
       if (['queued', 'running'].includes(c.status) && c.taskId) { try { const t = ctx.workers.get(c.taskId); return { ...c, status: t.status === 'succeeded' ? 'saving' : t.status }; } catch { /* keep durable application status */ } }
@@ -144,7 +174,7 @@ function activate(ctx) {
       ...(b.kind === 'file' ? { failedChunkIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(c => c.id) } : {}),
       error: b.chunks.map(c => applicationErrors.get(c.id)).find(Boolean),
     } : null;
-    return { revision: s.revision, settings: s.settings, decks, propositions, batch, statistics: statistics(s, live, now), ...(sourceCleanupError ? { cleanupError: sourceCleanupError } : {}) };
+    return { revision: all.revision, settings: all.settings, decks, propositions, batch, statistics: statistics(s, live, now), ...(sourceCleanupError ? { cleanupError: sourceCleanupError } : {}) };
   }
   function finishBatch(s, b) {
     if (b.chunks.some(c => !['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status))) return;
@@ -160,11 +190,11 @@ function activate(ctx) {
         if (task.status !== 'succeeded') { c.status = task.status === 'cancelled' ? 'cancelled' : task.status === 'interrupted' ? 'interrupted' : 'failed'; c.error = `Worker did not return a result (${task.error?.code || task.status}). Check Background agents for details.`; finishBatch(s, b); return; }
         let added = 0;
         if (b.kind === 'file') {
-          const source = fileSource(s, b.sourceId), destination = deck(s, source.deckId);
+          const source = fileSourceAny(s, b.sourceId), destination = deckAny(s, source.deckId);
           for (const row of task.result.facts) {
             let p = Object.values(s.propositions).find(p => p.origin === 'file' && p.sourceId === source.id && p.statement.trim() === row.statement.trim());
             if (!p) {
-              p = { id: `file:${randomUUID()}`, origin: 'file', sourceId: source.id, name: row.name, statement: row.statement, cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
+              p = { id: `file:${randomUUID()}`, origin: 'file', projectId: projectOf(b), sourceId: source.id, name: row.name, statement: row.statement, cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
               s.propositions[p.id] = p; destination.propositionIds.push(p.id);
             }
             const seen = new Set(p.cues.map(c => c.question.trim()));
@@ -175,12 +205,13 @@ function activate(ctx) {
         } else for (const row of task.result.propositions) {
           const source = task.input.sources.find(x => x.propositionId === row.propositionId);
           let p = s.propositions[row.propositionId];
+          if (p && projectOf(p) !== projectOf(b)) continue; // never write into another project's card
           const seen = new Set((p?.cues ?? []).map(c => c.question.trim()));
           const additions = row.cards.filter(card => { const q = card.question.trim(); if (seen.has(q)) return false; seen.add(q); return true; });
           if (!p && additions.length) {
-            let destination = s.decks.find(d => d.sourceId === source.sourceId);
-            if (!destination) { destination = { id: randomUUID(), name: source.label, sourceId: source.sourceId, newLimit: 20, propositionIds: [] }; s.decks.push(destination); }
-            p = { id: row.propositionId, origin: 'graph', name: source.node.name, statement: source.node.statement, snapshot: source.node, cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
+            let destination = s.decks.find(d => d.sourceId === source.sourceId && projectOf(d) === projectOf(b));
+            if (!destination) { destination = { id: randomUUID(), projectId: projectOf(b), name: source.label, sourceId: source.sourceId, newLimit: 20, propositionIds: [] }; s.decks.push(destination); }
+            p = { id: row.propositionId, origin: 'graph', projectId: projectOf(b), name: source.node.name, statement: source.node.statement, snapshot: source.node, cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
             s.propositions[p.id] = p; destination.propositionIds.push(p.id);
           }
           if (p) for (const card of additions) { p.cues.push({ id: randomUUID(), question: card.question, answer: card.answer, latestRating: null }); p.version++; added++; }
@@ -236,9 +267,15 @@ function activate(ctx) {
   }
   function register(name, handler) { ctx.handle(name, (input = {}) => { alive(); if (!input || typeof input !== 'object' || Array.isArray(input)) fail('Invalid operation input.'); return handler(input); }); }
   register('get-state', view);
+  register('set-project', ({ projectId }) => {
+    const next = projectId === undefined ? undefined : requiredText(projectId, 'Project');
+    if (next !== undefined) graphOf(next); // an unknown project is refused and leaves the picker's project where it was
+    project = next;
+    return view();
+  });
   register('get-catalog', () => ctx.inference.catalog());
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
-  register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
+  register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), projectId: current(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');
@@ -255,11 +292,11 @@ function activate(ctx) {
       let p;
       if (newTarget) {
         const d = deck(s, destination.deckId);
-        p = { id: `manual:${randomUUID()}`, origin: 'manual', name: destination.name, statement: '', cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
+        p = { id: `manual:${randomUUID()}`, origin: 'manual', projectId: current(), name: destination.name, statement: '', cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
         s.propositions[p.id] = p; d.propositionIds.push(p.id);
       } else {
         p = prop(s, destination.propositionId);
-        if (!isLocal(p) && !graphNow().propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
+        if (!isLocal(p) && !graphOf(projectOf(p)).propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
       }
       const cue = { id: randomUUID(), question, answer, latestRating: null };
       p.cues.push(cue); p.version++;
@@ -295,7 +332,7 @@ function activate(ctx) {
       finishSourceCleanup(); return view();
     }
     change(s => {
-      if (activeBatch(s)) fail('Wait for generation to finish or cancel it before deleting content.');
+      if (activeBatch(s, current())) fail('Wait for generation to finish or cancel it before deleting content.');
       if (s.revision !== scope.revision) fail('The library changed. Reload and confirm the deletion again.');
       const whole = new Set(scope.propositionIds), cueIds = new Set(scope.cueIds), affectedDecks = new Set(scope.deckIds);
       for (const id of scope.deckIds) for (const pid of deck(s, id).propositionIds) whole.add(pid);
@@ -336,7 +373,7 @@ function activate(ctx) {
     change(s => {
       if (!Array.isArray(deckIds) || !deckIds.length || deckIds.some(id => typeof id !== 'string')) fail('Keep at least one deck membership.');
       const selected = new Set(deckIds); for (const id of selected) deck(s, id);
-      const p = prop(s, propositionId);
+      const p = prop(s, propositionId); // deck() and prop() are both the current project's: a card is only filed in decks of its own project
       for (const d of s.decks) { d.propositionIds = d.propositionIds.filter(id => id !== p.id || selected.has(d.id)); if (selected.has(d.id) && !d.propositionIds.includes(p.id)) d.propositionIds.push(p.id); }
       p.version++;
     }); return view();
@@ -353,10 +390,10 @@ function activate(ctx) {
   });
   register('reorder', ({ kind, id, deckId, propositionId, direction }) => {
     if (![-1, 1].includes(direction)) fail('Invalid order direction.');
-    const live = kind === 'proposition' ? liveIds(store.get()) : null;
+    const live = kind === 'proposition' ? liveIds(store.get(), current()) : null;
     change(s => {
       const list = kind === 'deck' ? s.decks : kind === 'proposition' ? deck(s, deckId).propositionIds : kind === 'cue' ? prop(s, propositionId).cues : fail('Invalid order kind.');
-      const positions = list.flatMap((x, i) => (kind === 'cue' ? !x.deleted : kind === 'proposition' ? live.has(x) : true) ? [i] : []);
+      const positions = list.flatMap((x, i) => (kind === 'cue' ? !x.deleted : kind === 'proposition' ? live.has(x) : projectOf(x) === current()) ? [i] : []);
       const index = positions.findIndex(i => (typeof list[i] === 'string' ? list[i] : list[i].id) === id);
       if (index < 0) fail('Item not found.');
       const other = index + direction;
@@ -365,31 +402,33 @@ function activate(ctx) {
   });
   register('preflight', async ({ propositionIds }) => {
     if (!Array.isArray(propositionIds) || propositionIds.some(id => typeof id !== 'string')) fail('Select proposition IDs.');
-    if (activeBatch(store.get())) fail('A generation batch is already active.');
+    const projectId = generationProject();
+    if (activeBatch(store.get(), projectId)) fail('A generation batch is already active.');
     const resolved = await resolveModel(store.get().settings);
-    const state = store.get(), chunks = pack(graphNow(), propositionIds, state);
+    const state = store.get(), chunks = pack(graphOf(projectId), propositionIds, state);
     const plans = chunks.map(input => ({ input, prompt: promptFor(input), tokens: estimate(input) }));
     const id = randomUUID();
-    preflights.set(id, { kind: 'graph', revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans, createdAt: Date.now() });
+    preflights.set(id, { kind: 'graph', projectId, revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans, createdAt: Date.now() });
     for (const [key, value] of preflights) if (Date.now() - value.createdAt > 600000) preflights.delete(key);
     return { id, chunkCount: plans.length, propositionCount: new Set(propositionIds).size, estimatedTokens: plans.reduce((n, p) => n + p.tokens, 0), modelLabel: resolved.entry.name };
   });
   function rememberFilePlan(file, resolved, state, source, ranges, retryOf) {
+    const projectId = current();
     const plans = fileGeneration.prepareFileChunks({ name: file.name, markdown: file.markdown, chunkBudget: state.settings.chunkBudget, ...(ranges ? { ranges } : {}) });
     const id = randomUUID(), sourceId = source?.id ?? randomUUID(), deckId = source?.deckId ?? randomUUID();
-    preflights.set(id, { kind: 'file', file, sourceId, deckId, retryOf, revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans, createdAt: Date.now() });
+    preflights.set(id, { kind: 'file', projectId, file, sourceId, deckId, retryOf, revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans, createdAt: Date.now() });
     for (const [key, value] of preflights) if (Date.now() - value.createdAt > 600000) preflights.delete(key);
     return { id, kind: 'file', name: file.name, chunkCount: plans.length, estimatedTokens: plans.reduce((n, p) => n + p.tokens, 0), modelLabel: resolved.entry.name };
   }
   register('preflight-file', async input => {
     const file = fileGeneration.validateFileInput(input), state = store.get();
-    const previous = Object.values(state.fileSources ?? {}).find(source => source.fingerprint === file.fingerprint);
+    const previous = Object.values(state.fileSources ?? {}).find(source => source.fingerprint === file.fingerprint && projectOf(source) === current());
     if (previous) return { existingSourceId: previous.id, ...(state.decks.some(d => d.id === previous.deckId) ? { deckId: previous.deckId } : {}), name: previous.name };
-    if (activeBatch(state)) fail('A generation batch is already active.');
+    if (activeBatch(state, current())) fail('A generation batch is already active.');
     const resolved = await resolveModel(state.settings);
-    const latest = store.get(), concurrent = Object.values(latest.fileSources ?? {}).find(source => source.fingerprint === file.fingerprint);
+    const latest = store.get(), concurrent = Object.values(latest.fileSources ?? {}).find(source => source.fingerprint === file.fingerprint && projectOf(source) === current());
     if (concurrent) return { existingSourceId: concurrent.id, ...(latest.decks.some(d => d.id === concurrent.deckId) ? { deckId: concurrent.deckId } : {}), name: concurrent.name };
-    if (activeBatch(latest)) fail('A generation batch is already active.');
+    if (activeBatch(latest, current())) fail('A generation batch is already active.');
     return rememberFilePlan(file, resolved, latest);
   });
   register('open-file-deck', ({ sourceId }) => {
@@ -399,8 +438,8 @@ function activate(ctx) {
   });
   register('preflight-file-retry', async ({ batchId }) => {
     const state = store.get(), batch = state.batches.find(b => b.id === batchId);
-    if (!batch || batch.kind !== 'file') fail('File generation batch not found.');
-    if (activeBatch(state)) fail('A generation batch is already active.');
+    if (!batch || batch.kind !== 'file' || projectOf(batch) !== current()) fail('File generation batch not found.');
+    if (activeBatch(state, current())) fail('A generation batch is already active.');
     let ranges = batch.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(({ start, end }) => ({ start, end }));
     // Old batch IDs cannot replay portions already accepted by a later retry.
     for (const b of state.batches.filter(b => b.sourceId === batch.sourceId)) for (const c of b.chunks.filter(c => c.status === 'applied')) {
@@ -424,9 +463,9 @@ function activate(ctx) {
     if (plan.kind === 'file') {
       const checked = fileGeneration.validateFileInput(plan.file);
       if (checked.fingerprint !== plan.file.fingerprint) fail('The file changed. Run preflight again.');
-      if (plan.retryOf) fileSource(store.get(), plan.sourceId);
+      if (plan.retryOf) fileSourceAny(store.get(), plan.sourceId);
     } else {
-      const live = new Set(graphNow().propositions.map(n => n.id));
+      const live = new Set(graphOf(plan.projectId).propositions.map(n => n.id));
       if (plan.plans.some(p => p.input.targets.some(id => !live.has(id)))) fail('Selected knowledge changed. Run preflight again.');
     }
     const batchId = randomUUID();
@@ -434,15 +473,15 @@ function activate(ctx) {
     if (newSource) store.writeSource(plan.sourceId, plan.file.markdown);
     try {
       change(s => {
-        if (activeBatch(s)) fail('A generation batch is already active.');
+        if (activeBatch(s, plan.projectId)) fail('A generation batch is already active.');
         if (plan.kind === 'file') {
           s.fileSources ??= {};
-          s.fileSources[plan.sourceId] ??= { id: plan.sourceId, name: plan.file.name, fingerprint: plan.file.fingerprint, deckId: plan.deckId, deckName: plan.file.name, newLimit: 20 };
-          const source = fileSource(s, plan.sourceId);
-          if (newSource) s.decks.push({ id: source.deckId, name: source.deckName, newLimit: source.newLimit, propositionIds: [] });
-          else deck(s, source.deckId);
+          s.fileSources[plan.sourceId] ??= { id: plan.sourceId, projectId: plan.projectId, name: plan.file.name, fingerprint: plan.file.fingerprint, deckId: plan.deckId, deckName: plan.file.name, newLimit: 20 };
+          const source = fileSourceAny(s, plan.sourceId);
+          if (newSource) s.decks.push({ id: source.deckId, projectId: plan.projectId, name: source.deckName, newLimit: source.newLimit, propositionIds: [] });
+          else deckAny(s, source.deckId);
         }
-        s.batches.push({ id: batchId, kind: plan.kind ?? 'graph', requestId, preflightId, status: 'running', cancelRequested: false, createdAt: Date.now(),
+        s.batches.push({ id: batchId, projectId: plan.projectId, kind: plan.kind ?? 'graph', requestId, preflightId, status: 'running', cancelRequested: false, createdAt: Date.now(),
           ...(plan.kind === 'file' ? { sourceId: plan.sourceId, deckId: plan.deckId, name: plan.file.name } : {}),
           chunks: plan.plans.map(p => ({ id: randomUUID(), requestId: randomUUID(), ...(plan.kind === 'file' ? { start: p.start, end: p.end } : { targetIds: p.input.targets }), status: 'pending', taskId: null, added: 0 })) });
       }, 'batch-changed');
@@ -471,7 +510,7 @@ function activate(ctx) {
     return view();
   });
   register('cancel-generation', ({ batchId }) => {
-    const b = store.get().batches.find(b => b.id === batchId) ?? fail('Batch not found.');
+    const b = store.get().batches.find(b => b.id === batchId && projectOf(b) === current()) ?? fail('Batch not found.');
     change(s => { const current = s.batches.find(x => x.id === b.id); current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
     for (const c of b.chunks) { const t = ctx.workers.list().find(t => t.requestId === c.requestId); if (t && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) ctx.workers.cancel(t.id); }
     reconcile(); return view();
@@ -479,10 +518,10 @@ function activate(ctx) {
   register('resume-results', () => { reconcile(); return view(); });
 
   function scopeIds(s, scope) {
-    if (scope.deckIds !== undefined && (!Array.isArray(scope.deckIds) || scope.deckIds.some(id => !s.decks.some(d => d.id === id)))) fail('Selected deck no longer exists.');
+    if (scope.deckIds !== undefined && (!Array.isArray(scope.deckIds) || scope.deckIds.some(id => !s.decks.some(d => d.id === id && projectOf(d) === current())))) fail('Selected deck no longer exists.');
     if (scope.propositionIds !== undefined && !Array.isArray(scope.propositionIds)) fail('Invalid review selection.');
     if (scope.cueIds !== undefined && (!Array.isArray(scope.cueIds) || scope.cueIds.some(id => typeof id !== 'string'))) fail('Invalid cue selection: use an array of cue IDs.');
-    const ds = scope.deckIds ? s.decks.filter(d => scope.deckIds.includes(d.id)) : s.decks;
+    const ds = scope.deckIds ? s.decks.filter(d => scope.deckIds.includes(d.id)) : s.decks.filter(d => projectOf(d) === current());
     let ids = [...new Set(ds.flatMap(d => d.propositionIds))];
     if (scope.propositionIds) ids = ids.filter(id => scope.propositionIds.includes(id));
     return { decks: ds, ids };
@@ -497,9 +536,10 @@ function activate(ctx) {
   }
   function validTicket(id, mustReveal = false, now = Date.now()) {
     const t = tickets.get(id) ?? fail('This review expired. Load the next card.');
-    const s = store.get(), p = prop(s, t.propositionId);
+    const s = store.get(), p = propAny(s, t.propositionId);
+    if (projectOf(p) !== current()) fail('This review belongs to another project. Load the next card.');
     if (p.version !== t.version || reviewConfiguration(s.settings) !== t.settingsHash || scheduler.studyDay(now, s.settings.dayStart) !== t.day) fail('This review changed elsewhere. Load the next card.');
-    if (!isLocal(p) && !graphNow().propositions.some(n => n.id === p.id)) fail('The proposition is no longer in the graph.');
+    if (!isLocal(p) && !graphOf(projectOf(p)).propositions.some(n => n.id === p.id)) fail('The proposition is no longer in the graph.');
     const { ids } = scopeIds(s, t.scope);
     if (!ids.includes(p.id)) fail('The review selection changed. Load the next card.');
     const c = reviewCues(p, t.scope).find(c => c.id === t.cueId) ?? fail('This card is no longer available in the review selection.');
@@ -509,9 +549,9 @@ function activate(ctx) {
     return { t, p, c, s };
   }
   register('next-review', scope => {
-    const s = store.get(), live = liveIds(s), now = Date.now();
+    const s = store.get(), projectId = current(), live = liveIds(s, projectId), now = Date.now();
     const selection = scopeIds(s, scope), used = counts(s, now);
-    const candidates = selection.ids.map(id => s.propositions[id]).filter(p => p && live.has(p.id) && reviewCues(p, scope).length);
+    const candidates = selection.ids.map(id => s.propositions[id]).filter(p => p && projectOf(p) === projectId && live.has(p.id) && reviewCues(p, scope).length);
     const ready = candidates.filter(p => p.schedule.state !== 0 && scheduler.isDue(p.schedule, now, s.settings.dayStart));
     ready.sort((a, b) => ((a.schedule.state === 1 || a.schedule.state === 3) ? 0 : 1) - ((b.schedule.state === 1 || b.schedule.state === 3) ? 0 : 1) || a.schedule.due - b.schedule.due);
     let p = ready[0], admittingDeckId = null;
@@ -560,7 +600,7 @@ function activate(ctx) {
       p.schedule = scheduler.rate(before, rating, now, s.settings);
       p.learningCueId = [1, 3].includes(p.schedule.state) ? c.id : null;
       p.firstReviewedAt ??= now; c.latestRating = rating; c.lastReviewedAt = now; p.version++;
-      s.reviews.push({ id: randomUUID(), requestId, ticketId, propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
+      s.reviews.push({ id: randomUUID(), requestId, ticketId, projectId: projectOf(p), propositionId: p.id, cueId: c.id, rating, at: now, before, after: p.schedule, introduced, deckIds: introduced ? memberships(s, p.id) : [], settings: structuredClone(s.settings) });
     });
     tickets.delete(ticketId); return { ok: true };
   });

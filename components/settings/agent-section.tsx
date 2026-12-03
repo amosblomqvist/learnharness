@@ -47,13 +47,13 @@
  * missing (the toggle painted its old state until a remount re-fetched).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.tsx";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
-import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
+import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
 import { refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import type { ModelCatalogRefreshOutcome } from "@/src/core";
@@ -76,7 +76,7 @@ import {
 	type SearchEngineId,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { prettyModel } from "@/components/usage-format";
+import { shortModelName } from "@/components/usage-format";
 import { cn } from "@/lib/utils";
 import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedControl, Toggle, CommitInput } from "./controls.tsx";
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
@@ -134,7 +134,8 @@ interface SegmentInfo {
 	shared: boolean;
 }
 
-type PromptView = Record<"teacher" | "prober" | "practice", SegmentInfo[]>;
+/** Intake is optional so a response from before the intake agent existed still renders. */
+type PromptView = Record<"teacher" | "prober" | "practice", SegmentInfo[]> & { intake?: SegmentInfo[] };
 type PromptRow = SegmentInfo & { usageHint?: string };
 
 /** Compose: one tool toggled, the rest of the section carried verbatim.
@@ -200,11 +201,13 @@ export function composeWorkerRequestConcurrency(
 
 /** The quizzing mechanics (owner 2026-09-27): a segmented control, not a
  *  toggle — exactly one mechanic is ever active. `explain: true` arms
- *  free-recall (explain in, quiz out); anything else is multiple choice.
+ *  free-recall (explain in, quiz out); `mixed: true` arms both and wins
+ *  over `explain`; anything else is multiple choice. Both keys are always
+ *  written together, so a contradictory pair is never persisted.
  *  `quiz` itself is never written (mechanics-managed — see quizMechanics
  *  in agent/tools.ts). Pure — exported for tests. */
-export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free"): AgentSettings {
-	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free" | "mixed"): AgentSettings {
+	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" || mechanics === "mixed", mixed: mechanics === "mixed" } };
 }
 
 /** Compose the prober graph-tools toggle (wave 7): its own key in the
@@ -234,6 +237,8 @@ export function composeSlotModel(
 	}
 	next[slot] = {
 		...(prev?.cacheRetention !== undefined ? { cacheRetention: prev.cacheRetention } : {}),
+		...(prev?.keepWarm !== undefined ? { keepWarm: prev.keepWarm } : {}),
+		...(prev?.fastMode !== undefined ? { fastMode: prev.fastMode } : {}),
 		...(provider && id ? { model: { provider, id } } : prev?.model ? { model: prev.model } : {}),
 		...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
 	};
@@ -246,6 +251,15 @@ export function composeSlotCacheRetention(models: ModelsSettings | undefined, sl
 	if (value === undefined) delete next.cacheRetention;
 	else next.cacheRetention = value;
 	return { ...models, [slot]: next };
+}
+
+/** Strong's keep-warm switch: on is the default, so turning it on removes
+ *  the field and only an explicit off is stored. */
+export function composeStrongKeepWarm(models: ModelsSettings | undefined, on: boolean): ModelsSettings {
+	const next = { ...models?.strong };
+	if (on) delete next.keepWarm;
+	else next.keepWarm = false;
+	return { ...models, strong: next };
 }
 
 /** Compose: the search-engine preference. null = the explicit pin is
@@ -279,20 +293,22 @@ export function sectionedSegments(view: PromptView): PromptSection[] {
 		{ id: "teacher", label: "Teacher" },
 		{ id: "prober", label: "Prober" },
 		{ id: "practice", label: "Practice" },
+		{ id: "intake", label: "Intake" },
 	] as const;
+	const segmentsOf = (id: (typeof agents)[number]["id"]): SegmentInfo[] => view[id] ?? [];
 	const shared = new Map<string, SegmentInfo>();
 	for (const { id } of agents) {
-		for (const segment of view[id]) {
+		for (const segment of segmentsOf(id)) {
 			if (segment.shared && !shared.has(segment.path)) shared.set(segment.path, segment);
 		}
 	}
 	return [
-		...agents.map(({ id, label }) => ({ id, label, segments: view[id].filter((s) => !s.shared) })),
+		...agents.map(({ id, label }) => ({ id, label, segments: segmentsOf(id).filter((s) => !s.shared) })),
 		{
 			id: "shared",
 			label: "Shared",
 			segments: [...shared.values()].map((segment) => {
-				const users = agents.filter(({ id }) => view[id].some((s) => s.path === segment.path)).map(({ label }) => label);
+				const users = agents.filter(({ id }) => segmentsOf(id).some((s) => s.path === segment.path)).map(({ label }) => label);
 				const usage = users.length > 1 ? `${users.slice(0, -1).join(", ")} and ${users.at(-1)}` : users[0];
 				return { ...segment, usageHint: `Used by ${usage}` };
 			}),
@@ -519,7 +535,7 @@ export function AgentSection({
 				// Only the acknowledged version changes; don't clear/dim the list
 				// while its ordinary canonical refresh catches up.
 				const update = (segments: SegmentInfo[]) => segments.map(s => s.path === path ? { ...s, enabled: on } : s);
-				setPrompts(view => view && { teacher: update(view.teacher), prober: update(view.prober), practice: update(view.practice) });
+				setPrompts(view => view && { teacher: update(view.teacher), prober: update(view.prober), practice: update(view.practice), ...(view.intake ? { intake: update(view.intake) } : {}) });
 			} else setSwitchError(path);
 			switchingPrompt.current = false;
 			void readPrompts(saved);
@@ -629,8 +645,8 @@ export function AgentSection({
 					const levels = chosen ? chosen.supportedLevels : THINKING_LEVELS;
 					const thisMenuOpen = openMenu?.target === slot ? openMenu.kind : null;
 					return (
+						<Fragment key={slot}>
 						<SettingsRow
-							key={slot}
 							label={SLOT_META[slot].label}
 							hint={SLOT_META[slot].roster}
 							testid={`slot-row-${slot}`}
@@ -643,7 +659,7 @@ export function AgentSection({
 							>
 								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
 								<MenuTrigger
-									value={modelId ? prettyModel(modelId) : ""}
+									value={modelId ? shortModelName(override?.model ? chosen?.name : undefined, modelId) : ""}
 									hint={modelId ? `${provider}:${modelId}` : undefined}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} model`}
@@ -656,7 +672,7 @@ export function AgentSection({
 									// Legacy display (chunk 2 item 4): no stored level + a known
 									// model → the RESOLVED level (the ordering's first supported —
 									// what the engine build runs). Display-only until a pick writes.
-									value={thinking || (chosen ? defaultOrderLevel(levels) : "")}
+									value={(() => { const level = thinking || (chosen ? defaultOrderLevel(levels) : ""); return level ? THINKING_LABEL[level] ?? level : ""; })()}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} thinking`}
 									testid={`slot-thinking-${slot}`}
@@ -737,6 +753,25 @@ export function AgentSection({
 								)}
 							</span>
 						</SettingsRow>
+						{/* Keep-warm (feedback plan §3): a Strong-only advanced
+						    switch, directly under Strong's Cache dropdown. Absent =
+						    on; stored on the slot, so it needs the slot's model. */}
+						{slot === "strong" && advancedModels && (
+							<SettingsRow
+								label="Keep cache warm"
+								hint="While a session waits for you, re-read its cached prompt about every 4.5 minutes (for up to 30 minutes) so it does not expire. Each ping is billed as a cache read."
+								testid="slot-keep-warm-strong"
+								dimmed={!override?.model}
+							>
+								<Toggle
+									checked={override?.keepWarm !== false}
+									disabled={!override?.model}
+									label="Keep cache warm"
+									onChange={(on) => onModelsChange(composeStrongKeepWarm(models, on))}
+								/>
+							</SettingsRow>
+						)}
+						</Fragment>
 					);
 				})}
 				<ModelCatalogRefreshRow />
@@ -805,18 +840,21 @@ export function AgentSection({
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
 				    of Multiple choice / Free recall is active; the choice swaps which
 				    quizzing tool BOTH agents carry (prober checks + teach checks).
-				    Persisted as agent.tools.explain; absent = Multiple choice. */}
+				    Persisted as agent.tools.explain (+ mixed, which wins); absent =
+				    Multiple choice. Mixed: the teacher picks per question. */}
 				{(() => {
-					const free = agent?.tools?.explain === true;
+					const mechanic = agent?.tools?.mixed === true ? "mixed" : agent?.tools?.explain === true ? "free" : "choice";
 					return (
 						<SettingsRow
 							label="Quizzing"
-							hint="How both tutors check your understanding"
+							hint={mechanic === "mixed"
+								? "The tutor picks multiple choice, free response or a numeric answer for each question; probing stays multiple choice."
+								: "How both tutors check your understanding"}
 							testid="quiz-mechanics-row"
 						>
 							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
-								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
-								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }, { value: "mixed", label: "Mixed" }]}
+								value={mechanic} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
 						</SettingsRow>
 					);
 				})()}

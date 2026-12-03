@@ -106,3 +106,20 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.equal(secondRecord.settings?.model?.id, "gpt-6-luna");
 	});
 });
+
+describe("POST /api/chats — the title's provenance", () => {
+	it("stores the first message as the title with titleSource prompt, for every session kind", async () => {
+		for (const kind of [undefined, "practice", "intake"] as const) {
+			const res = await POST(new Request("http://test/api/chats", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ title: "teach me the chain rule", ...(kind ? { kind } : {}) }),
+			}));
+			const { id, title } = (await res.json()) as { id: string; title: string };
+			assert.equal(title, "teach me the chain rule");
+			const record = chatStore.getChat(id)!;
+			assert.equal(record.title, "teach me the chain rule");
+			assert.equal(record.titleSource, "prompt", `kind ${kind ?? "teach"}`);
+		}
+	});
+});

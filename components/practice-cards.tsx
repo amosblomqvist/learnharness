@@ -27,6 +27,8 @@ import { ThinkingBlock } from "@/components/thinking-block";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
+import { useProject } from "@/components/project-context";
+import { projectFetch } from "@/components/project-fetch";
 
 /* TARGET NAMES (owner round 17, 2026-10-06): targets are normalized to
  * opaque node ids at the record seam (owner round 9 — the mastery trace
@@ -34,9 +36,12 @@ import { useInteractionLayers } from "@/components/interaction-layers";
  * lazy module-cached fetch of the graph view (the id → name map is a
  * few KB); failures degrade to raw ids — observability never breaks the
  * card. */
-let nodeNameMapPromise: Promise<Record<string, string>> | null = null;
-function nodeNameMap(): Promise<Record<string, string>> {
-	nodeNameMapPromise ??= fetch("/api/graph")
+const nodeNameMaps = new Map<string, Promise<Record<string, string>>>();
+/** One cached map per project: node ids are one project's graph. */
+function nodeNameMap(projectId: string): Promise<Record<string, string>> {
+	let cached = nodeNameMaps.get(projectId);
+	if (cached) return cached;
+	cached = projectFetch(projectId, "/api/graph")
 		.then((r) => (r.ok ? r.json() : { nodes: [] }))
 		.then((g: { nodes?: Array<{ id?: unknown; name?: unknown }> }) =>
 			Object.fromEntries(
@@ -46,7 +51,8 @@ function nodeNameMap(): Promise<Record<string, string>> {
 			),
 		)
 		.catch(() => ({}));
-	return nodeNameMapPromise;
+	nodeNameMaps.set(projectId, cached);
+	return cached;
 }
 
 /** The practice-thinking marker's details (native-messages.ts). */
@@ -185,7 +191,9 @@ function MetadataPopover({
 	// the trigger's viewport rect AT OPEN TIME — any scroll closes the
 	// box, so there is nothing to track.
 	const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
-	const [names, setNames] = useState<Record<string, string> | null>(null);
+	const { current: projectId } = useProject();
+	const [namesFor, setNamesFor] = useState<{ projectId: string; map: Record<string, string> } | null>(null);
+	const names = namesFor?.projectId === projectId ? namesFor.map : null;
 	const targets = Array.isArray(problemInput.target)
 		? problemInput.target.filter((t): t is string => typeof t === "string")
 		: [];
@@ -193,13 +201,13 @@ function MetadataPopover({
 	useEffect(() => {
 		if (!open || targets.length === 0 || names) return;
 		let alive = true;
-		void nodeNameMap().then((m) => {
-			if (alive) setNames(m);
+		void nodeNameMap(projectId).then((m) => {
+			if (alive) setNamesFor({ projectId, map: m });
 		});
 		return () => {
 			alive = false;
 		};
-	}, [open, targets.length, names]);
+	}, [open, targets.length, names, projectId]);
 
 	const popupLayer = usePopoverDismiss(rootRef, open, () => setOpen(false), { layerRootRef: panelRef });
 	// ANY scroll closes it (owner law): capture-phase, so every scroller
@@ -296,5 +304,5 @@ export function ThinkingCard({ data }: { data: PracticeThinkingData }) {
 	// 50%-italic quote block on expand. Legacy records' commit flag is
 	// deliberately unread (one lane now). A TRANSCRIPT row (owner round,
 	// 2026-10-07): full-width band + rail.
-	return <ThinkingBlock testId="thinking-card" label="YOUR THINKING" text={data.text} images={data.images} />;
+	return <ThinkingBlock testId="thinking-card" label="Your thinking" text={data.text} images={data.images} />;
 }

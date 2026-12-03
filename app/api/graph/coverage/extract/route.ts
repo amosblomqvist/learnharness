@@ -9,8 +9,10 @@
  * trigger fires, just user-initiated. 409 while a run is already in
  * flight (the dock is the source of truth for that); failures are logged
  * by the pipeline and leave coverage untouched — the button stays honest.
+ * The session's own project decides whose graph the run writes.
  */
-import { extraction, extractionStatuses } from "@/src/server";
+import { extractionFor, extractionStatuses, getChat } from "@/src/server";
+import { projectIdOf } from "@/src/core";
 
 export const dynamic = "force-dynamic";
 
@@ -30,8 +32,15 @@ export async function POST(request: Request) {
 	}
 	// Fire-and-forget, like the trigger: the dock + the coverage panel's
 	// running flags track progress; the promise never blocks the response.
-	void extraction.runExtraction(chatId).catch((err: unknown) => {
+	// An unknown chat runs nowhere (the pipeline refuses it before any batch).
+	void extractionFor(projectIdOf(getChat(chatId))).runExtraction(chatId).catch((err: unknown) => {
 		console.error(`[chat ${chatId}] manual extraction failed:`, err);
 	});
-	return Response.json({ started: true }, { status: 202 });
+	// The run registers before its first await, so the registry already
+	// tells whether it started. `registered: false` = it never did: refused
+	// before any batch (stage gate, missing key), nothing uncovered, or the
+	// chat is gone. The surfaces say "Extraction couldn't start" (owner,
+	// 2026-12-02; components/extraction-coverage.tsx).
+	const registered = extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId);
+	return Response.json({ started: true, registered }, { status: 202 });
 }

@@ -16,6 +16,7 @@ import {
 	parseGeneralSettingsBody,
 	parseCompactionSettingsBody,
 	parseGraphSettingsBody,
+	parseModelShortlistSettingsBody,
 	SETTINGS_SECTIONS,
 } from "../src/server/settings-body.ts";
 
@@ -64,7 +65,7 @@ describe("parseAgentSettingsBody", () => {
 		});
 		const bad = parseAgentSettingsBody({ models: { teacher: {} } });
 		assert.equal(bad.ok, false);
-		if (!bad.ok) assert.match(bad.error, /unknown role "teacher" \(supported: researcher, demoBuilder, visualMaker, extractor, auditor, sideQuestion\)/);
+		if (!bad.ok) assert.match(bad.error, /unknown role "teacher" \(supported: researcher, demoBuilder, visualMaker, extractor, auditor, sideQuestion, memoryManager, memoryWorker\)/);
 		const malformed = parseAgentSettingsBody({ models: { researcher: { model: { provider: 1, id: "x" } } } });
 		assert.equal(malformed.ok, false);
 	});
@@ -285,15 +286,33 @@ describe("parseCompactionSettingsBody (owner round 14)", () => {
 	});
 });
 
+describe("parseModelShortlistSettingsBody", () => {
+	it("parses {} (clears the list) and the whole ticked list, replace-whole", () => {
+		const empty = parseModelShortlistSettingsBody({});
+		assert.ok(empty.ok);
+		assert.deepEqual(empty.settings, {});
+		const list = parseModelShortlistSettingsBody({ models: [{ provider: "p1", id: "a", extra: 1 }, { provider: "gone", id: "model" }] });
+		assert.ok(list.ok);
+		assert.deepEqual(list.settings, { models: [{ provider: "p1", id: "a" }, { provider: "gone", id: "model" }] });
+	});
+
+	it("rejects non-objects, a non-array list and entries missing a coordinate", () => {
+		for (const body of ["x", { models: "p1:a" }, { models: ["p1:a"] }, { models: [{ provider: "p1" }] }, { models: [{ provider: "", id: "a" }] }]) {
+			const r = parseModelShortlistSettingsBody(body);
+			assert.ok(!r.ok, JSON.stringify(body));
+		}
+	});
+});
+
 describe("SETTINGS_SECTIONS (the route's section map)", () => {
-	it("maps exactly the eight record sections", () => {
+	it("maps exactly the record sections", () => {
 		// compaction joined (owner round 14): its own section PUT — the
 		// threshold is engine behavior, not an agent-section key. The custom
 		// endpoint is NOT a section: it is one more provider in the Keys list,
 		// connected through POST /api/custom-provider.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode"],
+			["general", "chat", "agent", "appearance", "graph", "compaction", "memory", "models", "dictation", "claudeCode", "modelShortlist"],
 		);
 	});
 });

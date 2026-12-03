@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { Chat } from "@/components/chat";
-import { slotsConfigured } from "@/src/core";
+import { AdoptSessionProject } from "@/components/project-context";
+import { projectIdOf, resolveSettings, slotsConfigured } from "@/src/core";
 import { compactionInFlight, getChat, isTurnRunning, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -20,11 +21,18 @@ export default async function ChatPage({
 	// server's 503 stays the truth; this only decides whether the pill rides.
 	const record = readSettingsRecord();
 	return (
+		<>
+		{/* Opening a session of another project makes that project current. */}
+		<AdoptSessionProject chatId={chat.id} projectId={projectIdOf(chat)} />
 		<Chat
 			key={chat.id}
 			chatId={chat.id}
+			projectId={projectIdOf(chat)}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
+			// Shown only while memory is on: with it off the agent no longer
+			// receives the snapshot, so the card would misreport its context.
+			memorySnapshot={resolveSettings(record).memory.enabled ? chat.memorySnapshot : undefined}
 			// Wave D: the record IS native agent history — the client view is
 				// derived app-side (core/view.ts projectView; GET serves the same
 				// native messages).
@@ -37,5 +45,6 @@ export default async function ChatPage({
 			initiallyInFlight={isTurnRunning(chat.id)}
 			initiallyCompacting={compactionInFlight(chat.id)}
 		/>
+		</>
 	);
 }

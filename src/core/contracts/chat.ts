@@ -10,13 +10,27 @@ import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { ProjectInstructionsSnapshot } from "./projects.ts";
+import type { QuestionAttachmentRecords } from "../question-attachments.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
 /** Session kind: teach is the default when a saved record omits kind.
  * Practice uses the adaptive-practice agent without teaching extraction or
- * graph writes. Reading an absent kind does not require a record migration. */
-export type ChatKind = "teach" | "practice";
+ * graph writes. Intake is the personal-memory interview: its own agent, no
+ * extraction, no memory snapshot (it reads memory live and writes it).
+ * Reading an absent kind does not require a record migration. */
+export type ChatKind = "teach" | "practice" | "intake";
+
+/** Where a session's title came from.
+ * - `"prompt"`: the learner's first message, set at creation. The title model
+ *   may still replace it.
+ * - `"generated"`: written by the title model (after the first turn, or by
+ *   Regenerate title). Never replaced automatically again.
+ * - `"user"`: renamed by hand. Never replaced automatically.
+ * A record without the field predates it: it is never titled automatically,
+ * and Regenerate title still works on it. */
+export type ChatTitleSource = "prompt" | "generated" | "user";
 
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
@@ -24,6 +38,8 @@ export type ChatKind = "teach" | "practice";
 export interface ChatRecord {
 	id: string;
 	title: string;
+	/** Who set `title`; see `ChatTitleSource`. Absent on older records. */
+	titleSource?: ChatTitleSource;
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];
@@ -43,14 +59,45 @@ export interface ChatRecord {
 	extractions?: ExtractionRunUsage[];
 	/** Per-chat model/thinking overrides for the conversation agents. */
 	settings?: ChatSettings;
+	/** The learner-memory index this session was born with (the Profile and
+	 * the topic index, core/memory.ts). Stamped once at creation and never
+	 * rewritten, so the system prompt it composes into stays byte-stable for
+	 * the session's life. Absent on sessions created with memory off or
+	 * empty, and on intake sessions, which read memory live. */
+	memorySnapshot?: MemorySnapshot;
+	/** The project this session belongs to (contracts/projects.ts); absent
+	 * means the default project. */
+	projectId?: string;
+	/** The project's instructions frozen at creation (re-stamped only on a
+	 * move); absent when the project had none. */
+	projectInstructions?: ProjectInstructionsSnapshot;
 	/** Durable clarification threads. Each explanation and associated check
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
 	sideChats?: SideChatThread[];
+	/** Calls made by the question helper while the learner works on a
+	 * question (hints, and checks of submitted answers). Only successful calls
+	 * are saved. Hints used on a question and a challenge's earlier attempts
+	 * travel to the teacher with the learner's answer. */
+	questionAssists?: QuestionAssistEntry[];
+	/** Question attachments the server resolved (image/pdf snapshots and
+	 * background crop state), by question toolCallId. */
+	questionAttachments?: QuestionAttachmentRecords;
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
 	 * so a downgraded app cannot rewrite an unsupported record. */
 	version?: number;
+}
+
+/** The learner-memory index a tutoring session is born with: the Profile in
+ * full and one line per topic (core/memory.ts builds it). Defined here, with
+ * the record that carries it, so the record's contract does not pull the
+ * memory module's own types along. */
+export interface MemorySnapshot {
+	/** When the snapshot was taken (ISO). */
+	at: string;
+	/** The text appended to the session's system prompt, unchanged for its whole life. */
+	text: string;
 }
 
 /** The chat record format this build writes and understands. */
@@ -67,6 +114,9 @@ export interface ChatSettings {
 	/** pi thinking level — must be in the chosen model's supported list
 	 *  (getSupportedThinkingLevels; enforced by the settings route). */
 	thinkingLevel?: ThinkingLevel;
+	/** Claude Code fast mode (`--fast-mode on`). Stored as picked; it only
+	 *  takes effect on models whose catalog entry has fastMode: true. */
+	fastMode?: boolean;
 }
 
 
@@ -161,6 +211,93 @@ export interface SideChatThread {
 	contextSnapshot?: SideChatMessage[];
 }
 
+/** One saved call of the question helper: a model that sees the open
+ * question and its hidden answer and helps the learner without revealing it. */
+export interface QuestionAssistEntry {
+	/** `qa_<base36 time>_<8 hex>`. Also the `id` and `messageId` of the call's `TurnUsage`. */
+	id: string;
+	/** Client-minted idempotency key: a repeated request returns this entry. */
+	requestId: string;
+	/** The open question call the helper was asked about. */
+	toolCallId: string;
+	/** The assistant message that posed the call; call ids can repeat across messages. */
+	messageId?: string;
+	tool: "quiz" | "probe" | "explain" | "recall";
+	/** `hint`: a hint he asked for. `grade`: a submitted answer checked
+	 * (a numeric answer, or any answer to a challenge problem). */
+	op: "hint" | "grade";
+	/** ISO time. */
+	at: string;
+	/** Provider-qualified model that answered ("provider:id"). Absent when no
+	 * model was called: a multiple-choice challenge answer is checked against
+	 * the key, and one that gets no hint involves no model. */
+	model?: string;
+	/** Hint: what the learner wrote with the request. */
+	request?: string;
+	/** Hint: the part of the question the learner highlighted. */
+	focus?: { text: string; part: "question" | "context" | "option" };
+	/** The hint he was shown: one he asked for (`op: "hint"`), or the one that
+	 * followed a wrong challenge answer (`op: "grade"`). */
+	hint?: string;
+	/** `op: "grade"`: the answer that was checked. */
+	answer?: QuestionAssistAnswer;
+	/** `op: "grade"`: the verdict. `feedback` is the grader's one sentence on
+	 * a typed answer (empty for a multiple-choice answer). */
+	grade?: { correct: boolean; feedback: string };
+	/** Challenge only: `answer` was wrong and the challenge went on, so this is
+	 * one of his earlier attempts. Absent on the answer that ended it. */
+	attempt?: true;
+}
+
+/** A learner's answer as the question helper checked it. */
+export interface QuestionAssistAnswer {
+	/** Multiple choice: the options he picked, in display order. */
+	answers?: { index: number; label: string; value: string }[];
+	/** Multiple choice: he chose "I don't know". */
+	dontKnow?: true;
+	/** A typed answer (free answer or numeric). */
+	text?: string;
+	/** Multiple choice: his stated confidence (0-100). */
+	confidence?: number;
+	/** His reasoning when he submitted it. */
+	thinking?: string;
+}
+
+/** One earlier wrong attempt at a challenge problem, as it travels with his
+ * final answer (or his dismissal). */
+export interface ChallengeAttempt {
+	answer: QuestionAssistAnswer;
+	/** The grader's one sentence on a typed answer. */
+	feedback?: string;
+	/** The hint he was shown after it; absent when no hint was left. */
+	hint?: string;
+	/** ISO time. */
+	at: string;
+}
+
+/** What the question helper contributed to an answer, stamped by the server
+ * from the saved calls when the answer or dismissal is recorded. */
+export interface AnswerAssist {
+	/** Challenge: his earlier wrong attempts, oldest first. */
+	attempts?: ChallengeAttempt[];
+	/** Challenge: he ended it with Show answer. */
+	gaveUp?: true;
+	/** A typed answer graded by the helper (numeric, or a free-answer
+	 * challenge), or `error` when it went ungraded and the teacher grades it. */
+	grade?: { correct: boolean; feedback: string; model?: string } | { error: string };
+}
+
+/** A hint the learner used on a question, as it travels with his answer. */
+export interface QuestionHintSnapshot {
+	text: string;
+	/** What he asked for with the hint. */
+	request?: string;
+	/** The part of the question he highlighted. */
+	focus?: string;
+	/** ISO time. */
+	at: string;
+}
+
 /** Persisted token accounting for one model call. Undefined means the
  * provider did not report that field; absence must not be interpreted as zero. */
 export interface CallUsage {
@@ -176,16 +313,49 @@ export interface CallUsage {
 	cacheWrite1hTokens?: number;
 	/** The reasoning portion of the output tokens. */
 	reasoningTokens: number | undefined;
+	/** The model that served this call, provider-qualified like `TurnUsage.model`. Set only when it
+	 * differs from the turn's model (the provider's server-side fallback answered instead); the
+	 * call is priced with it. Absent means the turn's model. */
+	model?: string;
+	/** Marks an extra step that records an attempt the provider ran on a model that then declined
+	 * (a server-side fallback cut it off) and billed anyway. Its `model` is the declined model. The
+	 * served call is a separate step; both count toward cost and cache ratios. */
+	fallbackDeclined?: true;
 }
+
+/** What produced a `TurnUsage` entry other than a conversation turn.
+ * - `"keep-warm"`: one prompt-cache keep-warm ping. While the session waits
+ *   for the learner, the app replays the last conversation request with a
+ *   one-token output cap so the provider's cached prompt does not expire.
+ *   `messageId` is the assistant message that request produced, and the
+ *   steps hold the ping's single call.
+ * - `"title"`: one session-title model call (the automatic title after the
+ *   first turn, or Regenerate title). `messageId` is the last transcript
+ *   message the title model was shown.
+ * - `"hint"`: one question-helper hint the learner asked for on an open
+ *   question. `id` and `messageId` are the helper call's entry id.
+ * - `"grade"`: one question-helper check of a submitted answer (a numeric
+ *   answer, or an answer to a challenge problem), including the hint a wrong
+ *   challenge answer gets. `id` and `messageId` are the entry id.
+ *
+ * Open-ended: later versions add values. Read an entry with an unrecognized
+ * kind as a non-conversation call: its cost still counts toward the session,
+ * but it is not one of the session's turns. */
+export type TurnUsageKind = "keep-warm" | "title" | "hint" | "grade" | (string & {});
 
 /** Usage for one native conversation-handler invocation, including user and
  * wake turns. A tool-using turn may span several separately billed model calls.
  * Accounting is captured when the turn persists; cost is estimated from the
- * recorded calls and model catalog at read time. */
+ * recorded calls and model catalog at read time. Compaction summaries and
+ * side-chat answers are recorded here too, without a kind. */
 export interface TurnUsage {
 	/** Request identity for one handler invocation and the append-only log's
 	 * idempotency key. Distinct from the transcript association in messageId. */
 	id: string;
+	/** Absent for conversation turns (and for compaction summaries and side-chat
+	 * answers). Set for the other model calls the session pays for; see
+	 * `TurnUsageKind`. */
+	kind?: TurnUsageKind;
 	/** The assistant message the turn produced — provenance, keys this
 	 *  entry to the transcript (the block this turn "belongs" to). */
 	messageId: string;
@@ -300,6 +470,9 @@ export interface ChatSummary {
 	updatedAt: string;
 	/** Normalized kind (absent record field reads as teach). */
 	kind: ChatKind;
+	/** Normalized project (an absent record field reads as the default
+	 * project, contracts/projects.ts). */
+	projectId: string;
 	messageCount: number;
 	/** Transcript-derived phase: probe ends at successful probe_done completion;
 	 * plan ends at the first node-tagged teaching question call, not its answer. */

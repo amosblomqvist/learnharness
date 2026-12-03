@@ -20,3 +20,5 @@ Every teaching unit is a **predict → teach → check** cycle, and the two ques
 **predict → his prediction → teaching (resolving it) → check → his answer → your reaction → the next predict.**
 
 The arrival law mirrors the roles: predictions arrive open (they gate the teaching), checks arrive collapsed behind the "Check your understanding" reveal (they follow the reading).
+
+A third role, `challenge`, sits outside the per-step cycle: the harder problem that closes a node (see Difficulty). It arrives collapsed like a check.

@@ -220,3 +220,20 @@ it("synchronous transport failures settle one wave once without reentrant pump r
 	assert.equal(calls, 4); assert.equal(queue.getSnapshot().completion, 1); assert.equal(queue.getSnapshot().importing, false);
 	assert.equal(queue.getSnapshot().errors.length, 4);
 });
+
+it("each file keeps the project it was queued under, whatever the current project becomes", async () => {
+	const sent: { name: string; projectId: string | undefined }[] = [];
+	const queue = createNotesImportQueue(async ([f], projectId) => { sent.push({ name: f!.name, projectId }); return [success(f!.name)]; });
+	queue.append([file("a.md"), file("b.md"), file("c.md"), file("d.md")], "physics");
+	queue.append([file("e.md")], "chemistry");
+	await tick(); await tick();
+	assert.deepEqual(sent.map((s) => `${s.name}:${s.projectId}`).sort(), ["a.md:physics", "b.md:physics", "c.md:physics", "d.md:physics", "e.md:chemistry"]);
+});
+
+it("a queue without a project sends none (the server's current project)", async () => {
+	const sent: (string | undefined)[] = [];
+	const queue = createNotesImportQueue(async ([f], projectId) => { sent.push(projectId); return [success(f!.name)]; });
+	queue.append([file("a.md")]);
+	await tick();
+	assert.deepEqual(sent, [undefined]);
+});

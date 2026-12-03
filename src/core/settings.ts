@@ -31,7 +31,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
-import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { CLAUDE_CODE_PROVIDER, canonicalModelRef } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
@@ -39,6 +39,7 @@ import { isDictationLanguage, type DictationLanguage } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
+import { MEMORY_CAPACITY_TOKENS_DEFAULT, MEMORY_CAPACITY_TOKENS_FLOOR } from "./memory.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
  *  changes (a field renamed/meaning changed); pure additions never bump. */
@@ -57,6 +58,10 @@ export const BACKGROUND_MODEL_ROLES = [
 	// (agent.models.sideQuestion). The role itself runs in the foreground,
 	// despite the list's name.
 	"sideQuestion",
+	// Personal memory. The manager answers one learner instruction in the
+	// foreground (like sideQuestion); the worker maintains memory after turns.
+	"memoryManager",
+	"memoryWorker",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
@@ -204,10 +209,20 @@ export const CACHE_RETENTIONS = ["none", "short", "long"] as const satisfies rea
 export interface ModelSlot {
 	/** Native Pi preference. Absent leaves Pi/environment behavior unchanged. */
 	cacheRetention?: CacheRetention;
+	/** Strong slot only: keep a waiting session's cached prompt warm. While a
+	 * session waits for the learner, its last conversation request is replayed
+	 * with a one-token output cap about every 4.5 minutes, for up to 30 minutes
+	 * after the turn, so the provider's cache entry does not expire. Each ping
+	 * is billed as a cache read. Applies to Anthropic API-key models only.
+	 * Absent means on; `false` turns it off. Ignored on the other slots. */
+	keepWarm?: boolean;
 	/** Configured model coordinates; provider and id must be supplied together. */
 	model?: { provider: string; id: string };
 	/** Optional thinking level used with this slot's configured model. */
 	thinkingLevel?: ThinkingLevel;
+	/** Strong slot only: the new-session default for Claude Code fast mode
+	 *  (ChatSettings.fastMode). Ignored on the other slots. */
+	fastMode?: boolean;
 }
 
 /** The `models` settings section (owner decision 2026-09-20: a dedicated
@@ -334,6 +349,10 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	visualMaker: "vision",
 	pdfReader: "vision",
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
+	memoryManager: "strong", // the learner's own instruction: judgment over cost
+	memoryWorker: "cheap", // runs after every few thousand tokens of session
+	sessionTitle: "cheap", // one short call per session: no per-role override, no settings UI
+	questionAssist: "cheap", // a hint while the learner waits: foreground, no per-role override, no settings UI
 };
 
 /** General settings — app-level behavior. Version DISPLAY and plans login
@@ -410,6 +429,14 @@ export type DisclosureKind = keyof typeof DISCLOSURES;
 export const DISCLOSURE_KINDS = Object.keys(DISCLOSURES) as DisclosureKind[];
 
 /** Appearance settings — theme, color overrides, type, markdown emphasis. */
+/** The interface styles (appearance.uiStyle). */
+export const UI_STYLES = ["classic", "claude"] as const;
+export type UiStyle = (typeof UI_STYLES)[number];
+/** A valid stored interface style. */
+export function isUiStyle(value: unknown): value is UiStyle {
+	return typeof value === "string" && (UI_STYLES as readonly string[]).includes(value);
+}
+
 export interface AppearanceSettings {
 	/** The active theme id (core/themes.ts presets or a custom file under
 	 *  THEMES_DIR). Absent or gone = "default". The theme declares the
@@ -430,8 +457,14 @@ export interface AppearanceSettings {
 	proseFontSize?: number;
 	/** Permit normal font ligatures in code (including inline code and code editors). Default false; prose is unaffected. */
 	codeLigatures?: boolean;
-	/** Session names in CMU Serif (default true — today's look). */
+	/** Session names in CMU Serif (default true — today's look). Inert
+	 *  while uiStyle is "claude" (that style sets title fonts itself). */
 	sessionNameSerif?: boolean;
+	/** Interface style: "classic" (default — mono chrome, uppercase labels)
+	 *  or "claude" (sans chrome, sentence case, rounded cards; the
+	 *  html.lh-style-claude layer in app/claude-style.css). Independent of
+	 *  the theme, which only sets colors. */
+	uiStyle?: UiStyle;
 	/** Single-line monospace rows in the session sidebar. Default false. */
 	compactSessionList?: boolean;
 	/** Session transcript maximum width in rem (TRANSCRIPT_WIDTH_MIN_REM–
@@ -517,7 +550,8 @@ export interface GraphSettings {
  * (owner ruling: on big models the setting rules; on small ones the
  * window rules before the provider overflows).
  *
- * FACTORY DEFAULT 150_000 (owner ruling).
+ * FACTORY DEFAULT 400_000 (owner ruling; was 150_000 — on 1M-window models
+ * that summarized long lessons far earlier than needed).
  *
  * FLOOR 32_000 (implementer's call, the chunk-budget discipline): below
  * the kept tail (20k) + a summary the chat would re-compact every turn —
@@ -529,6 +563,43 @@ export interface CompactionSettings {
 	/** Use saved output usage for replayable same-model Responses reasoning.
 	 *  Absent = false: preserve the original readable-content heuristic. */
 	includeReasoning?: boolean;
+}
+
+/**
+ * PERSONAL MEMORY (src/core/memory.ts): durable notes about the learner,
+ * built by an intake session and maintained by a background worker.
+ */
+export interface MemorySettings {
+	/** MASTER. Off = new sessions get no memory snapshot, existing snapshots
+	 *  stop composing into the prompt, tutoring agents lose memory_read, the
+	 *  worker does not run and home does not invite. Data stays stored. */
+	enabled?: boolean;
+	/** The after-session maintenance worker only. Off keeps the snapshot. */
+	autoUpdate?: boolean;
+	/** The worker's trigger and batch budget: it runs once a session's
+	 *  unprocessed transcript reaches this many tokens (the same estimate as
+	 *  capacityTokens), in batches of at most this many. FLOOR 500 for the same penny-batch reason as
+	 *  graph.extractionChunkTokens; no ceiling. */
+	updateChunkTokens?: number;
+	/** The whole memory's size limit, in estimated tokens (one per CJK
+	 *  character, characters ÷ 4 otherwise).
+	 *  FLOOR 10_000; no ceiling. Lowering it below the current size deletes
+	 *  nothing: it only refuses further growth. */
+	capacityTokens?: number;
+	/** The learner chose "Not now" on home's intake invitation. */
+	intakeDismissed?: boolean;
+}
+
+/** The model menu's shortlist: the models the user ticked in the shared
+ *  model menu. VIEW ONLY — it narrows what the menu lists and changes
+ *  nothing about which models exist or can run. Stored here, not in
+ *  localStorage: the packaged app serves from a new port on every launch, so
+ *  origin-scoped storage never survives a restart. Entries are never pruned
+ *  against the catalog: a provider that is disconnected for a while keeps
+ *  its ticks. */
+export interface ModelShortlistSettings {
+	/** The ticked models, both catalog coordinates each. Absent = none. */
+	models?: { provider: string; id: string }[];
 }
 
 /** THE record. Every section optional (delta); unknown top-level keys are
@@ -547,6 +618,9 @@ export interface UserSettings {
 	appearance?: AppearanceSettings;
 	graph?: GraphSettings;
 	compaction?: CompactionSettings;
+	memory?: MemorySettings;
+	/** The model menu's ticked models (a view filter only). */
+	modelShortlist?: ModelShortlistSettings;
 	[key: string]: unknown;
 }
 
@@ -568,6 +642,7 @@ export interface FactorySettings {
 		proseFontSize: number;
 		codeLigatures: boolean;
 		sessionNameSerif: boolean;
+		uiStyle: UiStyle;
 		compactSessionList: boolean;
 		/** null = Full (no transcript cap). */
 		transcriptMaxWidth: number | null;
@@ -581,6 +656,7 @@ export interface FactorySettings {
 	};
 	graph: Required<GraphSettings>;
 	compaction: Required<CompactionSettings>;
+	memory: Required<MemorySettings>;
 }
 
 export const FACTORY_SETTINGS: FactorySettings = {
@@ -596,6 +672,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		proseFontSize: 16,
 		codeLigatures: false,
 		sessionNameSerif: true,
+		uiStyle: "classic",
 		compactSessionList: false,
 		transcriptMaxWidth: null, // Full
 		adaptiveQuestions: true,
@@ -605,8 +682,18 @@ export const FACTORY_SETTINGS: FactorySettings = {
 		) as Record<DisclosureKind, boolean>,
 	},
 	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
-	compaction: { thresholdTokens: 150_000, includeReasoning: false },
+	compaction: { thresholdTokens: 400_000, includeReasoning: false }, // = DEFAULT_COMPACTION_THRESHOLD_TOKENS (core/compaction.ts)
+	memory: {
+		enabled: true,
+		autoUpdate: true,
+		updateChunkTokens: 4096,
+		capacityTokens: MEMORY_CAPACITY_TOKENS_DEFAULT,
+		intakeDismissed: false,
+	},
 };
+
+/** The memory worker's chunk floor (MemorySettings.updateChunkTokens). */
+export const MEMORY_UPDATE_CHUNK_TOKENS_FLOOR = 500;
 
 /** The chunk budget's validated floor (GraphSettings.extractionChunkTokens
  *  — see its doc for the penny-batch rationale; the settings PUT names this
@@ -664,10 +751,10 @@ function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 		typeof (r.model as Record<string, unknown>).provider === "string" &&
 		typeof (r.model as Record<string, unknown>).id === "string"
 	) {
-		out.model = {
+		out.model = canonicalModelRef({
 			provider: (r.model as { provider: string }).provider,
 			id: (r.model as { id: string }).id,
-		};
+		});
 	}
 	if (typeof r.thinkingLevel === "string" && THINKING_LEVELS.includes(r.thinkingLevel as ThinkingLevel)) {
 		out.thinkingLevel = r.thinkingLevel as ThinkingLevel;
@@ -686,6 +773,10 @@ function sanitizeModels(raw: Record<string, unknown>): ModelsSettings {
 		if (value && typeof value === "object" && !Array.isArray(value)) {
 			const retention = (value as Record<string, unknown>).cacheRetention;
 			if (CACHE_RETENTIONS.includes(retention as CacheRetention)) cleaned.cacheRetention = retention as CacheRetention;
+			const keepWarm = (value as Record<string, unknown>).keepWarm;
+			if (slot === "strong" && typeof keepWarm === "boolean") cleaned.keepWarm = keepWarm;
+			const fastMode = (value as Record<string, unknown>).fastMode;
+			if (slot === "strong" && typeof fastMode === "boolean") cleaned.fastMode = fastMode;
 		}
 		if (Object.keys(cleaned).length) out[slot] = cleaned;
 	}
@@ -857,6 +948,7 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	if (codeLigatures !== undefined) out.codeLigatures = codeLigatures;
 	const sessionNameSerif = boolOrDrop(raw.sessionNameSerif);
 	if (sessionNameSerif !== undefined) out.sessionNameSerif = sessionNameSerif;
+	if (isUiStyle(raw.uiStyle)) out.uiStyle = raw.uiStyle;
 	const compactSessionList = boolOrDrop(raw.compactSessionList);
 	if (compactSessionList !== undefined) out.compactSessionList = compactSessionList;
 	// Invalid widths drop on read (= Full); the PUT parser rejects them.
@@ -919,6 +1011,48 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 	return out;
 }
 
+/** clamp-never-reject, like the graph and compaction budgets. */
+function sanitizeMemory(raw: Record<string, unknown>): MemorySettings {
+	const out: MemorySettings = {};
+	const enabled = boolOrDrop(raw.enabled);
+	if (enabled !== undefined) out.enabled = enabled;
+	const autoUpdate = boolOrDrop(raw.autoUpdate);
+	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	const intakeDismissed = boolOrDrop(raw.intakeDismissed);
+	if (intakeDismissed !== undefined) out.intakeDismissed = intakeDismissed;
+	const chunk = raw.updateChunkTokens;
+	if (typeof chunk === "number" && Number.isFinite(chunk) && chunk > 0) {
+		out.updateChunkTokens = Math.max(MEMORY_UPDATE_CHUNK_TOKENS_FLOOR, Math.floor(chunk));
+	}
+	const capacity = raw.capacityTokens;
+	if (typeof capacity === "number" && Number.isFinite(capacity) && capacity > 0) {
+		out.capacityTokens = Math.max(MEMORY_CAPACITY_TOKENS_FLOOR, Math.floor(capacity));
+	}
+	return out;
+}
+
+/** The modelShortlist section: well-formed {provider, id} entries only (both
+ *  non-empty strings), duplicates dropped, order kept. An empty list drops
+ *  the key (absent = nothing ticked). */
+function sanitizeModelShortlist(raw: unknown): ModelShortlistSettings {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+	const list = (raw as Record<string, unknown>).models;
+	if (!Array.isArray(list)) return {};
+	const seen = new Set<string>();
+	const models: { provider: string; id: string }[] = [];
+	for (const entry of list) {
+		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+		const raw = entry as Record<string, unknown>;
+		if (typeof raw.provider !== "string" || !raw.provider || typeof raw.id !== "string" || !raw.id) continue;
+		const { provider, id } = canonicalModelRef({ provider: raw.provider, id: raw.id });
+		const key = JSON.stringify([provider, id]);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		models.push({ provider, id });
+	}
+	return models.length ? { models } : {};
+}
+
 /**
  * Coerce arbitrary JSON (disk file, network body) into a valid delta record:
  * known fields validated strictly (invalid ones drop/clamp per module doc),
@@ -966,6 +1100,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.compaction !== undefined && r.compaction !== null && typeof r.compaction === "object") {
 		out.compaction = sanitizeCompaction(r.compaction as Record<string, unknown>);
 	}
+	if (r.memory !== null && typeof r.memory === "object" && !Array.isArray(r.memory)) {
+		out.memory = sanitizeMemory(r.memory as Record<string, unknown>);
+	}
+	// A malformed section resolves to {} (nothing ticked) instead of riding
+	// along raw — readers index into it.
+	if (r.modelShortlist !== undefined) out.modelShortlist = sanitizeModelShortlist(r.modelShortlist);
 	// Unknown top-level keys ride along untouched (forward-compat). One
 	// known-DEAD key is stripped instead of riding: `chat` (the old
 	// default-settings section) died with per-session models (owner,

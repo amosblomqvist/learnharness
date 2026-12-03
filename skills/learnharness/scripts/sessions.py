@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from _data import DataError, add_common_arguments, data_root, print_json, read_chat, safe_path
+from _data import DEFAULT_PROJECT_ID, DataError, add_common_arguments, add_project_argument, data_root, print_json, read_chat, read_projects, resolve_project, safe_path
 
 QUESTION_TOOLS = {"quiz", "probe", "ask_user_question", "explain", "recall"}
 LEARNING_TOOLS = QUESTION_TOOLS | {"problem", "conclude", "probe_done", "plan_init", "research", "pdf", "visual", "demo"}
@@ -235,7 +235,8 @@ LABELS = {
     "statement": "Problem statement", "options": "Options (source order/indexes, not re-shuffled)",
     "answers": "Learner answers (stored display labels/indexes)", "text": "Text",
     "other": "Learner Other answer", "dontKnow": "Learner don't know",
-    "dismissed": "Skipped/dismissed", "confidence": "Learner confidence (raw 0–100)",
+    "dismissed": "Skipped/dismissed",
+    "aside": "Question paused (the learner asked the teacher; not an answer)", "hints": "Hints the learner used on this question", "confidence": "Learner confidence (raw 0–100)",
     "thinking": "Learner thinking on the question", "note": "Learner note (legacy thinking)",
     "readingThinking": "Learner thinking while reading (separate channel)",
     "thinkingWhileReading": "Learner thinking while reading (separate channel; content fallback)",
@@ -243,6 +244,10 @@ LABELS = {
     "correctAnswer": "Teacher-authored stored answer key / committed solution",
     "committed": "Teacher-authored committed solution", "modelSolution": "Teacher-authored model solution",
     "explanation": "Teacher-authored explanation", "verdict": "Teacher-authored verdict",
+    "assist": "Question helper's part (challenge attempts, give-up, grade)",
+    "attempts": "Earlier wrong challenge attempts (each with the hint shown after it)",
+    "gaveUp": "Learner asked to see the answer", "grade": "Question helper's grade of the typed answer",
+    "feedback": "Grader feedback shown to the learner", "hint": "Hint shown to the learner",
 }
 
 
@@ -402,7 +407,11 @@ def render_markdown(selection: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def list_sessions(root: Path) -> dict[str, Any]:
+def list_sessions(root: Path, project: str | None = None) -> dict[str, Any]:
+    """Index every session, or only one project's. A record without a project
+    field belongs to the default project."""
+    wanted = resolve_project(root, project)[0] if project is not None else None
+    names = read_projects(root)["names"]
     folder = safe_path(root, "chats")
     if not folder.is_dir():
         raise DataError(f"Session folder not found: {folder}. Check --data-dir; nothing was created.")
@@ -419,8 +428,13 @@ def list_sessions(root: Path) -> dict[str, Any]:
             skipped.append({"id": session_id, "error": str(exc)})
             print(f"Warning: skipped session {session_id}: {exc}", file=sys.stderr)
             continue
-        sessions.append({key: record.get(key, "teach" if key == "kind" else None)
-                         for key in ("id", "title", "kind", "createdAt", "updatedAt")})
+        owner = record.get("projectId")
+        owner = owner if isinstance(owner, str) else DEFAULT_PROJECT_ID
+        if wanted is not None and owner != wanted:
+            continue
+        sessions.append({**{key: record.get(key, "teach" if key == "kind" else None)
+                            for key in ("id", "title", "kind", "createdAt", "updatedAt")},
+                         "projectId": owner, "project": names.get(owner)})
     return {"data_dir": str(root), "sessions": sessions, "skipped": skipped, "skipped_count": len(skipped)}
 
 
@@ -428,7 +442,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_common_arguments(parser)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("list", help="Index native sessions; explicitly report unreadable records")
+    lister = subparsers.add_parser("list", help="Index native sessions; explicitly report unreadable records")
+    add_project_argument(lister, "Only this project's sessions (default: every project)")
     reader = subparsers.add_parser("read", help="Read the full chronological archival learning record (no cap)")
     reader.add_argument("session_id", metavar="SESSION_ID")
     reader.add_argument("--include-agent-thinking", action="store_true")
@@ -437,13 +452,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = data_root(args.data_dir)
         if args.command == "list":
-            value = list_sessions(root)
+            value = list_sessions(root, args.project)
             if args.format == "json":
                 print_json(value)
             else:
                 print(f"# Sessions\n\nData directory: {_text(root)}\n")
                 for session in value["sessions"]:
-                    print(f"- {_text(session['id'])} · {_text(session['title'])} · {_text(session['kind'])} · created {_text(session['createdAt'])} · updated {_text(session['updatedAt'])}")
+                    print(f"- {_text(session['id'])} · {_text(session['title'])} · {_text(session['kind'])} · project {_text(session['project'] or session['projectId'])} (`{_text(session['projectId'])}`) · created {_text(session['createdAt'])} · updated {_text(session['updatedAt'])}")
                 print(f"\nSkipped/unreadable sessions: {value['skipped_count']}")
                 for skipped in value["skipped"]:
                     print(f"- {_text(skipped['id'])}: {_text(skipped['error'])}")

@@ -15,6 +15,7 @@ import { lazyApi, lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { type ModelRole } from "../../config.ts";
 import { DEFAULT_THINKING_ORDER } from "../core/settings.ts";
+import { anthropicFastMode } from "../core/fast-mode.ts";
 import packageMetadata from "../../package.json" with { type: "json" };
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
@@ -136,6 +137,22 @@ export interface ResolvedModelSpec {
 	provider: string;
 	id: string;
 	thinkingLevel?: ThinkingLevel;
+	/** Claude Code fast mode; the Claude Code stream reads it from the options. */
+	fastMode?: boolean;
+}
+
+/** Server-injected route choice: the agent never reads keys or settings.
+ *  On globalThis because Next can evaluate this module more than once. */
+export type ModelRouter = (spec: ResolvedModelSpec) => ResolvedModelSpec;
+const MODEL_ROUTER = Symbol.for("lh.modelRouter");
+
+export function configureModelRouter(router: ModelRouter): void {
+	(globalThis as typeof globalThis & { [MODEL_ROUTER]?: ModelRouter })[MODEL_ROUTER] = router;
+}
+
+function routeSpec(spec: ResolvedModelSpec): ResolvedModelSpec {
+	const router = (globalThis as typeof globalThis & { [MODEL_ROUTER]?: ModelRouter })[MODEL_ROUTER];
+	return router ? router(spec) : spec;
 }
 
 /** The first entry of the baked default order the model supports (owner,
@@ -154,7 +171,10 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
  *  key is resolved by pi-ai itself from the environment per request (the
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
-export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
+export function piEngineForSpec(requested: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
+	// The route that serves this choice now (e.g. an Anthropic model through
+	// Claude Code when no API key is set); the engine reports the real model.
+	const spec = routeSpec(requested);
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
 	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);
@@ -188,6 +208,16 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const requestOptions = {
 				...options,
 				...(retention !== undefined ? { cacheRetention: retention } : {}),
+				// Claude Code reads `fastMode`; the Anthropic API takes `speed: "fast"`
+				// as a top-level request parameter, added to the built payload.
+				...(spec.fastMode ? { fastMode: true } : {}),
+				...(spec.fastMode && anthropicFastMode(spec.provider, spec.id) ? {
+					onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
+						const replaced = await options?.onPayload?.(payload, payloadModel);
+						const body = replaced === undefined ? payload : replaced;
+						return body && typeof body === "object" ? { ...body, speed: "fast" } : body;
+					},
+				} : {}),
 				reasoning: level === "off" ? undefined : level,
 			};
 			if (custom) {

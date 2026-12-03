@@ -8,12 +8,15 @@
  * re-prices the whole history for free.
  *
  * Scope (user-decided): the graph pipeline ONLY — teaching turns and
- * sub-agent jobs have their own cost channels elsewhere.
+ * sub-agent jobs have their own cost channels elsewhere. One project's:
+ * ?projectId= (absent: the current project).
  */
-import { graphCosts } from "@/src/server";
+import { graphCosts, projectFromQuery } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-	return Response.json(graphCosts());
+export async function GET(request: Request) {
+	const project = projectFromQuery(request);
+	if (!project.ok) return Response.json({ error: project.error }, { status: project.status });
+	return Response.json(graphCosts(project.projectId));
 }

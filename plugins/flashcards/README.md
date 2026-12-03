@@ -38,6 +38,8 @@ only `dist/`, refuses symlinked `dist/` or misplaced `dist/data/`, and preserves
 
 Open Flashcards from its stacked-card icon in the sidebar. Select propositions in the real host knowledge picker, run preflight, then confirm generation. It uses the current cheap model slot unless you set a plugin-specific override; calls can incur cost. Graph selection is manual; there are no automatic generation triggers. Each successful chunk adds useful missing cues without replacing existing cards or resetting schedules. Navigation does not cancel work. Failed/interrupted targets require an explicit new generation attempt.
 
+Flashcards are per project. Every card, deck, file source, generation batch and review records the project it was made in, and the library lists and reviews only the app's current project: switching project switches decks, and cards of other projects are not shown, not even as Archive. Generation stamps the project the knowledge picker showed. A card is live or archived by its own project's knowledge graph. Cards saved before projects existed belong to the default project.
+
 First-generation cards join a deck named after their original source. Initial names use public chat titles or notes-file basenames; host imported-source rename overrides are not yet exposed by the learning reader. Rename collections locally, create custom decks and change memberships without changing core sources. One proposition can occur in multiple decks while keeping one collection, schedule and history. Keep at least one membership when changing memberships. Deletion is a separate, explicit operation that removes Flashcards content, never learning-graph nodes.
 
 ### Write cards by hand

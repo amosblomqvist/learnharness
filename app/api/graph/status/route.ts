@@ -5,14 +5,17 @@
  * (queued / extracting / waiting / auditing / merging) per job, oldest
  * first — a multi-chunk source shows one row PER CHUNK ("· i/N" suffix,
  * per-chunk jobs, owner 2026-09-28). Titles joined from the chat store;
- * a missing chat record still reports the run.
+ * a missing chat record still reports the run. One project's runs:
+ * ?projectId= (absent: the current project).
  */
-import { chatStore, extractionStatuses } from "@/src/server";
+import { chatStore, extractionStatuses, projectFromQuery } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-	const runs = extractionStatuses().map((run) => ({
+export async function GET(request: Request) {
+	const project = projectFromQuery(request);
+	if (!project.ok) return Response.json({ error: project.error }, { status: project.status });
+	const runs = extractionStatuses().filter((run) => run.projectId === project.projectId).map((run) => ({
 		// Unique row id (the registry job key: source id, or "src#i" for
 		// chunk jobs) — one source's rows share chatId, and React keys on
 		// it would collide. chatId stays the SOURCE id: reveal/cost

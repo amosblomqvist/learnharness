@@ -6,26 +6,53 @@
  * file (and the adapter implementations in src/store/).
  */
 
+import { graphPaths } from "../../config.ts";
 import { chatStore } from "../store/chats.ts";
-import { graphStore } from "../store/graph.ts";
-import { sourceOrganizationStore } from "../store/source-organization.ts";
+import { createGraphStore } from "../store/graph.ts";
+import { createSourceOrganizationStore } from "../store/source-organization.ts";
+import { projectStore } from "../store/projects.ts";
+import type { GraphStore, SourceOrganizationStore } from "../core/ports.ts";
 import { jobStore } from "../store/jobs.ts";
 import { settingsStore } from "../store/settings.ts";
+import { memoryStore } from "../store/memory.ts";
 import { themeStore } from "../store/themes.ts";
 import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
 import { syncCustomProvider } from "./custom-provider.ts";
 import { configureWorkerRequestAdmission } from "../agent/worker-request-admission.ts";
-/** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
+/** The wired adapters. The graph and its folders are per project — see
+ *  graphStoreFor / sourceOrganizationStoreFor below. */
 export const stores = {
 	chatStore,
-	graphStore,
-	sourceOrganizationStore,
+	projectStore,
 	jobStore,
 	settingsStore,
 	themeStore,
+	memoryStore,
 };
 
 export type Stores = typeof stores;
+
+const graphStores = new Map<string, GraphStore>();
+const organizationStores = new Map<string, SourceOrganizationStore>();
+
+/** One project's graph (data/graph for the default project,
+ *  data/projects/<id>/graph for the others — config.ts graphPaths). There
+ *  is deliberately no default instance: every caller names the project,
+ *  taken from the session record inside a session and from the request
+ *  (or the current project) at a route. Throws on an invalid project id;
+ *  whether the project exists is the caller's question. */
+export function graphStoreFor(projectId: string): GraphStore {
+	let store = graphStores.get(projectId);
+	if (!store) graphStores.set(projectId, store = createGraphStore(graphPaths(projectId)));
+	return store;
+}
+
+/** One project's folders and source names, beside its graph. */
+export function sourceOrganizationStoreFor(projectId: string): SourceOrganizationStore {
+	let store = organizationStores.get(projectId);
+	if (!store) organizationStores.set(projectId, store = createSourceOrganizationStore(graphPaths(projectId)));
+	return store;
+}
 
 /**
  * The resolved view of the settings record (core/settings-resolution.ts):

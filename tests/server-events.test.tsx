@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createNotifyHub, wireSource, type NotifySource } from "../components/server-events.tsx";
+import { bridgeChatTitleEvents, createNotifyHub, wireSource, type NotifySource } from "../components/server-events.tsx";
 
 /** A source the test drives by hand — recordable, closable, honest. */
 function fakeSource() {
@@ -104,5 +104,23 @@ describe("notify hub + wireSource (the client channel wiring)", () => {
 		assert.equal(src.closed, false, "connected until the provider unmounts");
 		disconnect();
 		assert.equal(src.closed, true, "the effect's cleanup closes the source");
+	});
+});
+
+describe("bridgeChatTitleEvents (a generated title reaches every view)", () => {
+	it("turns chat-title-changed into one lh:chat-renamed event with {id, title}, and its cleanup unsubscribes", () => {
+		const hub = createNotifyHub();
+		const seen: Array<{ type: string; detail: unknown }> = [];
+		const off = bridgeChatTitleEvents(hub, (event) => seen.push({ type: event.type, detail: (event as CustomEvent).detail }));
+		hub.dispatch("chat-title-changed", JSON.stringify({ chatId: "chat_1", title: "Bayes basics" }));
+		assert.deepEqual(seen, [{ type: "lh:chat-renamed", detail: { id: "chat_1", title: "Bayes basics" } }]);
+		off();
+		hub.dispatch("chat-title-changed", JSON.stringify({ chatId: "chat_1", title: "Later" }));
+		assert.equal(seen.length, 1);
+	});
+
+	it("is a name the channel carries", async () => {
+		const { SERVER_EVENT_TYPES } = await import("../src/core/events.ts");
+		assert.ok((SERVER_EVENT_TYPES as readonly string[]).includes("chat-title-changed"));
 	});
 });

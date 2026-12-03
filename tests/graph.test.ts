@@ -25,10 +25,13 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import { deriveView, getGraph, graphSnapshot, mergeFindings, type GraphDeps } from "../src/core/graph.ts";
 import { coverageSlots } from "../src/core/coverage.ts";
-import { graphStore } from "../src/store/graph.ts";
+import { createGraphStore } from "../src/store/graph.ts";
 import { chatStore } from "../src/store/chats.ts";
-import { GRAPH_FORMAT_FILE, LEDGER_FILES, PATHS, SOURCES_FILE } from "../config.ts";
+import { GRAPH_FORMAT_FILE, LEDGER_FILES, PATHS, SOURCES_FILE, graphPaths } from "../config.ts";
 import { CURRENT_GRAPH_FORMAT_VERSION } from "../src/core/contracts/graph.ts";
+
+/** The default project's graph — what src/server/stores.ts graphStoreFor("default") wires. */
+const graphStore = createGraphStore(graphPaths("default"));
 
 /** The wired fs adapters, exactly what src/server/stores.ts passes in production. */
 const graphDeps = { chatStore, graphStore } as const satisfies GraphDeps;
@@ -1035,7 +1038,7 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 
 	it("deleteGraphNode: the orchestration — extraction gate, 404, success", () => {
 		// 404 — unknown node.
-		assert.deepEqual(deleteGraphNode("n_missing_node"), {
+		assert.deepEqual(deleteGraphNode("default", "n_missing_node"), {
 			ok: false,
 			status: 404,
 			code: "not_found",
@@ -1051,13 +1054,13 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		const realRuns = g.__lhExtractionRuns;
 		g.__lhExtractionRuns = {
 			running: new Map([
-				["chat_busy", { chatId: "chat_busy", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
+				["default/chat_busy", { chatId: "chat_busy", projectId: "default", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
 			]),
 			inFlight: new Set(),
 			lastStartedAt: 0,
 		};
 		try {
-			assert.deepEqual(deleteGraphNode("n_gate_probe"), {
+			assert.deepEqual(deleteGraphNode("default", "n_gate_probe"), {
 				ok: false,
 				status: 409,
 				code: "extraction_running",
@@ -1076,31 +1079,36 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 			createdAt: "2026-09-23T00:00:00.000Z",
 			provenance: [{ chatId: "chat_node_c", messageId: "m1" }],
 		});
-		const revisionBefore = graphRevision();
-		const outcome = deleteGraphNode("n_orch");
+		const revisionBefore = graphRevision("default");
+		const outcome = deleteGraphNode("default", "n_orch");
 		assert.ok(outcome.ok);
 		assert.deepEqual(outcome.stats, { chainsRemoved: 0 });
 		assert.ok(outcome.graphRevision > 0);
 		assert.ok(outcome.graphRevision >= revisionBefore, "the version stamp moved");
 		assert.equal(graphStore.readNodes().some((n) => n.id === "n_orch"), false);
 		// And a second call is an honest 404.
-		assert.deepEqual(deleteGraphNode("n_orch"), { ok: false, status: 404, code: "not_found", error: "No such node" });
+		assert.deepEqual(deleteGraphNode("default", "n_orch"), { ok: false, status: 404, code: "not_found", error: "No such node" });
 	});
 });
 
 describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 	it("one session's block: derived uncovered, the newest fold, honest nulls", () => {
 		// Empty coverage: everything uncovered, no fold yet, not running.
-		// Teacher prose only (owner, 2026-09-28): coverage slots are the
-		// teacher's text blocks, so the fixture is all-teacher.
+		// Teacher prose only (owner, 2026-09-28): the learner message and the
+		// quiz call + its result are invisible to coverage, so the message
+		// total counts the three COVERABLE messages, not all six (owner,
+		// 2026-12-01 — the row must be able to reach n / n).
 		const chat = fixtureChat("coverage read", [
+			user("cov_u1", "teach me coverage"),
 			teacher("cov_t1", "tell me about coverage reads"),
+			assistant("cov_a1", [quizPart("cov_q1", { question: "Q?" }, answer({ correct: true }))]),
 			teacher("cov_t2", "and about per-session blocks"),
 			teacher("cov_t3", "a third distinct message"),
 		].flat());
+		assert.equal(chatStore.getChat(chat.id)!.messages.length, 6, "the fixture carries invisible messages");
 		const empty = sessionCoverage(chat.id)!;
 		assert.ok(empty);
-		assert.equal(empty.totalMessages, 3);
+		assert.equal(empty.totalMessages, 3, "coverable (teacher-prose) messages only");
 		assert.equal(empty.coveredCount, 0);
 		assert.equal(empty.uncoveredCount, 3);
 		assert.equal(empty.coveredTokens, 0);
@@ -1110,7 +1118,8 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 
 		// Fold the first two messages: the read derives the split + the
 		// newest fold timestamp from the ledger rows.
-		const slots = coverageSlots(chatStore.getChat(chat.id)!.messages);
+		const slots = coverageSlots(chatStore.getChat(chat.id)!.messages).filter((s) => s.tokens > 0);
+		assert.deepEqual(slots.map((s) => s.message.id), ["cov_t1", "cov_t2", "cov_t3"]);
 		graphStore.appendCoverage({ chatId: chat.id, fp: slots[0]!.fp, tokens: slots[0]!.tokens, foldedAt: "2026-09-24T10:00:00.000Z" });
 		graphStore.appendCoverage({ chatId: chat.id, fp: slots[1]!.fp, tokens: slots[1]!.tokens, foldedAt: "2026-09-24T11:30:00.000Z" });
 		// Another session's row must not leak into this read.
@@ -1118,6 +1127,7 @@ describe("session coverage read (extraction-UX redesign, 2026-09-24)", () => {
 
 		const cov = sessionCoverage(chat.id)!;
 		assert.equal(cov.totalMessages, 3);
+		assert.equal(cov.totalMessages, cov.coveredCount + cov.uncoveredCount);
 		assert.equal(cov.coveredCount, 2);
 		assert.equal(cov.uncoveredCount, 1);
 		assert.equal(cov.coveredTokens, slots[0]!.tokens + slots[1]!.tokens);

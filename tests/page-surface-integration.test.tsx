@@ -219,8 +219,10 @@ it("a pending NewDraft picker becomes the interactive foreground above a later-o
 	const originalFetch = globalThis.fetch;
 	let graphRequests = 0;
 	globalThis.fetch = async (url, options) => {
-		if (url === "/api/graph") { graphRequests++; return graph; }
-		if (url === "/api/graph/sources") return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
+		// Graph requests carry the window's project as ?projectId=…; match the path.
+		const path = String(url).split("?")[0];
+		if (path === "/api/graph") { graphRequests++; return graph; }
+		if (path === "/api/graph/sources") return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
 		return originalFetch(url, options);
 	};
 	try {

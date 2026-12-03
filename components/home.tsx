@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { BookUserIcon, CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { SESSION_MODES, SESSION_MODE_LABEL, SESSION_MODE_PLACEHOLDER, type SessionMode } from "@/components/session-modes";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
+import { MemoryInvite } from "@/components/memory-invite";
+import { notifySettingsSaved } from "@/components/settings-signal";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
@@ -18,7 +21,9 @@ import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { DraftImageStrip, useDraftImages } from "@/components/draft-images";
 import { SessionStarter } from "@/components/start-session";
+import { useProject } from "@/components/project-context";
 import type { TurnUsage } from "@/src/core";
 
 /**
@@ -30,12 +35,16 @@ import type { TurnUsage } from "@/src/core";
 export function Home({
 	initialConfigured,
 	rendering = true,
+	memoryInvite = false,
 }: {
 	initialConfigured: boolean;
 	/** GRAPH RENDERING off (owner, 2026-10-06): the home's main view is
 	 * the chains view, not the canvas. Read server-side per navigation —
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
+	/** Offer a memory intake above the composer (server-decided: memory on
+	 * and empty, models ready, not dismissed). */
+	memoryInvite?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
@@ -50,6 +59,8 @@ export function Home({
 	 * dictation flush lands via setState, invisible to a closure that
 	 * waited through `await finish()`. Kept current at every write. */
 	const topicRef = useRef("");
+	// Images pasted into the topic field: the opening message carries them.
+	const topicImages = useDraftImages();
 	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
 	// start until the user has picked all three slots — no defaults for
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
@@ -68,6 +79,20 @@ export function Home({
 			setTopic(v);
 		},
 	});
+	const [invite, setInvite] = useState(memoryInvite);
+	/* "Not now" is durable: it lands in the settings record (the packaged
+	 * app's origin changes per launch, so browser storage would forget).
+	 * The section PUT is replace-whole, so compose over the stored one. */
+	const dismissInvite = async () => {
+		setInvite(false);
+		const stored = (await fetch("/api/settings").then((r) => r.json()).catch(() => null)) as { settings?: { memory?: object } | null } | null;
+		const res = await fetch("/api/settings/memory", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ...stored?.settings?.memory, intakeDismissed: true }),
+		}).catch(() => null);
+		if (res?.ok) notifySettingsSaved("memory");
+	};
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef(false);
 	const starterRef = useRef(new SessionStarter());
@@ -101,9 +126,19 @@ export function Home({
 	 *  may carry proposition picks from the chain table (the chip above
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
-	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const [mode, setMode] = useState<SessionMode>("teach");
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
+	// Picks are propositions of ONE project's graph: another project starts
+	// with none, and the main view below remounts on the project.
+	const { current: projectId } = useProject();
+	const shownProject = useRef(projectId);
+	useEffect(() => {
+		if (shownProject.current === projectId) return;
+		shownProject.current = projectId;
+		setPracticeProps([]);
+		setChainSelectOpen(false);
+	}, [projectId]);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
 	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
 
@@ -121,7 +156,8 @@ export function Home({
 	};
 	const begin = async () => {
 		const t = topicRef.current.trim();
-		if (!t || startingRef.current) return;
+		const images = topicImages.read();
+		if ((!t && images.length === 0) || startingRef.current) return;
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -155,9 +191,12 @@ export function Home({
 			// chains among them); the prompt stays the learner's own words.
 			const target = await starterRef.current.start({
 				title: t,
-				...(mode === "practice" ? { kind: "practice" } : {}),
-				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
-			}, fetch, JSON.stringify(catalog?.slots.strong));
+				projectId,
+				...(mode === "teach" ? {} : { kind: mode }),
+				// An intake is about the learner, not a set of propositions:
+				// a pick left over from another mode does not ride it.
+				...(mode !== "intake" && practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+			}, fetch, JSON.stringify(catalog?.slots.strong), images);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
@@ -190,6 +229,7 @@ export function Home({
 			<main className="absolute inset-0">
 				{rendering ? (
 					<GraphView
+						key={projectId}
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
@@ -198,6 +238,7 @@ export function Home({
 					/>
 				) : (
 					<MinimalHome
+						key={projectId}
 						chainSelectOpen={chainSelectOpen}
 						practiceSelection={pickedIds}
 						onPracticeSelectionChange={setPracticeProps}
@@ -220,6 +261,15 @@ export function Home({
 					    send consumes it). Practice mode with nothing picked
 					    shows the pick HINT so the affordance is discoverable;
 					    teaching mode with nothing picked renders nothing. */}
+					{invite && configured && !zeroKeys && mode !== "intake" && (
+						<MemoryInvite
+							onStart={() => {
+								setMode("intake");
+								topicInputRef.current?.focus();
+							}}
+							onDismiss={() => void dismissInvite()}
+						/>
+					)}
 					<ComposerActions
 						picker={(practiceProps.length > 0 || mode === "practice") && (
 							<NodePickerControl
@@ -246,14 +296,17 @@ export function Home({
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 					<form
 						data-attachment-composer=""
-						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
+						className="rounded-2xl border bg-card p-1.5 shadow-lg"
 					onSubmit={(e) => {
 						e.preventDefault();
 						void start();
 					}}
 				>
+					<DraftImageStrip images={topicImages.images} onRemove={topicImages.remove} className="px-1 pt-0.5 pb-1.5" />
+					<div className="flex items-end gap-1.5">
 					<PathInput
 						ref={topicInputRef}
+						onPasteImages={topicImages.add}
 						value={topic}
 						onValueChange={(value) => {
 							topicRef.current = value;
@@ -277,7 +330,7 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={SESSION_MODE_PLACEHOLDER[mode]}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
@@ -287,11 +340,12 @@ export function Home({
 					<button
 						type="submit"
 						aria-label="Start session"
-						disabled={(!topic.trim() && !dictation.active) || busy}
+						disabled={(!topic.trim() && !dictation.active && topicImages.images.length === 0) || busy}
 						className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground transition-colors hover:opacity-90 disabled:opacity-40"
 					>
 						<CornerDownLeftIcon className="size-5" />
 					</button>
+					</div>
 					</form>
 					{/* Same as the chat view's under-composer stats bar (owner) — no
 					    session yet, so the LEFT side renders nothing (wave 7 sweep)
@@ -302,7 +356,7 @@ export function Home({
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{(["teach", "practice"] as const).map((m) => (
+								{SESSION_MODES.map((m) => (
 									<button
 										key={m}
 										type="button"
@@ -316,7 +370,8 @@ export function Home({
 										}
 									>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : "Practice"}
+										{m === "intake" ? <BookUserIcon aria-hidden="true" className="size-3" /> : null}
+										{SESSION_MODE_LABEL[m]}
 									</button>
 								))}
 							</div>

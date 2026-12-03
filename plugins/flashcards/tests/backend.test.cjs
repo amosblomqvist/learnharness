@@ -79,7 +79,7 @@ function workerService() {
 function harness(t, initialGraph = graph('p1')) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'flashcards-test-'));
   const workers = workerService();
-  const h = { graph: initialGraph, workers, directory, catalogReads: 0, catalog: {
+  const h = { graph: initialGraph, project: 'default', workers, directory, catalogReads: 0, graphReads: [], emitted: [], listeners: new Set(), catalog: {
     slots: { cheap: { model: { provider: 'mock', id: 'cheap' }, thinkingLevel: 'off' } },
     models: [{ provider: 'mock', id: 'cheap', name: 'Mock cheap', supportedLevels: ['off', 'low'], contextWindow: 100000, maxTokens: 8192 }],
   } };
@@ -88,9 +88,14 @@ function harness(t, initialGraph = graph('p1')) {
   h.activate = () => {
     h.dispose(); handlers = new Map(); controller = new AbortController();
     activate({ dataDirectory: directory, signal: controller.signal,
-      workers: workers.service, learning: { graph: () => structuredClone(h.graph) },
+      workers: workers.service, learning: { currentProjectId: () => h.project, graph: projectId => {
+        h.graphReads.push(projectId);
+        if (h.graphs && Object.hasOwn(h.graphs, projectId)) return structuredClone(h.graphs[projectId]);
+        if (projectId === h.project) return structuredClone(h.graph);
+        throw new Error('Unknown project');
+      } },
       inference: { catalog: async () => { h.catalogReads++; return h.resolveCatalog ? h.resolveCatalog() : structuredClone(h.catalog); } },
-      events: { emit() {} }, handle: (name, handler) => handlers.set(name, handler),
+      events: { emit: topic => h.emitted.push(topic), on: listener => { h.listeners.add(listener); return () => h.listeners.delete(listener); } }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => { assert.equal(typeof fn, 'function'); cleanups.push(fn); },
     });
   };
@@ -1212,4 +1217,240 @@ test('settings validate atomically and model resolution fails explicitly without
   await assert.rejects(h.call('preflight', { propositionIds: ['p1'] }), /Configure the cheap model slot/);
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
+});
+
+// ---- Flashcards are per project ----------------------------------------------------------
+const projectsHarness = t => { const h = harness(t, graph('d1')); h.graphs = { default: graph('d1'), physics: graph('ph1') }; return h; };
+const shownIds = h => h.state().propositions.map(p => p.id).sort();
+const strip = value => { if (Array.isArray(value)) value.forEach(strip); else if (value && typeof value === 'object') { delete value.projectId; Object.values(value).forEach(strip); } return value; };
+
+test('the library lists only the current project, and switching the project switches the decks', async t => {
+  const h = projectsHarness(t);
+  await h.generate(cards('d1', 'Default question'));
+  assert.equal(h.disk().propositions.d1.projectId, 'default', 'a generated card records the project it was made in');
+  assert.equal(h.disk().decks[0].projectId, 'default');
+  assert.equal(h.disk().batches[0].projectId, 'default');
+  h.project = 'physics';
+  assert.deepEqual(h.state().propositions, [], 'another project\'s cards are neither listed nor archived');
+  assert.deepEqual(h.state().decks, []);
+  assert.equal(h.state().batch, null, 'nor its generation batch');
+  await h.generate(cards('ph1', 'Physics question'));
+  const physics = h.state();
+  assert.deepEqual(physics.propositions.map(p => [p.id, p.archived]), [['ph1', false]]);
+  assert.equal(physics.decks.length, 1);
+  assert.equal(h.disk().propositions.ph1.projectId, 'physics');
+  assert.equal(h.disk().decks[1].projectId, 'physics');
+  assert.notEqual(physics.decks[0].id, h.disk().decks[0].id, 'each project gets its own deck for a source');
+  h.project = 'default';
+  assert.deepEqual(h.state().propositions.map(p => [p.id, p.archived]), [['d1', false]], 'back in the first project its card is live, not archived');
+  assert.equal(h.state().decks.length, 1);
+});
+
+test('records written before projects existed belong to the default project', async t => {
+  const h = projectsHarness(t);
+  await h.generate(cards('d1', 'Old question'));
+  await h.grade({});
+  fs.writeFileSync(path.join(h.directory, 'flashcards.json'), JSON.stringify(strip(h.disk())));
+  h.activate();
+  assert.deepEqual(shownIds(h), ['d1']);
+  assert.equal(h.state().decks.length, 1);
+  assert.ok(h.state().batch);
+  assert.equal(h.state().statistics.activity.at(-1).count, 1, 'old reviews count for the default project');
+  h.project = 'physics';
+  assert.deepEqual(h.state().propositions, []);
+  assert.equal(h.state().batch, null);
+  assert.equal(h.state().statistics.activity.at(-1).count, 0);
+  assert.equal((await h.call('next-review', {})).ticket, null);
+});
+
+test('generation stamps the project the knowledge picker showed and reads that project\'s graph', async t => {
+  const h = projectsHarness(t);
+  await h.call('set-project', { projectId: 'physics' });
+  const plan = await h.call('preflight', { propositionIds: ['ph1'] });
+  await h.call('start-generation', { preflightId: plan.id, requestId: 'physics-run' }); await flush();
+  await h.complete(h.workers.service.list()[0], result(cards('ph1', 'Physics question')));
+  assert.equal(h.disk().propositions.ph1.projectId, 'physics', 'stamped with the picker\'s project, not the current one');
+  assert.equal(h.disk().batches[0].projectId, 'physics');
+  assert.deepEqual(shownIds(h), [], 'the current project does not list it');
+  await assert.rejects(h.call('preflight', { propositionIds: ['d1'] }), /no longer in the graph/, 'a node of another project is not a valid target');
+  h.emitted.length = 0;
+  await assert.rejects(h.call('set-project', { projectId: 'missing' }), /Unknown project/);
+  assert.deepEqual(h.emitted, [], 'a refused project notifies nothing');
+  assert.ok((await h.call('preflight', { propositionIds: ['ph1'] })).chunkCount, 'a refused project leaves the picker\'s project in place');
+  await assert.rejects(h.call('set-project', { projectId: '  ' }), /Project must not be blank/);
+  await h.call('set-project', {});
+  const second = await h.call('preflight', { propositionIds: ['d1'] });
+  assert.ok(second.chunkCount, 'without a picker project the current project is used');
+  assert.equal(h.graphReads.at(-1), 'default');
+});
+
+test('a generation plan keeps the project it was made for', async t => {
+  const h = projectsHarness(t);
+  const plan = await h.call('preflight', { propositionIds: ['d1'] });
+  await h.call('set-project', { projectId: 'physics' });
+  await h.call('start-generation', { preflightId: plan.id, requestId: 'plan-project' }); await flush();
+  assert.equal(h.disk().batches[0].projectId, 'default');
+  const [task] = h.workers.service.list();
+  await h.complete(task, result(cards('d1', 'Question')));
+  assert.equal(h.disk().propositions.d1.projectId, 'default');
+});
+
+test('a file generation plan keeps its project when the app switches between preflight and start', async t => {
+  const h = projectsHarness(t);
+  const plan = await h.call('preflight-file', fileInput());
+  h.project = 'physics';
+  await h.call('start-generation', { preflightId: plan.id, requestId: 'file-plan-project' }); await flush();
+  const disk = h.disk(), [batch] = disk.batches;
+  assert.equal(batch.projectId, 'default');
+  assert.equal(disk.fileSources[batch.sourceId].projectId, 'default');
+  assert.equal(disk.decks.find(d => d.id === batch.deckId).projectId, 'default');
+});
+
+test('cancel-generation refuses a batch of another project', async t => {
+  const h = projectsHarness(t);
+  await h.start(['d1']);
+  const id = h.disk().batches[0].id;
+  h.project = 'physics';
+  await assert.rejects(h.call('cancel-generation', { batchId: id }), /Batch not found/);
+  h.project = 'default';
+  await h.call('cancel-generation', { batchId: id });
+});
+
+test('a result is saved into the project of its batch even after the app switched project', async t => {
+  const h = projectsHarness(t);
+  const tasks = await h.start(['d1']);
+  h.project = 'physics';
+  await h.complete(tasks[0], result(cards('d1', 'Late question')));
+  assert.equal(h.disk().propositions.d1.projectId, 'default');
+  assert.deepEqual(shownIds(h), []);
+  h.project = 'default';
+  assert.deepEqual(shownIds(h), ['d1']);
+});
+
+test('a card is live against its own project\'s graph', async t => {
+  const h = projectsHarness(t);
+  await h.generate(cards('d1', 'Default question'));
+  h.project = 'physics';
+  await h.generate(cards('ph1', 'Physics question'));
+  h.graphs.physics = graph();
+  assert.deepEqual(h.state().propositions.map(p => [p.id, p.archived]), [['ph1', true]], 'gone from its own project\'s graph: archived');
+  h.project = 'default';
+  assert.deepEqual(h.state().propositions.map(p => [p.id, p.archived]), [['d1', false]], 'the other project\'s graph does not touch it');
+  h.graphs.physics = graph('ph1'); h.graphs.default = graph();
+  assert.deepEqual(h.state().propositions.map(p => [p.id, p.archived]), [['d1', true]]);
+});
+
+test('review lists and validates per project', async t => {
+  const h = projectsHarness(t);
+  await h.generate(cards('d1', 'Default question'));
+  const { ticket } = await h.call('next-review', {});
+  assert.equal(ticket.propositionId, 'd1');
+  h.project = 'physics';
+  assert.equal((await h.call('next-review', {})).ticket, null, 'another project\'s card is not reviewable');
+  await assert.rejects(h.call('reveal-review', { ticketId: ticket.id }), /another project/);
+  await h.generate(cards('ph1', 'Physics question'));
+  assert.equal((await h.call('next-review', {})).ticket.propositionId, 'ph1');
+  await assert.rejects(h.call('next-review', { deckIds: [h.disk().decks[0].id] }), /Selected deck no longer exists/, 'a deck of another project is not a review scope');
+  h.project = 'default';
+  await h.call('reveal-review', { ticketId: ticket.id });
+  await h.call('rate-review', { ticketId: ticket.id, rating: 3, requestId: 'r1' });
+  assert.equal(h.disk().reviews[0].projectId, 'default', 'a review records its project');
+  h.graphs.default = graph();
+  assert.equal((await h.call('next-review', {})).ticket, null, 'a card gone from its own project\x27s graph is not reviewable');
+});
+
+test('statistics count only the current project', async t => {
+  const h = projectsHarness(t);
+  await h.generate(cards('d1', 'Default question'));
+  await h.grade({});
+  h.project = 'physics';
+  h.graphs.physics = graph('ph1', 'ph2');
+  await h.generate(cards('ph1', 'First'), cards('ph2', 'Second'));
+  const physics = h.state().statistics;
+  assert.deepEqual([physics.states.new, physics.activity.at(-1).count], [2, 0]);
+  h.project = 'default';
+  const first = h.state().statistics;
+  assert.deepEqual([Object.values(first.states).reduce((a, b) => a + b, 0), first.activity.at(-1).count], [1, 1]);
+});
+
+test('file decks and sources are per project, and the same file can be generated in each', async t => {
+  const h = projectsHarness(t);
+  const input = fileInput();
+  const one = await h.startFile(input);
+  assert.equal(h.disk().fileSources[one.batch.sourceId].projectId, 'default');
+  assert.equal(h.disk().decks[0].projectId, 'default');
+  h.project = 'physics';
+  assert.deepEqual(h.state().decks, []);
+  assert.equal(h.state().batch, null, 'the other project\'s batch is not shown, and does not block this project');
+  const second = await h.call('preflight-file', input);
+  assert.equal(second.kind, 'file', 'the same file is new in this project');
+  assert.equal(second.existingSourceId, undefined);
+  await h.call('start-generation', { preflightId: second.id, requestId: 'physics-file' }); await flush();
+  const sources = Object.values(h.disk().fileSources);
+  assert.deepEqual(sources.map(s => s.projectId).sort(), ['default', 'physics']);
+  assert.equal(h.state().decks.length, 1);
+  await assert.rejects(h.call('open-file-deck', { sourceId: one.batch.sourceId }), /File source not found/);
+  h.project = 'default';
+  const again = await h.call('preflight-file', input);
+  assert.equal(again.existingSourceId, one.batch.sourceId, 'the same file in the same project reopens its deck');
+});
+
+test('an active batch blocks only its own project', async t => {
+  const h = projectsHarness(t);
+  await h.start(['d1']);
+  await assert.rejects(h.call('preflight', { propositionIds: ['d1'] }), /already active/);
+  h.project = 'physics';
+  assert.ok((await h.call('preflight', { propositionIds: ['ph1'] })).chunkCount, 'another project can generate meanwhile');
+});
+
+test('library operations refuse another project\'s records', async t => {
+  const h = projectsHarness(t);
+  await h.generate(cards('d1', 'Default question'));
+  const defaultDeck = h.disk().decks[0].id, cueId = h.disk().propositions.d1.cues[0].id;
+  h.project = 'physics';
+  await h.generate(cards('ph1', 'Physics question'));
+  await h.call('create-deck', { name: 'Mine' });
+  assert.equal(h.disk().decks.at(-1).projectId, 'physics', 'a deck made here is stamped with the project');
+  const created = await h.call('create-card', { requestId: 'm1', deckId: h.disk().decks.at(-1).id, name: 'Manual', question: 'Q', answer: 'A' });
+  assert.equal(h.disk().propositions[created.propositionId].projectId, 'physics');
+  await assert.rejects(h.call('create-card', { requestId: 'm2', deckId: defaultDeck, name: 'X', question: 'Q', answer: 'A' }), /Deck not found/);
+  await assert.rejects(h.call('set-memberships', { propositionId: 'ph1', deckIds: [defaultDeck] }), /Deck not found/, 'a card is only filed in decks of its own project');
+  await assert.rejects(h.call('set-memberships', { propositionId: 'd1', deckIds: [h.disk().decks[1].id] }), /Proposition not found/);
+  await assert.rejects(h.call('save-deck', { id: defaultDeck, name: 'Renamed' }), /Deck not found/);
+  await assert.rejects(h.call('save-cue', { propositionId: 'd1', cueId, question: 'Q', answer: 'A', version: 1 }), /Proposition not found/);
+  await assert.rejects(h.call('delete-content', { requestId: 'd', propositionIds: ['d1'], deleteEmptyDecks: true, revision: h.disk().revision }), /Proposition not found/);
+  await assert.rejects(h.call('delete-content', { requestId: 'e', deckIds: [defaultDeck], deleteEmptyDecks: true, revision: h.disk().revision }), /Deck not found/);
+  assert.ok(h.disk().propositions.d1, 'nothing of the other project was touched');
+});
+
+test('deck reordering moves a deck past its own project\'s decks only', async t => {
+  const h = projectsHarness(t);
+  await h.call('create-deck', { name: 'A1' });
+  h.project = 'physics';
+  await h.call('create-deck', { name: 'B' });
+  h.project = 'default';
+  await h.call('create-deck', { name: 'A2' });
+  const order = () => h.state().decks.map(d => d.name);
+  assert.deepEqual(order(), ['A1', 'A2']);
+  await h.call('reorder', { kind: 'deck', id: h.state().decks[1].id, direction: -1 });
+  assert.deepEqual(order(), ['A2', 'A1'], 'one step up, though a deck of another project sits between them');
+});
+
+test('a project switch in the app resets the picker\'s project and tells the page, pinned or not', async t => {
+  const h = projectsHarness(t);
+  await h.call('set-project', { projectId: 'physics' });
+  h.emitted.length = 0;
+  for (const listener of h.listeners) listener({ type: 'chats-changed' });
+  assert.deepEqual(h.emitted, []);
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.deepEqual(h.emitted, ['project-reset'], 'any project event drops the picker\'s project');
+  assert.ok((await h.call('preflight', { propositionIds: ['d1'] })).chunkCount, 'generation is back on the current project');
+  h.emitted.length = 0;
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.deepEqual(h.emitted, [], 'a rename with nothing pinned changes nothing');
+  h.project = 'physics';
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.deepEqual(h.emitted, ['project-reset'], 'the current project changed: the page reloads its decks');
+  for (const listener of h.listeners) listener({ type: 'projects-changed' });
+  assert.deepEqual(h.emitted, ['project-reset'], 'once per switch');
 });

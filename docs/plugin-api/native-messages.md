@@ -101,6 +101,12 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     cliContextWindow?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
+    lhSeams?: number[];
+    lhRefusal?: {
+        category: string | null;
+        explanation: string | null;
+        recommendedModel: string | null;
+    };
 };
 ```
 
@@ -112,6 +118,11 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [cliContextWindow](#lhmessage-clicontextwindow)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
+- [lhSeams](#lhmessage-lhseams)
+- [lhRefusal](#lhmessage-lhrefusal)
+- [lhRefusal.category](#lhmessage-lhrefusalcategory)
+- [lhRefusal.explanation](#lhmessage-lhrefusalexplanation)
+- [lhRefusal.recommendedModel](#lhmessage-lhrefusalrecommendedmodel)
 
 ### LhMessage id
 
@@ -142,4 +153,46 @@ Exact binding for genuine plugin-question results (details stays public envelope
 
 ```ts
 lhQuestionOccurrence?: PluginQuestionOccurrence;
+```
+
+### LhMessage lhSeams
+
+Content indexes where a mid-output server-side model fallback hop's output begins, recorded by
+the patched Pi adapter (scripts/patch-pi.mjs). Display only: the transcript joins the prose
+across each seam; never sent to a provider.
+
+```ts
+lhSeams?: number[];
+```
+
+### LhMessage lhRefusal
+
+A classifier refusal's `stop_details` (category, explanation, recommended model; each null when
+the API sent none), recorded by the patched Pi adapter (scripts/patch-pi.mjs). Display only: the
+chat's error banner labels the failure with the category; never sent to a provider.
+
+```ts
+lhRefusal?: {
+    category: string | null;
+    explanation: string | null;
+    recommendedModel: string | null;
+};
+```
+
+### LhMessage lhRefusal.category
+
+```ts
+category: string | null;
+```
+
+### LhMessage lhRefusal.explanation
+
+```ts
+explanation: string | null;
+```
+
+### LhMessage lhRefusal.recommendedModel
+
+```ts
+recommendedModel: string | null;
 ```

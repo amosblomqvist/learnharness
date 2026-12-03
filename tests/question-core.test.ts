@@ -819,3 +819,16 @@ describe("the quiz role field (predict | check)", () => {
 		assert.equal(cleaned.type, "check", "role survives the display parse (the dock gates collapse + labels on it)");
 	});
 });
+
+describe("challenge and numeric authoring", () => {
+	it("normalizeQuizType accepts challenge, with the debris strip", () => {
+		assert.equal(normalizeQuizType("challenge"), "challenge");
+		assert.equal(normalizeQuizType('"challenge"'), "challenge");
+		assert.equal(normalizeQuizType("hard"), undefined);
+	});
+	it("a numeric explain needs its finalAnswer; other explains do not", () => {
+		assert.equal(explainInputProblems({ correctAnswer: "V = 5/3 V", format: "numeric" }).length, 1);
+		assert.equal(explainInputProblems({ correctAnswer: "V = 5/3 V", format: "numeric", finalAnswer: "1.67 V" }).length, 0);
+		assert.equal(explainInputProblems({ correctAnswer: "because" }).length, 0);
+	});
+});

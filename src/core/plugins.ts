@@ -71,17 +71,25 @@ export interface PluginGraphFileData {
 export interface PluginLearningData {
 	/** Learning-data root, not a credential directory or permission to write core files. */
 	readonly directory: string;
-	/** List saved session summaries with current busy/compacting flags; no model work. */
+	/** List saved session summaries with current busy/compacting flags; no model work.
+	 * Every project's sessions are listed; each item carries its projectId. */
 	listSessions(): ChatListItem[];
 	/** Read a complete saved native session, or null when absent. Invalid IDs throw.
 	 * Transcripts preserve learner answers/thinking not represented by the graph. */
 	getSession(id: string): ChatRecord | null;
-	/** Read the current graph projection and raw records, without a second query
-	 * language. This is not a complete learner-response transcript. */
-	graph(): GraphSnapshot;
-	/** Read graph ledger/metadata JSON using the host's current file interpretation.
-	 * Host validation/version guards apply; unknown file names throw. */
-	readGraphFile<K extends keyof PluginGraphFileData>(name: K): PluginGraphFileData[K];
+	/** The id of the project the app currently shows, read fresh on every call.
+	 * A plugin that keeps data per project stamps and filters with it; the
+	 * "projects-changed" event says when it may have changed. */
+	currentProjectId(): string;
+	/** Read one project's graph projection and raw records, without a second query
+	 * language. projectId defaults to the project the app currently shows; an
+	 * unknown project throws. This is not a complete learner-response transcript. */
+	graph(projectId?: string): GraphSnapshot;
+	/** Read one project's graph ledger/metadata JSON using the host's current file
+	 * interpretation. projectId defaults to the current project; an unknown project
+	 * throws. Render settings are shared by every project. Host validation/version
+	 * guards apply; unknown file names throw. */
+	readGraphFile<K extends keyof PluginGraphFileData>(name: K, projectId?: string): PluginGraphFileData[K];
 }
 /** Host owns credentials and transport; plugins configure generation only. */
 export type PluginInferenceOptions = Pick<SimpleStreamOptions,

@@ -1,0 +1,226 @@
+/*
+ * THE CLAUDE INTERFACE STYLE (Settings → Appearance → Interface style).
+ *
+ * Every rule here is scoped under html.lh-style-claude, which app/layout.tsx
+ * server-renders from appearance.uiStyle and the appearance provider toggles
+ * live. Classic (no class) is untouched. Colors stay the theme's: this layer
+ * only changes type, letter case, shapes and shadows.
+ *
+ * Unlayered CSS: it beats Tailwind's utility layer without !important.
+ */
+
+html.lh-style-claude {
+	/* Inter (bundled, app/layout.tsx) with Chinese in Noto Sans SC, then the
+	   platform's own CJK sans. */
+	--lh-claude-sans: var(--font-inter), "Noto Sans SC", "Microsoft YaHei", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
+	/* Page titles: CMU Serif for Latin, Noto Serif SC for Chinese (instead of
+	   the SimSun fallback). */
+	--lh-claude-serif: "lh-cmu", "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
+	/* Reading text is Inter in this style (the Reading font row grays out);
+	   the provider skips its inline --font-prose/--font-title here. */
+	--font-prose: var(--lh-claude-sans);
+	--font-title: var(--lh-claude-serif);
+	--lh-claude-edge: color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+html.lh-style-claude.light {
+	--lh-claude-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 20px rgb(0 0 0 / 0.05);
+	--lh-claude-shadow-lg: 0 2px 4px rgb(0 0 0 / 0.04), 0 12px 32px rgb(0 0 0 / 0.08);
+	--lh-claude-on-accent: #ffffff;
+}
+
+html.lh-style-claude.dark {
+	--lh-claude-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 20px rgb(0 0 0 / 0.25);
+	--lh-claude-shadow-lg: 0 2px 4px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.4);
+	/* Dark themes carry light accents: dark ink reads on them. */
+	--lh-claude-on-accent: var(--background);
+}
+
+/* ── Type ─────────────────────────────────────────────────────────────── */
+
+/* Chrome was JetBrains Mono (font-ui inlines its stack, so the utility is
+   overridden here). Code keeps font-mono. */
+html.lh-style-claude body,
+html.lh-style-claude .font-ui {
+	font-family: var(--lh-claude-sans);
+}
+
+/* Claude's sizes: the chrome ladder's three small rungs one notch up
+   (11 / 12.5 / 14 → 12 / 13.5 / 15). @theme inline bakes the ladder's
+   literals into the utilities, so the utilities themselves are overridden.
+   Reading text (--lh-prose-size, 16px) is unchanged. */
+html.lh-style-claude .text-xs {
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+html.lh-style-claude .text-sm {
+	font-size: 13.5px;
+	line-height: 1.4;
+}
+
+html.lh-style-claude .text-base {
+	font-size: 15px;
+	line-height: 1.45;
+}
+
+/* Claude's contrast: secondary text sits closer to the main text. The theme
+   writes --muted-foreground inline on <html>, which a stylesheet cannot
+   override there, so <html> keeps the theme's value under another name and
+   <body> (everything rendered, portals included) redefines the token as a
+   30% step toward the main text. */
+html.lh-style-claude {
+	--lh-muted-raw: var(--muted-foreground);
+}
+
+html.lh-style-claude body {
+	--muted-foreground: color-mix(in oklab, var(--lh-muted-raw) 70%, var(--foreground) 30%);
+}
+
+/* CMU only ships 700; Noto Serif SC at 700 instead of its Black cut. */
+html.lh-style-claude .font-title {
+	font-weight: 700;
+}
+
+/* Sentence case: labels are written that way in source and were uppercased
+   and tracked out by utilities. */
+html.lh-style-claude .uppercase {
+	text-transform: none;
+}
+
+html.lh-style-claude :is(.tracking-wide, .tracking-wider, .tracking-widest) {
+	letter-spacing: normal;
+}
+
+/* ── Sidebar ──────────────────────────────────────────────────────────── */
+
+/* The active / hovered / keyboard-selected session: a rounded block inset
+   from the edges instead of a full-width bar. The block is a pseudo-element
+   so the row's geometry (folder rails, indents) stays as it is. */
+html.lh-style-claude button[data-session-id] {
+	background-color: transparent;
+	isolation: isolate;
+}
+
+html.lh-style-claude button[data-session-id]::before {
+	content: "";
+	position: absolute;
+	inset: 1px 0.5rem;
+	z-index: -1;
+	border-radius: 0.5rem;
+	pointer-events: none;
+	transition: background-color 150ms ease-out;
+}
+
+html.lh-style-claude button[data-session-id]:is(:hover, .bg-accent)::before {
+	background-color: var(--accent);
+}
+
+html.lh-style-claude button[data-session-id].bg-accent\/60:not(:hover)::before {
+	background-color: color-mix(in oklab, var(--accent) 60%, transparent);
+}
+
+/* ── Cards and shadows ────────────────────────────────────────────────── */
+
+/* The dock shell (composer / question / practice card). */
+html.lh-style-claude [data-attachment-composer] {
+	border-radius: 1.25rem;
+	border-color: var(--lh-claude-edge);
+	box-shadow: var(--lh-claude-shadow);
+}
+
+/* Floating surfaces: menus, popovers, dialogs. */
+html.lh-style-claude .bg-card.shadow-xl {
+	border-radius: 1rem;
+	border-color: var(--lh-claude-edge);
+	box-shadow: var(--lh-claude-shadow-lg);
+}
+
+/* ── Main actions in the theme accent ─────────────────────────────────── */
+
+html.lh-style-claude [data-lh-primary] {
+	background-color: var(--lh-accent);
+	color: var(--lh-claude-on-accent);
+	border-radius: 0.625rem;
+}
+
+/* The composer's send button sits concentric with the 20px shell (−6px). */
+html.lh-style-claude [data-lh-primary][aria-label="Send"] {
+	border-radius: 0.875rem;
+}
+
+html.lh-style-claude [data-lh-primary]:hover:not(:disabled) {
+	background-color: color-mix(in oklab, var(--lh-accent) 88%, black);
+	opacity: 1;
+}
+
+html.lh-style-claude [data-lh-primary]:disabled {
+	opacity: 0.4;
+}
+
+/* ── The row under the dock ───────────────────────────────────────────── */
+
+/* Model and effort: plain text + ▾, no pill. */
+html.lh-style-claude [data-testid="stats-bar"] [data-lh-pill] {
+	border-color: transparent;
+	background-color: transparent;
+	box-shadow: none;
+	backdrop-filter: none;
+	border-radius: 0.5rem;
+}
+
+html.lh-style-claude [data-testid="stats-bar"] [data-lh-pill]:hover {
+	background-color: var(--accent);
+}
+
+/* The microphone sits right after token · cost (far left when there is
+   none) instead of centered in the row; the model control stays right. */
+html.lh-style-claude [data-lh-dictation-slot] {
+	justify-content: flex-start;
+}
+
+/* Dictate: a small microphone. An error keeps its text. */
+html.lh-style-claude [data-testid="dictation-toggle"] {
+	border-color: transparent;
+	background-color: transparent;
+	box-shadow: none;
+	backdrop-filter: none;
+	color: var(--muted-foreground);
+}
+
+html.lh-style-claude [data-testid="dictation-toggle"]:not([aria-label^="Dictation failed"]) {
+	width: 1.75rem;
+}
+
+html.lh-style-claude [data-testid="dictation-toggle"]:not([aria-label^="Dictation failed"]) > span {
+	display: none;
+}
+
+html.lh-style-claude [data-testid="dictation-toggle"]:hover:not(:disabled) {
+	background-color: var(--accent);
+	color: var(--foreground);
+}
+
+/* ── Top bar: Plan / phase / plugin actions as one ghost-button family ── */
+
+html.lh-style-claude [data-testid="plan-chip"] {
+	height: 2.25rem;
+	padding-inline: 0.5rem;
+	border-color: transparent;
+	border-radius: 0.375rem;
+	font-weight: 500;
+}
+
+html.lh-style-claude [data-testid="plan-chip"]:hover {
+	background-color: var(--accent);
+	color: var(--foreground);
+}
+
+html.lh-style-claude header [data-testid="phase-chip"] {
+	padding-inline: 0.5rem;
+	font-weight: 500;
+}
+
+html.lh-style-claude [data-testid="plugin-top-bar-actions"] > button {
+	font-weight: 500;
+}

@@ -423,6 +423,22 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 		off();
 	});
 
+	it("a run registers before its first await (the coverage route's `registered` and the surfaces' refusal line rest on it)", async () => {
+		const { chatId } = fixtureChat();
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			graphStore: memoryLedgers(),
+			extractor: submitModel("submit_findings", FINDINGS),
+			auditor: submitModel("submit_review", { links: [] } satisfies AuditVerdicts),
+		});
+		const run = pipeline.runExtraction(chatId);
+		assert.ok(
+			extractionStatuses().some((r) => r.kind === "chat" && r.chatId === chatId),
+			"registered synchronously, before runExtraction returns its promise",
+		);
+		await run;
+	});
+
 	it("stringified-payload heal (owner, 2026-09-28): propositions arriving as ONE JSON string still validate and merge", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
@@ -1044,13 +1060,15 @@ describe("the extraction pipeline (extractor → auditor → merger)", () => {
 			"the run is registered at start",
 		);
 		const g = globalThis as { __lhExtractionRuns?: { running: Map<string, unknown> } };
-		assert.ok(g.__lhExtractionRuns?.running.has(chatId), "the registry lives on globalThis — no module-instance split can hide runs");
+		// Registry keys carry the project (the default one here): the same
+		// source can run in two projects.
+		assert.ok(g.__lhExtractionRuns?.running.has(`default/${chatId}`), "the registry lives on globalThis — no module-instance split can hide runs");
 		assert.deepEqual(await observer.runExtraction(chatId), { nodes: 0, chains: 0 }, "single-flight spans pipeline instances");
 
 		release();
 		assert.deepEqual(await first, { nodes: 0, chains: 0 }, "isolated job failure — the run resolves zeros");
 		assert.ok(!extractionStatuses().some((run) => run.chatId === chatId), "the registry entry clears when the run ends (however it ends)");
-		assert.ok(!g.__lhExtractionRuns?.running.has(chatId), "nothing leaks into the global registry");
+		assert.ok(!g.__lhExtractionRuns?.running.has(`default/${chatId}`), "nothing leaks into the global registry");
 	});
 
 	it("throws for unknown chats", async () => {

@@ -28,21 +28,76 @@ import {
 	newThinkingMessage,
 	newUserMessage,
 	projectView,
+	questionAsideAppends,
+	questionFingerprint,
+	remapDraftByValue,
+	withoutLiveQuestionPlaceholders,
+	type AsideFormStash,
 	type ChatInput,
 	type LhMarkerMessage,
 	type LhMessage,
 	type LhViewMessage,
 	type LiveExecution,
 	type QuestionAnswerData,
+	type GradeOutcome,
+	type QuestionAssistEntry,
 	type QuestionDraft,
 	type TurnUsage,
 	type SessionPricing,
 } from "../src/core";
 
 import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } from "../src/core/index.ts";
+import { draftImage, imagesOf, type DraftImage } from "./pasted-images.ts";
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
+
+/** What he had on a question when he paused it, plus whether he had opened it. */
+interface AsideStash { fingerprint: string; form: AsideFormStash; readingThinking?: string; opened: boolean }
+
+/** Pausing the open question to ask the teacher (SessionModel.askAboutQuestion). */
+export interface QuestionAsideRequest {
+	/** The pending question's render-scoped key and its call id. */
+	key: string;
+	toolCallId: string;
+	text: string;
+	/** The ask box's pasted images, sent with the message (text may then be empty). */
+	images?: readonly DraftImage[];
+	/** Whether he had opened the question (false: still behind its reveal). */
+	opened: boolean;
+	/** His unsubmitted reasoning or draft answer. */
+	working?: string;
+	/** His notes while reading the teaching. */
+	readingThinking?: string;
+	/** The card's selections and fields, by option value, for an identical re-pose. */
+	form?: AsideFormStash;
+	/** What the ask box holds, given back if the pause is refused (default:
+	 *  `text`; differs when the words came from the selection Ask instead). */
+	boxText?: string;
+}
+
+/** One hint request (SessionModel.requestQuestionHint). */
+export interface QuestionHintRequest {
+	requestId: string;
+	toolCallId: string;
+	working?: string;
+	request?: string;
+	focus?: { text: string; part: "question" | "context" | "option" };
+}
+export type QuestionHintResult =
+	| { ok: true; entry: QuestionAssistEntry }
+	| { ok: false; status: number; error: string; code?: "question-not-pending" | "assist-busy" | string };
+
+/** One check of a submitted answer (SessionModel.requestQuestionGrade). */
+export interface QuestionGradeRequest {
+	requestId: string;
+	toolCallId: string;
+	answer: { values?: string[]; dontKnow?: true; text?: string; confidence?: number };
+	thinking?: string;
+}
+export type QuestionGradeResult =
+	| { ok: true; outcome: GradeOutcome }
+	| { ok: false; status: number; error: string; code?: string };
 
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
@@ -69,7 +124,11 @@ export interface SessionRecordReadOptions {
 	/** Preserve reattach's existing non-OK-record replay fallback. */
 	tolerateHttpFailure?: boolean;
 }
-export interface PluginQuestionDraft { answer: PluginQuestionAnswerState; thinking: string; readingThinking: string }
+export interface PluginQuestionDraft {
+	answer: PluginQuestionAnswerState; thinking: string; readingThinking: string;
+	/** Images pasted into the host's thinking field (absent: none). */
+	thinkingImages?: readonly DraftImage[];
+}
 export type SessionStatus = "ready" | "submitted" | "streaming" | "error";
 
 /** How often to poll turnInFlight while a racing turn runs (409 retry). */
@@ -223,11 +282,17 @@ export interface SessionState {
 	/** Completed conversation usage; null after compaction or before first usage. */
 	contextTokens: number | null;
 	status: SessionStatus;
+	/** The native assistant message this view's live consume is streaming right
+	 *  now (between its message_start and message_end; a reattach replay sets
+	 *  it the same way), else null. Markdown treats only its text as unfinished. */
+	streamingMessageId: string | null;
 	/** Local submission with optional grading/processing, awaiting its POST response. */
 	evaluating: boolean;
 	reconciliation: "ready" | "syncing" | "failed";
 	pluginQuestionAvailability?: PluginQuestionAvailability;
-	error: { message: string } | null;
+	/** `refusalLabel`: set when the failure is a classifier refusal — its category, or "refusal" when the
+	 *  API named none (the message's lhRefusal, scripts/patch-pi.mjs). */
+	error: { message: string; refusalLabel?: string } | null;
 	/** Steers sent but not yet drained (composer steering, 2026-10-03):
 	 *  the queued indicator's truth. An entry dies when its id lands in
 	 *  the messages (the drain's verbatim events upsert the real card) —
@@ -258,6 +323,8 @@ export interface SessionModelOptions extends SessionModelDeps {
 	initialMessages: LhMessage[];
 	/** Retained, memory-only server failure when reopening a session. */
 	initialError?: string;
+	/** The session offers the ask box on an open question (default true; intake and practice do not). */
+	asksDuringQuestion?: boolean;
 	/** Fires on every state change (the hook re-renders). */
 	onChange?: () => void;
 	/** The reattach settled terminal (turn-settled): no turn running, the
@@ -267,6 +334,7 @@ export interface SessionModelOptions extends SessionModelDeps {
 
 export class SessionModel {
 	readonly chatId: string;
+	private readonly asksDuringQuestion: boolean;
 	/** Injectable fetch (tests); defaults to the global. */
 	fetch: typeof globalThis.fetch;
 	/** Steers sent but not yet drained (the queued indicator's truth). */
@@ -283,6 +351,11 @@ export class SessionModel {
 	private base: LhMessage[];
 	private tail: LhMessage[] = [];
 	private questionDrafts = new Map<string, QuestionDraft>();
+	/** What he had on a question when he paused it to ask the teacher, kept
+	 *  (memory only, one slot) so an identical re-pose gets it back. */
+	private asideStash: AsideStash | null = null;
+	/** The re-pose that already took the stash, so repeated renders agree. */
+	private asideAdopted: { key: string; opened: boolean } | null = null;
 	private pluginQuestionDrafts = new Map<string, PluginQuestionDraft>();
 	private pluginProblemDrafts = new Map<string, PluginProblemDraft>();
 	private pluginProblemAvailability?: PluginProblemAvailability;
@@ -335,6 +408,7 @@ export class SessionModel {
 
 	constructor(opts: SessionModelOptions) {
 		this.chatId = opts.chatId;
+		this.asksDuringQuestion = opts.asksDuringQuestion !== false;
 		this.base = copyImmutableData(opts.initialMessages);
 		this.tail = copyImmutableData(this.tail);
 		if (pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) { this.reconciliationValue = "syncing"; this.readyRef = false; }
@@ -378,7 +452,10 @@ export class SessionModel {
 		const providerError =
 			latest !== undefined &&
 			!this.incompleteUsageIds.has(latest.id) && (!live || latest.id === this.liveFailureId)
-				? { message: latest.errorMessage ?? "An error occurred." }
+				? {
+					message: latest.errorMessage ?? "An error occurred.",
+					...(latest.lhRefusal ? { refusalLabel: latest.lhRefusal.category ?? "refusal" } : {}),
+				}
 				: null;
 		return {
 			messages: projectView(messages, live),
@@ -387,6 +464,7 @@ export class SessionModel {
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
 			contextTokens: measuredContextTokens(messages, this.incompleteUsageIds),
 			status: this.statusValue,
+			streamingMessageId: live ? this.streamingMessageId : null,
 			evaluating: this.statusValue === "submitted" && this.evaluationOwner !== null && this.evaluationOwner === this.consumeAbort,
 			reconciliation: this.reconciliationValue,
 			pluginQuestionAvailability: this.pluginQuestionAvailability,
@@ -860,6 +938,7 @@ export class SessionModel {
 			this.mutate(() => {
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
+				this.streamingMessageId = null; // the consume is over: its partial is no longer streaming
 			});
 			this.setError(!allowRecovery && err instanceof StreamReadError ? STREAM_DROPPED : (err as Error).message);
 			this.setStatus("error");
@@ -890,18 +969,23 @@ export class SessionModel {
 				this.pluginProblemAvailability?.problemId !== active.problemId || this.pluginProblemAvailability.status !== "available") return refused();
 		}
 		if (input.type === "thinking" && activeProblemOf(this.base)?.pluginProblem) return refused();
-		const subject = input.type === "answer" ? pendingQuestionOf(this.nativeHistory()) : null;
+		const targetsQuestion = input.type === "answer" || input.type === "question-aside";
+		const subject = targetsQuestion ? pendingQuestionOf(this.nativeHistory()) : null;
 		// A render-scoped answer must not move to another occurrence sharing
 		// its id. This identity is local only; the server's wire is unchanged.
-		if (input.type === "answer" && questionKey !== undefined &&
+		if (targetsQuestion && questionKey !== undefined &&
 			(subject?.key !== questionKey || subject.toolCallId !== input.toolCallId)) return refused();
-		const expectedKey = questionKey ?? (input.type === "answer" && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
-		const imageBearing = input.type === "text" || input.type === "thinking" ? !!input.images?.length
+		if (input.type === "question-aside" && subject?.toolCallId !== input.toolCallId) return refused();
+		const expectedKey = questionKey ?? (targetsQuestion && subject?.toolCallId === input.toolCallId ? subject.key : undefined);
+		// The stash belongs to the aside that made it; any other input retires it.
+		if (input.type !== "question-aside" && input.type !== "continue" && input.type !== "retry") this.asideStash = null;
+		const imageBearing = input.type === "text" || input.type === "thinking" || input.type === "question-aside" ? !!input.images?.length
 			: input.type === "answer" ? Object.values(input.answer.images ?? {}).some(images => images?.length)
 				: (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && Object.values(input.images ?? {}).some(images => images?.length);
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
 		this.releaseImagePost(this.imagePostOwner);
 		this.consumeAbort?.abort();
+		this.streamingMessageId = null; // an earlier consume's partial is not this turn's
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
@@ -909,7 +993,7 @@ export class SessionModel {
 			(input.type === "plugin-problem-submission" && activeProblemOf(this.base)?.pluginProblem?.requiresProcessing) ? controller : null;
 		this.setError(null);
 		this.setStatus("submitted");
-		if (recovering && input.type === "answer") {
+		if (recovering && targetsQuestion) {
 			try {
 				const record = await this.readRecord({ signal: controller.signal, allowInFlight: true, isCurrent: () => this.consumeAbort === controller });
 				if (this.consumeAbort !== controller || !record) return refused();
@@ -955,6 +1039,17 @@ export class SessionModel {
 			const result = { ...newAnswerResult(input.toolCallId, tool, input.answer), id: localId() };
 			optimistic.push(result);
 			this.unconfirmedAnswers.set(result.id, expectedKey ?? input.toolCallId);
+		} else if (input.type === "question-aside") {
+			// The same builder the server runs: the paused results and his
+			// message, so the dock resolves the instant the button fires.
+			let appends: LhMessage[] = [];
+			try { appends = questionAsideAppends({ messages: withoutLiveQuestionPlaceholders(this.nativeHistory()), questionAssists: this.assistEntries }, input); }
+			catch (err) { this.setError((err as Error).message); this.setStatus("ready"); return refused(); }
+			for (const message of appends) {
+				const local = { ...message, id: localId() };
+				optimistic.push(local);
+				this.unconfirmedAnswers.set(local.id, expectedKey ?? input.toolCallId);
+			}
 		}
 		if (optimistic.length > 0) this.mutate(() => {
 			this.tail = [...this.tail, ...optimistic];
@@ -993,7 +1088,7 @@ export class SessionModel {
 				// flow parses them. Retry's 400s are ordinary user-facing
 				// guidance, so show their error text without JSON syntax.
 				let message = (await res.text()) || `The send failed (${res.status}).`;
-				if ((input.type === "retry" || input.type === "retry-question") && res.status === 400) {
+				if ((input.type === "retry" || input.type === "retry-question" || input.type === "question-aside") && res.status === 400) {
 					try {
 						const refusal = JSON.parse(message) as { error?: unknown } | null;
 						if (typeof refusal?.error === "string" && refusal.error.length > 0) message = refusal.error;
@@ -1039,13 +1134,16 @@ export class SessionModel {
 			// existing setup recovery. A newer send/reattach ALWAYS owns errors
 			// and status instead, even if that request has since been stopped.
 			// Ordinary text and answer teardown behavior stays unchanged.
-			if (input.type === "answer") {
+			if (input.type === "answer" || (input.type === "question-aside" && !accepted)) {
 				const ids = new Set(optimistic.map(m => m.id));
 				this.mutate(() => {
 					this.tail = this.tail.filter(m => !ids.has(m.id));
 					for (const id of ids) this.unconfirmedAnswers.delete(id);
 				});
 			}
+			// A refused pause leaves the question as it was: nothing to give back.
+			// Once accepted the server holds the pause: reattach reconciles it.
+			if (!accepted && input.type === "question-aside") this.asideStash = null;
 			this.setError((err as Error).message);
 			this.setStatus("error");
 			if (imageBearing && !accepted && this.latestRequest === controller) {
@@ -1094,6 +1192,19 @@ export class SessionModel {
 			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
 			if (res.status === 409) {
 				dropSteer();
+				// The turn settled with a question open: plain text would be
+				// refused. His words move into that question's ask box instead.
+				const open = pendingQuestionOf(this.nativeHistory());
+				if (this.asksDuringQuestion && open) {
+					const draft = this.questionDrafts.get(open.key);
+					const held = draft?.ask?.trim();
+					this.saveQuestionDraft(open.key, {
+						ask: held && t ? `${held}\n\n${t}` : held || t,
+						...(images?.length ? { askImages: [...(draft?.askImages ?? []), ...images.map((image) => draftImage({ ...image }))] } : {}),
+					});
+					onAccepted?.(); settleDelivery(); this.onChange?.();
+					return true;
+				}
 				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery); // reuse the prepared payload
 			}
 			dropSteer();
@@ -1177,6 +1288,114 @@ export class SessionModel {
 		this.streamingMessageId = null;
 		this.executions = new Map();
 		this.setStatus("ready");
+	}
+
+	/** The saved question-helper calls, as the view last read them. They fill
+	 *  the hints of an optimistic pause; the server stamps the real ones. */
+	private assistEntries: QuestionAssistEntry[] = [];
+	setQuestionAssists(entries: readonly QuestionAssistEntry[]): void { this.assistEntries = [...entries]; }
+
+	/**
+	 * PAUSE the open builtin question to ask the teacher (the aside). The
+	 * paused results and his message appear at once and the dock resolves;
+	 * the server runs one teacher turn. What he had on the card is kept (the
+	 * stash) for an identical re-pose, and is also saved as the question's
+	 * draft so a refused pause gives it all back, box text included.
+	 * Resolves like send(): true once the POST was acknowledged (after the
+	 * turn's stream ends); false when refused, with the error showing.
+	 */
+	async askAboutQuestion(req: QuestionAsideRequest, onAccepted?: () => void): Promise<boolean> {
+		const text = req.text.trim();
+		const images = req.images ?? [];
+		const subject = pendingQuestionOf(this.nativeHistory());
+		if ((!text && images.length === 0) || !subject || subject.key !== req.key || subject.toolCallId !== req.toolCallId) return false;
+		const form: AsideFormStash = req.form ?? { values: [], dontKnow: false, otherSelected: false, other: "", text: "", thinking: "" };
+		this.saveQuestionDraft(req.key, {
+			ask: req.boxText ?? req.text,
+			...(req.readingThinking ? { readingThinking: req.readingThinking } : {}),
+			...(req.form ? { form: remapDraftByValue(form, subject.tool, subject.input, subject.toolCallId) } : {}),
+		});
+		const fingerprint = questionFingerprint(subject.tool, subject.input);
+		this.asideStash = fingerprint ? { fingerprint, form, opened: req.opened, ...(req.readingThinking ? { readingThinking: req.readingThinking } : {}) } : null;
+		this.asideAdopted = null;
+		const accepted = await this.send({
+			type: "question-aside", toolCallId: req.toolCallId, text, opened: req.opened,
+			...(images.length > 0 ? { images: imagesOf(images) } : {}),
+			...(req.working?.trim() ? { working: req.working } : {}),
+			...(req.readingThinking?.trim() ? { readingThinking: req.readingThinking } : {}),
+		}, () => {
+			// Images pasted into the box since the click stay there.
+			const sent = new Set(images.map((entry) => entry.id));
+			const left = (this.questionDrafts.get(req.key)?.askImages ?? []).filter((entry) => !sent.has(entry.id));
+			this.saveQuestionDraft(req.key, { ask: undefined, askImages: left.length > 0 ? left : undefined });
+			onAccepted?.();
+		}, req.key);
+		if (!accepted) this.asideStash = null;
+		return accepted;
+	}
+
+	/**
+	 * A question was posed: if it is the one he paused (same question,
+	 * options, answer and role), hand back what he had. Idempotent per
+	 * question, so render can call it. Returns whether he had opened it
+	 * before pausing, so the card reopens exactly as it was, or null.
+	 */
+	adoptAsideDraft(pending: { key: string; tool: string; input: unknown; toolCallId: string }): { opened: boolean } | null {
+		if (this.asideAdopted?.key === pending.key) return { opened: this.asideAdopted.opened };
+		const stash = this.asideStash;
+		if (!stash || stash.fingerprint !== questionFingerprint(pending.tool, pending.input)) return null;
+		this.asideStash = null;
+		this.saveQuestionDraft(pending.key, {
+			form: remapDraftByValue(stash.form, pending.tool, pending.input, pending.toolCallId),
+			...(stash.readingThinking ? { readingThinking: stash.readingThinking } : {}),
+		});
+		this.asideAdopted = { key: pending.key, opened: stash.opened };
+		return { opened: stash.opened };
+	}
+
+	/** Ask the question helper for a hint. Never starts a turn and never
+	 *  touches the session's status; the entry is saved server-side. */
+	async requestQuestionHint(req: QuestionHintRequest): Promise<QuestionHintResult> {
+		try {
+			const res = await this.fetch(`/api/chats/${this.chatId}/question-assist`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ op: "hint", ...req }),
+			});
+			const body = await res.json().catch(() => null) as { entry?: QuestionAssistEntry; error?: string; code?: string } | null;
+			if (res.ok && body?.entry) return { ok: true, entry: body.entry };
+			return { ok: false, status: res.status, error: body?.error ?? `The hint failed (${res.status}).`, ...(body?.code ? { code: body.code } : {}) };
+		} catch (err) {
+			return { ok: false, status: 0, error: (err as Error).message };
+		}
+	}
+
+	/** Ask the question helper to check a submitted answer (a numeric
+	 *  question or a challenge). Never starts a turn: the dock submits the
+	 *  answer itself when the outcome says the question ends. */
+	async requestQuestionGrade(req: QuestionGradeRequest): Promise<QuestionGradeResult> {
+		try {
+			const res = await this.fetch(`/api/chats/${this.chatId}/question-assist`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ op: "grade", ...req }),
+			});
+			const body = await res.json().catch(() => null) as (GradeOutcome & { error?: string; code?: string }) | null;
+			if (res.ok && body && typeof body.correct === "boolean" && typeof body.final === "boolean") return { ok: true, outcome: body };
+			return { ok: false, status: res.status, error: body?.error ?? `The check failed (${res.status}).`, ...(body?.code ? { code: body.code } : {}) };
+		} catch (err) {
+			return { ok: false, status: 0, error: (err as Error).message };
+		}
+	}
+
+	/** The saved question-helper calls (one question's, or all). */
+	async fetchQuestionAssists(toolCallId?: string): Promise<QuestionAssistEntry[] | null> {
+		try {
+			const query = toolCallId ? `?toolCallId=${encodeURIComponent(toolCallId)}` : "";
+			const res = await this.fetch(`/api/chats/${this.chatId}/question-assist${query}`);
+			if (!res.ok) return null;
+			return ((await res.json()) as { entries?: QuestionAssistEntry[] }).entries ?? [];
+		} catch { return null; }
 	}
 
 	/** Submission snapshots outlive the dock, not the session mount. */

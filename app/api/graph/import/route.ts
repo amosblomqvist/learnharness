@@ -19,8 +19,12 @@
  * pool keeps the run registry (the dock's status chips) and the ledgers
  * healthy. The dock's chips + graph refetch track progress live through
  * /api/graph/status, as with session runs.
+ *
+ * The files land in one project's graph: the form field "projectId"
+ * (absent: the current project). A project deleted mid-request takes no
+ * further files.
  */
-import { convertPdf, extraction, joinPages, NotesImportError, sourceDirectory } from "@/src/server";
+import { convertPdf, extractionFor, joinPages, NotesImportError, projectExists, resolveProjectId, sourceDirectoryFor } from "@/src/server";
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BODY_BYTES, MAX_IMPORT_BYTES, UNSUPPORTED_TYPE_MESSAGE, validNotesPath } from "@/lib/notes-import-limits.ts";
 import { FormBodyLimitError, readBoundedFormData } from "@/lib/bounded-form-data.ts";
 import {
@@ -91,6 +95,10 @@ export async function POST(request: Request) {
 			? "Import request is too large. Select fewer files."
 			: "Could not read the upload. It may be incomplete; please select the files again." }, { status: oversized ? 413 : 400 });
 	}
+	const rawProject = form.get("projectId");
+	const project = resolveProjectId(rawProject ?? undefined);
+	if (!project.ok) return Response.json({ results: [] as ImportResult[], error: project.error }, { status: project.status });
+	const projectId = project.projectId;
 	const files = form.getAll("files").filter((f): f is File => f instanceof File);
 	if (files.reduce((total, file) => total + file.size, 0) > MAX_IMPORT_BYTES) {
 		return Response.json({ results: [] as ImportResult[], error: "Too big. Max 25 MB." }, { status: 413 });
@@ -122,8 +130,14 @@ export async function POST(request: Request) {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: notes.error });
 					continue;
 				}
-				sourceDirectory.registerImport(filePath);
-				const stats = await extraction.importNotes({ filePath, text: notes.text });
+				// Checked in the same synchronous stretch that registers the run:
+				// project deletion cannot slip in between.
+				if (!projectExists(projectId)) {
+					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: "The project no longer exists." });
+					continue;
+				}
+				sourceDirectoryFor(projectId).registerImport(filePath);
+				const stats = await extractionFor(projectId).importNotes({ filePath, text: notes.text });
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {

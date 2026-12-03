@@ -26,6 +26,7 @@ const { InteractionLayersProvider, useInteractionLayers } = await import("../com
 const { KeyboardShortcuts } = await import("../components/keyboard-shortcuts.tsx");
 const { useFieldCycle } = await import("../components/field-cycle.ts");
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
+const { ProjectProvider } = await import("../components/project-context.tsx");
 const { DeleteSourceDialog } = await import("../components/delete-source-dialog.tsx");
 const { SessionFind } = await import("../components/session-find.tsx");
 const { SettingsDialogProvider, useSettingsDialog } = await import("../components/settings/settings-dialog.tsx");
@@ -50,13 +51,15 @@ function deferred<T>() {
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-async function fixture(options: { strict?: boolean; activity?: boolean; withSessionFind?: boolean; withKeyboard?: boolean; withSettings?: boolean; missingProvider?: boolean; missingPane?: boolean; value?: readonly string[]; disabled?: boolean; fetch?: typeof fetch } = {}) {
+async function fixture(options: { strict?: boolean; activity?: boolean; withSessionFind?: boolean; withKeyboard?: boolean; withSettings?: boolean; missingProvider?: boolean; missingPane?: boolean; value?: readonly string[]; disabled?: boolean; project?: string; fetch?: typeof fetch } = {}) {
 	const dom = parseHTML("<!doctype html><html><body><div id='root'></div><aside id='sidebar'></aside><main id='content' style='isolation:isolate'><button id='chrome'>Page chrome</button><div id='session-body'><div id='transcript'>Session text</div><input id='background-composer' /><div id='target'>plugin-owned</div><div id='second-target'></div></div></main></body></html>");
 	const nativeSelect = dom.window.HTMLInputElement.prototype.select;
 	dom.window.HTMLInputElement.prototype.select = function () {};
 	const nativeClick = dom.window.HTMLInputElement.prototype.click;
 	dom.window.HTMLInputElement.prototype.click = function () { if (this.type === "checkbox") this.checked = !this.checked; nativeClick.call(this); };
-	const requests: { url: string; init?: RequestInit }[] = [];
+	const requests: { url: string; init?: RequestInit; project?: string }[] = [];
+	let projectNow = options.project ?? "default";
+	const projectList = () => ({ current: projectNow, projects: ["default", "physics", "chemistry"].map((id) => ({ id, name: id, instructions: "", sessionCount: 0 })) });
 	const errors: unknown[] = [];
 	const values = {
 		React, window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
@@ -65,7 +68,11 @@ async function fixture(options: { strict?: boolean; activity?: boolean; withSess
 		IS_REACT_ACT_ENVIRONMENT: true, innerWidth: 1024, innerHeight: 800,
 		requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
 		fetch: (async (url, init) => {
-			requests.push({ url: String(url), init });
+			// Project-scoped reads carry ?projectId=; assertions below name the route.
+			const scoped = /^(.*)\?projectId=([^&#]*)$/.exec(String(url));
+			url = scoped ? scoped[1]! : url;
+			requests.push({ url: String(url), init, project: scoped?.[2] });
+			if (url === "/api/projects") return Response.json(projectList());
 			if (options.fetch) return options.fetch(url, init);
 			if (url === "/api/settings") return Response.json({ settings: { version: 1, appearance: { background: "#141414" } } });
 			assert.equal(init?.method, undefined, "opening/selecting must never mutate data");
@@ -84,6 +91,7 @@ async function fixture(options: { strict?: boolean; activity?: boolean; withSess
 	const content = document.querySelector<HTMLElement>("#content")!;
 	const target = document.querySelector<HTMLElement>("#target")!;
 	const calls: string[][] = [];
+	const projects: string[] = [];
 	const notifications = new Map<string, (data: string) => void>();
 	let resync = () => {};
 	const connect = () => ({ close() {}, onOpen(cb: () => void) { resync = cb; }, onEvent(name: string, cb: (data: string) => void) { notifications.set(name, cb); } });
@@ -112,7 +120,7 @@ async function fixture(options: { strict?: boolean; activity?: boolean; withSess
 				<DeleteSourceDialog open={dialog} sources={[]} folders={[]} onDelete={async () => {}} onClose={() => { dialogClosed++; setDialog(false); }} />
 			</>;
 		const settingsBody = options.withSettings ? <SettingsDialogProvider>{body}</SettingsDialogProvider> : body;
-		return <AppRouterContext.Provider value={router}><ServerEventsProvider connect={connect}><HostContentRootContext.Provider value={options.missingPane ? null : content}><HostRouteLifetimeContext.Provider value={{ pathname: "/fixture", signal: routeLifetime.signal }}>{options.missingProvider ? settingsBody : <InteractionLayersProvider>{settingsBody}</InteractionLayersProvider>}</HostRouteLifetimeContext.Provider></HostContentRootContext.Provider></ServerEventsProvider></AppRouterContext.Provider>;
+		return <AppRouterContext.Provider value={router}><ServerEventsProvider connect={connect}><ProjectProvider initial={projectList()}><HostContentRootContext.Provider value={options.missingPane ? null : content}><HostRouteLifetimeContext.Provider value={{ pathname: "/fixture", signal: routeLifetime.signal }}>{options.missingProvider ? settingsBody : <InteractionLayersProvider>{settingsBody}</InteractionLayersProvider>}</HostRouteLifetimeContext.Provider></HostContentRootContext.Provider></ProjectProvider></ServerEventsProvider></AppRouterContext.Provider>;
 	}
 	let hidden = false;
 	const hostTree = () => {
@@ -121,13 +129,14 @@ async function fixture(options: { strict?: boolean; activity?: boolean; withSess
 	};
 	await act(async () => {
 		root.render(hostTree());
-		handle = ui.mountKnowledgePicker(target, { value: options.value ?? [], disabled: options.disabled, onChange: (ids) => { calls.push([...ids]); } }, { signal: scope.signal });
+		handle = ui.mountKnowledgePicker(target, { value: options.value ?? [], disabled: options.disabled, onChange: (ids) => { calls.push([...ids]); }, onProject: (id) => { projects.push(id); } }, { signal: scope.signal });
 	});
 	return {
-		dom, store, ui, lifetime, scope, routeLifetime, handle, target, content, requests, errors, calls, showDialog,
+		dom, store, ui, lifetime, scope, routeLifetime, handle, target, content, requests, errors, calls, projects, showDialog,
 		get surfaceTarget() { assert.ok(surfaceTarget); return surfaceTarget; },
 		get controller() { assert.ok(controller); return controller; },
 		async openSettings(section = "appearance") { await act(async () => { openSettings(section); }); },
+		async switchProject(id: string) { projectNow = id; await act(async () => { notifications.get("projects-changed")?.("{}"); }); await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); },
 		notify(name: string) { notifications.get(name)?.("{}"); }, resync() { resync(); },
 		get dialogClosed() { return dialogClosed; },
 		async dispose() {
@@ -492,7 +501,7 @@ it("source notify/resync refreshes only the open directory, never the cached gra
 		assert.equal(f.requests.filter((r) => r.url === "/api/graph").length, 1);
 		await click(f, "chain-table-close");
 		await act(async () => { f.notify("sources-changed"); f.notify("chats-changed"); f.resync(); });
-		assert.equal(f.requests.length, 5);
+		assert.equal(f.requests.filter((r) => r.url !== "/api/projects").length, 5, "the registry refresh on resync is the project provider's, not the picker's");
 	} finally { await f.dispose(); }
 });
 
@@ -957,4 +966,44 @@ it("successful explicit Settings opening revokes a pending picker instead of let
 		assert.equal(overlay(), null); assert.ok(document.querySelector('[data-testid="settings-dialog"]'));
 		await escape(f); assert.equal(overlay(), null); assert.deepEqual(f.errors, []);
 	} finally { await f.dispose(); }
+});
+
+it("reports which project's graph it showed, again on each open, and reads afresh after a project switch", async () => {
+	const f = await fixture({ project: "physics" });
+	try {
+		await click(f, "practice-props-chip");
+		assert.deepEqual(f.projects, ["physics"]);
+		assert.equal(f.requests.find(request => request.url === "/api/graph")!.project, "physics", "the graph read names the window's project");
+		await click(f, "chain-table-close");
+		await click(f, "practice-props-chip");
+		assert.deepEqual(f.projects, ["physics", "physics"], "a cached reopen reports the project it shows");
+		assert.equal(f.requests.filter(request => request.url === "/api/graph").length, 1);
+		await click(f, "chain-table-close");
+		await f.switchProject("chemistry");
+		await click(f, "practice-props-chip");
+		const reads = f.requests.filter(request => request.url === "/api/graph");
+		assert.deepEqual(reads.map(request => request.project), ["physics", "chemistry"], "a project switch discards the cached graph");
+		assert.deepEqual(f.projects, ["physics", "physics", "chemistry"]);
+		assert.deepEqual(f.errors, []);
+	} finally { await f.dispose(); }
+});
+
+it("a project switch closes an open picker and ignores a graph read still in flight for the old project", async () => {
+	const read = deferred<Response>();
+	const f = await fixture({ project: "physics" });
+	try {
+		await click(f, "practice-props-chip");
+		assert.ok(document.querySelector('[data-testid="chain-table-close"]'));
+		await f.switchProject("chemistry");
+		assert.equal(document.querySelector('[data-testid="chain-table-close"]'), null);
+	} finally { await f.dispose(); }
+	const slow = await fixture({ project: "physics", fetch: async url => url === "/api/graph" ? read.promise : Response.json(directory) });
+	try {
+		await click(slow, "practice-props-chip");
+		await slow.switchProject("chemistry");
+		await act(async () => { read.resolve(Response.json(graph)); await new Promise(resolve => setTimeout(resolve, 0)); });
+		assert.deepEqual(slow.projects, [], "a read for the old project is never reported");
+		assert.equal(document.querySelector('[data-testid="chain-table-close"]'), null);
+		assert.deepEqual(slow.errors, []);
+	} finally { await slow.dispose(); }
 });

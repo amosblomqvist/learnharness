@@ -43,6 +43,11 @@ describe("revealArrival — how a teach question lands", () => {
 	it("queued behind another question: open — the reading already happened", () => {
 		assert.deepEqual(revealArrival(true), { expanded: true, revealed: true });
 	});
+
+	it("an identical re-pose of a paused question comes back as he left it: open if he had opened it", () => {
+		assert.deepEqual(revealArrival(false, true), { expanded: true, revealed: true });
+		assert.deepEqual(revealArrival(false, false), { expanded: false, revealed: false }, "paused before opening: the invitation again");
+	});
 });
 
 /**

@@ -20,7 +20,10 @@
 import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
 import { expandCitationsForModel } from "./citations.ts";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages } from "./plugin-submissions.ts";
+import { questionAttachmentFields } from "./question-attachments.ts";
+import type { AnswerAssist, ChallengeAttempt, QuestionHintSnapshot } from "./contracts/chat.ts";
 
 // ─── shared types ───────────────────────────────────────────────────────────
 
@@ -191,6 +194,7 @@ export const quizInputBase = Type.Object({
 	details: Type.Optional(
 		Type.String({ description: "Optional extra context or instructions shown under the question." }),
 	),
+	...questionAttachmentFields,
 });
 
 // The TEACH-side quiz object: the shared base + the plan-position field
@@ -207,7 +211,7 @@ export const quizInputBase = Type.Object({
 // path accepts) runs at the CALL BOUNDARY in the tool's execute:
 // quizInputProblems here, the per-session plan-nodeId validation in
 // tools.ts (it reads the live chat record, which this core never touches).
-export const QUIZ_QUESTION_TYPES = ["predict", "check"] as const;
+export const QUIZ_QUESTION_TYPES = ["predict", "check", "challenge"] as const;
 export type QuizQuestionType = (typeof QUIZ_QUESTION_TYPES)[number];
 
 /** Normalize a persisted quiz `type` (display seam): old records carry
@@ -218,7 +222,7 @@ export type QuizQuestionType = (typeof QUIZ_QUESTION_TYPES)[number];
 export function normalizeQuizType(raw: unknown): QuizQuestionType | undefined {
 	if (typeof raw !== "string") return undefined;
 	const v = stripModelValueDebris(raw);
-	return v === "predict" ? "predict" : v === "check" ? "check" : undefined;
+	return v === "predict" ? "predict" : v === "check" ? "check" : v === "challenge" ? "challenge" : undefined;
 }
 
 /** The reveal law as a pure predicate (owner 2026-10-03; explain joined
@@ -240,11 +244,14 @@ export function questionNeedsReveal(tool: string, rawInput: unknown, phase: stri
  *  free-recall check collapses behind the reveal exactly like a quiz
  *  check; a prediction never does). Bare words, never quoted (the
  *  quote-copy wobble — see the whitehead pins, tests/tool-heal.test.ts). */
-const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check")], {
+const predictCheckType = Type.Union([Type.Literal("predict"), Type.Literal("check"), Type.Literal("challenge")], {
 	description:
-		"REQUIRED — the question's role in the teaching cycle, as a bare word (no quotes): predict = posed BEFORE " +
+		"REQUIRED — the question's role, as a bare word (no quotes): predict = posed BEFORE " +
 		"you teach the step (arrives open, never collapsed); check = posed AFTER the step's teaching is complete " +
-		"(arrives collapsed behind the Check your understanding reveal)."
+		"(arrives collapsed behind the Check your understanding reveal); challenge = a harder multi-step problem posed " +
+		"after a node's teaching (arrives collapsed like a check; a wrong answer is not revealed — the learner gets an " +
+		"automatic hint and retries, at most two hints, until he answers correctly, misses a third time, or asks to see " +
+		"the answer; the result lists his earlier attempts and the hints he saw)."
 });
 
 
@@ -314,6 +321,7 @@ export const explainInputBase = Type.Object({
 	details: Type.Optional(
 		Type.String({ description: "Optional extra context or instructions shown under the question." }),
 	),
+	...questionAttachmentFields,
 });
 
 /** The TEACH-side explain object: base + the plan-position field (same
@@ -344,15 +352,41 @@ export const explainInputObject = Type.Object({
 export const explainDisplayInputSchema = Type.Object({
 	...explainInputBase.properties,
 	type: Type.Optional(Type.String()),
+	format: Type.Optional(Type.String()),
+	finalAnswer: Type.Optional(Type.String()),
+});
+
+/** The Mixed-mode TEACH explain object: the teach explain plus the
+ *  numeric format (one value, graded against the committed finalAnswer).
+ *  Order: the required pair first, then the reasoning (correctAnswer)
+ *  before the committed value (finalAnswer). */
+export const explainMixedInputObject = Type.Object({
+	type: predictCheckType,
+	nodeId: explainInputObject.properties.nodeId,
+	format: Type.Optional(Type.Literal("numeric", {
+		description:
+			'Optional. "numeric" when the answer is one value (a number, with its unit if it has one): one-line answer ' +
+			"field, graded automatically against finalAnswer. Omit for a free-text answer.",
+	})),
+	...explainInputBase.properties,
+	finalAnswer: Type.Optional(Type.String({
+		description:
+			'REQUIRED when format is "numeric": the final value exactly as a correct answer reads, unit included ' +
+			'(e.g. "0.33 V", "$\\frac{1}{3}$"). Written AFTER correctAnswer — derive it there, then commit it here.',
+	})),
 });
 
 /** The explain authoring contract: the commitment must exist. Empty
  *  result = an explain the dock can arm and the model can grade against. */
-export function explainInputProblems(input: { correctAnswer: string }): string[] {
+export function explainInputProblems(input: { correctAnswer: string; format?: string; finalAnswer?: string }): string[] {
+	const problems: string[] = [];
 	if (input.correctAnswer.trim().length === 0) {
-		return ["correctAnswer is required — commit to the full correct answer BEFORE posing the question."];
+		problems.push("correctAnswer is required — commit to the full correct answer BEFORE posing the question.");
 	}
-	return [];
+	if (input.format === "numeric" && (input.finalAnswer ?? "").trim().length === 0) {
+		problems.push('finalAnswer is required when format is "numeric" — commit the final value before posing.');
+	}
+	return problems;
 }
 
 /** The tool names that carry the quizzing mechanic — the teach seam
@@ -384,6 +418,7 @@ export const askInputSchema = Type.Object({
 	multiSelect: Type.Optional(
 		Type.Boolean({ description: "Set to true to allow multiple answers to the same question." }),
 	),
+	...questionAttachmentFields,
 });
 // Ask's option sanity (labels non-empty, values distinct — ask is not
 // graded, but duplicate values break the dock's value keying) runs at the
@@ -418,6 +453,9 @@ export interface QuestionData {
 	 *  (after it, behind the reveal). Absent on probe quizzes and old
 	 *  records — everything check-shaped. */
 	questionType?: QuizQuestionType;
+	/** explain only: "numeric" = a one-value answer (Mixed mode). The
+	 *  mode stays "text". */
+	format?: "numeric";
 	question: string;
 	context?: string;
 	mode: QuestionMode;
@@ -443,10 +481,13 @@ export interface QuestionAnswerData {
 	 *  visible in the transcript. Absent on pre-rename records: they
 	 *  keep the kind-based labels. */
 	tool?: string;
-	/** quiz only (teach phase): the role snapshot for rendering (a
-	 *  prediction tucks its explanation) and later calibration splits.
-	 *  Absent on old records and probe answers. */
+	/** Teach phase (quiz, and explain since the challenge role): the role
+	 *  snapshot for rendering (a prediction tucks its explanation, a
+	 *  challenge lists its attempts) and later calibration splits. Absent
+	 *  on old records and probe answers. */
 	questionType?: QuizQuestionType;
+	/** explain only: "numeric" snapshot for rendering. */
+	format?: "numeric";
 	questionText: string;
 	options?: { index: number; label: string }[]; // snapshot for rendering
 	optionOrder?: OptionOrder; // snapshot; absent on older or unlettered answers
@@ -468,11 +509,34 @@ export interface QuestionAnswerData {
 	/** Host-owned explicit image channels; never inferred from text or paths. */
 	images?: PluginSubmissionImages;
 	confidence?: number; // quiz only: the learner's stated probability (0-100, raw) that his selected answer is correct — never sent on "I don't know" (owner, 2026-10-01)
-	correct?: boolean; // quiz only
+	/** quiz: graded by the client against the key. explain: set only when
+	 *  the question helper graded the typed answer (numeric, or a
+	 *  free-answer challenge), from `assist.grade`. */
+	correct?: boolean;
 	correctIndices?: number[]; // quiz only (rendering)
 	committed?: string; // explain only (rendering): the model's committed answer
 	explanation?: string; // quiz only (rendering)
 	dismissed?: boolean;
+	/** Hints the learner used on this question, stamped by the server from
+	 *  the saved question-helper calls when the answer, dismissal or aside
+	 *  is recorded. Chronological. */
+	hints?: QuestionHintSnapshot[];
+	/** The question helper's part: a challenge's earlier attempts and
+	 *  give-up, and the grade of a typed answer. Stamped by the server from
+	 *  the saved helper calls; only `gaveUp` is the learner's own claim. */
+	assist?: AnswerAssist;
+	/** Set when the learner paused the question to ask the teacher instead
+	 *  of answering. Such a record is no answer: it carries no options,
+	 *  verdict or key, only what he had written so far. `batch` marks a
+	 *  sibling question closed by the same pause. */
+	aside?: {
+		role: "asked" | "batch";
+		/** Whether he had opened the question when he paused (false: it was
+		 *  still collapsed behind its reveal). */
+		opened?: boolean;
+		/** His unsubmitted reasoning or draft answer at that moment. */
+		working?: string;
+	};
 	answeredAt: string;
 }
 
@@ -516,6 +580,13 @@ export interface DockSelection {
 
 export const emptyDockSelection = (): DockSelection => ({ selected: new Set(), otherSelected: false, dontKnow: false });
 
+/** One pasted image waiting in an input, not sent yet: the native block and
+ * a local id (list key; which ones a send took). Memory only. */
+export interface DraftImage {
+	id: string;
+	image: ImageContent;
+}
+
 /** In-memory submission snapshot: survives the question form's optimistic
  * unmount, never written to storage. Indices use the call's stable shuffle. */
 export interface QuestionFormDraft {
@@ -524,11 +595,18 @@ export interface QuestionFormDraft {
 	other: string;
 	text: string;
 	confidenceIndex: number;
+	/** Images pasted into "Your answer" (text questions) and "Your thinking". */
+	answerImages?: readonly DraftImage[];
+	thinkingImages?: readonly DraftImage[];
 }
 
 export interface QuestionDraft {
 	form?: QuestionFormDraft;
 	readingThinking?: string;
+	/** The ask-the-teacher box's unsent text for this question. */
+	ask?: string;
+	/** The ask-the-teacher box's unsent pasted images. */
+	askImages?: readonly DraftImage[];
 }
 
 /**
@@ -785,6 +863,7 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 		// No client grading — the model grades in its reply, against the
 		// commitment. The commitment snapshots for the reveal + rendering.
 		base.committed = qd.committedAnswer;
+		if (qd.format) base.format = qd.format;
 	}
 	return base;
 }
@@ -815,8 +894,83 @@ export function dismissedAnswer(kind: QuestionKind, questionText: string): Quest
 	};
 }
 
+/** The paused-question record: the learner stopped to ask the teacher.
+ *  Never carries options, key, explanation, selection or confidence. */
+export function asideAnswer(
+	kind: QuestionKind,
+	tool: string,
+	questionText: string,
+	role: "asked" | "batch",
+	extra: { opened?: boolean; working?: string; readingThinking?: string; hints?: QuestionHintSnapshot[] } = {},
+): QuestionAnswerData {
+	const working = extra.working?.trim();
+	const readingThinking = extra.readingThinking?.trim();
+	return {
+		kind,
+		tool,
+		questionText,
+		dontKnow: false,
+		answers: [],
+		answeredAt: new Date().toISOString(),
+		aside: {
+			role,
+			...(role === "asked" && extra.opened !== undefined ? { opened: extra.opened } : {}),
+			...(role === "asked" && working ? { working } : {}),
+		},
+		...(role === "asked" && readingThinking ? { readingThinking } : {}),
+		...(role === "asked" && extra.hints?.length ? { hints: extra.hints } : {}),
+	};
+}
+
+/** The hints a model reads: what was asked for, what part it was about. */
+function hintsForModel(hints: QuestionHintSnapshot[] | undefined): Record<string, string>[] | undefined {
+	if (!Array.isArray(hints) || hints.length === 0) return undefined;
+	return hints.map((h) => ({
+		hint: h.text,
+		...(h.request ? { asked: expandCitationsForModel(h.request) } : {}),
+		...(h.focus ? { about: h.focus } : {}),
+	}));
+}
+
+/** A challenge's earlier attempts as the model reads them: what he answered
+ *  (letters from the answer's own display order), the grader's sentence and
+ *  the hint he saw after it. */
+function attemptsForModel(attempts: ChallengeAttempt[] | undefined, order: OptionOrder | undefined): Record<string, unknown>[] | undefined {
+	if (!Array.isArray(attempts) || attempts.length === 0) return undefined;
+	return attempts.map(({ answer, feedback, hint }) => {
+		const out: Record<string, unknown> = {};
+		if (Array.isArray(answer?.answers) && answer.answers.length > 0) {
+			out.answers = answer.answers.map((a) => {
+				const letter = displayedOptionLetter(order, a.index);
+				return { index: a.index, label: a.label, ...(letter ? { letter } : {}) };
+			});
+		}
+		if (answer?.dontKnow) out.dontKnow = true;
+		if (answer?.text) out.text = expandCitationsForModel(answer.text);
+		if (answer?.confidence !== undefined && !answer.dontKnow) out.confidence = answer.confidence;
+		if (answer?.thinking) out.thinking = expandCitationsForModel(answer.thinking);
+		if (feedback) out.graderFeedback = feedback;
+		if (hint) out.hintShown = hint;
+		return out;
+	});
+}
+
 export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, unknown> {
-	if (ad.dismissed) return { kind: ad.kind, dismissed: true };
+	const hints = hintsForModel(ad.hints);
+	const earlierAttempts = attemptsForModel(ad.assist?.attempts, ad.optionOrder);
+	if (ad.dismissed) return { kind: ad.kind, dismissed: true, ...(hints ? { hints } : {}), ...(earlierAttempts ? { earlierAttempts } : {}) };
+	if (ad.aside) {
+		if (ad.aside.role === "batch") return { kind: ad.kind, paused: true, batch: true };
+		const readingThinking = ad.readingThinking;
+		return {
+			kind: ad.kind,
+			paused: true,
+			...(ad.aside.opened !== undefined ? { opened: ad.aside.opened } : {}),
+			...(ad.aside.working ? { workingSoFar: expandCitationsForModel(ad.aside.working) } : {}),
+			...(readingThinking ? { thinkingWhileReading: expandCitationsForModel(readingThinking) } : {}),
+			...(hints ? { hints } : {}),
+		};
+	}
 	const out: Record<string, unknown> = { kind: ad.kind };
 	if (ad.dontKnow) out.dontKnow = true;
 	// Array.isArray: the seam is called with `unknown` answers (test
@@ -841,5 +995,14 @@ export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, un
 	const thinking = ad.thinking ?? ad.note;
 	if (thinking) out.thinking = expandCitationsForModel(thinking);
 	if (ad.readingThinking) out.thinkingWhileReading = expandCitationsForModel(ad.readingThinking);
+	if (hints) out.hints = hints;
+	// The question helper's part (numeric answers, challenges): the grader's
+	// sentence on his final typed answer (he has seen it), or that nobody
+	// graded it; the attempts before the final one; and a give-up.
+	const grade = ad.assist?.grade;
+	if (grade && "error" in grade) out.graderUnavailable = true;
+	else if (grade?.feedback) out.graderFeedback = grade.feedback;
+	if (earlierAttempts) out.earlierAttempts = earlierAttempts;
+	if (ad.assist?.gaveUp) out.gaveUp = true;
 	return out;
 }

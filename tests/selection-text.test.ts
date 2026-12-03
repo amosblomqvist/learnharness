@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHTML } from "linkedom";
 import {
-	chunkPoint, rawRangeFor, readSourceText, selectorFromBoundaries, sourceElements,
+	captureSelection, chunkPoint, QUESTION_SOURCE_ATTRIBUTE, rawRangeFor, readSourceText, selectorFromBoundaries, sourceElements,
 } from "../components/selection-text.ts";
 
 function viewport(html: string) {
@@ -86,5 +86,118 @@ describe("rawRangeFor / chunkPoint", () => {
 
 	it("returns null when the quote is gone", () => {
 		assert.equal(rawRangeFor("nothing here", { text: "beta", start: 0, end: 4, prefix: "", suffix: "" }), null);
+	});
+});
+
+// ─── the question card's own sources (data-question-source) ─────────────────
+
+/** A selection over text nodes, with the Range members captureSelection reads. */
+function fakeSelection(startNode: Node, startOffset: number, endNode: Node, endOffset: number, covered: readonly Node[]) {
+	const make = (): Range => {
+		const range = {
+			startContainer: startNode, startOffset, endContainer: endNode, endOffset,
+			cloneRange: () => make(),
+			intersectsNode: (node: Node) => covered.includes(node),
+			setStart(node: Node, offset: number) { range.startContainer = node; range.startOffset = offset; },
+			setEnd(node: Node, offset: number) { range.endContainer = node; range.endOffset = offset; },
+			setStartBefore(node: Node) { range.startContainer = node; range.startOffset = 0; },
+			setEndAfter(node: Node) { range.endContainer = node; range.endOffset = 0; },
+		};
+		return range as unknown as Range;
+	};
+	return { isCollapsed: false, rangeCount: 1, getRangeAt: () => make() } as unknown as Selection;
+}
+
+const questionCard = `
+<div data-testid="card">
+	<div data-question-source="question" data-question-source-part="question"><p>Which <span class="katex" data-tex="x^2"><span class="katex-html" aria-hidden="true">x2</span></span> grows fastest?</p></div>
+	<div data-question-source="context" data-question-source-part="context"><p>Assume a long wire.</p></div>
+	<button><span data-question-source="option:a" data-question-source-part="option">Alpha option</span></button>
+	<button><span data-question-source="option:b" data-question-source-part="option">Beta option</span></button>
+</div>`;
+
+describe("captureSelection on the question card's own sources", () => {
+	const dom = () => {
+		const parsed = parseHTML(`<html><body><div id="v">${questionCard}</div></body></html>`);
+		Object.assign(parsed.window, { getComputedStyle: () => ({ userSelect: "text" }) });
+		return parsed.document.getElementById("v")!;
+	};
+	const text = (v: Element, selector: string) => v.querySelector(selector)!.firstChild!;
+
+	it("reads the question, with its part, from the attribute", () => {
+		const v = dom();
+		const node = text(v, '[data-question-source="question"] p');
+		const capture = captureSelection(v, fakeSelection(node, 0, node, 5, [node]), { attribute: QUESTION_SOURCE_ATTRIBUTE })!;
+		assert.equal(capture.messageId, "question");
+		assert.equal(capture.part, "question");
+		assert.equal(capture.selector.text, "Which");
+	});
+
+	it("is TeX-aware: a formula in the stem reads as its source", () => {
+		const v = dom();
+		const first = text(v, '[data-question-source="question"] p');
+		const formula = v.querySelector(".katex-html")!.firstChild!;
+		const last = v.querySelector('[data-question-source="question"] p')!.lastChild!;
+		const capture = captureSelection(v, fakeSelection(first, 0, last, last.textContent!.length, [first, formula, last]), { attribute: QUESTION_SOURCE_ATTRIBUTE })!;
+		assert.equal(capture.selector.text, "Which $x^2$ grows fastest?");
+	});
+
+	it("an option label is a source of its own: its text and part", () => {
+		const v = dom();
+		const node = text(v, '[data-question-source="option:b"]');
+		const capture = captureSelection(v, fakeSelection(node, 0, node, 4, [node]), { attribute: QUESTION_SOURCE_ATTRIBUTE })!;
+		assert.equal(capture.messageId, "option:b");
+		assert.equal(capture.part, "option");
+		assert.equal(capture.selector.text, "Beta");
+	});
+
+	it("a drag from one option into the next is not one source", () => {
+		const v = dom();
+		const a = text(v, '[data-question-source="option:a"]');
+		const b = text(v, '[data-question-source="option:b"]');
+		assert.equal(captureSelection(v, fakeSelection(a, 0, b, 4, [a, b]), { attribute: QUESTION_SOURCE_ATTRIBUTE }), null);
+	});
+
+	it("a selection starting outside every marked source is refused (no fallback to the first one)", () => {
+		const v = dom();
+		const node = text(v, '[data-question-source="context"] p');
+		const outside = v.querySelector('[data-testid="card"]')!;
+		assert.equal(captureSelection(v, fakeSelection(outside, 0, node, 4, [node]), { attribute: QUESTION_SOURCE_ATTRIBUTE }), null);
+	});
+
+	it("a triple-click's range, ending at the start of the next marked block, is the stem alone", () => {
+		const v = dom();
+		const stem = v.querySelector('[data-question-source="question"] p')!;
+		const first = stem.firstChild!;
+		const formula = v.querySelector(".katex-html")!.firstChild!;
+		const last = stem.lastChild!;
+		// Chrome: start at the stem's first character, end at (details <p>, 0).
+		const details = v.querySelector('[data-question-source="context"] p')!;
+		const capture = captureSelection(v, fakeSelection(first, 0, details, 0, [first, formula, last]), { attribute: QUESTION_SOURCE_ATTRIBUTE })!;
+		assert.equal(capture.part, "question");
+		assert.equal(capture.selector.text, "Which $x^2$ grows fastest?");
+		// The same shape into an unmarked block (a question without details).
+		const button = v.querySelector("button")!;
+		const context = text(v, '[data-question-source="context"] p');
+		assert.equal(captureSelection(v, fakeSelection(context, 0, button, 0, [context]), { attribute: QUESTION_SOURCE_ATTRIBUTE })!.selector.text, "Assume a long wire.");
+	});
+
+	it("a selection that runs on over text outside its source is refused, marked or not", () => {
+		const parsed = parseHTML(`<html><body><div id="v">${questionCard}<div data-testid="thinking"><span>Your thinking</span></div></div><p id="out">outside</p></body></html>`);
+		Object.assign(parsed.window, { getComputedStyle: () => ({ userSelect: "text" }) });
+		const v = parsed.document.getElementById("v")!;
+		const context = text(v, '[data-question-source="context"] p');
+		const thinking = text(v, '[data-testid="thinking"] span');
+		const labels = [...v.querySelectorAll("[data-question-source^='option:']")].map((label) => label.firstChild!);
+		assert.equal(captureSelection(v, fakeSelection(context, 7, thinking, 4, [context, ...labels, thinking]), { attribute: QUESTION_SOURCE_ATTRIBUTE }), null, "into Your thinking");
+		const outside = parsed.document.getElementById("out")!.firstChild!;
+		assert.equal(captureSelection(v, fakeSelection(context, 7, outside, 0, [context]), { attribute: QUESTION_SOURCE_ATTRIBUTE }), null, "past the card");
+		assert.equal(captureSelection(v, fakeSelection(context, 9, context, 13, [context]), { attribute: QUESTION_SOURCE_ATTRIBUTE })!.selector.text, "long", "the control: inside its source");
+	});
+
+	it("the tutor-text default is unchanged: no part, and still ignores the card's attribute", () => {
+		const v = dom();
+		const node = text(v, '[data-question-source="question"] p');
+		assert.equal(captureSelection(v, fakeSelection(node, 0, node, 5, [node])), null);
 	});
 });

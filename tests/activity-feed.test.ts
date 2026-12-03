@@ -35,7 +35,7 @@ test("activityFeed: running jobs across ALL chats, running-only, title-joined, o
 		// Explicit later timestamp: the real bump can land in the same ms as creation.
 		jobStore.updateJob(jobB2.id, { activity: "second step", updatedAt: new Date(Date.now() + 10).toISOString() });
 
-		const feed = activityFeed();
+		const feed = activityFeed("default");
 		const feedJobs = feed.jobs.filter((j) => [jobA.id, jobB.id, jobB2.id].includes(j.id));
 		assert.equal(feedJobs.length, 3); // done job filtered out
 		for (const j of feedJobs) {
@@ -83,7 +83,7 @@ test("activityFeed: contextLimit is the server's live-catalog join (owner amendm
 		jobStore.updateJob(known.id, { usage: usageFor("openrouter:z-ai/glm-5.3-flash") });
 		jobStore.updateJob(unknown.id, { usage: usageFor("nope/unknown") });
 
-		const feed = activityFeed();
+		const feed = activityFeed("default");
 		const knownJob = feed.jobs.find((j) => j.id === known.id)!;
 		// pi 1.0.2's catalog: glm-5.3-flash contextWindow 1_048_575 (was
 		// 1_048_576 at 0.87.1 — upstream models.dev refresh).

@@ -55,7 +55,7 @@ test("reused ids select the newest native question's input, not an older availab
 	assert.equal(question.contentIndex, 1);
 	assert.equal((question.input as { question: string }).question, "NEW");
 	assert.notEqual(question.key, pending([old])!.key);
-	assert.deepEqual(danglingQuestionOf(messages), { toolCallId: "call_0", tool: "quiz", input: question.input }, "server authority/shape unchanged");
+	assert.deepEqual(danglingQuestionOf(messages), { toolCallId: "call_0", messageId: "new", tool: "quiz", input: question.input }, "server authority: the newest message's call (its id keys the hints)");
 	const answered = inputAppends({ messages }, { type: "answer", toolCallId: question.toolCallId, answer: { kind: "quiz", answers: [] } as never });
 	const parts = projectView([...messages, ...answered]).flatMap(m => m.parts).filter(p => p.type === "tool-quiz");
 	assert.equal(parts[0]!.state, "input-available", "old transcript card is untouched");

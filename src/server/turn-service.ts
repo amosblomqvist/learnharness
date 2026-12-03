@@ -24,6 +24,7 @@ import { planBlocksFor } from "../core/plan-blocks.ts";
 import { coverageOf } from "../core/coverage.ts";
 import type { ChatStore, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import type { MemoryWorker } from "../agent/subagents/memory-worker.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
 /** Distinguish a failed canonical save from later bookkeeping failures. */
@@ -136,4 +137,32 @@ export function triggerExtraction(
 	} catch (err) {
 		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
 	}
+}
+
+/**
+ * The memory write channel (personal memory): after a teaching or practice
+ * turn settles, let the memory worker look at the stretch of the session it
+ * has not processed. The worker itself decides whether that stretch has
+ * reached the chunk budget; this seam only fires it and files the outcome.
+ * Fire-and-forget, never blocks the turn. Skipped under tests, like the
+ * extraction trigger: scripted chats are fixtures, and the worker is tested
+ * directly with faux engines.
+ */
+export function triggerMemoryUpdate(worker: MemoryWorker, chatId: string): void {
+	if (process.env.NODE_ENV === "test") return;
+	void worker.run(chatId).catch((err) => {
+		// An unconfigured or keyless cheap slot SKIPS: the watermark stays, so
+		// the next trigger retries once the model is ready. An abort is the
+		// session being deleted. Only real failures log as errors.
+		if (err instanceof ModelsNotConfiguredError) {
+			console.info(`[chat ${chatId}] memory update skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
+			return;
+		}
+		if (err instanceof ProviderKeyMissingError) {
+			console.info(`[chat ${chatId}] memory update skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
+			return;
+		}
+		if ((err as { name?: string }).name === "AbortError") return;
+		console.error(`[chat ${chatId}] memory update failed:`, err);
+	});
 }
