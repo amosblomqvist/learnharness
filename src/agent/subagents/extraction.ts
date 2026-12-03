@@ -621,8 +621,8 @@ function runAuditor(
  *  2026-09-19) until wave 7 killed the embedder seam wholesale (this
  *  interlude) — birth-session clusters need no post-merge pass. The
  *  phases tell the truth about what the job is actually waiting on.
- *  Worker-request admission happens inside the model stream; the old
- *  extraction-wide "queued" phase is retained only for type compatibility.
+ *  Worker-request admission happens inside the model stream; "queued"
+ *  covers catalog preparation and the initial batch before model work.
  *  "waiting" (owner 2026-09-28): the serialized-audit gate — the job's
  *  audit+merge critical section is queued behind another job's; the
  *  extractor is done but the auditor may not start until the graph is
@@ -888,8 +888,10 @@ export interface ExtractionPipeline {
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
 	 *  path, so re-importing the same file re-runs extraction against the
-	 *  same source identity (mappings dedupe by it). */
-	importNotes(input: NotesImportInput): Promise<EmissionStats>;
+	 *  same source identity (mappings dedupe by it). onAdmitted runs
+	 *  synchronously under source exclusion, after readiness checks and
+	 *  before source metadata or inference, for caller-owned placement. */
+	importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats>;
 }
 
 /** pi's per-step usage, flattened to the persisted CallUsage fields
@@ -1521,12 +1523,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const t0 = performance.now();
 		const mergedStats: EmissionStats = { nodes: 0, chains: 0 };
 		try {
-			// BYOK per-need gate (owner, 2026-09-22) + key presence
-			// (2026-09-25): same refusal as the chat front door — no
-			// extractor/auditor engines, or a stage key gone, no run.
-			const preparation = deps.prepareStages?.();
-			if (preparation) await preparation;
-			refuseIfStagesUnready();
 			// CHUNKED like the chat path (owner, 2026-09-28): each chunk is a
 			// standalone extract → audit → merge, so no single call carries a
 			// whole large file. Abort mid-run keeps earlier chunks merged
@@ -1547,6 +1543,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [chunkIndex, chunk] of chunks.entries()) {
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
+				// The preparation row becomes the first real chunk, retaining
+				// its controller/start time without a separate usage record.
+				if (chunkIndex === 0 && part) {
+					const preparing = runningExtractions.get(id);
+					if (preparing) {
+						runningExtractions.delete(id);
+						runningExtractions.set(`${id}#1`, preparing);
+					}
+				}
 				// Keep the actual signal after runJob tears down its registry row:
 				// usage persistence can throw and mask the body's AbortError.
 				let chunkSignal: AbortSignal | undefined;
@@ -1621,19 +1626,40 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
-		} finally {
-			finishExtraction(id); // done or failed — no longer running
 		}
 	}
 
 	/** Every explicit import processes the whole file. Identity, source digest,
 	 * auditor and usage history remain source-scoped; this is not exactly-once. */
-	async function importNotes(input: NotesImportInput): Promise<EmissionStats> {
+	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
-		// Acquire BEFORE source upsert: overlapping contents must not alter metadata.
+		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
 		try {
+			// Catalog preparation is part of the SAME source exclusion, before
+			// readiness or placement. Advertise its queued row so graph/source
+			// deletion and the activity abort route see an import even when its
+			// source record does not yet exist. Cancellation is write-free.
+			let preparing: RunningExtraction | undefined;
+			try {
+				const preparation = deps.prepareStages?.();
+				if (preparation) {
+					setPhase(id, "queued", "notes", input.filePath);
+					preparing = runningExtractions.get(id)!;
+					await preparation;
+				}
+			} catch (err) {
+				if (!preparing?.controller.signal.aborted) {
+					throw new NotesImportError("failed", { nodes: 0, chains: 0 }, formatExtractionError(err), { cause: err });
+				}
+			}
+			if (preparing?.controller.signal.aborted) {
+				throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, "Notes import cancelled before admission.");
+			}
+			// Both readiness refusals and busy refusals precede persistent writes.
+			refuseIfStagesUnready();
+			onAdmitted?.();
 			const importedAt = new Date().toISOString();
 			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
 			return await runNotesExtraction({ id, ...input, importedAt });
@@ -1642,6 +1668,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
 			inFlight.delete(id);
+			finishExtraction(id); // includes unadmitted preparation and empty files
 		}
 	}
 

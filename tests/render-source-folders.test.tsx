@@ -177,3 +177,10 @@ it("source confirmation explains shared-node survival and makes conversation del
 	assert.match(html, /graph contributions and extraction coverage are cleared/); assert.match(html, /Also delete the 1 selected session/);
 	assert.doesNotMatch(html.match(/<input[^>]+>/)?.[0] ?? "", /checked/);
 });
+
+it("folder rows offer child creation only when organization writes are available", () => {
+	const editable = render({ expandedClusters: new Set(["f1", "f2"]) });
+	assert.match(editable, /data-testid="folder-new-subfolder-f1"[^>]*aria-label="New subfolder in Course"/);
+	assert.match(editable, /data-testid="folder-new-subfolder-f2"[^>]*aria-label="New subfolder in Week"/);
+	assert.doesNotMatch(render({ onOrganizationChange: undefined }), /folder-new-subfolder-/);
+});
