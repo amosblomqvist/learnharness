@@ -401,4 +401,25 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		assert.equal(wheel(-20), true, "hidden and visible boxes are not scroll containers");
 		assert.equal(wheel(0), false);
 	});
+
+	it("a data-dock-wheel-contain region never forwards the wheel (the stats popover)", () => {
+		const root = document.createElement("div");
+		root.innerHTML = '<div data-dock-wheel-contain=""><p>header</p><ul class="overflow-y-auto"><li>turn</li></ul></div><button>outside</button>';
+		const panel = root.firstElementChild as HTMLElement;
+		const list = panel.querySelector("ul") as HTMLElement;
+		const transcript = document.createElement("div"); transcript.scrollTop = 100;
+		const wheel = (target: Element | null, deltaY: number) => {
+			let prevented = false;
+			forwardDockWheel({ target, deltaY, deltaMode: 0, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
+			return prevented;
+		};
+		list.dataset.scrollHeight = "400"; list.dataset.clientHeight = "100"; list.scrollTop = 0;
+		assert.equal(wheel(list.firstElementChild, -20), false, "list at the top, scrolling up");
+		list.scrollTop = 300;
+		assert.equal(wheel(list.firstElementChild, 20), false, "list at the bottom, scrolling down");
+		assert.equal(wheel(panel.firstElementChild, -20), false, "over a static row");
+		assert.equal(transcript.scrollTop, 100, "the session behind did not move");
+		assert.equal(wheel(root.lastElementChild, -20), true, "outside the region the dock still forwards");
+		assert.equal(transcript.scrollTop, 80);
+	});
 });

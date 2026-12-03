@@ -216,11 +216,16 @@ export function useDockHeight({
 
 /** Overlay and transcript are siblings. Keep native scrolling in an actual
  * scroll container (including the short-window viewport), then forward only
- * at its edge. overflow:hidden/visible boxes cannot consume the wheel. */
+ * at its edge. overflow:hidden/visible boxes cannot consume the wheel.
+ * A [data-dock-wheel-contain] region (the stats popover) is a window of its
+ * own: the wheel inside it never reaches the transcript, at its list's
+ * edges or over its static rows (owner, 2026-12-04). */
 export function forwardDockWheel(event: WheelEvent, root: HTMLElement, transcript: HTMLElement) {
 	if (event.deltaY === 0) return;
 	for (let n = event.target as HTMLElement | null; n && n !== root; n = n.parentElement) {
-		if (!(n instanceof HTMLElement) || !/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
+		if (!(n instanceof HTMLElement)) continue;
+		if (n.hasAttribute("data-dock-wheel-contain")) return;
+		if (!/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
 		if (n.scrollHeight - n.clientHeight < 2) continue;
 		if (event.deltaY < 0 ? n.scrollTop > 0 : n.scrollTop < n.scrollHeight - n.clientHeight - 0.5) return;
 	}

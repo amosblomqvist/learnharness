@@ -164,6 +164,9 @@ export function StatsBar({
 					<div
 						ref={panelRef}
 						data-testid="stats-detail"
+						// Its own window: the wheel in here never scrolls the session
+						// behind (forwardDockWheel).
+						data-dock-wheel-contain=""
 						style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
 						className="absolute bottom-full left-1/2 mb-1.5 w-72 -translate-x-1/2 rounded-xl border bg-card p-3 text-xs shadow-xl"
 					>
@@ -221,7 +224,9 @@ export function StatsBar({
 								<div className="mb-1 mt-2.5 border-t pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 									Turns
 								</div>
-								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
+								{/* overscroll-contain: at either end of the list the wheel
+								    stops here instead of chaining to the dock's own scroller. */}
+								<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto overscroll-contain">
 									{listedTurns.map((turn, i) => {
 										const c = pricing?.turnCosts[turn.id] ?? null;
 										return (
