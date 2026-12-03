@@ -9,6 +9,7 @@ import { usePopoverDismiss } from "../components/popover-dismiss.ts";
 import { createPortal } from "react-dom";
 import { installModalDom } from "./modal-dom.ts";
 import { KeysSection } from "../components/settings/keys-section.tsx";
+import { onSettingsSaved } from "../components/settings-signal.ts";
 import { usePluginMenuDismiss } from "../components/plugin-model-picker.tsx";
 import { GraphFolderFilterControl } from "../components/graph-folder-filter.tsx";
 
@@ -336,4 +337,80 @@ test("Keys custom and ordinary row drafts survive editor-first Escape even with 
 		assert.equal((byTest("key-deepgram_api_key-input") as HTMLInputElement).value, "ordinary-row-draft", "ordinary row Cancel still folds without clearing its existing local state");
 		assert.equal(mock.writes.length, 0);
 	} finally { mock.restore(); }
+}));
+
+test("ordinary credential mutations keep drafts and signal only acknowledged saves/deletes", async () => withDom(async (_controller, render) => {
+	const originalFetch = globalThis.fetch;
+	const storageError = "Authorization storage is unavailable. No changes were saved.";
+	let outcome: "http" | "network" | "ok" = "http";
+	let present = true;
+	let reads = 0;
+	let signals = 0;
+	const writes: { method: string; path: string; body: unknown }[] = [];
+	const unsubscribe = onSettingsSaved(section => { if (section === "keys") signals++; });
+	globalThis.fetch = async (input, init) => {
+		const path = String(input);
+		if (path === "/api/keys") {
+			reads++;
+			return Response.json({ keys: [{ id: "DEEPGRAM_API_KEY", info: null, present, masked: present ? "…test (40 chars)" : null, source: present ? "file" : "none", shadowedByEnv: false }], providers: [{ id: "alpha", envVar: "ALPHA_API_KEY", label: "Alpha" }] });
+		}
+		if (path.startsWith("/api/keys/") && init?.method) {
+			writes.push({ method: init.method, path, body: init.body ? JSON.parse(String(init.body)) : null });
+			if (outcome === "network") throw new Error("fixture disconnected");
+			if (outcome === "http") return Response.json({ error: storageError }, { status: 500 });
+			if (path.endsWith("DEEPGRAM_API_KEY")) present = init.method === "PUT";
+			return Response.json({ status: {} });
+		}
+		return Response.json({});
+	};
+	const row = "key-deepgram_api_key";
+	const clickRow = (action: string) => click(`[data-testid="${row}-${action}"]`);
+	const draft = () => (byTest(`${row}-input`) as HTMLInputElement).value;
+	try {
+		await render(<KeysSettings />);
+		await clickRow("row");
+		await type(`${row}-input`, "synthetic-draft");
+		const before = reads;
+		await clickRow("save");
+		assert.equal(byTest(`${row}-error`).textContent, storageError);
+		assert.equal(draft(), "synthetic-draft");
+		assert.equal((byTest(`${row}-save`) as HTMLButtonElement).disabled, false);
+		await clickRow("delete");
+		assert.equal(byTest(`${row}-error`).textContent, storageError);
+		assert.equal(draft(), "synthetic-draft");
+		assert.equal((byTest(`${row}-delete`) as HTMLButtonElement).disabled, false);
+		outcome = "network";
+		await clickRow("save");
+		assert.match(byTest(`${row}-error`).textContent ?? "", /Could not confirm save/);
+		await clickRow("delete");
+		assert.match(byTest(`${row}-error`).textContent ?? "", /Could not confirm deletion/);
+		assert.equal(draft(), "synthetic-draft");
+		assert.equal(signals, 0);
+		assert.equal(reads, before, "failed mutations do not reload or imply acknowledgement");
+		outcome = "ok";
+		await clickRow("save");
+		assert.equal(document.querySelector(`[data-testid="${row}-editor"]`), null);
+		assert.equal(signals, 1);
+		await clickRow("row");
+		await clickRow("delete");
+		assert.equal(document.querySelector(`[data-testid="${row}-delete"]`), null);
+		assert.equal(document.querySelector(`[data-testid="${row}-error"]`), null);
+		assert.equal(signals, 2);
+		assert.deepEqual(writes.slice(0, 6).map(write => write.method), ["PUT", "DELETE", "PUT", "DELETE", "PUT", "DELETE"]);
+
+		await chooseProvider("alpha");
+		await type("key-alpha-input", "synthetic-new-provider");
+		outcome = "http";
+		await click('[data-testid="key-alpha-save"]');
+		assert.equal(byTest("key-alpha-error").textContent, storageError);
+		outcome = "network";
+		await click('[data-testid="key-alpha-save"]');
+		assert.match(byTest("key-alpha-error").textContent ?? "", /Could not confirm save/);
+		assert.equal((byTest("key-alpha-input") as HTMLInputElement).value, "synthetic-new-provider");
+		assert.equal(signals, 2);
+		outcome = "ok";
+		await click('[data-testid="key-alpha-save"]');
+		assert.equal(document.querySelector('[data-testid="key-alpha-input"]'), null);
+		assert.equal(signals, 3);
+	} finally { unsubscribe(); globalThis.fetch = originalFetch; }
 }));

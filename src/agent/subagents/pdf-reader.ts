@@ -299,7 +299,12 @@ export async function runPdfReaderAgent(
 						const dpi = numOr(args.dpi, 150);
 						const wanted = specNumbers(spec, RENDER_BATCH_CAP);
 						opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
-						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi });
+						const resize = engine.model.inputLimits?.images?.resize;
+						const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
+						// Limit the canvas before allocation; the shared image processor still
+						// enforces the model's individual width, height and byte constraints.
+						const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
+						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
 						const processed: { page: number; image: ProcessImageResult }[] = [];
 						for (const p of pages) {
 							const image = await processImage(p.png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
