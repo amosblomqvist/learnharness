@@ -2,14 +2,6 @@
   "schemaVersion": 1,
   "plugins": [
     {
-      "id": "activity-heatmap",
-      "name": "Activity heatmap",
-      "author": "Huskhd",
-      "description": "A year-at-a-glance heat map of study days, activity, and streaks.",
-      "repository": "Huskhd/learnharness-activity-heatmap",
-      "releases": []
-    },
-    {
       "id": "anki-bridge",
       "name": "Anki Bridge",
       "author": "Singh-Mehtab",
@@ -64,6 +56,24 @@
       ]
     },
     {
+      "id": "learnharness-wikipedia",
+      "name": "Wikipedia",
+      "author": "GGabrielDev",
+      "description": "Search Wikipedia for your next message and attach article text as ordinary lesson sources.",
+      "repository": "GGabrielDev/learnharness-wikipedia",
+      "releases": [
+        {
+          "version": "0.2.1",
+          "apiVersion": 1,
+          "minAppVersion": "0.7.0",
+          "publishedAt": "2026-11-23T15:11:48Z",
+          "tag": "v0.2.1",
+          "asset": "learnharness-wikipedia.zip",
+          "sha256": "4c03d5e6f69b30ee862bc485c550a5b65b1f63dfea45abd2788d96a9d7deb0fd"
+        }
+      ]
+    },
+    {
       "id": "learning-path",
       "name": "Learning Paths",
       "author": "kerr-mwv",
@@ -82,12 +92,58 @@
       ]
     },
     {
-      "id": "meme-plugin",
-      "name": "Meme plugin",
-      "author": "808arc",
-      "description": "Bring memes into LearnHarness.",
-      "repository": "808arc/meme-plugin",
-      "releases": []
+      "id": "math-formula",
+      "name": "Math formula questions",
+      "author": "GGabrielDev",
+      "description": "Early scaffold for loose LaTeX formula and derivation questions with deterministic-first grading.",
+      "repository": "GGabrielDev/learnharness-math-integration",
+      "releases": [
+        {
+          "version": "0.1.0",
+          "apiVersion": 1,
+          "minAppVersion": "0.7.0",
+          "publishedAt": "2026-11-25T21:03:45Z",
+          "tag": "v0.1.0",
+          "asset": "learnharness-math-integration-v0.1.0.zip",
+          "sha256": "db35c65c686ee8aaf074ec8e4d66cd03e14addc9a66487eb4a86a23fe46746c0"
+        }
+      ]
+    },
+    {
+      "id": "mistracker",
+      "name": "Mistracker",
+      "author": "Hardik",
+      "description": "Review mistakes from practice: the agent proposes entries for thinking gaps, and you choose which to save and review by subject.",
+      "repository": "hrdkj/mistracker-plugin",
+      "releases": [
+        {
+          "version": "0.3.0",
+          "apiVersion": 1,
+          "minAppVersion": "0.6.0",
+          "publishedAt": "2026-11-20T13:27:07Z",
+          "tag": "v0.3.0",
+          "asset": "mistracker-0.3.0.zip",
+          "sha256": "87c5c5fb88e010a87f601454302c8dcaa69c3713f58f33ae45a47d0af56a7e23"
+        }
+      ]
+    },
+    {
+      "id": "on-device-dictation",
+      "name": "On-device dictation",
+      "author": "MichaelOlea",
+      "description": "Use NVIDIA Nemotron 3.5 ASR for on-device dictation after downloading the engine and model. macOS requires a separate Node.js installation.",
+      "repository": "MichaelOlea/learnharness-on-device-dictation",
+      "releases": [
+        {
+          "version": "0.2.0",
+          "apiVersion": 1,
+          "minAppVersion": "0.6.1",
+          "publishedAt": "2026-11-21T06:12:08Z",
+          "tag": "v0.2.0",
+          "asset": "on-device-dictation-community-plugin.zip",
+          "sha256": "38ed5c618e65d5558ce2b022f488f4f0deba5461ec9a1defb66a1a856ee87c57"
+        }
+      ]
     },
     {
       "id": "question-patterns",

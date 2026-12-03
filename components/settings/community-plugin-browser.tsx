@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import { Puzzle, X } from "lucide-react";
+import { Puzzle, Search, X } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type { CatalogOperation } from "@/components/plugin-manager";
@@ -11,7 +11,7 @@ import { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, communityListingReport, c
 export const pluginLinkClass = "underline underline-offset-2 hover:text-foreground";
 const date = (timestamp: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
-	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "text-sm text-destructive" : "text-sm"}>{operation.message}</p>;
+	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 export function CommunityPluginBrowser({ onClose, onInstall, operation }: { onClose: () => void; onInstall: (offer: CommunityOffer) => void; operation?: CatalogOperation }) {
 	const [catalog, setCatalog] = useState<{ offers: CommunityOffer[]; completed?: CatalogOperation } | null>(null);
@@ -53,7 +53,11 @@ export function CommunityPluginBrowser({ onClose, onInstall, operation }: { onCl
 			<h2 id={title} className="text-sm uppercase tracking-widest">Browse community plugins</h2>
 			<Button type="button" size="icon-sm" variant="ghost" aria-label="Close Browse" onClick={onClose}><X aria-hidden="true" /></Button>
 		</div>
-		<label className="block text-sm">Search plugins<input type="search" value={query} onChange={event => setQuery(event.target.value)} className="mt-1 block w-full rounded-md border border-border bg-background px-3 py-2 text-sm" /></label>
+		<div className="relative">
+			<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+			<input type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
+				className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
+		</div>
 		{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
 		<CatalogOperationStatus operation={operation} />
 		{!catalog && !problem && <p role="status" className="text-sm text-muted-foreground">Loading community plugins…</p>}

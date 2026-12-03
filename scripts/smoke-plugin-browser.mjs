@@ -587,14 +587,14 @@ export async function verifyPluginBrowser(url, options = {}) {
 		const documentResponse = await page.goto(base, { waitUntil: "domcontentloaded" });
 		assert.equal(documentResponse?.status(), 200, "The caller's live app must serve its home screen");
 		await openPlugins(false);
-		const communityMode = '[role="switch"][aria-label="Allow community plugins"]';
-		await page.waitForSelector(`${communityMode}[aria-checked="false"]`);
+		const communityMode = '::-p-aria(Exit restricted mode)';
+		await page.waitForSelector(communityMode);
 		const warning = await page.$eval('[data-testid="section-plugins"]', element => element.textContent);
 		for (const copy of ["unreviewed third-party code", "not sandboxed", "chats and credentials", "network requests", "previously enabled"]) assert.ok(warning.includes(copy), `Missing trust/default-state warning: ${copy}`);
 		await page.locator(communityMode).click();
 		await page.waitForSelector(TOGGLE);
 		assert.equal(await page.$eval(TOGGLE, element => element.getAttribute("aria-checked")), "false", "verifyPluginServer must leave the runtime fixture disabled");
-		assert.ok((await page.$eval(ROW, element => element.textContent)).includes("Disabled"), "Package row must show the disabled status");
+		assert.ok(await page.$(`${ROW} [data-testid="community-plugin-metadata"]`), "Package row must display its compact metadata");
 		assert.equal(await page.$$eval(SIDEBAR_LINK, elements => elements.length), 0, "A disabled package must not expose a sidebar view");
 		await health();
 		evidence.assertions.push("Settings exposes the trust warning and disabled Runtime proof package");
