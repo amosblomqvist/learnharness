@@ -275,6 +275,47 @@ test("stream formats refusal from assistant line when line.error is absent", asy
 	await assertCleanedUp(calls[0]!);
 });
 
+test("assistant refusal before the final stream delta retains refusal details and final usage", async (t) => {
+	const { events, calls } = await runScenario(t, [
+		streamEvent({ type: "message_start", message: { usage: { input_tokens: 7, output_tokens: 1 } } }),
+		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+		streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial answer" } }),
+		JSON.stringify({ type: "assistant", message: { stop_reason: "refusal", stop_details: { category: "policy" }, content: [] } }),
+		streamEvent({ type: "content_block_stop", index: 0 }),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "refusal", stop_details: { explanation: "Request declined." } }, usage: { output_tokens: 9 } }),
+		streamEvent({ type: "message_stop" }),
+		HOLD,
+	]);
+
+	assert.deepEqual(events.map(event => event.type), ["start", "text_start", "text_delta", "text_end", "error"]);
+	assert.equal(getErrorMessage(events), "The model refused to complete the request (policy): Request declined.");
+	const last = events.at(-1);
+	assert.ok(last?.type === "error");
+	assert.equal(last.error.stopReason, "error");
+	assert.equal(last.error.usage.input, 7);
+	assert.equal(last.error.usage.output, 9);
+	assert.equal(last.error.usage.totalTokens, 16);
+	assert.equal(calls.length, 1);
+	await assertCleanedUp(calls[0]!);
+});
+
+test("an assistant refusal stays terminal if the stream ends without message_stop", async (t) => {
+	for (const terminator of [
+		JSON.stringify({ type: "result", is_error: false }),
+		JSON.stringify({ type: "result", is_error: true, result: "Unspecified error" }),
+		JSON.stringify({ fake: "exit", code: 1 }),
+	]) {
+		const { events, calls } = await runScenario(t, [
+			streamEvent({ type: "message_start", message: { usage: {} } }),
+			JSON.stringify({ type: "assistant", message: { stop_reason: "refusal", stop_details: { explanation: "Request declined." } } }),
+			terminator,
+			HOLD,
+		]);
+		assert.equal(getErrorMessage(events), "The model refused to complete the request: Request declined.");
+		await assertCleanedUp(calls[0]!);
+	}
+});
+
 test("messageAbandoned resets captured stopDetails from the abandoned attempt", async (t) => {
 	const { events, calls } = await runScenario(t, [
 		streamEvent({ type: "message_start", message: { usage: {} } }),
