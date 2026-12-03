@@ -183,29 +183,41 @@ export interface AgentBuildOptions {
  * learner cannot answer while a turn is in flight (per-chat 409), so a
  * cleanly-posed question MUST always end the turn. Practice's problem pose
  * has the same wait-for-the-learner contract, including mixed output/problem
- * batches; failed poses must still retry. maxTurns is gone
+ * batches; failed poses must still retry. Prober's `probe_done` has the same
+ * clean-stop contract: once `probe_done` concludes cleanly (`!isError` and
+ * `details.ok !== false`), the turn ends immediately so the queued handoff
+ * steer wakes the teacher without a redundant closing turn. A batch with
+ * only refused or errored `probe_done` calls can still retry; any matching
+ * clean result has already concluded the probe. maxTurns is gone
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
 function makeQuestionStopper(kind: AgentKind) {
 	return (context: {
 		message: { content: Array<{ type: string; id?: string; name?: string }> };
-		toolResults: Array<{ toolCallId: string; isError?: boolean }>;
+		toolResults: Array<{ toolCallId: string; isError?: boolean; details?: unknown }>;
 	}): boolean => {
-		const called = new Set(
-			context.message.content
-				.filter((c) => c.type === "toolCall" && c.name !== undefined && (
-					(QUESTION_TOOLS as readonly string[]).includes(c.name) ||
-					(kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)
-				))
-				.map((c) => c.id!),
-		);
-		if (called.size === 0) return false;
-		// Stop only when every question/problem pose resolved cleanly.
-		for (const result of context.toolResults) {
-			if (called.has(result.toolCallId) && result.isError) return false;
+		const questionCalled = new Set<string>();
+		const probeDoneCalled = new Set<string>();
+		for (const c of context.message.content) {
+			if (c.type !== "toolCall" || c.name === undefined || c.id === undefined) continue;
+			if ((QUESTION_TOOLS as readonly string[]).includes(c.name) || (kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)) {
+				questionCalled.add(c.id);
+			} else if (kind === "prober" && c.name === "probe_done") {
+				probeDoneCalled.add(c.id);
+			}
 		}
-		return true;
+		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
+		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
+		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+			const result = resultsById.get(id);
+			return result !== undefined && !result.isError;
+		});
+		const anyProbeDoneClean = [...probeDoneCalled].some((id) => {
+			const result = resultsById.get(id);
+			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
+		});
+		return allQuestionsClean || anyProbeDoneClean;
 	};
 }
 
