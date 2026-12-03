@@ -42,6 +42,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 		}
 		quitAndInstall() { order.push("install"); }
 	}
+	const timers: { callback: () => void; delay: number }[] = [];
 	const updater = new FakeUpdater();
 	class FakeWebContents extends EventEmitter {
 		mainFrame = { url: "http://127.0.0.1:9000/" };
@@ -113,7 +114,8 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform, on() {} },
 		__dirname: path.dirname(mainFile), URL, AbortController,
 		setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
-		setTimeout() {},
+		setTimeout: (callback: () => void, delay: number) => timers.push({ callback, delay }),
+		clearTimeout() {},
 		setImmediate: (callback: () => void) => callback(),
 		fixtureChild: { kill: (signal: string) => order.push(signal) },
 	});
@@ -137,7 +139,7 @@ function fixture({ packaged = true, updaterMissing = false, platform = "linux" }
 			(context as { liveChild?: unknown }).liveChild = child;
 			run("serverProcess = liveChild");
 			return { exit: () => { child.exitCode = 0; child.emit("exit", 0, null); } };
-		}, intervals, handles, listeners, settingsReads, order, app,
+		}, timers, intervals, handles, listeners, settingsReads, order, app,
 		setSettings: (value: unknown) => { settings = JSON.stringify(value); },
 		setSettingsFailure: (value: string | Error) => { settings = value; },
 		setEnumerationFailure: (value: boolean) => { enumerationFails = value; },
@@ -285,6 +287,32 @@ describe("quitting with unsaved changes", () => {
 		server.exit();
 		assert.ok(f.quits() > quits);
 		assert.equal(f.willQuit(), false);
+	});
+
+	it("opens no window while waiting for the server to stop", async () => {
+		const f = fixture({ platform: "darwin" }); await f.run("main()"); const server = f.runningServer();
+		f.windows.splice(0);
+		f.willQuit();
+		f.app.emit("activate");
+		f.menuCheck();
+		assert.equal(f.windows.length, 0);
+		server.exit();
+	});
+
+	it("quits and installs after about 5 s if the server never reports its exit, once", async () => {
+		const f = fixture(); await f.run("main()"); const server = f.runningServer();
+		f.run("installUpdateNow()");
+		f.willQuit();
+		const fallback = f.timers.filter(timer => timer.delay === 5000);
+		assert.equal(fallback.length, 1);
+		const quits = f.quits();
+		fallback[0]!.callback();
+		assert.deepEqual(f.order, ["SIGTERM", "install"]);
+		assert.equal(f.quits(), quits + 1);
+		assert.equal(f.willQuit(), false, "the quit that follows is not held again");
+		server.exit();
+		assert.deepEqual(f.order, ["SIGTERM", "install"]);
+		assert.equal(f.quits(), quits + 1);
 	});
 
 	it("asks before discarding changes: Leave unloads, Stay does not", async () => {

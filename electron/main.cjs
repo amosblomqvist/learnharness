@@ -144,6 +144,8 @@ if (process.argv.includes("--browser-service")) {
 let serverProcess = null;
 let stoppingServer = null; // signalled, not yet exited
 let restartToInstall = false;
+let quitting = false; // every window has closed for good: open no new one
+const SERVER_EXIT_TIMEOUT_MS = 5000;
 let chatgpt = null;
 let chatgptChild = null;
 let subscriptions = null;
@@ -294,6 +296,7 @@ function killServer() {
  *  server must survive that.) Hold the exit until the child is gone: the
  *  SIGKILL timer dies with this process, and an orphan would keep running. */
 function onWillQuit(event) {
+	quitting = true;
 	killServer();
 	const child = stoppingServer;
 	const running = child?.exitCode === null && child.signalCode === null;
@@ -301,15 +304,22 @@ function onWillQuit(event) {
 	restartToInstall = false;
 	if (!running && !install) return;
 	event.preventDefault();
+	let finished = false;
+	let fallback;
 	const finish = () => {
+		if (finished) return;
+		finished = true;
+		clearTimeout(fallback);
 		stoppingServer = null;
 		// quitAndInstall quits by itself; quit() also covers a failed install,
 		// which would otherwise leave a windowless app without a server.
 		if (install) autoUpdater?.quitAndInstall();
 		setImmediate(() => app.quit());
 	};
-	if (running) child.once("exit", finish);
-	else finish();
+	if (!running) return finish();
+	child.once("exit", finish);
+	// A child that never reports its exit must not keep the app from quitting.
+	fallback = setTimeout(finish, SERVER_EXIT_TIMEOUT_MS);
 }
 
 /** Links leaving the app window may open only in a browser or mail client:
@@ -870,7 +880,7 @@ async function main() {
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
 	});
-	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
+	reopenWindow = () => { if (quitting) return; chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
