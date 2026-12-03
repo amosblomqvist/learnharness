@@ -69,7 +69,7 @@ test("activity route and expanded dock link only existing sessions", async () =>
 		]);
 		assert.deepEqual(rows.map(row => row.dataset.activityId).sort(), [...expected.keys()].sort());
 		for (const row of rows) {
-			const button = row.querySelector("button[aria-expanded]")!;
+			const button = row.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
 			await act(async () => button.click());
 			const detail = row.querySelector("[data-testid='activity-blob-detail']");
 			assert.ok(detail, `expanded row ${row.dataset.activityId}`);
