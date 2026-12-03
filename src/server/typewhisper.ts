@@ -39,7 +39,7 @@ export function createTypeWhisperClient(
 	async function rpc(endpoint: string, method = "GET") {
 		let discovery: { port?: number; token?: string };
 		try {
-			discovery = JSON.parse(await readFile(discoveryFile, "utf8"));
+			discovery = JSON.parse(await readFile(/* turbopackIgnore: true */ discoveryFile, "utf8"));
 		} catch {
 			throw new TypeWhisperError("Open TypeWhisper and enable its API Server in Settings → Advanced.");
 		}

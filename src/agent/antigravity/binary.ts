@@ -99,6 +99,6 @@ export function createAgentLauncher({
 		const binary = findBinary();
 		if (!binary) return null;
 		assertAgentSpawnAllowed(binary);
-		return spawnProcess(binary, args, { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: "pipe" });
+		return spawnProcess(/* turbopackIgnore: true */ binary, args, { cwd: options.cwd, env: options.env, shell: false, windowsHide: true, stdio: "pipe" });
 	};
 }
