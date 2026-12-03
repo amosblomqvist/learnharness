@@ -392,7 +392,7 @@ export function AgentSection({
 	/** Writes the whole compaction section (replace-PUT discipline). */
 	onCompactionChange: (next: CompactionSettings) => boolean | Promise<boolean>;
 }) {
-	const { catalog: body, failed: catalogFailed, refresh: refreshCatalog } = useModelCatalog();
+	const { catalog: body, failed: catalogFailed, refresh: refreshCatalog } = useModelCatalog(true);
 	const catalog = body?.models;
 	const slots = body?.slots;
 	/** The live search state (/api/search) — the row's reason line. */

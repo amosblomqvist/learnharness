@@ -1,13 +1,18 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
-import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { pendingPluginQuestionOf, activeProblemOf, packSessionMessages, SESSION_VIEW_MEDIA_TYPE } from "@/src/core";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
-	if (new URL(req.url).searchParams.get("view") === "stats") {
+	const view = new URL(req.url).searchParams.get("view");
+	if (view === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);
 		return chat ? Response.json({ turns: chat.turns, pricing: sessionCost(chat) })
 			: Response.json({ error: "Not found" }, { status: 404 });
+	}
+	if (view === "coverage") {
+		const coverage = sessionCoverage(id);
+		return coverage ? Response.json({ coverage }) : Response.json({ error: "Not found" }, { status: 404 });
 	}
 	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
 	let chat = getChat(id);
@@ -37,9 +42,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 	// re-attach to a running turn; coverage is the chat view's ring meter.
 	// Snapshot bytes have a session-scoped endpoint; do not resend the whole image pool on every poll.
 	const { imageSnapshots: _imageSnapshots, ...record } = chat;
+	const forView = req.headers.get("accept") === SESSION_VIEW_MEDIA_TYPE;
 	return Response.json({
 		...record,
-		messages: chat.messages,
+		messages: forView ? packSessionMessages(chat.messages) : chat.messages,
 		pluginQuestionAvailability: pluginQuestionAvailabilityOf(chat, questionResolver),
 		pluginProblemAvailability: pluginProblemAvailabilityOf(chat, problemResolver),
 		pricing: sessionCost(chat),
@@ -47,8 +53,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 		// Also reaches idle views that missed the failing turn's stream.
 		turnError: turnFailure(id),
 		compacting: compactionInFlight(id),
-		coverage: sessionCoverage(id),
-	});
+		coverage: sessionCoverage(id, chat),
+	}, { headers: { Vary: "Accept", "Content-Type": forView ? SESSION_VIEW_MEDIA_TYPE : "application/json" } });
 }
 
 /**

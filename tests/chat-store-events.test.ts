@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
@@ -24,6 +25,62 @@ const { subscribe } = await import("../src/core/events.ts");
 
 after(() => {
 	fs.rmSync(TMP_DATA, { recursive: true, force: true });
+});
+
+describe("chat summary reuse", () => {
+	it("reads an unchanged record once and leaves nested summaries independent", (t) => {
+		const chat = chatStore.createChat("Warm summary");
+		const file = path.join(TMP_DATA, "chats", `${chat.id}.json`);
+		chatStore.saveSettings(chat.id, { thinkingLevel: "low" });
+		const originalRead = fs.readFileSync;
+		let reads = 0;
+		const read = t.mock.method(fs, "readFileSync", (...args: Parameters<typeof fs.readFileSync>) => {
+			if (args[0] === file) reads++;
+			return originalRead(...args);
+		});
+		syncBuiltinESMExports();
+		try {
+			const first = chatStore.listChats().find((row) => row.id === chat.id)!;
+			assert.equal(first.settings?.thinkingLevel, "low");
+			first.settings!.thinkingLevel = "high";
+			assert.equal(chatStore.listChats().find((row) => row.id === chat.id)?.settings?.thinkingLevel, "low");
+			assert.equal(reads, 1);
+		} finally {
+			read.mock.restore();
+			syncBuiltinESMExports();
+			chatStore.deleteChat(chat.id);
+		}
+	});
+
+	it("tracks writes and external edits, additions and deletions after warming", () => {
+		const chat = chatStore.createChat("Before write");
+		const file = path.join(TMP_DATA, "chats", `${chat.id}.json`);
+		const importedId = "chat_external_fixture";
+		const importedFile = path.join(TMP_DATA, "chats", `${importedId}.json`);
+		const row = (id: string) => chatStore.listChats().find((summary) => summary.id === id);
+		try {
+			assert.equal(row(chat.id)?.title, "Before write");
+			chatStore.renameChat(chat.id, "After write");
+			chatStore.saveMessages(chat.id, [{ id: "m1", role: "user", content: "hello", timestamp: 1 } as never]);
+			assert.equal(row(chat.id)?.title, "After write");
+			assert.equal(row(chat.id)?.messageCount, 1);
+
+			const current = chatStore.getChat(chat.id)!;
+			fs.writeFileSync(file, JSON.stringify({ ...current, title: "Externally edited" }));
+			fs.writeFileSync(importedFile, JSON.stringify({ ...current, id: importedId, title: "Imported session" }));
+			assert.equal(row(chat.id)?.title, "Externally edited");
+			assert.equal(row(importedId)?.title, "Imported session");
+
+			fs.writeFileSync(importedFile, "null");
+			assert.equal(row(importedId), undefined);
+			assert.equal(row(chat.id)?.title, "Externally edited");
+			fs.unlinkSync(file);
+			assert.equal(row(chat.id), undefined);
+		} finally {
+			chatStore.deleteChat(chat.id);
+			chatStore.deleteChat(importedId);
+		}
+	});
 });
 
 describe("chat store events (S6: the silence law)", () => {
