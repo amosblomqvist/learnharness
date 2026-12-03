@@ -676,7 +676,7 @@ interface LhExtractionGlobal {
 	 *  process-wide. globalThis for the same module-instance reason as
 	 *  the run registries. */
 	__lhAuditLock?: { tail: Promise<void> };
-	/** Last sanitized chat extraction error per chatId (LRU-capped at 200).
+	/** Last sanitized chat extraction error per chatId (200 most recent writes).
 	 *  Kept separate from __lhExtractionRuns so registry test fixtures stay intact. */
 	__lhExtractionErrors?: Map<string, string>;
 }

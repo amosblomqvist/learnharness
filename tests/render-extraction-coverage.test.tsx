@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
+import { ActivityProvider, useActivity } from "../components/activity-dock.tsx";
+import { ServerEventsProvider } from "../components/server-events.tsx";
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
@@ -310,6 +312,84 @@ describe("requestExtract (manual extract HTTP contract)", () => {
 			if (!res.ok) assert.ok(res.error.length > 0);
 		} finally {
 			restore();
+		}
+	});
+});
+
+describe("CoverageMenuBlock — overlapping activity, poll and POST reads", () => {
+	it("reconciles after a POST and publishes slow reads without poll starvation", async (t) => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const pending: ((response: Response) => void)[] = [];
+		let holdReads = false;
+		const globals = {
+			window: dom.window,
+			document: dom.document,
+			HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element,
+			Node: dom.window.Node,
+			SVGElement: dom.window.SVGElement,
+			IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: async (input: unknown, init?: RequestInit) => {
+				const url = String(input);
+				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
+				if (url === "/api/chats/chat_overlap") {
+					if (holdReads) return new Promise<Response>(resolve => pending.push(resolve));
+					return Response.json({ coverage: coverage() });
+				}
+				if (url === "/api/graph/coverage/extract" && init?.method === "POST") {
+					return Response.json({ started: true }, { status: 202 });
+				}
+				throw new Error(`Unexpected fetch: ${url}`);
+			},
+		};
+		const saved = new Map(Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+		for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
+		const { createRoot } = await import("react-dom/client");
+		const root = createRoot(dom.document.getElementById("root")!);
+		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+		function RefreshActivity() {
+			const { refresh } = useActivity();
+			return <button id="refresh" onClick={refresh}>Refresh activity</button>;
+		}
+		const extract = () => dom.document.querySelector('[data-testid="ctx-extract"]') as HTMLButtonElement;
+		const refresh = () => (dom.document.querySelector("#refresh") as HTMLButtonElement).click();
+		const reply = async (response: Response) => {
+			assert.equal(pending.length, 1, "at most one coverage request in flight");
+			await act(async () => pending.shift()!(response));
+		};
+		t.mock.timers.enable({ apis: ["setInterval"] });
+		try {
+			await act(async () => root.render(<ServerEventsProvider connect={connect}><ActivityProvider><RefreshActivity /><CoverageMenuBlock chatId="chat_overlap" /></ActivityProvider></ServerEventsProvider>));
+			assert.equal(extract().disabled, false);
+			holdReads = true;
+			await act(async () => refresh()); // a pre-POST activity read is pending
+			assert.equal(pending.length, 1);
+			await act(async () => extract().click()); // POST + activity refresh overlap that read
+			assert.equal(extract().textContent, "Running");
+			await reply(Response.json({ coverage: coverage() }));
+			assert.equal(extract().textContent, "Running", "pre-POST snapshot cannot settle the click");
+			await reply(new Response(null, { status: 503 }));
+			assert.equal(extract().disabled, false);
+			assert.match(dom.document.body.textContent!, /Could not refresh extraction status/);
+
+			await act(async () => refresh());
+			await reply(Response.json({ coverage: coverage({ running: true }) }));
+			assert.equal(extract().textContent, "Running");
+			await act(async () => t.mock.timers.tick(2000));
+			await act(async () => t.mock.timers.tick(6000)); // more polls due while a GET is held
+			await reply(Response.json({ coverage: coverage({ running: false }) }));
+			assert.equal(extract().textContent, "Extract", "slow completed read must not be superseded by later poll starts");
+			assert.equal(extract().disabled, false);
+			await reply(Response.json({ coverage: coverage() }));
+			assert.equal(pending.length, 0);
+		} finally {
+			await act(async () => root.unmount());
+			for (const resolve of pending) resolve(new Response(null, { status: 503 }));
+			t.mock.timers.reset();
+			for (const [k, desc] of saved) {
+				if (desc) Object.defineProperty(globalThis, k, desc);
+				else delete (globalThis as Record<string, unknown>)[k];
+			}
 		}
 	});
 });

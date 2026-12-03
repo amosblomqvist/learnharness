@@ -140,11 +140,12 @@ export const extraction = createExtractionPipeline({
 		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
 		// Do not contact a catalog when one stage has no configured model.
 		if (providers.some((provider) => !provider)) return undefined;
-		const subscriptions = new Set(providers.filter((provider): provider is string => !!provider && isSubscriptionProvider(provider)));
-		if (subscriptions.size === 0) return undefined;
-		return (async () => {
-			for (const provider of subscriptions) await refreshConnectionCatalog(provider);
-		})();
+		const chatGPT = providers.includes("chatgpt");
+		const native = providers.find((provider) => provider !== "chatgpt" && isSubscriptionProvider(provider));
+		if (!chatGPT && !native) return undefined;
+		// The native provider IDs share one snapshot transport. Refresh each
+		// needed transport once, through the existing catalog owner.
+		return refreshConnectionCatalog(chatGPT && native ? undefined : chatGPT ? "chatgpt" : native);
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty

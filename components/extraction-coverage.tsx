@@ -120,6 +120,41 @@ export async function requestExtract(chatId: string): Promise<RequestExtractResu
 	}
 }
 
+/** Serialize reads and coalesce any triggers that arrive during a read into
+ * one trailing read. In particular, a POST reconciliation must use a read
+ * started AFTER the POST, not share a pre-POST snapshot. A slow read still
+ * publishes its result even when another poll or activity refresh is due. */
+function useCoverageLoader(chatId: string, apply: (next: SessionCoverage | null) => void) {
+	type Read = Promise<void>;
+	const sessionRef = useRef<{ active: Read | null; queued: Read | null } | null>(null);
+	useEffect(() => {
+		const session = { active: null, queued: null };
+		sessionRef.current = session;
+		return () => { sessionRef.current = null; };
+	}, [chatId]);
+	return useCallback(() => {
+		const session = sessionRef.current;
+		if (!session) return Promise.resolve();
+		const read = async () => {
+			if (sessionRef.current !== session) return;
+			session.queued = null;
+			const next = await fetchCoverage(chatId);
+			if (sessionRef.current === session) apply(next);
+		};
+		if (session.queued) return session.queued;
+		const start = () => {
+			const active = read().finally(() => {
+				if (session.active === active) session.active = null;
+			});
+			session.active = active;
+			return active;
+		};
+		if (!session.active) return start();
+		session.queued = session.active.then(start);
+		return session.queued;
+	}, [chatId, apply]);
+}
+
 // ─── The sidebar context menu's coverage block ──────────────────────────────
 
 /**
@@ -142,22 +177,18 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [statusReadFailed, setStatusReadFailed] = useState(false);
 	const submittingRef = useRef(false);
-	const loadSeqRef = useRef(0);
 	const mountedRef = useRef(true);
 
 	useEffect(() => {
 		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			loadSeqRef.current++;
-		};
+		return () => { mountedRef.current = false; };
 	}, []);
 
-	const load = useCallback(async () => {
-		const seq = ++loadSeqRef.current;
-		const next = await fetchCoverage(chatId);
-		if (!mountedRef.current || seq !== loadSeqRef.current) return undefined;
-		if (next === null) return null;
+	const applyCoverage = useCallback((next: SessionCoverage | null) => {
+		if (next === null) {
+			setStatusReadFailed(true);
+			return;
+		}
 		const prev = lastCoverageRef.current;
 		// Clear a previous click error only when the server reports new
 		// extraction activity or a changed outcome, not on a stale error read.
@@ -167,8 +198,8 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 		lastCoverageRef.current = next;
 		setStatusReadFailed(false);
 		setCoverage(next);
-		return next;
-	}, [chatId]);
+	}, []);
+	const load = useCoverageLoader(chatId, applyCoverage);
 
 	// On menu open and on the existing debounced activity refresh, including
 	// failures/completions too fast for a running row to appear in the feed.
@@ -203,10 +234,9 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 			// Reconcile against authoritative coverage, including fast failures.
 			// Apply the POST refusal AFTER the read so an older server error
 			// cannot replace the current action's more useful error.
-			const next = await load();
+			await load();
 			if (!mountedRef.current) return;
 			if (!result.ok) setActionError(result.error);
-			else if (next === null) setStatusReadFailed(true);
 		} finally {
 			submittingRef.current = false;
 			if (mountedRef.current) setExtracting(false);
@@ -319,20 +349,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
 	const feed = useActivity().feed;
-	const loadSeqRef = useRef(0);
-	const mountedRef = useRef(true);
-	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-			loadSeqRef.current++;
-		};
+	const applyCoverage = useCallback((next: SessionCoverage | null) => {
+		if (next !== null) setCoverage(next);
 	}, []);
-	const load = useCallback(async () => {
-		const seq = ++loadSeqRef.current;
-		const next = await fetchCoverage(chatId);
-		if (mountedRef.current && seq === loadSeqRef.current && next !== null) setCoverage(next);
-	}, [chatId]);
+	const load = useCoverageLoader(chatId, applyCoverage);
 
 	useSettingsSaved((section) => {
 		if (section === "graph") setNonce((n) => n + 1);
