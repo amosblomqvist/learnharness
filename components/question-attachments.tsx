@@ -74,7 +74,10 @@ export function QuestionAttachmentList({
 			data-testid={`question-attachments-${variant}`}
 			className={
 				variant === "flank"
-					? "flex max-h-full flex-col gap-3 overflow-y-auto"
+					// max-w-full: the flank aligns items to one edge, so without a
+					// cap the list takes the figure's natural width and spills past
+					// the flank (under the sidebar); capped, the figure scales down.
+					? "flex max-h-full min-w-0 max-w-full flex-col gap-3 overflow-y-auto"
 					: variant === "inline"
 						? "mb-2 flex max-h-[33vh] flex-col gap-3 overflow-y-auto rounded-2xl border bg-card/60 p-3"
 						: "mb-3 flex flex-col gap-3"
