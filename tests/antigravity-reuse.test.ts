@@ -216,7 +216,7 @@ test("7. least-recently-used eviction beyond 8 chats; process death drops every 
 });
 
 test("8. two concurrent turns for one chat never share a session; the last clean finisher is parked", async (t) => {
-	const s = setup(t, { prompt: [{ echo: true }, { sleepMs: 150 }] });
+	const s = setup(t, { prompt: [{ text: "ok" }, { sleepMs: 150 }] });
 	const first = await lesson(s.turn, ["first question"]);
 	const [a, b] = await Promise.all([
 		s.turn([...first.history, user("A")], { sessionId: "chat-1" }),
@@ -254,6 +254,11 @@ test("fingerprint: control characters inside a piece, or the same pieces split a
 	}
 	// And the honest continuation still matches.
 	assert.equal(reuseTail(thought, toAntigravityInput([SYSTEM(), user("Q"), reply([{ type: "thinking", thinking: "first idea" }, { type: "text", text: "A" }]), user("Next")]), "gemini-3-pro"), "Next");
+	// Multiple user messages in a reused tail go out as plain paragraphs without bare `[user]` labels.
+	assert.equal(reuseTail(thought, toAntigravityInput([SYSTEM(), user("Q"), reply([{ type: "thinking", thinking: "first idea" }, { type: "text", text: "A" }]), user("Next"), user("Also this")]), "gemini-3-pro"), "Next\n\nAlso this");
+	// A failed/aborted assistant attempt stored on disk before the successful retry is skipped so the parked retry session is still reused.
+	const failedReply = { ...reply([{ type: "text", text: "partial failed" }]), stopReason: "error" } as Message;
+	assert.equal(reuseTail(thought, toAntigravityInput([SYSTEM(), user("Q"), failedReply, reply([{ type: "thinking", thinking: "first idea" }, { type: "text", text: "A" }]), user("Next")]), "gemini-3-pro"), "Next");
 });
 
 test("the thinking level in force must match what a fresh session would run at", async (t) => {

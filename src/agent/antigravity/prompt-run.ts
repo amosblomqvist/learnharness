@@ -17,7 +17,7 @@ import { antigravityTimeouts, describeAgentError, isValueRefusal, rejectOnce, ty
 import { AgentSession, openRawSession, registryOf, saysSomething, setSessionOption, type SessionPark } from "./session.ts";
 import type { PiStreamAdapter } from "./stream.ts";
 import { agentToolName, type EndpointHooks, type HeldCall, type SessionEndpoint } from "./tool-bridge.ts";
-import { fingerprintHash, firstMessageHash, replayAssistant, ReplyMarkerGuard, reuseTailParts, toAntigravityInput, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
+import { fingerprintHash, firstMessageHash, replayableMessages, replayAssistant, ReplyMarkerGuard, reuseTailParts, toAntigravityInput, toPromptBlocks, type AntigravityInput, type Part, type PromptBlock, type SeenFingerprint } from "./transcript.ts";
 import { antigravityReuseOn, antigravityToolsOn } from "../../core/fork-config.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 
@@ -399,6 +399,9 @@ export class PromptRun {
 					if (checked.safe) this.turn.delta("text", checked.safe);
 					if (checked.breach) { this.stopReply(AntigravityMessage.SimulatedToolCall); return; }
 				} else {
+					const flushed = this.replyGuard.flush();
+					if (flushed.safe) this.turn.delta("text", flushed.safe);
+					if (flushed.breach) { this.stopReply(AntigravityMessage.SimulatedToolCall); return; }
 					this.turn.delta("thinking", text);
 				}
 				return;
@@ -579,7 +582,7 @@ export class PromptRun {
 		const waiting = this.waiting;
 		if (!waiting || this.done || !this.connection.alive) { this.expire(); return false; }
 		const input = admitted ?? toAntigravityInput(messages, plan.tools);
-		const conversation = messages.filter((message) => message.role !== "system");
+		const conversation = replayableMessages(messages);
 		const assistant = conversation[waiting.seen.messages - 1];
 		const [result, ...after] = conversation.slice(waiting.seen.messages);
 		const ids = assistant?.role === "assistant" ? assistant.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : [])) : [];

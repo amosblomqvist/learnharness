@@ -102,7 +102,7 @@ Your lesson text, including the replayed conversation and the tutor's instructio
 - An error on Google's side can arrive as ordinary reply text. Errors Antigravity reports any other way show only their error code; the details stay in the server log.
 - Reopening a lesson that is waiting for a reply resumes it, and so starts `agy`, without a click. A lesson whose last reply already finished is not resumed.
 - A message you type while a reply is streaming starts another reply.
-- The model's own reply text is shown as written, links included.
+- The model's own reply text is shown as written, links included — except that a line starting with a simulated replay/tool marker (`[tool call …]`, `[tool result …]`, `[user]`, `[assistant]`) or an agent/history wrapper tag outside a fenced code block is dropped and stops the reply so the turn can be retried cleanly without parking a poisoned session. Fresh multi-message replays wrap history in `<conversation_history>…</conversation_history>` (choosing a non-colliding tag if the body contains it) with a role-neutral continuation cue.
 - One reply is capped at 4 MB of text; a longer one is stopped.
 - If `agy` stops answering, the reply ends after 15 minutes without progress. An idle `agy` is stopped after 30 minutes (so a learner who thinks for a while doesn't wait for it to start again); turning Antigravity off stops it sooner.
 - When the server is stopped by a signal, `agy` exits when its input closes (checked with the real `agy`); a temporary folder left behind in that case is removed on the next start.

@@ -101,6 +101,24 @@ export function replayAssistant(content: Extract<Message, { role: "assistant" }>
 	return replayed({ role: "assistant", content } as Message);
 }
 
+/** The conversation messages an Antigravity session sees: no system messages and no failed/aborted assistant attempts (matching pi-ai's transformMessages). */
+export function replayableMessages(messages: readonly Message[]): Message[] {
+	return messages.filter((message) => message.role !== "system" && !(message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")));
+}
+
+function historyTag(body: string): string {
+	let tag = "conversation_history";
+	let n = 2;
+	while (body.includes(`<${tag}`) || body.includes(`</${tag}`)) tag = `conversation_history_${n++}`;
+	return tag;
+}
+
+function frameReplay(bodyParts: Part[], hasTools: boolean): Part[] {
+	const tag = historyTag(renderParts(bodyParts));
+	const cue = hasTools ? REPLAY_TOOLS_CUE : REPLAY_TEXT_CUE;
+	return [`<${tag}>\n`, ...bodyParts, `\n</${tag}>\n\n${cue}`];
+}
+
 /**
  * What to send on a session that saw `seen`, or null when it can't be reused: same system text,
  * model and tools, the conversation starts with exactly the messages it saw, and everything after is
@@ -114,7 +132,10 @@ export function reuseTailParts(seen: SeenFingerprint, input: AntigravityInput, m
 	if (tail.some((message) => message.role !== "user" && message.role !== "toolResult")) return null;
 	const [only] = tail;
 	if (tail.length === 1 && only?.role === "user" && only.plainParts !== undefined) return only.plainParts;
-	return joinParts(tail.flatMap((message) => message.parts), "\n\n");
+	if (tail.every((message) => message.role === "user" && message.plainParts !== undefined)) {
+		return joinParts(tail.map((message) => message.plainParts!), "\n\n");
+	}
+	return frameReplay(joinParts(tail.flatMap((message) => message.parts), "\n\n"), input.toolsHash !== "");
 }
 
 /** reuseTailParts as text, images as their placeholder. */
@@ -181,15 +202,14 @@ function replay(message: Message): Part[][] {
 
 /** `tools`: what the session is given; none means the text-only note, exactly as without tools support. */
 export function toAntigravityInput(messages: Message[], tools: readonly Tool[] = []): AntigravityInput {
-	const conversation = messages.filter((message) => message.role !== "system");
+	const conversation = replayableMessages(messages);
 	const replayedMessages = conversation.map(replayed);
 	const [first] = replayedMessages;
-	const cue = tools.length ? REPLAY_TOOLS_CUE : REPLAY_TEXT_CUE;
 	const transcriptParts: Part[] = replayedMessages.length === 1 && first?.plainParts
 		? first.plainParts
 		: replayedMessages.length === 0
 			? []
-			: ["<conversation_history>\n", ...joinParts(replayedMessages.flatMap((message) => message.parts), "\n\n"), `\n</conversation_history>\n\n${cue}`];
+			: frameReplay(joinParts(replayedMessages.flatMap((message) => message.parts), "\n\n"), tools.length > 0);
 	const system = getCurrentSystemPrompt(messages);
 	const note = tools.length ? TOOLS_NOTE : TEXT_ONLY_NOTE;
 	return { systemText: system ? `${note}\n\n${system}` : note, transcript: renderParts(transcriptParts), transcriptParts, messages: replayedMessages, toolsHash: toolsHash(tools) };
@@ -204,51 +224,101 @@ const HARNESS_TAGS = [
 	"<USER_SETTINGS_CHANGE>",
 ] as const;
 
-const TOOL_MARKER_PREFIXES = ["[tool call ", "[tool result "] as const;
-const TOOL_MARKER_LINE = /^\[tool (?:call|result) [a-zA-Z0-9_.-]+(?: error)?\]\s/;
-const TOOL_MARKER_COMPLETE = /^\[tool (?:call|result) [a-zA-Z0-9_.-]+(?: error)?\]$/;
-const TOOL_CALL_PARTIAL = /^\[tool call [a-zA-Z0-9_.-]{0,80}\]?$/;
-const TOOL_RESULT_PARTIAL = /^\[tool result [a-zA-Z0-9_.-]{0,80}(?: (?:e(?:r(?:r(?:o(?:r)?)?)?)?)?)?\]?$/;
-const FENCE_OPENER = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const MAX_FENCE_LINE = 256;
+const ANGLE_PREFIXES = [...HARNESS_TAGS, "<conversation_history", "</conversation_history"] as const;
+const HISTORY_TAG_PARTIAL = /^<\/?conversation_history(?:_[0-9]{0,6})?$/;
+const HISTORY_TAG_COMPLETE = /^<\/?conversation_history(?:_[0-9]{1,6})?>/;
+
+const BRACKET_PREFIXES = ["[tool call ", "[tool result ", "[user]", "[assistant]"] as const;
+const ROLE_LABEL_PARTIAL = /^\[(?:user|assistant)\][ \t]*$/;
+const ROLE_LABEL_LINE = /^\[(?:user|assistant)\][ \t]*[\r\n]/;
+const ROLE_LABEL_COMPLETE = /^\[(?:user|assistant)\][ \t]*$/;
+const TOOL_CALL_PARTIAL = /^\[tool call [a-zA-Z0-9_.-]{0,128}\]?$/;
+const TOOL_CALL_LINE = /^\[tool call [a-zA-Z0-9_.-]{1,128}\](?:\s|\{)/;
+const TOOL_CALL_COMPLETE = /^\[tool call [a-zA-Z0-9_.-]{1,128}\]$/;
+const TOOL_RESULT_PARTIAL = /^\[tool result [a-zA-Z0-9_.-]{0,128}(?: (?:e(?:r(?:r(?:o(?:r)?)?)?)?)?)?\]?$/;
+const TOOL_RESULT_LINE = /^\[tool result [a-zA-Z0-9_.-]{1,128}(?: error)?\]\s/;
+const TOOL_RESULT_COMPLETE = /^\[tool result [a-zA-Z0-9_.-]{1,128}(?: error)?\]$/;
+
+/** Strips 0–3 CommonMark paragraph leading spaces; 4+ spaces is an indented code block (returns null). */
+function stripParagraphIndent(text: string): string | null {
+	let i = 0;
+	while (i < text.length && i < 3 && text[i] === " ") i++;
+	if (i === 3 && text[3] === " ") return null;
+	return text.slice(i);
+}
 
 function couldBeLeakedMarker(text: string): boolean {
 	if (!text) return false;
-	if (text[0] === "[") {
-		if (TOOL_MARKER_PREFIXES.some((prefix) => prefix.startsWith(text))) return true;
-		return TOOL_CALL_PARTIAL.test(text) || TOOL_RESULT_PARTIAL.test(text);
+	const trimmed = stripParagraphIndent(text);
+	if (trimmed === null) return false;
+	if (!trimmed) return true; // 1–3 leading spaces so far
+	if (trimmed[0] === "[") {
+		if (BRACKET_PREFIXES.some((prefix) => prefix.startsWith(trimmed))) return true;
+		return ROLE_LABEL_PARTIAL.test(trimmed) || TOOL_CALL_PARTIAL.test(trimmed) || TOOL_RESULT_PARTIAL.test(trimmed);
 	}
-	if (text[0] === "<") return HARNESS_TAGS.some((tag) => tag.startsWith(text));
+	if (trimmed[0] === "<") {
+		if (ANGLE_PREFIXES.some((prefix) => prefix.startsWith(trimmed))) return true;
+		return HISTORY_TAG_PARTIAL.test(trimmed);
+	}
 	return false;
 }
 
 function isLeakedMarker(text: string, eof: boolean): boolean {
-	if (text[0] === "[") return eof ? TOOL_MARKER_COMPLETE.test(text) : TOOL_MARKER_LINE.test(text);
-	if (text[0] === "<") return HARNESS_TAGS.some((tag) => text.startsWith(tag));
+	const trimmed = stripParagraphIndent(text);
+	if (!trimmed) return false;
+	if (trimmed[0] === "[") {
+		if (eof) return ROLE_LABEL_COMPLETE.test(trimmed) || TOOL_CALL_COMPLETE.test(trimmed) || TOOL_RESULT_COMPLETE.test(trimmed);
+		return ROLE_LABEL_LINE.test(trimmed) || TOOL_CALL_LINE.test(trimmed) || TOOL_RESULT_LINE.test(trimmed);
+	}
+	if (trimmed[0] === "<") {
+		return HARNESS_TAGS.some((tag) => trimmed.startsWith(tag)) || HISTORY_TAG_COMPLETE.test(trimmed);
+	}
 	return false;
+}
+
+type FenceLineStage = "indent" | "ticks" | "info" | "trail" | "dead";
+
+function nextLineBreak(text: string, from: number): number {
+	for (let i = from; i < text.length; i++) {
+		const ch = text[i];
+		if (ch === "\n" || ch === "\r") return i;
+	}
+	return -1;
 }
 
 /**
  * Streaming filter for assistant text chunks: passes normal prose through with zero buffering and
  * holds back only a tiny line-start prefix while it could still match a replayed `[tool call ...]` /
- * `[tool result ...]` line or an `agy` harness wrapper tag (outside Markdown fenced code blocks).
- * A match drops the offending line and reports `breach: true` so the turn stops cleanly.
+ * `[tool result ...]` / `[user]` / `[assistant]` line or a harness/history wrapper tag (outside
+ * Markdown fenced code blocks). A match drops the offending line and reports `breach: true` so the
+ * turn stops cleanly.
  */
 export class ReplyMarkerGuard {
 	private watchingLine = true;
 	private pending = "";
+	private lastWasCR = false;
 	private fence: { char: "`" | "~"; len: number } | null = null;
-	private lineForFence: string | null = "";
+	private fenceStage: FenceLineStage = "indent";
+	private fenceIndent = 0;
+	private fenceChar: "`" | "~" | "" = "";
+	private fenceCount = 0;
 
 	push(chunk: string): { safe: string; breach: boolean } {
 		let safe = "";
 		let start = 0;
 		while (start < chunk.length) {
-			const nl = chunk.indexOf("\n", start);
-			const end = nl === -1 ? chunk.length : nl + 1;
+			if (this.lastWasCR) {
+				this.lastWasCR = false;
+				if (chunk[start] === "\n") {
+					safe += "\n";
+					start++;
+					continue;
+				}
+			}
+			const br = nextLineBreak(chunk, start);
+			const end = br === -1 ? chunk.length : br + 1;
 			const piece = chunk.slice(start, end);
-			const hasNewline = nl !== -1;
+			const hasLineEnd = br !== -1;
 			start = end;
 
 			if (!this.fence && this.watchingLine) {
@@ -257,7 +327,7 @@ export class ReplyMarkerGuard {
 					this.pending = "";
 					return { safe, breach: true };
 				}
-				if (hasNewline) {
+				if (hasLineEnd) {
 					safe += candidate;
 					this.pending = "";
 				} else if (couldBeLeakedMarker(candidate)) {
@@ -271,16 +341,17 @@ export class ReplyMarkerGuard {
 				safe += piece;
 			}
 
-			this.trackFence(piece, hasNewline);
-			if (hasNewline) {
+			this.trackFence(piece, hasLineEnd);
+			if (hasLineEnd) {
 				this.watchingLine = true;
-				this.lineForFence = "";
+				this.lastWasCR = piece[piece.length - 1] === "\r";
+				this.resetFenceLine();
 			}
 		}
 		return { safe, breach: false };
 	}
 
-	/** Flush any held prefix at stream end or before a tool call; resets for any subsequent round. */
+	/** Flush any held prefix at stream end, before thinking, or before a tool call; resets for any subsequent text block or round. */
 	flush(): { safe: string; breach: boolean } {
 		const pending = this.pending;
 		this.reset();
@@ -292,33 +363,66 @@ export class ReplyMarkerGuard {
 	reset(): void {
 		this.watchingLine = true;
 		this.pending = "";
+		this.lastWasCR = false;
 		this.fence = null;
-		this.lineForFence = "";
+		this.resetFenceLine();
 	}
 
-	private trackFence(piece: string, hasNewline: boolean): void {
-		if (this.lineForFence !== null) {
-			const raw = hasNewline ? piece.slice(0, -1).replace(/\r$/, "") : piece;
-			if (!this.lineForFence && raw && raw[0] !== " " && raw[0] !== "`" && raw[0] !== "~") {
-				this.lineForFence = null;
-			} else if (this.lineForFence.length + raw.length <= MAX_FENCE_LINE) {
-				this.lineForFence += raw;
-			} else {
-				this.lineForFence = null;
-			}
-		}
-		if (!hasNewline || this.lineForFence === null) return;
+	private resetFenceLine(): void {
+		this.fenceStage = "indent";
+		this.fenceIndent = 0;
+		this.fenceChar = "";
+		this.fenceCount = 0;
+	}
+
+	private trackFence(piece: string, hasLineEnd: boolean): void {
+		const limit = hasLineEnd ? piece.length - 1 : piece.length;
 		if (this.fence) {
-			const close = FENCE_CLOSER.exec(this.lineForFence);
-			if (close && close[1]![0] === this.fence.char && close[1]!.length >= this.fence.len) this.fence = null;
+			for (let i = 0; i < limit && this.fenceStage !== "dead"; i++) {
+				const ch = piece[i]!;
+				switch (this.fenceStage) {
+					case "indent":
+						if (ch === " " && this.fenceIndent < 3) this.fenceIndent++;
+						else if (ch === this.fence.char) { this.fenceStage = "ticks"; this.fenceCount = 1; }
+						else this.fenceStage = "dead";
+						break;
+					case "ticks":
+						if (ch === this.fence.char) this.fenceCount++;
+						else if (this.fenceCount >= this.fence.len && (ch === " " || ch === "\t")) this.fenceStage = "trail";
+						else this.fenceStage = "dead";
+						break;
+					case "trail":
+						if (ch === " " || ch === "\t") break;
+						else this.fenceStage = "dead";
+						break;
+				}
+			}
+			if (hasLineEnd && ((this.fenceStage === "ticks" && this.fenceCount >= this.fence.len) || this.fenceStage === "trail")) {
+				this.fence = null;
+			}
 			return;
 		}
-		const open = FENCE_OPENER.exec(this.lineForFence);
-		if (!open) return;
-		const marker = open[1]!;
-		const info = open[2]!;
-		if (marker[0] === "`" && info.includes("`")) return;
-		this.fence = { char: marker[0] as "`" | "~", len: marker.length };
+		for (let i = 0; i < limit && this.fenceStage !== "dead"; i++) {
+			const ch = piece[i]!;
+			switch (this.fenceStage) {
+				case "indent":
+					if (ch === " " && this.fenceIndent < 3) this.fenceIndent++;
+					else if (ch === "`" || ch === "~") { this.fenceStage = "ticks"; this.fenceChar = ch; this.fenceCount = 1; }
+					else this.fenceStage = "dead";
+					break;
+				case "ticks":
+					if (ch === this.fenceChar) this.fenceCount++;
+					else if (this.fenceCount >= 3) this.fenceStage = "info";
+					else this.fenceStage = "dead";
+					break;
+				case "info":
+					if (this.fenceChar === "`" && ch === "`") this.fenceStage = "dead";
+					break;
+			}
+		}
+		if (hasLineEnd && ((this.fenceStage === "ticks" && this.fenceCount >= 3) || this.fenceStage === "info")) {
+			this.fence = { char: this.fenceChar as "`" | "~", len: this.fenceCount };
+		}
 	}
 }
 

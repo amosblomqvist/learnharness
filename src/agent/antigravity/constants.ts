@@ -65,7 +65,7 @@ export const TOOLS_NOTE = "LearnHarness's tools are the MCP tools you have been 
 export const TEXT_ONLY_NOTE = "This session is text-only. No tools are available: do not call tools or run commands; answer in plain text and Markdown.";
 
 /** Appended after `<conversation_history>` on a fresh multi-message replay when LearnHarness tools are attached. */
-export const REPLAY_TOOLS_CUE = "Continue as the assistant from the latest turn above. Reply directly to the learner; do not repeat transcript labels or simulate tool calls/results in text — invoke the real MCP tools instead.";
+export const REPLAY_TOOLS_CUE = "Continue from the latest turn above, following your system instructions. Do not repeat transcript labels or simulate tool calls or tool results in text — invoke the real MCP tools instead.";
 
 /** Appended after `<conversation_history>` on a fresh multi-message replay in text-only mode. */
-export const REPLAY_TEXT_CUE = "Continue as the assistant from the latest turn above. Reply directly to the learner in plain text and Markdown; do not write transcript labels.";
+export const REPLAY_TEXT_CUE = "Continue from the latest turn above, following your system instructions; do not write transcript labels.";
