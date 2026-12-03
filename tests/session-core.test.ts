@@ -2024,7 +2024,7 @@ describe("steer — quiet abort-to-send handoff", () => {
 		const m = new SessionModel({
 			chatId: "chat_steer",
 			initialMessages: [newUserMessage("first")],
-			fetch: (async (url: string | URL | Request) => {
+			fetch: (async (url: string | URL | Request, init?: RequestInit) => {
 				const target = String(url);
 				if (target.includes("/api/activity/abort")) return new Response(JSON.stringify({ ok: true }), { status: 200 });
 				if (target.endsWith("/api/chat")) return new Response("ok", { status: 200 });
@@ -2034,6 +2034,9 @@ describe("steer — quiet abort-to-send handoff", () => {
 						return new Response(new ReadableStream({
 							start(controller) {
 								controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }], stopReason: "stop", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, provider: "test", model: "test", timestamp: 0 } })}\n\n`));
+								init?.signal?.addEventListener("abort", () => {
+									try { controller.error(new DOMException("Aborted", "AbortError")); } catch {}
+								}, { once: true });
 							},
 						}), { status: 200 });
 					}

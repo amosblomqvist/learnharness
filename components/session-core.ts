@@ -951,7 +951,7 @@ export class SessionModel {
 		this.latestRequest = controller;
 		this.evaluationOwner = (input.type === "plugin-question-answer" && pluginPending?.requiresGrading) ||
 			(input.type === "plugin-problem-submission" && activeProblemOf(this.base)?.pluginProblem?.requiresProcessing) ? controller : null;
-		this.setError(null);
+		this.errorValue = null;
 		this.setStatus("submitted");
 		if (recovering && input.type === "answer") {
 			try {
