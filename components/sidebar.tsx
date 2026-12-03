@@ -995,7 +995,8 @@ function SessionsSidebar() {
 	return (
 		<aside
 			ref={asideRef}
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
+			// Chrome, not content (owner, 2026-12-03): nothing here selects.
+			className={cn("sidebar-motion shrink-0 select-none overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
 			<div className="flex h-full w-72 flex-col border-r bg-background">
@@ -1263,7 +1264,7 @@ function SessionsSidebar() {
 						anchorRef={ctxAnchorRef}
 						testid="session-context-menu"
 						preferredSide="down"
-						menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+						menuClass="flex w-56 flex-col gap-0.5 select-none rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
 						{/* Several rows selected: the one batch action (no batch rename/delete). */}
 						<MoveToProjectItems
@@ -1284,7 +1285,7 @@ function SessionsSidebar() {
 						anchorRef={ctxAnchorRef}
 						testid="session-context-menu"
 						preferredSide="down"
-						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+						menuClass="flex w-52 flex-col gap-0.5 select-none rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
 						{/* The two management actions first, then the extraction block
 						    (owner refinement round, 2026-09-24): Rename/Delete stay at the
@@ -1373,7 +1374,7 @@ function SessionsSidebar() {
 						anchorRef={folderAnchorRef}
 						testid="folder-context-menu"
 						preferredSide="down"
-						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+						menuClass="flex w-52 flex-col gap-0.5 select-none rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
 						<button
 							type="button"

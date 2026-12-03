@@ -135,7 +135,7 @@ export function ProjectSwitcher({ onDropSessions }: { onDropSessions?: (projectI
 			</button>
 			{open && (
 				<MenuShell onClose={() => { setOpen(false); return "closed"; }} anchorRef={anchorRef} testid="project-menu" preferredSide="down" align="left"
-					menuClass="flex w-64 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl">
+					menuClass="flex w-64 flex-col gap-0.5 select-none rounded-xl border bg-card p-2 text-xs shadow-xl">
 					<ProjectMenuBody projects={projects} current={current} onSelect={select}
 						onNew={() => { setOpen(false); setCreating(true); }}
 						onSettings={() => { setOpen(false); setEditing(true); }}
