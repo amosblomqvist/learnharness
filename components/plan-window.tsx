@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
 import {
 	PlanDiagram,
@@ -41,6 +41,26 @@ const MARGIN_PAD = GRAPH_PAD + 16;
 export function planExists(messages: readonly PopupMessage[]): boolean {
 	const tree = latestTree(messages);
 	return !!tree && tree.nodes.length > 0;
+}
+
+const MARGIN_HIDDEN_KEY = "lh:plan-margin-hidden";
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+/** The learner's choice to tuck the marginalia away to the right (owner,
+ *  2026-12-04). Per device and across sessions, like the sidebar: a plan
+ *  hidden for one question stays hidden for the next. The top-bar chip
+ *  still opens the full plan. */
+export function usePlanMarginHidden(): [boolean, (hidden: boolean) => void] {
+	const [hidden, setHidden] = useState(false);
+	// Before the first paint: a hidden plan must not flash in and slide away.
+	useIsoLayoutEffect(() => {
+		try { setHidden(window.localStorage.getItem(MARGIN_HIDDEN_KEY) === "1"); } catch { /* storage denied */ }
+	}, []);
+	const store = useCallback((next: boolean) => {
+		setHidden(next);
+		try { window.localStorage.setItem(MARGIN_HIDDEN_KEY, next ? "1" : "0"); } catch { /* storage denied */ }
+	}, []);
+	return [hidden, store];
 }
 
 export function PlanMarginalia({ messages }: { messages: readonly PopupMessage[] }) {

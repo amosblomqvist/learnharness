@@ -77,11 +77,11 @@ import {
 	type ModelSlotName,
 } from "@/src/core";
 import { PlanBlock, PlanPopup, latestTree } from "@/components/plan-block";
-import { PlanMarginalia, planExists } from "@/components/plan-window";
+import { PlanMarginalia, planExists, usePlanMarginHidden } from "@/components/plan-window";
 import { PlanApprovalCard } from "@/components/plan-approval-card";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, BookUserIcon, DumbbellIcon, LightbulbIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, BookUserIcon, DumbbellIcon, LightbulbIcon, MessageCircleQuestionIcon, PanelRightCloseIcon, PanelRightOpenIcon, WaypointsIcon } from "lucide-react";
 import type { MemorySnapshot, PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { QuestionAskBox } from "@/components/question-ask-box";
@@ -3020,6 +3020,7 @@ export function DockOverlay({
 	// render-time measurement went stale during drag-resizes and the mount
 	// decision popped late).
 	const [blockW, setBlockW] = useState(0);
+	const [planHidden, setPlanHidden] = usePlanMarginHidden();
 	// The root font size: the dock's rem geometry in px.
 	const [rem, setRem] = useState(16);
 	const blockWRef = useRef(0);
@@ -3083,6 +3084,15 @@ export function DockOverlay({
 	// null when it carries none. Both flanks have the same width.
 	const attachmentSide = pending && hasQuestionAttachments(pending.input) ? readQuestionAttachments(pending.input).side : null;
 	const flankFits = expanded && flankW >= MARGIN_MIN_W;
+	// SIDE BY SIDE (owner, 2026-12-04): hiding the plan is for giving a
+	// question's figures room. With the plan tucked away, the card moves to
+	// the far side and the figures take both flanks' width — which can fit
+	// them beside the card in windows where one flank alone could not.
+	// Folding the question or showing the plan again recentres the card.
+	const wideFlankW = 2 * flankW + 2 * MARGIN_GAP;
+	const sideBySide = planHidden && !!attachmentSide && expanded && flankW > -2 * MARGIN_GAP && wideFlankW >= MARGIN_MIN_W;
+	const dockShift = sideBySide ? (attachmentSide === "left" ? 1 : -1) * (flankW + 2 * MARGIN_GAP) : 0;
+	const attachmentsFit = sideBySide || flankFits;
 	const dockRef = useRef<HTMLDivElement>(null);
 	const widthMorphRef = useRef<ReturnType<typeof createDockWidthMorph> | null>(null);
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
@@ -3315,7 +3325,9 @@ export function DockOverlay({
 		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
 			<div style={{ height: gradientH }} className="bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} data-dock-side={sideBySide ? (attachmentSide === "left" ? "right" : "left") : undefined}
+					className={`${DOCK} transition-[translate] duration-300 ease-out`}
+					style={{ ...(adaptedW ? { maxWidth: adaptedW } : null), translate: `${dockShift}px` }}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
@@ -3327,7 +3339,7 @@ export function DockOverlay({
 					<QueuedSteersBody steers={queuedSteers} />
 					{/* Question attachments, inline (owner 2026-12-02): when the flank
 					    is too narrow for them, they sit above the card instead. */}
-					{pending && attachmentSide && expanded && !flankFits && (
+					{pending && attachmentSide && expanded && !attachmentsFit && (
 						<div className="pointer-events-auto">
 							<QuestionAttachmentList toolCallId={pending.toolCallId} input={pending.input} variant="inline" />
 						</div>
@@ -3471,33 +3483,65 @@ export function DockOverlay({
 					<div
 						data-testid="question-attachments-flank"
 						data-side={attachmentSide}
+						// dockShift follows the card when it moves aside (side by side).
 						style={attachmentSide === "left"
-							? { right: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }
-							: { left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
-						className={`absolute bottom-5 top-0 flex flex-col justify-end transition-[filter,opacity] duration-300 ease-out ${
+							? { right: `calc(50% + ${dockW / 2 + MARGIN_GAP - dockShift}px)` }
+							: { left: `calc(50% + ${dockW / 2 + MARGIN_GAP + dockShift}px)` }}
+						className={`absolute bottom-5 top-0 flex flex-col justify-end transition-[filter,opacity,left,right] duration-300 ease-out ${
 							attachmentSide === "left" ? "left-4 items-end" : "right-4 items-start"
-						} ${flankFits ? "pointer-events-auto opacity-100 blur-0" : "pointer-events-none opacity-0 blur-md"}`}
+						} ${attachmentsFit ? "pointer-events-auto opacity-100 blur-0" : "pointer-events-none opacity-0 blur-md"}`}
 					>
 						<QuestionAttachmentList toolCallId={pending.toolCallId} input={pending.input} variant="flank" />
 					</div>
 				)}
-				{(pending || pluginQuestion) && plan && attachmentSide !== "right" && (
-					<Hint label="Open the full plan" side="bottom">
-<button
-						type="button"
-						data-testid="plan-marginalia"
-						onClick={onOpenPlan}
-						style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
-						className={`absolute bottom-5 right-4 top-0 cursor-pointer transition-[filter,opacity] duration-300 ease-out ${
-							expanded && flankW >= MARGIN_MIN_W
-								? "pointer-events-auto opacity-100 blur-0"
-								: "pointer-events-none opacity-0 blur-md"
-						}`}
-					>
-						{plan}
-					</button>
-</Hint>
-				)}
+				{/* Hide to the right (owner, 2026-12-04): hovering the plan shows a
+				    corner button that tucks it away; the same corner then holds the
+				    button that brings it back. The flank itself takes no pointer
+				    events, so a hidden plan leaves the transcript behind it
+				    clickable — only the plan and the button are targets. */}
+				{(pending || pluginQuestion) && plan && attachmentSide !== "right" && (() => {
+					// Side by side the card sits in this flank: the corner button
+					// stays reachable from just above the card's corner.
+					const flankShown = sideBySide || (expanded && flankW >= MARGIN_MIN_W);
+					return (
+						<div
+							data-testid="plan-marginalia-flank"
+							data-plan-hidden={planHidden ? "" : undefined}
+							style={{ left: `calc(50% + ${dockW / 2 + MARGIN_GAP}px)` }}
+							className={`group/plan pointer-events-none absolute bottom-5 right-4 top-0 transition-[filter,opacity] duration-300 ease-out ${
+								flankShown ? "opacity-100 blur-0" : "opacity-0 blur-md"
+							}`}
+						>
+							<Hint label="Open the full plan" side="bottom">
+								<button
+									type="button"
+									data-testid="plan-marginalia"
+									onClick={onOpenPlan}
+									tabIndex={planHidden ? -1 : undefined}
+									aria-hidden={planHidden || undefined}
+									className={`absolute inset-0 cursor-pointer transition-[filter,opacity,translate] duration-300 ease-out ${
+										planHidden ? "translate-x-8 opacity-0 blur-md" : "translate-x-0 opacity-100 blur-0"
+									} ${flankShown && !planHidden ? "pointer-events-auto" : "pointer-events-none"}`}
+								>
+									{plan}
+								</button>
+							</Hint>
+							<Hint label={planHidden ? "Show the plan" : "Hide the plan"} side="left">
+								<button
+									type="button"
+									data-testid="plan-marginalia-toggle"
+									aria-label={planHidden ? "Show the plan" : "Hide the plan"}
+									onClick={() => setPlanHidden(!planHidden)}
+									className={`absolute right-0 ${sideBySide ? "bottom-full mb-1" : "top-0"} flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-[opacity,color,background-color] duration-200 hover:bg-accent hover:text-foreground focus-visible:opacity-100 ${
+										planHidden ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover/plan:opacity-100"
+									} ${flankShown ? "pointer-events-auto" : "pointer-events-none"}`}
+								>
+									{planHidden ? <PanelRightOpenIcon className="size-4" /> : <PanelRightCloseIcon className="size-4" />}
+								</button>
+							</Hint>
+						</div>
+					);
+				})()}
 			</div>
 		</div>
 	);
