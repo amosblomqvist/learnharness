@@ -152,7 +152,8 @@ export function ChainTableBody({
 	selection: ReadonlySet<string>;
 	expandedClusters: ReadonlySet<string>;
 	expandedChains: ReadonlySet<string>;
-	onToggleCluster: (key: string) => void;
+	/** Omit `open` to toggle; pass true to reveal a folder idempotently. */
+	onToggleCluster: (key: string, open?: boolean) => void;
 	onToggleChain: (id: string) => void;
 	/** Selection is ALWAYS a flat node-id set — cluster, chain, and single
 	 *  proposition checks all reduce to this. */
@@ -402,6 +403,13 @@ export function ChainTableBody({
 				)}
 
 				<SourceFolderTree groups={groups} directory={directory} query={query} sort={sort} onAction={onOrganizationChange}
+					onFolderCreated={(id, parentId) => {
+						onQuery("");
+						for (let parent: string | null = parentId; parent !== null; parent = directory?.organization.folders.find(folder => folder.id === parent)?.parentId ?? null) {
+							onToggleCluster(parent, true);
+						}
+						if (id) navigation.focusRow(["folder", id]);
+					}}
 					sourceSelection={selectMode ? undefined : { sources: selectedSources, folders: selectedFolders }}
 					expanded={expandedClusters} collapsedForSearch={foldedClusters} onToggleExpanded={toggleCluster} selection={selection} selectedFolders={selectedFolders}
 					onToggleNodes={onToggleNodes} onToggleFolder={onToggleFolder} allowEmptySelection={!selectMode} allSourceNodes={allSourceNodes}
@@ -851,7 +859,8 @@ export function ChainTableOverlay({
 					selection={selection}
 					expandedClusters={expandedClusters}
 					expandedChains={expandedChains}
-					onToggleCluster={(key) => setExpandedClusters((prev) => toggleIn(prev, key))}
+					onToggleCluster={(key, open) => setExpandedClusters((prev) =>
+						open !== undefined && prev.has(key) === open ? prev : toggleIn(prev, key))}
 					onToggleChain={(id) => setExpandedChains((prev) => toggleIn(prev, id))}
 					onToggleNodes={toggleNodes}
 					onClear={() => { if (selectMode) applySelection(new Set()); else setEntrySelection({ sources: new Set(), folders: new Set() }); }}

@@ -62,6 +62,7 @@ export interface FeedExtraction {
 	/** Unique row id (source id, or "src#i" for chunk jobs). */
 	id: string;
 	chatId: string;
+	sessionId?: string;
 	part?: { i: number; n: number };
 	title: string;
 	phase: string;
@@ -195,6 +196,8 @@ export interface ActivityBlob {
 	phase?: string;
 	title: string;
 	chatId?: string;
+	/** Only a verified session has an Open session link. */
+	sessionId?: string;
 	/** ms epoch — blobs order oldest-first and elapsed counts from it. */
 	startedAt: number;
 	/** Inferred USD cost (jobCost) — null renders "—". */
@@ -240,6 +243,7 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			jobKind: job.kind,
 			title: job.kind === "plugin" ? job.plugin?.label || job.plugin?.toolName || "Plugin worker" : job.title,
 			chatId: job.chatId,
+			sessionId: job.chatId,
 			startedAt: Date.parse(job.createdAt) || 0,
 			cost: job.costUsd ?? null,
 			context,
@@ -279,6 +283,7 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			phase: run.phase,
 			title: run.title,
 			chatId: run.chatId,
+			sessionId: run.sessionId,
 			startedAt: run.startedAt,
 			cost: null, // extraction runs don't ride the money channel (v1)
 			context: null,
@@ -525,8 +530,8 @@ function ActivityBlobRow({
 								<span className="tabular-nums text-card-foreground">{blob.steps}</span>
 							</div>
 						)}
-						{blob.chatId && (
-							<a href={`/chat/${blob.chatId}`} className="text-primary hover:underline">
+						{blob.sessionId && (
+							<a href={`/chat/${encodeURIComponent(blob.sessionId)}`} className="text-primary hover:underline">
 								Open session →
 							</a>
 						)}
