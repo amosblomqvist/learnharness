@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { describe, it } from "node:test";
@@ -89,10 +89,11 @@ describe("desktop development startup", () => {
 	});
 });
 
-describe("desktop appearance boot and IPC", () => {
-	it("constructs light native chrome before renderer reporting and accepts appearance only from its exact main-frame origin", async () => {
+describe("desktop window IPC", () => {
+	it("updates native appearance and opens a plan only for its trusted session", async () => {
 		const origin = "http://127.0.0.1:9000";
 		const handlers = new Map<string, (event: unknown, value: unknown) => void>();
+		const invocations = new Map<string, (event: unknown, value: unknown) => unknown>();
 		const windows: FakeWindow[] = [];
 		class FakeWindow {
 			static getAllWindows() { return windows; }
@@ -100,8 +101,14 @@ describe("desktop appearance boot and IPC", () => {
 			webContents = { on() {}, setWindowOpenHandler() {}, mainFrame: { url: origin } };
 			background: string | undefined;
 			overlay: unknown;
+			loadedUrl: string | undefined;
+			focused = false;
 			constructor(readonly options: { backgroundColor: string; titleBarOverlay: unknown }) { windows.push(this); }
-			loadURL() {} once() {} isDestroyed() { return false; }
+			loadURL(url: string) { this.loadedUrl = url; }
+			once() {} isDestroyed() { return false; }
+			isMinimized() { return false; }
+			isVisible() { return true; }
+			focus() { this.focused = true; }
 			setBackgroundColor(color: string) { this.background = color; }
 			setTitleBarOverlay(colors: unknown) { this.overlay = colors; }
 		}
@@ -115,7 +122,10 @@ describe("desktop appearance boot and IPC", () => {
 						quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {} },
 					BrowserWindow: FakeWindow, nativeTheme,
 					Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
-					ipcMain: { handle() {}, on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
+					ipcMain: {
+						handle: (name: string, fn: (event: unknown, value: unknown) => unknown) => invocations.set(name, fn),
+						on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn),
+					},
 					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 				};
 				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {} };
@@ -130,7 +140,7 @@ describe("desktop appearance boot and IPC", () => {
 		};
 		runInNewContext(mainSource, context, { filename: mainFile });
 		await runInNewContext("main()", context);
-		assert.equal(bootDirectory, "/fixture/server-data");
+		assert.equal(bootDirectory, resolve("/fixture/server-data"));
 		assert.equal(nativeTheme.themeSource, "light");
 		const win = windows[0]!;
 		assert.equal(win.options.backgroundColor, "#faf9f5");
@@ -147,6 +157,24 @@ describe("desktop appearance boot and IPC", () => {
 		assert.equal(win.background, "#101010");
 		assert.equal(nativeTheme.themeSource, "system");
 		assert.deepEqual(win.overlay, { color: "#101010", symbolColor: "#e5e5e5" });
+
+		const openPlan = invocations.get("lh:plan:open")!;
+		const mainFrame = win.webContents.mainFrame;
+		mainFrame.url = `${origin}/chat/study`;
+		const sender = { sender: win.webContents, senderFrame: mainFrame };
+		assert.equal(openPlan({ ...sender, senderFrame: { url: mainFrame.url } }, "study"), false);
+		assert.equal(openPlan(sender, "other"), false);
+		assert.equal(openPlan(sender, "../study"), false);
+		assert.equal(windows.length, 1);
+		assert.equal(openPlan(sender, "study"), true);
+		assert.equal(windows[1]?.loadedUrl, `${origin}/chat/study/plan`);
+		assert.equal(windows[1]?.options.titleBarOverlay, undefined);
+		assert.equal(openPlan(sender, "study"), true);
+		assert.equal(windows.length, 2);
+		assert.equal(windows[1]?.focused, true);
+		report(sender, next);
+		assert.equal(windows[1]?.background, "#101010");
+		assert.equal(windows[1]?.overlay, undefined, "the native plan window has no title-bar overlay");
 	});
 });
 
@@ -218,7 +246,7 @@ describe("desktop window chrome", () => {
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.equal(bridge.platform, "win32");
 		assert.deepEqual(Object.keys(bridge).sort(), [
-			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
+			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom", "installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPlanWindow", "platform", "setAppearance", "subscriptions", "takeStartupMessage",
 		]);
 		const appearance = { mode: "light", background: "#eeeeee" };
 		(bridge.setAppearance as (a: unknown) => void)(appearance);

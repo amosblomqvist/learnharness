@@ -64,7 +64,7 @@ function applyChrome(win) {
 	if (win.isDestroyed()) return;
 	const colors = chromeColors(appearance);
 	win.setBackgroundColor(colors.color);
-	if (process.platform !== "darwin") win.setTitleBarOverlay(colors);
+	if (process.platform !== "darwin" && primaryWindows.has(win)) win.setTitleBarOverlay(colors);
 }
 
 /** The packaged standalone server (extraResources → Resources/server).
@@ -137,7 +137,7 @@ if (process.argv.includes("--browser-service")) {
 		app.quit();
 	} else {
 		app.on("second-instance", () => {
-			const win = BrowserWindow.getAllWindows()[0];
+			const win = primaryWindows.values().next().value ?? reopenWindow?.();
 			if (win) {
 				if (win.isMinimized()) win.restore();
 				win.focus();
@@ -156,6 +156,7 @@ let subscriptionChild = null;
 let desktopAPISecret = null;
 let reopenWindow = null;
 const trustedAppWindows = new Set();
+const primaryWindows = new Set();
 
 // A GUI shell must never die to a stray exception (EPIPE dialogs, a race
 // in an event handler): the window + child server are the product, and
@@ -317,11 +318,11 @@ function openExternalLink(target) {
  *  - will-navigate pinned to the app origin; window.open always denied —
  *    external links go to the real browser via shell.openExternal, for
  *    http, https and mailto only (openExternalLink). */
-function createWindow(url, beforeLoad) {
+function createWindow(url, beforeLoad, { plan = false } = {}) {
 	const win = new BrowserWindow({
-		width: 1440,
-		height: 900,
-		title: PRODUCT_NAME,
+		width: plan ? 900 : 1440,
+		height: plan ? 700 : 900,
+		title: plan ? "The plan" : PRODUCT_NAME,
 		// Merged chrome (owner, 2026-09-17): the system title bar is gone;
 		// the app's own 60px header bands ARE the title bar. The traffic
 		// lights float over the sidebar's LH wordmark band, vertically
@@ -331,7 +332,7 @@ function createWindow(url, beforeLoad) {
 		// (band 0–59.5, pill box 19–39.5) — y 22.5 lands the circles at
 		// 29.25, exactly on the pill. Wordmark gutter: components/sidebar.tsx.
 		// Dragging comes from the renderer's .lh-drag bands (app/globals.css).
-		...(process.platform === "darwin"
+		...(plan ? { autoHideMenuBar: true } : process.platform === "darwin"
 			? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 22.5 } }
 			: {
 				titleBarStyle: "hidden",
@@ -366,12 +367,16 @@ function createWindow(url, beforeLoad) {
 		// auto-closes below 928 = 640 + 288 (sidebar) in the renderer
 		// (components/sidebar.tsx, SIDEBAR_AUTOCLOSE); its "lh:expand-window"
 		// IPC widens the window back to that threshold.
-		minWidth: 640,
-		minHeight: 600,
+		minWidth: plan ? 360 : 640,
+		minHeight: plan ? 280 : 600,
 	});
 
 	trustedAppWindows.add(win);
-	win.once("closed", () => trustedAppWindows.delete(win));
+	if (!plan) primaryWindows.add(win);
+	win.once("closed", () => {
+		trustedAppWindows.delete(win);
+		primaryWindows.delete(win);
+	});
 	const allowedOrigin = () => new URL(url).origin;
 	// Deny-by-default; the ONLY grants are media (mic/STT groundwork) and
 	// clipboard-sanitized-write — the copy affordances in the transcript
@@ -581,7 +586,7 @@ function setupAutoUpdater() {
  * request until React subscribes, including when all macOS windows closed. */
 function checkForUpdatesFromMenu() {
 	try {
-		const win = BrowserWindow.getAllWindows()[0] ?? reopenWindow?.();
+		const win = primaryWindows.values().next().value ?? reopenWindow?.();
 		if (win) {
 			if (win.isMinimized()) win.restore();
 			win.focus();
@@ -598,6 +603,7 @@ function checkForUpdatesFromMenu() {
 }
 
 function zoomStep(win, dir) {
+	if (!win) return;
 	const current = win.webContents.getZoomFactor();
 	const next =
 		dir > 0
@@ -607,6 +613,7 @@ function zoomStep(win, dir) {
 }
 
 function applyZoom(win, factor) {
+	if (!win) return;
 	factor = Math.min(2, Math.max(0.75, factor)); // ladder clamps; ⌘0 = 1
 	win.webContents.setZoomFactor(factor);
 	win.webContents.send("lh:zoom", factor);
@@ -643,17 +650,17 @@ function installMenu() {
 				{
 					label: "Actual Size",
 					accelerator: "CommandOrControl+0",
-					click: () => applyZoom(BrowserWindow.getAllWindows()[0], 1),
+					click: (_item, win) => applyZoom(win, 1),
 				},
 				{
 					label: "Zoom In",
 					accelerator: "CommandOrControl+Plus",
-					click: () => zoomStep(BrowserWindow.getAllWindows()[0], +1),
+					click: (_item, win) => zoomStep(win, +1),
 				},
 				{
 					label: "Zoom Out",
 					accelerator: "CommandOrControl+-",
-					click: () => zoomStep(BrowserWindow.getAllWindows()[0], -1),
+					click: (_item, win) => zoomStep(win, -1),
 				},
 				{ type: "separator" },
 				{ role: "togglefullscreen" },
@@ -804,6 +811,24 @@ async function main() {
 	// The renderer's first paint can race did-finish-load — it asks for
 	// the current factor itself (mirrors "lh:zoom" pushes).
 	ipcMain.handle("lh:zoom:get", (event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
+	const planWindows = new Map();
+	ipcMain.handle("lh:plan:open", (event, chatId) => {
+		const sender = BrowserWindow.fromWebContents(event.sender);
+		const origin = new URL(url).origin;
+		if (!primaryWindows.has(sender) || !trustedSender(event, origin, BrowserWindow)) return false;
+		if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]+$/.test(chatId)) return false;
+		if (new URL(event.senderFrame.url).pathname !== `/chat/${chatId}`) return false;
+		const existing = planWindows.get(chatId);
+		if (existing) {
+			if (existing.isMinimized()) existing.restore();
+			if (existing.isVisible()) existing.focus();
+			return true;
+		}
+		const win = createWindow(new URL(`/chat/${chatId}/plan`, origin).href, undefined, { plan: true });
+		planWindows.set(chatId, win);
+		win.once("closed", () => planWindows.delete(chatId));
+		return true;
+	});
 	ipcMain.on("lh:expand-window", (event) => {
 		const win = BrowserWindow.fromWebContents(event.sender);
 		if (!win) return;
@@ -821,7 +846,7 @@ async function main() {
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {
-		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
+		if (primaryWindows.size === 0) reopenWindow();
 	});
 	createWindow(url, firstWindow => {
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&

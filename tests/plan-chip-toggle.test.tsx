@@ -54,8 +54,11 @@ function createPlanMessages(): LhMessage[] {
 	return [...turn, ...planBlocksFor([], turn, TREE, turn)];
 }
 
-test("clicking the Plan chip toggles the plan popup and aria-expanded state", async () => {
+test("the plan popup can be toggled, closed, and opened in a separate window", async () => {
 	const messages = createPlanMessages();
+	const opened: string[] = [];
+	let popupBlocked = true;
+	let focused = false;
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, {
 		ResizeObserver: class {
@@ -77,6 +80,7 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 					const saved = [
 						[dom.window, "location"],
 						[dom.window, "localStorage"],
+						[dom.window, "open"],
 						[prototype, "getAnimations"],
 						[prototype, "offsetWidth"],
 					].map(([object, key]) => ({
@@ -88,6 +92,13 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 					Object.defineProperty(dom.window, "location", {
 						configurable: true,
 						value: new URL("http://fixture/chat/one"),
+					});
+					Object.defineProperty(dom.window, "open", {
+						configurable: true,
+						value: (url: string) => {
+							opened.push(url);
+							return popupBlocked ? null : { focus: () => { focused = true; } };
+						},
 					});
 					Object.defineProperty(dom.window, "localStorage", {
 						configurable: true,
@@ -180,6 +191,18 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 			doc.body.dispatchEvent(escapeEvent);
 		});
 		assert.equal(popup(), null, "Escape should close plan-popup");
+		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
+
+		await fixture.click(chip()!);
+		const popOutButton = () => doc.querySelector<HTMLButtonElement>('[aria-label="Open in separate window"]')!;
+		await fixture.click(popOutButton());
+		assert.ok(popup(), "a blocked browser popup leaves the plan open");
+		assert.match(popup()!.querySelector('[role="alert"]')!.textContent!, /Could not open/);
+		popupBlocked = false;
+		await fixture.click(popOutButton());
+		assert.deepEqual(opened, ["/chat/one/plan", "/chat/one/plan"]);
+		assert.equal(focused, true);
+		assert.equal(popup(), null);
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 	} finally {
 		await fixture?.close();
