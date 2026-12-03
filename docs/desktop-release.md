@@ -42,6 +42,14 @@ The release workflow also checks providers from the **packaged** payload under h
 
 `npm run desktop:dist` is the local **signed macOS** path using the `LH_NOTARY` keychain profile and Xcode `DEVELOPER_DIR`. It clears `dist` and `.next/standalone`, builds, checks the fresh provider trace, curates, runs the server smoke under **host Node**, and packages. It does not itself run the Electron-Node/post-package gates or the tag-upload workflow.
 
+`npm run desktop:dist:local` is the **unsigned macOS** path for machines without the maintainer's Apple credentials or full Xcode (Command Line Tools are enough). It runs the same build, trace check, curation and server smoke, then packages with [`electron-builder.local.cjs`](../electron-builder.local.cjs): ad-hoc signature, no hardened runtime or notarization, the flattened `build/icon.icns` instead of `build/icon.icon`, DMG only, and no update feed. Use Node 26:
+
+```sh
+PATH=/opt/homebrew/bin:$PATH npm run desktop:dist:local   # → dist/LearnHarness-<v>-arm64.dmg, dist/mac-arm64/LearnHarness.app
+```
+
+Because the app is not notarized, macOS blocks the first launch of a downloaded copy; a locally built copy opens normally. If Gatekeeper still refuses it, run `xattr -dr com.apple.quarantine /Applications/LearnHarness.app`. Local builds never auto-update.
+
 For Windows/Linux, perform steps 1–6 on that OS, then:
 
 ```sh
