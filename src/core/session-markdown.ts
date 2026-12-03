@@ -35,7 +35,7 @@ import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPlug
 import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { isLessonTrackingTool } from "./lesson-tracking.ts";
-import { PIN_VISUAL_TOOL } from "./pinned-visual.ts";
+import { isPinVisualTool } from "./pinned-visual.ts";
 
 /** The practice join context (owner-approved, 2026-10-06 export round):
  *  practice tool RESULTS are acks — the statement, outcome, and verdict
@@ -233,7 +233,7 @@ export function messageMarkdown(
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
 		// Lesson tracking and pins are bookkeeping the transcript never shows (view.ts).
-		if (isLessonTrackingTool(result.toolName) || result.toolName === PIN_VISUAL_TOOL) return null;
+		if (isLessonTrackingTool(result.toolName) || isPinVisualTool(result.toolName)) return null;
 		const rendered = toolResultBody(result, ctx);
 		if (!rendered) return null;
 		const { heading, body } = rendered;

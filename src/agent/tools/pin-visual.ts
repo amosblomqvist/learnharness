@@ -3,7 +3,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult } from "../tool-execute.ts";
 import type { DemoResult, JobRecord } from "../../core/contracts/jobs.ts";
 import type { JobStore } from "../../core/ports.ts";
-import { isPinnableResult, PIN_VISUAL_TOOL, type PinVisualDetails } from "../../core/pinned-visual.ts";
+import { isPinnableResult, PIN_VISUAL_TOOL, UNPIN_VISUAL_TOOL, type PinVisualDetails, type UnpinVisualDetails } from "../../core/pinned-visual.ts";
 
 /**
  * pin_visual: effect-free on the server — the result's details name the job
@@ -16,9 +16,16 @@ export const PIN_VISUAL_DESCRIPTION =
 	"Pass its job id (from the dispatch result) or its exact title. " +
 	"Pinning replaces any demo or diagram already pinned. It has no other effect and does not end your turn.";
 
+export const UNPIN_VISUAL_DESCRIPTION =
+	"Unpin any tutor-pinned demo or diagram beside the chat when you move on from it. " +
+	"Tutor pins also auto-unpin on later turns when you don't re-pin; call this to clear the panel immediately. " +
+	"It has no other effect and does not end your turn.";
+
 const pinVisualInput = Type.Object({
 	visual: Type.String({ description: "The demo's or diagram's job id (job_…), or a demo's exact title." }),
 });
+
+const unpinVisualInput = Type.Object({});
 
 export interface PinVisualToolContext {
 	chatId: string;
@@ -68,6 +75,19 @@ export function pinVisualTool(ctx: PinVisualToolContext): AgentTool<typeof pinVi
 			if ("error" in found) return invalidInputResult(PIN_VISUAL_TOOL, [found.error]);
 			const details: PinVisualDetails = { ok: true, jobId: found.job.id };
 			return { content: [{ type: "text", text: JSON.stringify({ ok: true, pinned: found.job.id }) }], details };
+		},
+	};
+}
+
+export function unpinVisualTool(): AgentTool<typeof unpinVisualInput> {
+	return {
+		name: UNPIN_VISUAL_TOOL,
+		label: UNPIN_VISUAL_TOOL,
+		description: UNPIN_VISUAL_DESCRIPTION,
+		parameters: unpinVisualInput,
+		execute: async () => {
+			const details: UnpinVisualDetails = { ok: true, unpinned: true };
+			return { content: [{ type: "text", text: JSON.stringify({ ok: true, unpinned: true }) }], details };
 		},
 	};
 }

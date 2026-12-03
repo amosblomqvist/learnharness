@@ -26,12 +26,12 @@ Object.assign(globalThis, {
 	IS_REACT_ACT_ENVIRONMENT: true,
 });
 const { createRoot } = await import("react-dom/client");
-const { latestTutorPin, pinnedJobId, pinTargetOf, PIN_VISUAL_TOOL } = await import("../src/core/pinned-visual.ts");
+const { latestTutorPin, pinnedJobId, pinTargetOf, PIN_VISUAL_TOOL, UNPIN_VISUAL_TOOL } = await import("../src/core/pinned-visual.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createViewProjector } = await import("../src/core/view-incremental.ts");
 const { sessionMarkdown } = await import("../src/core/session-markdown.ts");
-const { pinVisualTool, resolvePinTarget, PIN_VISUAL_DESCRIPTION } = await import("../src/agent/tools/pin-visual.ts");
-const { PinnableArtifact, PinnedVisualContext, demoFit, pinMode, DEMO_MIN_SCALE, usePinnedVisual } = await import("../components/pinned-visual.tsx");
+const { pinVisualTool, unpinVisualTool, resolvePinTarget, PIN_VISUAL_DESCRIPTION } = await import("../src/agent/tools/pin-visual.ts");
+const { PinnableArtifact, PinnedVisualContext, demoFit, pinMode, DEMO_MIN_SCALE, COMPACT_PLACEHOLDER_H, usePinnedVisual } = await import("../components/pinned-visual.tsx");
 const { DemoOutputCard } = await import("../components/artifacts/demo-card.tsx");
 const { VisualOutputCard } = await import("../components/artifacts/visual-card.tsx");
 const { escAbortTarget } = await import("../components/chat.tsx");
@@ -555,5 +555,91 @@ describe("the drawer over a tall check", () => {
 				host.remove();
 			}
 		}
+	});
+});
+
+describe("auto-unpin and unpin_visual", () => {
+	it("unpin_visual tool executes cleanly and stays invisible in transcript and markdown", async () => {
+		const tool = unpinVisualTool();
+		assert.equal(tool.name, UNPIN_VISUAL_TOOL);
+		const res = await tool.execute("u1", {});
+		assert.notEqual(res.isError, true);
+		assert.deepEqual(res.details, { ok: true, unpinned: true });
+
+		const seq: LhMessage[] = [
+			...record.slice(0, 5),
+			assistant("a_unpin", [call("u1", UNPIN_VISUAL_TOOL, {}), { type: "text", text: "Moving on." }]),
+			result("u1", UNPIN_VISUAL_TOOL, { ok: true, unpinned: true }),
+		];
+		assert.equal(latestTutorPin(seq), null, "explicit unpin_visual clears the tutor pin");
+		assert.ok(!projectView(seq).flatMap((m) => m.parts).some((p) => p.type === `tool-${UNPIN_VISUAL_TOOL}`), "unpin_visual is hidden in transcript");
+		assert.doesNotMatch(sessionMarkdown(seq), /unpin_visual/, "markdown leaves unpin_visual out");
+	});
+
+	it("auto-unpins once a subsequent teacher turn speaks without re-pinning", () => {
+		const userNext = { id: "u2", role: "user", content: "Now explain continuity instead", timestamp: 1 } as unknown as LhMessage;
+		// While the learner has replied and the agent is only thinking (has not spoken yet), keep pinned.
+		const thinkingOnly: LhMessage[] = [
+			...record.slice(0, 5),
+			userNext,
+			assistant("a_think", [{ type: "thinking", thinking: "pondering" }]),
+		];
+		assert.deepEqual(latestTutorPin(thinkingOnly), { callId: "p1", jobId: "job_a" }, "thinking-only does not unpin prematurely");
+
+		// Once the teacher speaks without calling pin_visual, auto-unpin.
+		const movedOn: LhMessage[] = [
+			...record.slice(0, 5),
+			userNext,
+			assistant("a_next", [{ type: "text", text: "Continuity means..." }]),
+		];
+		assert.equal(latestTutorPin(movedOn), null, "subsequent teacher reply auto-unpins");
+
+		// If the subsequent teacher turn re-pins, stay pinned on that visual.
+		const rePinned: LhMessage[] = [
+			...record.slice(0, 5),
+			userNext,
+			assistant("a_repin", [call("p_next", PIN_VISUAL_TOOL, { visual: "job_a" }), { type: "text", text: "Still using the demo..." }]),
+			result("p_next", PIN_VISUAL_TOOL, { ok: true, jobId: "job_a" }),
+		];
+		assert.deepEqual(latestTutorPin(rePinned), { callId: "p_next", jobId: "job_a" });
+	});
+
+	it("manual learner pins stay sticky when tutor auto-unpins or calls unpin_visual", () => {
+		// Tutor had pinned p1, learner manually pinned job_f.
+		const manual = { afterCall: "p1", jobId: "job_f" };
+		// Teacher moves on -> latestTutorPin becomes null; manual pin MUST stay pinned.
+		assert.equal(pinnedJobId(null, manual), "job_f");
+		// Teacher later pins a brand-new visual p2 -> newer explicit tutor pin takes over.
+		assert.equal(pinnedJobId({ callId: "p2", jobId: "job_a" }, manual), "job_a");
+	});
+
+	it("redesigned docked sidebar uses flush full-height frame, sticky header, and compact placeholder", async () => {
+		const host = document.createElement("div");
+		document.body.appendChild(host);
+		root = createRoot(host);
+		const area = document.createElement("div");
+		(area as unknown as { getBoundingClientRect: () => object }).getBoundingClientRect = () => ({ left: 100, top: 60, width: 1400, height: 800 });
+		const view = projectView(record.slice(0, 5));
+		let latest: ReturnType<typeof usePinnedVisual> | null = null;
+		function Harness() {
+			latest = usePinnedVisual({ messages: view, tutorPin: { callId: "p1", jobId: "job_a" }, areaRef: { current: area }, bottomReserve: 0, getScroller: () => null });
+			return (
+				<PinnedVisualContext.Provider value={latest.context}>
+					<PinnableArtifact jobId="job_a" kind="demo">
+						<DemoOutputCard output={DEMO} />
+					</PinnableArtifact>
+				</PinnedVisualContext.Provider>
+			);
+		}
+		await act(async () => root!.render(<Harness />));
+		assert.equal(latest!.docked, true);
+		assert.equal(latest!.context.frame?.top, 60, "flush to session top (no outer floating gap)");
+		assert.equal(latest!.context.frame?.maxHeight, 800, "full session height");
+		assert.equal(latest!.context.frame?.fullHeight, true);
+		assert.ok(host.querySelector('[data-testid="pin-header"]'), "renders sticky sidebar header");
+		assert.match(host.querySelector('[data-testid="pin-header"]')!.textContent ?? "", new RegExp(DEMO.title));
+		assert.ok(host.querySelector('[data-testid="pin-header-unpin"]'), "header offers unpin control");
+		const slot = host.querySelector('[data-testid="pin-slot"]')!;
+		assert.match(slot.getAttribute("style") ?? "", new RegExp(`height:\\s*${COMPACT_PLACEHOLDER_H}px`), "uses compact single-row placeholder height");
 	});
 });

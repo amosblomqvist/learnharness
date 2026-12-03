@@ -5,7 +5,6 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
-	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -13,8 +12,9 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { Maximize2Icon, Minimize2Icon, PinIcon, PinOffIcon } from "lucide-react";
+import { Maximize2Icon, Minimize2Icon, PanelRightCloseIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useResizableWidth } from "@/components/resizable-side-panel";
+import { useIsoLayoutEffect } from "@/components/use-iso-layout-effect";
 import { focusComposer } from "@/components/focus-return";
 import { useEscapeClose } from "@/components/open-modal";
 import { pinnedJobId, pinTargetOf, type LhViewMessage, type ManualPin, type PinTarget, type TutorPin } from "@/src/core";
@@ -24,17 +24,16 @@ import { pinnedJobId, pinTargetOf, type LhViewMessage, type ManualPin, type PinT
  *
  * Invariant: never reparent or remount the card — moving an iframe reloads
  * it and loses the learner's state. Pinning only restyles the card's
- * wrappers (position: fixed over the docked area) and leaves a same-height
- * placeholder in its transcript row.
+ * wrappers (position: fixed over the docked/drawer area) and leaves a compact
+ * single-row placeholder in its transcript row.
  *
- * Docks as a right column when the chat keeps PIN_MIN_CHAT px, else as a
- * right-edge drawer. A demo keeps its transcript width scaled down to fit,
- * not below DEMO_MIN_SCALE; past that it lays out narrower (the demo kit is
- * responsive), down to DEMO_MIN_LAYOUT (or, in a panel too narrow for
- * that, its transcript width), after which the panel scrolls.
+ * Docks as a flush full-height right sidebar pane when the chat keeps
+ * PIN_MIN_CHAT px, else as a smooth right-edge drawer. A demo keeps its
+ * transcript width scaled down to fit, not below DEMO_MIN_SCALE; past that
+ * it lays out narrower (the demo kit is responsive), down to DEMO_MIN_LAYOUT
+ * (or, in a panel too narrow for that, its transcript width), after which the
+ * panel scrolls.
  */
-
-const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export const PIN_DEFAULT_WIDTH = 560;
 export const PIN_MIN_WIDTH = 320;
@@ -42,10 +41,14 @@ export const PIN_MIN_WIDTH = 320;
 export const PIN_MIN_CHAT = 560;
 export const DEMO_MIN_SCALE = 0.7;
 export const DEMO_MIN_LAYOUT = 520;
-/** The panel's inset from the docked area's edges. */
+/** The expanded modal's inset from the session area's edges. */
 const GAP = 12;
-/** The panel's padding (p-3), subtracted from its client width. */
-const PANEL_PAD = 24;
+/** The scrollable panel body's horizontal padding (p-3.5 = 14px × 2). */
+const PANEL_PAD = 28;
+/** The sticky sidebar header bar's height (h-11 = 44px). */
+const HEADER_H = 44;
+/** Compact single-row placeholder height in the transcript (h-11 = 44px). */
+export const COMPACT_PLACEHOLDER_H = 44;
 /** The drawer's least height: over a tall check it overlaps the check while open. */
 const DRAWER_MIN_H = 420;
 /** A folded check's or problem's one-line bar (Enter opens it). */
@@ -73,10 +76,16 @@ export interface PinFrame {
 	top: number;
 	width: number;
 	maxHeight: number;
+	/** Full-height docked sidebar fills `height` rather than shrinking to content. */
+	fullHeight?: boolean;
 }
 
 export interface PinnedVisualState {
 	pinnedId: string | null;
+	/** The pinned card's display title (demo title or "Figure"). */
+	title?: string;
+	/** Docked full-height sidebar or narrow-screen right-edge drawer. */
+	mode?: PinMode;
 	/** null while nothing pinned is shown. */
 	frame: PinFrame | null;
 	/** The drawer is collapsed: the card keeps running, unseen. */
@@ -88,6 +97,7 @@ export interface PinnedVisualState {
 	pin: (jobId: string) => void;
 	unpin: () => void;
 	setExpanded: (expanded: boolean) => void;
+	toggleDrawer?: () => void;
 }
 
 export const PinnedVisualContext = createContext<PinnedVisualState | null>(null);
@@ -218,20 +228,21 @@ export function usePinnedVisual({
 	}, []);
 
 	const mode: PinMode = area ? pinMode(area.width, preferred) : "drawer";
-	const drawerWidth = area ? Math.max(Math.min(preferred, area.width - 4 * GAP), 0) : preferred;
+	const drawerWidth = area ? Math.max(Math.min(preferred, area.width - 3 * GAP), 0) : preferred;
 	const shown = target !== null && area !== null;
 	const showExpanded = shown && expanded;
 	let frame: PinFrame | null = null;
 	if (shown && showExpanded) {
-		frame = { left: area.left + GAP, top: area.top + GAP, width: area.width - 2 * GAP, maxHeight: area.height - 2 * GAP };
+		frame = { left: area.left + GAP, top: area.top + GAP, width: area.width - 2 * GAP, maxHeight: area.height - 2 * GAP, fullHeight: true };
 	} else if (shown && mode === "dock") {
-		frame = { left: area.left + area.width - width + GAP, top: area.top + GAP, width: width - 2 * GAP, maxHeight: area.height - 2 * GAP };
+		// Flush full-height right sidebar pane matching the left sessions sidebar.
+		frame = { left: area.left + area.width - width, top: area.top, width, maxHeight: area.height, fullHeight: true };
 	} else if (shown) {
 		frame = {
-			left: area.left + area.width - drawerWidth - GAP,
-			top: area.top + GAP,
+			left: area.left + area.width - drawerWidth,
+			top: area.top,
 			width: drawerWidth,
-			maxHeight: Math.max(area.height - 2 * GAP - bottomReserve, Math.min(DRAWER_MIN_H, area.height - 2 * GAP)),
+			maxHeight: Math.max(area.height - bottomReserve, Math.min(DRAWER_MIN_H, area.height)),
 		};
 	}
 	const hidden = shown && mode === "drawer" && !open && !showExpanded;
@@ -261,9 +272,14 @@ export function usePinnedVisual({
 		const scroller = getScroller();
 		if (a && scroller && a.el.isConnected) scroller.scrollTop += a.el.getBoundingClientRect().top - a.top;
 	}, [dockKey, getScroller]);
+
+	const toggleDrawer = useCallback(() => setOpen((o) => !o), []);
+	const closeExpanded = useCallback(() => setExpanded(false), []);
 	const context = useMemo<PinnedVisualState>(
 		() => ({
 			pinnedId: target?.jobId ?? null,
+			title: target?.title,
+			mode,
 			frame,
 			hidden,
 			expanded: showExpanded,
@@ -273,13 +289,14 @@ export function usePinnedVisual({
 			pin,
 			unpin,
 			setExpanded,
+			toggleDrawer,
 		}),
 		// frame is rebuilt each render; its numbers are the dependency.
-		[target?.jobId, frame?.left, frame?.top, frame?.width, frame?.maxHeight, hidden, showExpanded, dragging, mode, pin, unpin],
+		[target?.jobId, target?.title, mode, frame?.left, frame?.top, frame?.width, frame?.maxHeight, frame?.fullHeight, hidden, showExpanded, dragging, pin, unpin, toggleDrawer],
 	);
 
 	const dockColumn = shown && mode === "dock" ? (
-		<div data-testid="pin-dock" className="relative shrink-0 border-l border-border/80" style={{ width }}>
+		<div data-testid="pin-dock" className="relative shrink-0 border-l border-border/80 bg-background" style={{ width }}>
 			<div
 				{...separatorProps}
 				aria-label="Resize the pinned panel"
@@ -289,8 +306,6 @@ export function usePinnedVisual({
 		</div>
 	) : null;
 
-	const toggleDrawer = useCallback(() => setOpen((o) => !o), []);
-	const closeExpanded = useCallback(() => setExpanded(false), []);
 	// The expanded demo is a modal (data-lh-modal), so the global Esc chain
 	// is gated: it claims its own Esc at the document level.
 	useEscapeClose(showExpanded, closeExpanded);
@@ -306,7 +321,7 @@ export function usePinnedVisual({
 		return () => window.removeEventListener("message", onMessage);
 	}, []);
 	const drawerTab = shown && mode === "drawer" && !showExpanded ? (
-		<DrawerTab title={target.title} open={open} right={open ? drawerWidth + GAP : 0} onToggle={toggleDrawer} />
+		<DrawerTab title={target.title} open={open} right={open ? drawerWidth : 0} onToggle={toggleDrawer} />
 	) : null;
 
 	return {
@@ -332,7 +347,7 @@ function DrawerTab({ title, open, right, onToggle }: { title: string; open: bool
 			aria-label={open ? `Hide the pinned ${title}` : `Show the pinned ${title}`}
 			title={open ? "Hide (Esc)" : "Show"}
 			onClick={onToggle}
-			className="absolute top-3 z-30 flex max-h-56 cursor-pointer items-center gap-1.5 rounded-l-lg border border-r-0 border-border/80 bg-card px-1 py-2.5 font-ui text-xs font-medium tracking-wide text-muted-foreground shadow-sm transition-colors [writing-mode:vertical-rl] hover:text-foreground"
+			className="absolute top-3 z-30 flex max-h-56 cursor-pointer items-center gap-1.5 rounded-l-lg border border-r-0 border-border/80 bg-card/95 px-1.5 py-2.5 font-ui text-xs font-medium tracking-wide text-muted-foreground shadow-sm backdrop-blur-sm transition-[right,color,background-color] duration-200 ease-out motion-reduce:transition-none [writing-mode:vertical-rl] hover:bg-accent hover:text-foreground"
 			style={{ right }}
 		>
 			<PinIcon className="size-3.5 shrink-0 rotate-90 text-primary" aria-hidden />
@@ -341,7 +356,10 @@ function DrawerTab({ title, open, right, onToggle }: { title: string; open: bool
 	);
 }
 
-const PANEL = "fixed overflow-auto overscroll-contain rounded-xl border border-border/80 bg-background p-3 shadow-lg [scrollbar-gutter:stable]";
+const PANEL_DOCK = "fixed flex flex-col overflow-hidden bg-background";
+const PANEL_DRAWER = "fixed flex flex-col overflow-hidden rounded-l-xl border border-r-0 border-border/80 bg-background shadow-2xl transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none";
+const PANEL_EXPANDED = "fixed flex flex-col overflow-hidden rounded-xl border border-border/80 bg-background shadow-2xl";
+const PANEL_BODY = "min-h-0 flex-1 overflow-auto overscroll-contain p-3.5 [scrollbar-gutter:stable]";
 
 /** Wraps a delivered demo or diagram card. Its wrappers render in both
  *  states — pinning only restyles them (the module invariant). */
@@ -350,41 +368,36 @@ export function PinnableArtifact({ jobId, kind, children }: { jobId: string; kin
 	const frame = pins && pins.pinnedId === jobId ? pins.frame : null;
 	const pinned = frame !== null;
 	const outerRef = useRef<HTMLDivElement | null>(null);
-	const panelRef = useRef<HTMLDivElement | null>(null);
+	const bodyRef = useRef<HTMLDivElement | null>(null);
 	const contentRef = useRef<HTMLDivElement | null>(null);
-	// The row's width (always in flow) and its height while unpinned — the
-	// placeholder keeps that height.
+	// The row's width (always in flow), used to fit a pinned demo smoothly.
 	const [flowWidth, setFlowWidth] = useState(0);
-	const [flowHeight, setFlowHeight] = useState<number | null>(null);
 	useIsoLayoutEffect(() => {
 		const el = outerRef.current;
 		if (!el) return;
-		const measure = () => {
-			setFlowWidth(el.offsetWidth);
-			if (!pinned) setFlowHeight(el.offsetHeight);
-		};
+		const measure = () => setFlowWidth(el.offsetWidth);
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(measure);
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, [pinned]);
-	// A pinned demo's unscaled height and the panel's inner width.
+	// A pinned demo's unscaled height and the scrollable body's inner width.
 	const [contentHeight, setContentHeight] = useState(0);
 	const [panelWidth, setPanelWidth] = useState(0);
 	useIsoLayoutEffect(() => {
 		const content = contentRef.current;
-		const panel = panelRef.current;
-		if (!pinned || kind !== "demo" || !content || !panel) return;
+		const body = bodyRef.current;
+		if (!pinned || kind !== "demo" || !content || !body) return;
 		const measure = () => {
 			setContentHeight(content.offsetHeight);
-			setPanelWidth(Math.max(panel.clientWidth - PANEL_PAD, 0));
+			setPanelWidth(Math.max(body.clientWidth - PANEL_PAD, 0));
 		};
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(measure);
 		ro.observe(content);
-		ro.observe(panel);
+		ro.observe(body);
 		return () => ro.disconnect();
 	}, [pinned, kind]);
 	const fit = pinned && kind === "demo" && panelWidth > 0 ? demoFit(flowWidth || panelWidth, panelWidth) : null;
@@ -392,7 +405,10 @@ export function PinnableArtifact({ jobId, kind, children }: { jobId: string; kin
 	const pin = pins?.pin;
 	const unpin = pins?.unpin;
 	const setExpanded = pins?.setExpanded;
+	const toggleDrawer = pins?.toggleDrawer;
 	const expanded = pinned && pins?.expanded === true;
+	const mode = pins?.mode ?? "dock";
+	const title = pins?.title || (kind === "demo" ? "Demo" : "Figure");
 	const slot = useMemo<PinSlot | null>(
 		() =>
 			pin && unpin && setExpanded
@@ -407,45 +423,119 @@ export function PinnableArtifact({ jobId, kind, children }: { jobId: string; kin
 		[pin, unpin, setExpanded, kind, pinned, expanded, jobId],
 	);
 
+	const panelClass = !pinned
+		? undefined
+		: expanded
+			? PANEL_EXPANDED
+			: mode === "drawer"
+				? `${PANEL_DRAWER}${pins?.dragging ? " transition-none" : ""}${pins?.hidden ? " translate-x-4 opacity-0" : " translate-x-0 opacity-100"}`
+				: PANEL_DOCK;
+
 	const panelStyle: CSSProperties | undefined = frame
 		? ({
 				left: frame.left,
 				top: frame.top,
 				width: frame.width,
+				...(frame.fullHeight ? { height: frame.maxHeight } : undefined),
 				maxHeight: frame.maxHeight,
 				zIndex: pins!.zIndex,
 				visibility: pins!.hidden ? "hidden" : undefined,
 				pointerEvents: pins!.hidden || pins!.dragging ? "none" : undefined,
-				// The room a pinned diagram may fill: the panel minus its padding
-				// and the card's caption row and margins.
-				"--lh-pin-h": `${Math.max(frame.maxHeight - 100, 120)}px`,
+				// The room a pinned diagram may fill: the panel minus its header,
+				// body padding, and the card's caption row.
+				"--lh-pin-h": `${Math.max(frame.maxHeight - HEADER_H - 96, 120)}px`,
 			} as CSSProperties)
 		: undefined;
+	const what = kind === "demo" ? "demo" : "figure";
 	return (
 		<div
 			ref={outerRef}
 			data-testid="pin-slot"
 			data-pinned={pinned ? "" : undefined}
 			className="relative flow-root"
-			style={pinned ? { height: flowHeight ?? 56 } : undefined}
+			style={pinned ? { height: COMPACT_PLACEHOLDER_H } : undefined}
 		>
-			<div ref={panelRef} data-testid="pin-panel" data-lh-modal={expanded ? "" : undefined} className={pinned ? PANEL : undefined} style={panelStyle}>
-				<div data-testid="pin-sizer" style={fit ? { width: fit.layout * fit.scale, height: contentHeight * fit.scale, overflow: "hidden" } : undefined}>
-					<div ref={contentRef} style={fit ? { width: fit.layout, transform: `scale(${fit.scale})`, transformOrigin: "0 0" } : undefined}>
-						<PinSlotContext.Provider value={slot}>{children}</PinSlotContext.Provider>
+			<div data-testid="pin-panel" data-lh-modal={expanded ? "" : undefined} className={panelClass} style={panelStyle}>
+				{pinned && (
+					<div
+						data-testid="pin-header"
+						className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-card/50 px-3.5"
+					>
+						<div className="flex min-w-0 items-center gap-2">
+							<PinIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
+							<span className="truncate font-ui text-xs font-medium text-foreground" title={title}>
+								{title}
+							</span>
+						</div>
+						<div className="flex shrink-0 items-center gap-1">
+							{kind === "demo" && setExpanded && (
+								<button
+									type="button"
+									data-testid="pin-header-expand"
+									aria-pressed={expanded}
+									aria-label={expanded ? "Shrink the demo back to its panel" : "Expand the demo"}
+									title={expanded ? "Shrink (Esc)" : "Expand"}
+									onClick={() => setExpanded(!expanded)}
+									className={ICON_BUTTON}
+								>
+									{expanded ? <Minimize2Icon className="size-3.5" /> : <Maximize2Icon className="size-3.5" />}
+								</button>
+							)}
+							{mode === "drawer" && !expanded && toggleDrawer && (
+								<button
+									type="button"
+									data-testid="pin-header-hide"
+									aria-label={`Hide the pinned ${what}`}
+									title="Hide drawer (Esc)"
+									onClick={toggleDrawer}
+									className={ICON_BUTTON}
+								>
+									<PanelRightCloseIcon className="size-3.5" />
+								</button>
+							)}
+							<button
+								type="button"
+								data-testid="pin-header-unpin"
+								aria-label={`Unpin the ${what}`}
+								title="Unpin"
+								onClick={unpin}
+								className={ICON_BUTTON}
+							>
+								<PinOffIcon className="size-3.5" />
+							</button>
+						</div>
+					</div>
+				)}
+				<div ref={bodyRef} className={pinned ? PANEL_BODY : undefined}>
+					<div data-testid="pin-sizer" style={fit ? { width: fit.layout * fit.scale, height: contentHeight * fit.scale, overflow: "hidden" } : undefined}>
+						<div ref={contentRef} style={fit ? { width: fit.layout, transform: `scale(${fit.scale})`, transformOrigin: "0 0" } : undefined}>
+							<PinSlotContext.Provider value={slot}>{children}</PinSlotContext.Provider>
+						</div>
 					</div>
 				</div>
 			</div>
 			{pinned && (
 				<div
 					data-testid="pin-placeholder"
-					className="absolute inset-0 flex items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 font-ui text-xs text-muted-foreground"
+					className="flex h-11 items-center justify-between gap-2 rounded-lg border border-dashed border-border/80 bg-card/30 px-3 font-ui text-xs text-muted-foreground"
 				>
-					<PinIcon className="size-3.5" aria-hidden />
-					{pins?.hidden ? "Pinned in the side drawer" : "Pinned beside the chat"}
-					<button type="button" onClick={unpin} className="cursor-pointer rounded-md px-1.5 py-0.5 text-foreground underline-offset-2 hover:underline">
-						Unpin
-					</button>
+					<span className="flex min-w-0 items-center gap-2">
+						<PinIcon className="size-3.5 shrink-0 text-primary/80" aria-hidden />
+						<span className="truncate text-foreground/85">{title}</span>
+						<span className="shrink-0 text-muted-foreground/80">
+							· {pins?.hidden ? "Pinned in the side drawer" : "Pinned beside the chat"}
+						</span>
+					</span>
+					<span className="flex shrink-0 items-center gap-1">
+						{pins?.hidden && toggleDrawer && (
+							<button type="button" onClick={toggleDrawer} className="cursor-pointer rounded-md px-2 py-1 text-foreground underline-offset-2 hover:bg-accent hover:underline">
+								Show
+							</button>
+						)}
+						<button type="button" onClick={unpin} className="cursor-pointer rounded-md px-2 py-1 text-foreground underline-offset-2 hover:bg-accent hover:underline">
+							Unpin
+						</button>
+					</span>
 				</div>
 			)}
 		</div>

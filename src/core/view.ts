@@ -40,7 +40,7 @@ import { pluginProblemForCall, type PluginProblemSnapshot } from "./plugin-probl
 import { activeCompactionOf, type CompactionDetails } from "./compaction.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 import { isLessonTrackingTool } from "./lesson-tracking.ts";
-import { PIN_VISUAL_TOOL } from "./pinned-visual.ts";
+import { isPinVisualTool } from "./pinned-visual.ts";
 import type { SubagentArtifactData, SubagentResultMeta } from "./contracts/jobs.ts";
 import type { PlanBlockData } from "./contracts/chat.ts";
 
@@ -170,7 +170,7 @@ export interface ViewFoldContext {
  *  (its prose renders as text) and pin_visual (pinned-visual.ts — invisible;
  *  a failure keeps the "Retrying…" line). */
 export function isErrorOnlyTool(name: string): boolean {
-	return name === SEND_TO_USER_TOOL || name === PIN_VISUAL_TOOL;
+	return name === SEND_TO_USER_TOOL || isPinVisualTool(name);
 }
 
 /** Settled send_to_user / pin_visual failures by call id (the last one wins). */
@@ -378,7 +378,7 @@ export function foldViewMessage(state: ViewFoldState, ctx: ViewFoldContext, m: L
 				if (pluginProblem) { part.pluginProblem = pluginProblem; part.input = pluginProblem.input; }
 				// pin_visual is invisible like the tracking tools, except that a
 				// failed call keeps the quiet "Retrying…" line.
-				if (block.name === PIN_VISUAL_TOOL) {
+				if (isPinVisualTool(block.name)) {
 					const error = ctx.outputError(block.id);
 					if (error) applyResult(part, error);
 					if (part.state === "output-error") rest.push(part);

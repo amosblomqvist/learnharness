@@ -18,7 +18,7 @@ import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { lessonTrackingTools } from "./tools/lesson-tracking.ts";
-import { pinVisualTool } from "./tools/pin-visual.ts";
+import { pinVisualTool, unpinVisualTool } from "./tools/pin-visual.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
 import { proberGraphTools } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
@@ -479,6 +479,7 @@ export function createTeacherTools(
 			...lessonTrackingTools(ctx, { problems: cram }),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn }),
 			pin_visual: pinVisualTool(ctx),
+			unpin_visual: unpinVisualTool(),
 		},
 		withoutMechanics(enabled),
 		),
