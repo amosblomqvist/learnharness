@@ -397,6 +397,7 @@ describe("first-run gate — slotsConfigured + setupStage (model-slots wave)", (
 describe("sectionedSegments — actual per-agent prompt membership", () => {
 	// Each agent lists its own shared subset; the view lists their union ONCE.
 	const view = {
+		notes: [{ path: "notes/00-base.md", sourceText: "notes", overrideText: null, enabled: false, shared: false }],
 		prober: [
 			{ path: "system-prompt.md", sourceText: "b", overrideText: null, enabled: false, shared: true },
 			{ path: "shared/10-personality.md", sourceText: "s1", overrideText: "custom", enabled: true, shared: true },
@@ -416,9 +417,9 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 		],
 	};
 
-	it("the approved order: Teacher, Prober, Practice, Shared — Shared last", () => {
+	it("the approved order: Teacher, Prober, Practice, Notes, Shared — Shared last", () => {
 		const ids = sectionedSegments(view).map((s) => s.id);
-		assert.deepEqual(ids, ["teacher", "prober", "practice", "shared"]);
+		assert.deepEqual(ids, ["teacher", "prober", "practice", "notes", "shared"]);
 	});
 
 	it("shared chunks appear exactly ONCE across all sections (no duplication)", () => {
@@ -430,8 +431,8 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 	});
 
 	it("the Shared section holds the shared chunks in assembly order; the agents' sections hold their own", () => {
-		const [teacher, prober, practice, shared] = sectionedSegments(view);
-		assert.ok(teacher && prober && practice && shared, "all four sections present");
+		const [teacher, prober, practice, notes, shared] = sectionedSegments(view);
+		assert.ok(teacher && prober && practice && notes && shared, "all five sections present");
 		assert.deepEqual(teacher.segments.map((s) => s.path), ["teacher/05-method.md", "teacher/10-planning.md"]);
 		assert.deepEqual(prober.segments.map((s) => s.path), ["prober/10-probe-doctrine.md"]);
 		// assembly order: the base file first, then the shared fragments
@@ -449,11 +450,11 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 		assert.equal(shared.segments[2]!.enabled, true, "in-use state is not replaced by usage");
 		// A synthetic new path/membership proves there is no duplicated allowlist.
 		const fragment = { path: "shared/99-new.md", sourceText: "new", overrideText: null, enabled: false, shared: true };
-		const changed = { teacher: [fragment], prober: [fragment], practice: [fragment] };
+		const changed = { notes: [], teacher: [fragment], prober: [fragment], practice: [fragment] };
 		assert.equal(sectionedSegments(changed).at(-1)!.segments[0]!.usageHint, "Used by Teacher, Prober and Practice");
 		changed.practice = [];
 		assert.equal(sectionedSegments(changed).at(-1)!.segments[0]!.usageHint, "Used by Teacher and Prober");
-		assert.equal(sectionedSegments({ teacher: [], prober: [], practice: [fragment] }).at(-1)!.segments[0]!.usageHint, "Used by Practice");
+		assert.equal(sectionedSegments({ notes: [], teacher: [], prober: [], practice: [fragment] }).at(-1)!.segments[0]!.usageHint, "Used by Practice");
 	});
 
 });

@@ -35,6 +35,8 @@ export interface SubagentRunOptions {
 	maxTurns?: number;
 	/** Abort mid-model-call (the real-kill semantics). */
 	abortSignal?: AbortSignal;
+	/** Opt-in per-request inactivity limit; queued admission time is excluded. */
+	idleTimeoutMs?: number;
 	/** Money channel: one call per model request. */
 	onUsage?: (usage: Usage) => void;
 	/** Activity line per tool execution (job record progress). */
@@ -76,13 +78,46 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 	const engine = subagentEngine(opts.role, opts.engine);
 	let turns = 0;
+	let interruption: Error | undefined;
+	let finished = false;
+	let requestStarted = false;
+	let idleTimer: ReturnType<typeof setTimeout> | undefined;
+	let abortTimer: ReturnType<typeof setTimeout> | undefined;
+	const interrupted = Promise.withResolvers<never>();
+	const clearIdleTimer = () => { clearTimeout(idleTimer); };
+	const responseActivity = () => {
+		clearIdleTimer();
+		if (opts.idleTimeoutMs === undefined || !requestStarted || interruption || finished) return;
+		idleTimer = setTimeout(() => {
+			const error = new Error("The model stopped responding. Please try again.");
+			error.name = "TimeoutError";
+			interrupt(error);
+		}, opts.idleTimeoutMs);
+	};
+
 	// Debug recorder (owner, 2026-10-04): raw provider events per job run.
 	const providerEvents = opts.chatId && opts.role ? providerEventObserver(opts.chatId, `job:${opts.role}`) : undefined;
 	const sessionId = randomUUID();
 	// Captures have a core-role identity. Explicit plugin engines have no such
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
-	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+	// Waiting for worker admission is not a stalled provider response.
+	const streamFn: PiEngine["streamFn"] = opts.idleTimeoutMs === undefined ? engine.streamFn : (model, context, options) => {
+		requestStarted = true;
+		responseActivity();
+		return engine.streamFn(model, context, {
+			...options,
+			onResponse: async (response, nativeModel) => {
+				responseActivity();
+				await options?.onResponse?.(response, nativeModel);
+			},
+			onProviderStreamEvent: async (event, nativeModel) => {
+				responseActivity();
+				await options?.onProviderStreamEvent?.(event, nativeModel);
+			},
+		});
+	};
+	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(streamFn, opts.abortSignal);
 	const agent = new Agent({
 		identity: APP_IDENTITY,
 		// One unsaved conversation per invocation, stable through every turn.
@@ -94,8 +129,11 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 			tools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: backgroundCaptureStream(requests?.streamFn ?? engine.streamFn, capture),
+		streamFn: backgroundCaptureStream(requests?.streamFn ?? streamFn, capture),
 		prepareRequest: async () => {
+			requestStarted = false;
+			clearIdleTimer();
+			if (interruption) throw interruption;
 			if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 			await opts.beforeRequest?.();
 		},
@@ -103,6 +141,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 		// 0.87.1: shouldStopAfterTurn → finishTurn (same call point; "end"
 		// exits before the steering poll, exactly the old boolean-true).
 		finishTurn: (turn) => {
+			if (interruption || finished) return { action: "end" };
 			turns++;
 			return (opts.maxTurns !== undefined && turns >= opts.maxTurns) || opts.shouldStop?.(turn.message, turn.toolResults) === true
 				? { action: "end" }
@@ -110,7 +149,21 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 		},
 	});
 
-	const onAbort = () => agent.abort();
+	function interrupt(error: Error) {
+		if (interruption || finished) return;
+		interruption = error;
+		clearIdleTimer();
+		agent.abort();
+		// Give cooperative providers time to finish their cancellation record,
+		// but never let an unresponsive stream hold the worker or its LLM slot.
+		abortTimer = setTimeout(() => interrupted.reject(error), 250);
+	}
+	const onAbort = () => {
+		if (opts.idleTimeoutMs === undefined) { agent.abort(); return; }
+		const error = new Error("aborted");
+		error.name = "AbortError";
+		interrupt(error);
+	};
 	opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
 	const before = opts.messages?.length ?? 0;
@@ -118,13 +171,21 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	let errorMessage: string | undefined;
 	let aborted = false;
 	let runFailure: unknown;
+	let unsubscribe: (() => void) | undefined;
 
 	try {
-		agent.subscribe(async (event: AgentEvent) => {
+		unsubscribe = agent.subscribe(async (event: AgentEvent) => {
+			if (finished) return;
 			await opts.onEvent?.(event);
 			switch (event.type) {
+				case "message_start":
+				case "message_update":
+					responseActivity();
+					break;
 				case "message_end":
 					if ((event.message as { role?: string }).role === "assistant") {
+						clearIdleTimer();
+						requestStarted = false;
 						const m = event.message as AssistantMessage;
 						capture?.reply(m);
 						if (m.stopReason === "aborted") {
@@ -133,6 +194,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 								aborted = true;
 							break;
 						}
+						if (interruption) break;
 						if (!usageWasAdmitted(m.usage)) { if (m.stopReason === "error") errorMessage = m.errorMessage ?? "Subagent provider error"; break; }
 						step++;
 						opts.onUsage?.(m.usage);
@@ -143,20 +205,26 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 					}
 					break;
 				case "tool_execution_start":
-					opts.onToolStart?.(event.toolName, event.args);
+					if (!interruption) opts.onToolStart?.(event.toolName, event.args);
 					break;
 			}
 		});
-		if (opts.prompt !== undefined) await agent.prompt({
+		opts.abortSignal?.throwIfAborted();
+		const running = opts.prompt !== undefined ? agent.prompt({
 			role: "user",
 			content: opts.prompt,
 			timestamp: Date.now(),
-		});
-		else await agent.continue();
+		}) : agent.continue();
+		await (opts.idleTimeoutMs === undefined ? running : Promise.race([running, interrupted.promise]));
+		if (interruption) throw interruption;
 	} catch (error) {
 		runFailure = error;
 		throw error;
 	} finally {
+		finished = true;
+		clearIdleTimer();
+		clearTimeout(abortTimer);
+		unsubscribe?.();
 		opts.abortSignal?.removeEventListener("abort", onAbort);
 		requests?.close();
 		capture?.finish(runFailure);

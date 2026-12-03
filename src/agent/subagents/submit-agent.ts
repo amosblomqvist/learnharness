@@ -64,6 +64,8 @@ export async function runSubmitAgent<T>(opts: {
 	extraTools?: Record<string, AgentTool<any>>;
 	/** Optional assistant-turn cap; omitted = no turn-count limit. */
 	maxTurns?: number;
+	/** Optional per-request inactivity limit, independent of the turn budget. */
+	idleTimeoutMs?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
 	/** Weak-model argument heal at pi's prepareArguments seam (runs BEFORE
@@ -111,6 +113,7 @@ export async function runSubmitAgent<T>(opts: {
 			systemPrompt: opts.systemPrompt,
 			prompt: opts.prompt,
 			maxTurns: opts.maxTurns,
+			idleTimeoutMs: opts.idleTimeoutMs,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
 			onAssistantMessage: (message, step) =>

@@ -53,6 +53,16 @@ For lessons, attach material to a session instead. Use the graph's **Extract fil
 
 The graph stores propositions and reasoning chains with source provenance, **not mastery scores**. A proposition's presence is not proof that you understood or retained it. Automatic session extraction can be disabled independently of graph rendering.
 
+## Review a lesson with notes
+
+Open **Notes** in a session to read beside the conversation. In **Handout**, use **Generate handout** after teaching has covered material or a practice problem has concluded. The Strong model composes a printable snapshot of the saved lesson, with typeset math, boxed definitions and results, titled examples, and ordered methods. **Regenerate handout** includes new material. [Sample handout on diagonalizing a matrix (PDF)](assets/session-notes-sample.pdf)
+
+In **Live notes**, **Resume live notes** starts summaries as topics or practice problems finish; **Pause live notes** pauses those updates. **Update now** includes everything taught so far, including the current topic, and works while paused without resuming automatic updates. Practice notes include completed problems only. Live notes use the session's model. Opening a tab does not change these controls, and live notes actions do not change the handout.
+
+The **Download handout** menu offers PDF and Markdown. **Download live notes** offers Markdown of the saved live notes. Downloads do not ask a model to rewrite the material. Markdown preserves equations as TeX for math-aware editors. Notes are also linked from covered plan nodes and matching graph concepts. Deleting a session removes its notes and PDFs.
+
+Notes writers appear in **Background agents**, where you can stop them. Five minutes without response activity ends a stalled request and keeps the last saved edition; use **Update now** or **Regenerate handout** to retry. You can edit the notes prompt in **Settings → Agent → System prompts → Notes**.
+
 ## Data, privacy, and usage
 
 Chats, graph records, settings, and credentials live on your machine. Packaged desktop data normally lives under:

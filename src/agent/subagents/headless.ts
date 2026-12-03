@@ -260,7 +260,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
  * discards its helper, never capture a Browser while a handshake is pending. */
 let helperPageChain: Promise<unknown> = Promise.resolve();
 
-async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => Promise<T>): Promise<T> {
+async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page, owner?: import("node:child_process").ChildProcess) => Promise<T>): Promise<T> {
 	// Helper first (owner ruling 2026-10-10: the app's own Chromium primary,
 	// system Chrome fallback) — deterministic across users, zero install.
 	const run = async (): Promise<{ value: T } | null> => {
@@ -270,7 +270,7 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 		const page = pages.find((p) => p.target().type() === "page");
 		if (!page) throw new Error("browser service: no page target");
 		try {
-			return { value: await fn(page) };
+			return { value: await fn(page, helper.proc) };
 		} catch (error) {
 			if (error instanceof IsolatedPageCleanupError) {
 				// A failed retirement must never leave a live untrusted document
@@ -687,3 +687,35 @@ export const realHeadless: HeadlessApi = {
 	renderSvg,
 	renderPdfPages,
 };
+
+/** Electron exposes printing through webContents in the owning main process. */
+function printHelperPage(proc: import("node:child_process").ChildProcess): Promise<Uint8Array> {
+	return new Promise((resolve, reject) => {
+		const requestId = crypto.randomUUID();
+		const finish = (error?: Error, data?: string) => {
+			clearTimeout(timer);
+			proc.off("message", onMessage);
+			proc.off("disconnect", disconnected);
+			if (error || !data) reject(error ?? new Error("PDF rendering failed."));
+			else resolve(Buffer.from(data, "base64"));
+		};
+		const disconnected = () => finish(new Error("PDF helper disconnected."));
+		const onMessage = (message: unknown) => {
+			const reply = message as { requestId?: string; pdf?: string; error?: string } | null;
+			if (reply?.requestId === requestId) finish(reply.error ? new Error(reply.error) : undefined, reply.pdf);
+		};
+		const timer = setTimeout(() => finish(new Error("PDF printing timed out.")), 60_000);
+		proc.on("message", onMessage);
+		proc.once("disconnect", disconnected);
+		proc.send({ type: "print-session-notes", requestId }, error => { if (error) finish(error); });
+	});
+}
+
+export async function printNotesPage(html: string): Promise<Uint8Array> {
+	return withBrowserPage(async (page, owner) => {
+		await page.setContent(html, { waitUntil: "load" });
+		await page.evaluate(() => document.fonts.ready.then(() => true));
+		if (owner) return printHelperPage(owner);
+		return page.pdf({ format: "letter", printBackground: true, preferCSSPageSize: true });
+	});
+}
