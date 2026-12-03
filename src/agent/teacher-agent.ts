@@ -218,18 +218,13 @@ function isEmptyLengthResponse(message: AssistantMessage): boolean {
 	);
 }
 
-function emptyLengthErrorMessage(message: AssistantMessage, model: Model<Api>): string {
-	const limit = Number.isFinite(model.maxTokens) && model.maxTokens > 0
-		? `${model.maxTokens}-token output limit`
-		: "output token limit";
-	const hasThinking = message.content.some((block) => block.type === "thinking");
-	const summary = hasThinking
-		? `The model reached its ${limit} while reasoning and produced no visible reply.`
-		: `The model reached its ${limit} before producing a reply.`;
-	const guidance = model.provider === CUSTOM_PROVIDER.id
-		? "Raise the model's max output tokens in Settings → Providers → Custom endpoint, lower the reasoning effort, or retry."
-		: "Lower the reasoning effort or retry.";
-	return `${summary} ${guidance}`;
+function emptyLengthErrorMessage(model: Model<Api>): string {
+	// The engine's model metadata is not necessarily the limit used by the
+	// provider for this call (custom endpoint pins can change mid-run).
+	const customGuidance = model.provider === CUSTOM_PROVIDER.id
+		? " Check the model's maximum output in Settings → Providers → Custom endpoint."
+		: "";
+	return `The model hit an output limit before this response produced a reply. Lower the thinking level if supported.${customGuidance} If Retry isn't available, send a new message to continue.`;
 }
 
 function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Api>): AssistantMessage {
@@ -237,7 +232,7 @@ function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Ap
 	return {
 		...message,
 		stopReason: "error",
-		errorMessage: emptyLengthErrorMessage(message, model),
+		errorMessage: emptyLengthErrorMessage(model),
 	};
 }
 

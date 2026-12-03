@@ -10,6 +10,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import {
+	createAssistantMessageEventStream,
 	createFauxCore,
 	fauxAssistantMessage,
 	fauxText,
@@ -100,7 +101,7 @@ describe("empty length-truncated foreground turns (issue #642)", () => {
 		const failed = afterFirst.at(-1);
 		assert.equal(failed?.role, "assistant");
 		assert.equal(failed.stopReason, "error");
-		assert.match(failed.errorMessage ?? "", /output limit/i);
+		assert.equal(failed.errorMessage, "The model hit an output limit before this response produced a reply. Lower the thinking level if supported. If Retry isn't available, send a new message to continue.");
 		assert.ok(
 			failed.content.some((block) => block.type === "thinking" && block.thinking.includes("Spent the full output budget")),
 			"thinking block should remain preserved on disk",
@@ -121,6 +122,52 @@ describe("empty length-truncated foreground turns (issue #642)", () => {
 		assert.match(JSON.stringify(afterRetry.at(-1)), /Here is the lesson plan/);
 	});
 
+	for (const partialText of [false, true]) {
+		it(partialText ? "preserves partial prose in a result-only length stop" : "surfaces a result-only length stop without redispatching", async () => {
+			const source = createAssistantMessageEventStream();
+			let dispatches = 0;
+			const engine: PiEngine = {
+				model: createFauxCore({}).getModel(),
+				streamFn: () => {
+					dispatches++;
+					return source;
+				},
+			};
+			const chat = createConfiguredChat("Test: result-only length stop");
+			const live = new SessionModel({ chatId: chat.id, initialMessages: [] });
+			const ack = await handleChatRequest(post(chat.id, { type: "text", text: "plan my lesson" }),
+				(opts) => createTeacherAgent(undefined, { ...opts, engine }));
+			assert.equal(ack.status, 200);
+			const handle = runningTurn(chat.id);
+			assert.ok(handle);
+			const wire = new Response(handle.subscribe()).text();
+
+			// Close without pushing a done or error event. The final message is
+			// available only via result(), not via the iterator.
+			const final = fauxAssistantMessage(
+				partialText ? [fauxText("Here is the start of the plan.")] : [fauxThinking("Thought but did not reply.")],
+				{ stopReason: "length" },
+			);
+			source.end(final);
+			for (const line of (await wire).split("\n")) {
+				if (line.startsWith("data: ") && line !== "data: [DONE]") live.applyWireEvent(JSON.parse(line.slice(6)));
+			}
+
+			const saved = chatStore.getChat(chat.id)!.messages;
+			const last = saved.at(-1);
+			assert.equal(last?.role, "assistant");
+			assert.equal(last.stopReason, partialText ? "length" : "error");
+			assert.deepEqual(last.content, final.content);
+			assert.deepEqual(last.usage, final.usage);
+			assert.equal(endsInFailedTurn(saved), !partialText);
+			if (partialText) assert.equal(last.errorMessage, undefined);
+			else assert.match(last.errorMessage ?? "", /output limit/i);
+			assert.equal(live.getState().error?.message, last.errorMessage);
+			assert.equal(new SessionModel({ chatId: chat.id, initialMessages: saved }).getState().error?.message, last.errorMessage);
+			assert.equal(dispatches, 1);
+		});
+	}
+
 	it("surfaces empty and whitespace-only length stops as retryable errors", async () => {
 		for (const content of [[], [fauxText("   \n\t  ")]]) {
 			const { engine } = scripted([() => fauxAssistantMessage(content, { stopReason: "length" })]);
@@ -136,7 +183,7 @@ describe("empty length-truncated foreground turns (issue #642)", () => {
 		}
 	});
 
-	it("names the token limit and custom-endpoint settings location for custom providers", async () => {
+	it("points to custom-endpoint output settings without claiming the exact token limit", async () => {
 		const { engine } = scripted(
 			[() => fauxAssistantMessage([fauxThinking("Thinking until 4096 tokens...")], { stopReason: "length" })],
 			{ provider: CUSTOM_PROVIDER.id, maxTokens: 4096 },
@@ -147,8 +194,7 @@ describe("empty length-truncated foreground turns (issue #642)", () => {
 		const last = chatStore.getChat(chat.id)!.messages.at(-1);
 		assert.equal(last?.role, "assistant");
 		assert.equal(last.stopReason, "error");
-		assert.match(last.errorMessage ?? "", /4096/);
-		assert.match(last.errorMessage ?? "", /Custom endpoint/i);
+		assert.equal(last.errorMessage, "The model hit an output limit before this response produced a reply. Lower the thinking level if supported. Check the model's maximum output in Settings → Providers → Custom endpoint. If Retry isn't available, send a new message to continue.");
 		assert.equal(endsInFailedTurn(chatStore.getChat(chat.id)!.messages), true);
 	});
 
@@ -222,6 +268,25 @@ describe("empty length-truncated foreground turns (issue #642)", () => {
 		assert.equal(endsInFailedTurn(messages), false);
 		assert.equal(new SessionModel({ chatId: chat.id, initialMessages: messages }).getState().error, null);
 	});
+
+	for (const stopReason of ["stop", "error", "aborted"] as const) {
+		it(`leaves an empty ${stopReason} response unchanged`, async () => {
+			const final = fauxAssistantMessage([], {
+				stopReason,
+				...(stopReason !== "stop" ? { errorMessage: `Fixture ${stopReason}` } : {}),
+			});
+			const { engine } = scripted([() => final]);
+			const chat = createConfiguredChat(`Test: empty ${stopReason} response`);
+
+			assert.equal((await turn(engine, chat.id, { type: "text", text: "hi" })).status, 200);
+			const messages = chatStore.getChat(chat.id)!.messages;
+			const last = messages.at(-1);
+			assert.equal(last?.role, "assistant");
+			assert.equal(last.stopReason, stopReason);
+			assert.equal(last.errorMessage, final.errorMessage);
+			assert.equal(endsInFailedTurn(messages), stopReason === "error");
+		});
+	}
 
 	it("protects prober and practice foreground agents identically", async () => {
 		const probeEngine = scripted([
