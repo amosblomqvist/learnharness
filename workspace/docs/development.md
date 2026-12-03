@@ -74,13 +74,13 @@ profile learnharness-electron /opt/learnharness-electron/electron flags=(unconfi
 }
 ```
 
-Once the administrator loads that profile, launch as your ordinary user:
+Once the administrator loads that profile, launch from `workspace/` as your ordinary user:
 
 ```sh
-ELECTRON_OVERRIDE_DIST_PATH=/opt/learnharness-electron learn
+ELECTRON_OVERRIDE_DIST_PATH=/opt/learnharness-electron bash scripts/bootstrap-linux.sh --register
 ```
 
-Use the directory containing the `electron` binary. When the checkout upgrades Electron, have the administrator update the trusted distribution to match. This setup retains Chromium's sandbox and keeps the system-wide restriction enabled.
+After registration, you can use `ELECTRON_OVERRIDE_DIST_PATH=/opt/learnharness-electron learn`. Set the override to the directory containing the `electron` binary. When the checkout upgrades Electron, have the administrator update the trusted distribution to match. This setup retains Chromium's sandbox and keeps the system-wide restriction enabled.
 
 ### Other devices on your network
 
