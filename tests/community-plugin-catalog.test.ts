@@ -66,10 +66,15 @@ function fixture(t: TestContext) {
 	};
 }
 
-test("the nine seeds use verified compatible releases or source-only, and listing reports are distinguishable from author issues", () => {
+test("each seed offers a compatible release and listing reports are distinguishable from author issues", () => {
 	const { plugins } = parseCommunityFeed(seed, coreIds);
-	assert.equal(plugins.length, 9);
-	assert.deepEqual(plugins.filter(p => !p.releases.length).map(p => p.id), ["activity-heatmap", "meme-plugin"]);
+	assert.equal(plugins.length, 11);
+	for (const plugin of plugins) assert.ok(compatibleCommunityRelease(plugin, "0.7.0", 1), plugin.id);
+	assert.equal(plugins.find(plugin => plugin.id === "mistracker")?.releases[0]?.version, "0.3.0");
+	assert.equal(plugins.find(plugin => plugin.id === "learnharness-wikipedia")?.releases[0]?.version, "0.2.1");
+	assert.equal(plugins.find(plugin => plugin.id === "math-formula")?.releases[0]?.asset, "learnharness-math-integration-v0.1.0.zip");
+	assert.equal(plugins.find(plugin => plugin.id === "on-device-dictation")?.releases[0]?.asset, "on-device-dictation-community-plugin.zip");
+	assert.deepEqual(plugins.find(plugin => plugin.id === "learning-path")?.releases.map(release => release.version), ["0.1.0"]);
 	const english = plugins.find(p => p.id === "speak-english")!;
 	assert.equal(compatibleCommunityRelease(english, "0.6.1", 1), null);
 	assert.equal(compatibleCommunityRelease(english, "0.7.0", 2), null);

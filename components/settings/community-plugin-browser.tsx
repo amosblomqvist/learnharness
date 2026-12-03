@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowLeft, BadgeCheck } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Search } from "lucide-react";
 import { HostMarkdown } from "@/components/host-markdown";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type { CatalogOperation } from "@/components/plugin-manager";
@@ -23,7 +23,7 @@ const proseClass = "[--lh-prose-size:14px] [&_[data-streamdown=heading-1]]:text-
 const reviewedBy = (version: string) => `Reviewed by LearnHarness maintainers (v${version}).`;
 
 export function CatalogOperationStatus({ operation }: { operation?: CatalogOperation }) {
-	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "text-sm text-destructive" : "text-sm"}>{operation.message}</p>;
+	return operation && <p role={operation.phase === "error" ? "alert" : "status"} className={operation.phase === "error" ? "font-prose text-sm text-destructive" : "font-prose text-sm text-muted-foreground"}>{operation.message}</p>;
 }
 
 type Catalog = { offers: CommunityOffer[]; completed?: CatalogOperation };
@@ -87,7 +87,11 @@ export function CommunityPluginBrowser({ onClose, onInstall, operation }: Props)
 		<h2 className="text-sm uppercase tracking-widest text-foreground">Browse community plugins</h2>
 		<div className="flex flex-wrap items-end gap-3">
 			<ViewSwitch view={view} onChange={setView} />
-			<label className="min-w-48 flex-1 text-sm">Search plugins<input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} className="mt-1 block w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm" /></label>
+			<div className="relative min-w-48 flex-1">
+				<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+				<input ref={search} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
+					className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
+			</div>
 		</div>
 		{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
 		<CatalogOperationStatus operation={operation} />
