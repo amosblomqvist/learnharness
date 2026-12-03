@@ -14,7 +14,7 @@ const mainFile = fileURLToPath(new URL("../electron/main.cjs", import.meta.url))
 const mainSource = readFileSync(mainFile, "utf8");
 const mainRequire = createRequire(mainFile);
 
-function fixture({ packaged = true, updaterMissing = false } = {}) {
+function fixture({ packaged = true, updaterMissing = false, platform = "darwin", home = "/fixture/home" } = {}) {
 	let settings: string | Error = JSON.stringify({ version: 1, general: { autoUpdate: true } });
 	const settingsReads: string[] = [];
 	const order: string[] = [];
@@ -74,7 +74,7 @@ function fixture({ packaged = true, updaterMissing = false } = {}) {
 		isPackaged: packaged,
 		name: "LearnHarness",
 		setName() {},
-		getPath: () => userData,
+		getPath: (name: string) => name === "home" ? home : userData,
 		setPath: (_: string, value: string) => { userData = value; },
 		requestSingleInstanceLock: () => false,
 		quit() {},
@@ -106,7 +106,7 @@ function fixture({ packaged = true, updaterMissing = false } = {}) {
 			};
 			return mainRequire(id);
 		},
-		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform: "darwin", on() {} },
+		process: { argv: [], env: { LH_DEV_URL: "http://127.0.0.1:9000" }, platform, on() {} },
 		__dirname: path.dirname(mainFile), URL, AbortController,
 		setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
 		setTimeout() {},
@@ -337,20 +337,28 @@ describe("AppImage rename keeps the menu entry launching", () => {
 	const roots: string[] = [];
 	after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
 
-	function dataHomeWithEntry() {
-		const dataHome = mkdtempSync(path.join(tmpdir(), "lh-xdg-"));
-		roots.push(dataHome);
-		mkdirSync(path.join(dataHome, "applications"));
+	function scratchRoot() {
+		const root = mkdtempSync(path.join(tmpdir(), "lh-xdg-"));
+		roots.push(root);
+		return root;
+	}
+
+	function dataHomeWithEntry(dataHome = scratchRoot()) {
+		mkdirSync(path.join(dataHome, "applications"), { recursive: true });
 		const entry = path.join(dataHome, "applications", "learnharness.desktop");
 		writeFileSync(entry, `[Desktop Entry]\nExec="${oldPath}" %U\nTryExec=${oldPath}\n`);
 		return { dataHome, entry };
 	}
 
-	function emitRename(xdgDataHome: string) {
-		const f = fixture();
+	function updaterForRename(xdgDataHome: string | undefined, home = scratchRoot(), platform = "linux") {
+		const f = fixture({ home, platform });
 		f.run(`process.env.APPIMAGE = ${JSON.stringify(oldPath)}; process.env.XDG_DATA_HOME = ${JSON.stringify(xdgDataHome)}`);
 		f.run("setupAutoUpdater()");
-		f.updater.emit("appimage-filename-updated", newPath);
+		return f.updater;
+	}
+
+	function emitRename(xdgDataHome: string | undefined, home?: string) {
+		updaterForRename(xdgDataHome, home).emit("appimage-filename-updated", newPath);
 	}
 
 	it("repoints the user's menu entry under XDG_DATA_HOME when the updater renames the AppImage", () => {
@@ -359,11 +367,27 @@ describe("AppImage rename keeps the menu entry launching", () => {
 		assert.equal(readFileSync(entry, "utf8"), `[Desktop Entry]\nExec="${newPath}" %U\nTryExec=${newPath}\n`);
 	});
 
-	it("ignores a relative XDG_DATA_HOME, as the XDG spec requires", () => {
+	for (const relative of [false, true]) {
+		it(`uses the default home applications directory when XDG_DATA_HOME is ${relative ? "relative" : "unset"}`, () => {
+			const home = scratchRoot();
+			const { entry } = dataHomeWithEntry(path.join(home, ".local", "share"));
+			const other = dataHomeWithEntry();
+			const before = readFileSync(other.entry, "utf8");
+			emitRename(relative ? path.relative(process.cwd(), other.dataHome) : undefined, home);
+			assert.equal(readFileSync(entry, "utf8"), `[Desktop Entry]\nExec="${newPath}" %U\nTryExec=${newPath}\n`);
+			assert.equal(readFileSync(other.entry, "utf8"), before);
+		});
+	}
+
+	it("does not repair during startup or on non-Linux platforms", () => {
 		const { dataHome, entry } = dataHomeWithEntry();
 		const before = readFileSync(entry, "utf8");
-		emitRename(path.relative(process.cwd(), dataHome));
+		updaterForRename(dataHome);
 		assert.equal(readFileSync(entry, "utf8"), before);
+		for (const platform of ["darwin", "win32"]) {
+			updaterForRename(dataHome, scratchRoot(), platform).emit("appimage-filename-updated", newPath);
+			assert.equal(readFileSync(entry, "utf8"), before);
+		}
 	});
 
 	it("an unreadable applications directory never interrupts the install", () => {
