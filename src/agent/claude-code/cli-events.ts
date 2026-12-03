@@ -7,7 +7,10 @@ export type CliStopDetails = {
 	explanation?: string;
 };
 
-export type CliBlock = { type: "text" } | { type: "thinking" } | { type: "toolUse"; id: string; name: string };
+export type CliBlock =
+	| { type: "text"; text?: string }
+	| { type: "thinking"; thinking?: string }
+	| { type: "toolUse"; id: string; name: string };
 
 export type CliEvent =
 	| { type: "messageStart"; usage: CliUsage }
@@ -33,7 +36,7 @@ type RawUsage = {
 	cache_creation_input_tokens?: number | null;
 };
 
-type RawContentBlock = { type: string; id?: string; name?: string };
+type RawContentBlock = { type: string; id?: string; name?: string; text?: string; thinking?: string };
 
 type RawStopDetails = {
 	type?: string;
@@ -102,10 +105,14 @@ function toStopDetails(raw: RawStopDetails | null | undefined): CliStopDetails |
 function toBlock(raw: RawContentBlock): CliBlock | null {
 	switch (raw.type) {
 		case "text":
-			return { type: "text" };
+			return typeof raw.text === "string" && raw.text.length > 0
+				? { type: "text", text: raw.text }
+				: { type: "text" };
 
 		case "thinking":
-			return { type: "thinking" };
+			return typeof raw.thinking === "string" && raw.thinking.length > 0
+				? { type: "thinking", thinking: raw.thinking }
+				: { type: "thinking" };
 
 		case "tool_use":
 			if (typeof raw.id !== "string" || typeof raw.name !== "string") return null;
