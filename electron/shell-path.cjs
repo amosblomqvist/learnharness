@@ -11,6 +11,8 @@ const MARKER = "__LH_PATH__";
 const COMMAND = `echo ${MARKER}; /usr/bin/printenv PATH; echo ${MARKER}`;
 const FALLBACK_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"];
 const TIMEOUT_MS = 5000;
+// The retry skips interactive files, so it needs less: startup waits 8 s at worst.
+const RETRY_TIMEOUT_MS = 3000;
 
 /** The line between the markers; shell startup files may print around them. */
 function parsePath(output) {
@@ -19,7 +21,7 @@ function parsePath(output) {
 }
 
 /** Resolves null on any failure: startup must never depend on shell config. */
-function readShellPath(shell, env, timeoutMs) {
+function readShellPath(shell, flags, env, timeoutMs) {
 	return new Promise((resolve) => {
 		let output = "";
 		let done = false;
@@ -41,8 +43,7 @@ function readShellPath(shell, env, timeoutMs) {
 			resolve(parsePath(output));
 		};
 		try {
-			// -i as well as -l: nvm and fnm are usually set up in .zshrc.
-			child = spawn(shell, ["-ilc", COMMAND], { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+			child = spawn(shell, [flags, COMMAND], { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
 		} catch {
 			resolve(null);
 			return;
@@ -70,11 +71,17 @@ function defaultShell(env) {
 /** Rewrite env.PATH in place on macOS; a no-op elsewhere. */
 async function applyShellPath({ platform = process.platform, env = process.env, timeoutMs = TIMEOUT_MS, log = () => {} } = {}) {
 	if (platform !== "darwin") return;
-	const shellPath = await readShellPath(defaultShell(env), env, timeoutMs);
+	const shell = defaultShell(env);
+	// -i as well as -l: nvm and fnm are usually set up in .zshrc.
+	const interactive = await readShellPath(shell, "-ilc", env, timeoutMs);
+	// An rc file may exec fish or tmux, or be too slow: try again without it.
+	const shellPath = interactive ?? (await readShellPath(shell, "-lc", env, Math.min(timeoutMs, RETRY_TIMEOUT_MS)));
 	const current = (env.PATH ?? "").split(":");
-	const dirs = shellPath ? [...shellPath.split(":"), ...current] : [...current, ...FALLBACK_DIRS];
+	const dirs = [...(shellPath?.split(":") ?? []), ...current, ...(interactive ? [] : FALLBACK_DIRS)];
 	env.PATH = [...new Set(dirs.filter(Boolean))].join(":");
-	if (!shellPath) log("login shell PATH unavailable — added common install directories");
+	if (!interactive) {
+		log(`interactive login shell PATH unavailable — ${shellPath ? "used the non-interactive one and " : ""}added common install directories`);
+	}
 }
 
 module.exports = { applyShellPath };

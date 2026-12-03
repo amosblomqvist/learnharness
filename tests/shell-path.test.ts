@@ -50,6 +50,22 @@ describe("login shell PATH", { skip: process.platform === "win32" }, () => {
 		assert.equal(await resolve(fakeShell("hang", "sleep 30"), "darwin", 100), FALLBACK);
 	});
 
+	it("retries without -i when the interactive shell yields no PATH", { timeout: 4000 }, async () => {
+		// An rc file that execs another program, then one that is too slow to wait for.
+		for (const [name, interactive] of [["execs", "exit 0"], ["slow", "sleep 30"]] as const) {
+			const shell = fakeShell(
+				name,
+				`[ "$1" = "-ilc" ] && { ${interactive}; }\n[ "$1" = "-lc" ] || exit 1\nPATH=/fixture/bin; export PATH\neval "$2"`,
+			);
+			const env = { SHELL: shell, PATH: LAUNCHD };
+			const logged: string[] = [];
+			await applyShellPath({ platform: "darwin", env, timeoutMs: 500, log: (line) => logged.push(line) });
+			// Directories set up only in interactive files are missing, so keep the common ones.
+			assert.equal(env.PATH, `/fixture/bin:${FALLBACK}`);
+			assert.equal(logged.length, 1);
+		}
+	});
+
 	it("falls back and logs when the shell is missing or fails", async () => {
 		for (const shell of [path.join(root, "absent"), fakeShell("broken", "exit 1")]) {
 			const env = { SHELL: shell, PATH: LAUNCHD };
