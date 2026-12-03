@@ -2545,6 +2545,25 @@ describe("notes import completion and retry reliability", () => {
 		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: ledgers, extractor: submitModel("submit_findings", NOTES_FINDINGS), auditor: submitModel("submit_review", NOTES_VERDICT), providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]) }).importNotes(input), ProviderKeyMissingError);
 	});
 
+	it("readiness refusals do not persist a phantom source record", async () => {
+		const unconfigured = memoryLedgers();
+		await assert.rejects(createExtractionPipeline({ chatStore, graphStore: unconfigured }).importNotes(input), ModelsNotConfiguredError);
+		assert.deepEqual(unconfigured.readSources(), []);
+
+		const keyless = memoryLedgers();
+		await assert.rejects(
+			createExtractionPipeline({
+				chatStore,
+				graphStore: keyless,
+				extractor: submitModel("submit_findings", NOTES_FINDINGS),
+				auditor: submitModel("submit_review", NOTES_VERDICT),
+				providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]),
+			}).importNotes(input),
+			ProviderKeyMissingError,
+		);
+		assert.deepEqual(keyless.readSources(), []);
+	});
+
 	it("isolates an ordinary failed chunk, reports partial, and keeps earlier/later merges and usage", async () => {
 		const ledgers = memoryLedgers();
 		let calls = 0;
