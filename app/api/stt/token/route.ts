@@ -15,41 +15,13 @@
  */
 import { keyValue } from "@/src/server";
 
-interface DeepgramErrorBody {
-	code?: string;
-	msg?: string;
-}
-
-/** Extract clean code/message fields from a Deepgram error body without leaking raw JSON. */
-function parseDeepgramError(detail: string): DeepgramErrorBody | null {
-	const trimmed = detail.trim();
-	if (!trimmed.startsWith("{")) return null;
-	try {
-		const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-		const code = typeof parsed.err_code === "string" && parsed.err_code.trim() ? parsed.err_code.trim() : undefined;
-		const rawMsg =
-			typeof parsed.err_msg === "string" ? parsed.err_msg : typeof parsed.message === "string" ? parsed.message : undefined;
-		const msg = rawMsg?.trim() ? rawMsg.trim() : undefined;
-		return { code, msg };
-	} catch {
-		return null;
-	}
-}
-
 /** Map an upstream Deepgram /auth/grant non-OK response to an actionable client message. */
 function formatTokenGrantError(status: number, detail: string): string {
 	if (status === 403) {
-		const trimmed = detail.trim();
-		const parsed = parseDeepgramError(trimmed);
-		const code = parsed?.code ?? "FORBIDDEN";
-		const plainReason = !parsed && trimmed && !trimmed.startsWith("{") ? trimmed.slice(0, 120) : undefined;
-		const reason = parsed?.msg ?? plainReason;
-		const statusLabel = reason ? `403 ${code} — ${reason}` : `403 ${code}`;
-		return `Deepgram rejected token minting (${statusLabel}): your API key lacks permission to mint temporary dictation tokens and needs the Member role (or higher) in the Deepgram console.`;
+		return "Deepgram rejected token minting (403 Forbidden): check that your API key has the Member role (or higher) in the Deepgram console, as required to mint temporary dictation tokens.";
 	}
 	if (status === 401) {
-		return "Deepgram rejected the API key (401): your Deepgram API key is invalid or revoked. Check or replace it in Settings → Keys.";
+		return "Deepgram rejected authentication (401): check your Deepgram API key in Settings → Providers → Dictation and replace it if invalid or revoked.";
 	}
 	return `Deepgram token grant failed (${status}): ${detail.slice(0, 200)}`;
 }

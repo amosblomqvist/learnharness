@@ -6,6 +6,7 @@ import { after, afterEach, describe, it } from "node:test";
 
 const originalFetch = globalThis.fetch;
 const originalAuthFile = process.env.LH_AUTH_FILE;
+const originalDataDir = process.env.LH_DATA_DIR;
 const originalDeepgramKey = process.env.DEEPGRAM_API_KEY;
 const originalIgnoreEnvKeys = process.env.LH_IGNORE_ENV_KEYS;
 
@@ -14,12 +15,13 @@ const authFile = path.join(tmpDir, "auth.json");
 fs.writeFileSync(authFile, "{}");
 
 process.env.LH_AUTH_FILE = authFile;
+process.env.LH_DATA_DIR = path.join(tmpDir, "data");
 delete process.env.DEEPGRAM_API_KEY;
 delete process.env.LH_IGNORE_ENV_KEYS;
 
 const { GET } = await import("../app/api/stt/token/route.ts");
 
-function restoreEnvVar(name: "LH_AUTH_FILE" | "DEEPGRAM_API_KEY" | "LH_IGNORE_ENV_KEYS", value: string | undefined) {
+function restoreEnvVar(name: "LH_AUTH_FILE" | "LH_DATA_DIR" | "DEEPGRAM_API_KEY" | "LH_IGNORE_ENV_KEYS", value: string | undefined) {
 	if (value === undefined) delete process.env[name];
 	else process.env[name] = value;
 }
@@ -34,6 +36,7 @@ afterEach(() => {
 after(() => {
 	globalThis.fetch = originalFetch;
 	restoreEnvVar("LH_AUTH_FILE", originalAuthFile);
+	restoreEnvVar("LH_DATA_DIR", originalDataDir);
 	restoreEnvVar("DEEPGRAM_API_KEY", originalDeepgramKey);
 	restoreEnvVar("LH_IGNORE_ENV_KEYS", originalIgnoreEnvKeys);
 	fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -68,9 +71,8 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
-		assert.match(body.message, /403/);
-		assert.match(body.message, /FORBIDDEN/);
-		assert.match(body.message, /\bMember\b/);
+		assert.match(body.message, /403 Forbidden/);
+		assert.match(body.message, /check that your API key has the Member role/i);
 		assert.match(body.message, /Deepgram console/i);
 		assert.doesNotMatch(body.message, /"err_code"|\{/);
 	});
@@ -88,14 +90,30 @@ describe("GET /api/stt/token", () => {
 
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
-		assert.match(body.message, /403/);
-		assert.match(body.message, /FORBIDDEN/);
-		assert.match(body.message, /\bMember\b/);
+		assert.match(body.message, /403 Forbidden/);
+		assert.match(body.message, /check that your API key has the Member role/i);
 		assert.match(body.message, /Deepgram console/i);
 		assert.doesNotMatch(body.message, /\{/);
 	});
 
-	it("returns 502 with actionable Settings -> Keys guidance on upstream 401", async () => {
+	it("keeps 403 guidance concise even for verbose upstream diagnostics", async () => {
+		process.env.DEEPGRAM_API_KEY = "dg-test-key-without-member-role";
+		globalThis.fetch = (async () => new Response(JSON.stringify({
+			err_code: "verbose-code".repeat(100),
+			err_msg: "verbose-message".repeat(100),
+		}), { status: 403 })) as typeof fetch;
+
+		const res = await GET();
+		const body = (await res.json()) as { message?: string };
+
+		assert.equal(res.status, 502);
+		assert.ok(body.message);
+		assert.match(body.message, /check that your API key has the Member role/i);
+		assert.ok(body.message.length <= 200);
+		assert.doesNotMatch(body.message, /verbose-code|verbose-message/);
+	});
+
+	it("returns 502 with actionable Settings → Providers → Dictation guidance on upstream 401", async () => {
 		process.env.DEEPGRAM_API_KEY = "dg-test-revoked-key";
 		globalThis.fetch = (async () =>
 			new Response(JSON.stringify({ err_code: "INVALID_AUTH", err_msg: "Invalid credentials." }), {
@@ -109,15 +127,15 @@ describe("GET /api/stt/token", () => {
 		assert.equal(res.status, 502);
 		assert.ok(body.message);
 		assert.match(body.message, /401/);
-		assert.match(body.message, /invalid|revoked/i);
-		assert.match(body.message, /Settings → Keys/);
+		assert.match(body.message, /replace it if invalid or revoked/i);
+		assert.match(body.message, /Settings → Providers → Dictation/);
 		assert.doesNotMatch(body.message, /"err_code"|\{/);
 	});
 
-	it("preserves raw error prefix for other non-OK statuses such as 500", async () => {
+	it("preserves bounded raw error detail for other non-OK statuses such as 500", async () => {
 		process.env.DEEPGRAM_API_KEY = "dg-test-key-0123456789";
 		globalThis.fetch = (async () =>
-			new Response("upstream exploded", {
+			new Response("upstream exploded".repeat(20), {
 				status: 500,
 				headers: { "content-type": "text/plain" },
 			})) as typeof fetch;
@@ -126,7 +144,7 @@ describe("GET /api/stt/token", () => {
 		const body = (await res.json()) as { message?: string };
 
 		assert.equal(res.status, 502);
-		assert.equal(body.message, "Deepgram token grant failed (500): upstream exploded");
+		assert.equal(body.message, `Deepgram token grant failed (500): ${"upstream exploded".repeat(20).slice(0, 200)}`);
 	});
 
 	it("returns 502 when upstream 200 omits access_token", async () => {
@@ -171,5 +189,6 @@ describe("GET /api/stt/token", () => {
 		assert.equal(capturedUrl, "https://api.deepgram.com/v1/auth/grant");
 		assert.equal(capturedInit?.method, "POST");
 		assert.equal((capturedInit?.headers as Record<string, string>)?.Authorization, "Token dg-test-key-0123456789");
+		assert.equal(capturedInit?.body, JSON.stringify({ ttl_seconds: 300 }));
 	});
 });
