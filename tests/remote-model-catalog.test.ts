@@ -54,6 +54,24 @@ function startupModels(snapshotPath: string) {
 	return JSON.parse(result.stdout);
 }
 
+test("the legacy Qwen regional key still enables the original manual refresh shards", async (t) => {
+	const requests: string[] = [];
+	t.mock.method(globalThis, "fetch", async (input: URL) => {
+		requests.push(input.href);
+		return Response.json([]);
+	});
+	process.env.QWEN_TOKEN_PLAN_CN_API_KEY = "synthetic-qwen-regional-key";
+	try {
+		assert.equal(await refreshModelCatalog(), "unchanged");
+		assert.deepEqual(requests.sort(), [
+			"https://pi.dev/api/models/providers/qwen-token-plan-cn?types=chat",
+			"https://pi.dev/api/models/providers/qwen-token-plan-individual-cn?types=chat",
+		]);
+	} finally {
+		delete process.env.QWEN_TOKEN_PLAN_CN_API_KEY;
+	}
+});
+
 test("manual catalog refresh extends picker and engine, keeps routes and survives failure/restart", async (t) => {
 	const pending: (() => Response | Promise<Response>)[] = [];
 	const requests: string[] = [];
