@@ -16,6 +16,7 @@ import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ChatTitleSource, ExtractionRunUsage, ImageSnapshot, MemorySnapshot, PlanTree, ProjectInstructionsSnapshot, QuestionAssistEntry, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import type { QuestionAttachmentRecords } from "../core/question-attachments.ts";
 import { CURRENT_CHAT_VERSION, projectIdOf } from "../core/contracts.ts";
+import { canonicalModelRef } from "../core/contracts/claude-code.ts";
 import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
@@ -81,7 +82,14 @@ function getChat(id: string): ChatRecord | null {
 		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
 		return null;
 	}
-	return parsed as ChatRecord;
+	const record = parsed as ChatRecord;
+	// Old Claude Code alias choices read as the same model's one identity;
+	// the next settings write persists it.
+	const model = record.settings?.model;
+	if (model && typeof model.provider === "string" && typeof model.id === "string") {
+		record.settings = { ...record.settings, model: canonicalModelRef(model) };
+	}
+	return record;
 }
 
 function listChats(): ChatSummary[] {

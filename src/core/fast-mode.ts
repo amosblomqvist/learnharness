@@ -14,7 +14,7 @@ export function anthropicFastMode(provider: string, id: string): boolean {
 }
 
 /** Whether a model accepts the app's fast-mode toggle: the Anthropic API
- *  models above, or Claude Code's `opus` alias (`--fast-mode on`). */
+ *  models above, or Claude Code's Opus 5.x / 4.8 (`--fast-mode on`). */
 export function fastModeSupported(provider: string, id: string): boolean {
 	return anthropicFastMode(provider, id) || claudeCodeFastMode(provider, id);
 }

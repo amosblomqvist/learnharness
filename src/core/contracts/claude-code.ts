@@ -1,9 +1,29 @@
 export const CLAUDE_CODE_PROVIDER = "claude-code";
 
+/** The API provider whose models Claude Code serves under the same ids. */
+export const CLAUDE_CODE_ROUTED_PROVIDER = "anthropic";
+
 /** Claude Code honors `--fast-mode on` only for Opus (the CLI's own check:
- *  Opus 5.x and 4.8). Of this app's Claude Code aliases that is `opus`. */
+ *  Opus 5.x and 4.8). */
 export function claudeCodeFastMode(provider: string, id: string): boolean {
-	return provider === CLAUDE_CODE_PROVIDER && id === "opus";
+	return provider === CLAUDE_CODE_PROVIDER && /^claude-opus-(5(-\d+)?|4-8)$/.test(id);
+}
+
+/** The CLI aliases this app used to store, mapped to the exact model each
+ *  stood for when exact models replaced them. Old selections only. */
+const CLAUDE_CODE_LEGACY_ALIASES: Readonly<Record<string, string>> = {
+	opus: "claude-opus-5-5",
+	sonnet: "claude-sonnet-5-5",
+	haiku: "claude-haiku-5-5",
+	fable: "claude-fable-5-2",
+};
+
+/** One identity per Claude model: a stored Claude Code choice becomes the
+ *  same model under the Anthropic provider. Which route serves it (API key,
+ *  or Claude Code when no key is set) is decided per request on the server. */
+export function canonicalModelRef<T extends { provider: string; id: string }>(ref: T): T {
+	if (ref.provider !== CLAUDE_CODE_PROVIDER) return ref;
+	return { ...ref, provider: CLAUDE_CODE_ROUTED_PROVIDER, id: Object.hasOwn(CLAUDE_CODE_LEGACY_ALIASES, ref.id) ? CLAUDE_CODE_LEGACY_ALIASES[ref.id]! : ref.id };
 }
 
 /** Installation/version only. Never an authentication, quota, or billing verdict. */

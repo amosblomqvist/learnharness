@@ -141,6 +141,20 @@ export interface ResolvedModelSpec {
 	fastMode?: boolean;
 }
 
+/** Server-injected route choice: the agent never reads keys or settings.
+ *  On globalThis because Next can evaluate this module more than once. */
+export type ModelRouter = (spec: ResolvedModelSpec) => ResolvedModelSpec;
+const MODEL_ROUTER = Symbol.for("lh.modelRouter");
+
+export function configureModelRouter(router: ModelRouter): void {
+	(globalThis as typeof globalThis & { [MODEL_ROUTER]?: ModelRouter })[MODEL_ROUTER] = router;
+}
+
+function routeSpec(spec: ResolvedModelSpec): ResolvedModelSpec {
+	const router = (globalThis as typeof globalThis & { [MODEL_ROUTER]?: ModelRouter })[MODEL_ROUTER];
+	return router ? router(spec) : spec;
+}
+
 /** The first entry of the baked default order the model supports (owner,
  *  2026-09-22). A non-reasoning model reports exactly ["off"], so the
  *  order walk lands there naturally. */
@@ -157,7 +171,10 @@ function defaultThinkingLevel(model: Model<Api>): ThinkingLevel {
  *  key is resolved by pi-ai itself from the environment per request (the
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
-export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
+export function piEngineForSpec(requested: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined): PiEngine {
+	// The route that serves this choice now (e.g. an Anthropic model through
+	// Claude Code when no API key is set); the engine reports the real model.
+	const spec = routeSpec(requested);
 	const models: Models = piModels();
 	const nativeId = nativeSubscriptionId(spec.provider);
 	const registeredModel = spec.provider === "chatgpt" ? chatGPTModel(spec.id) : nativeId ? nativeSubscriptionModel(spec.provider, spec.id) : models.getModel(spec.provider, spec.id);

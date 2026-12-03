@@ -40,7 +40,7 @@ function connectionModel(provider: string, id: string): Model<Api> | undefined {
 function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
 import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
-import { providerKeyPresent } from "./keys.ts";
+import { providerKeyPresent, routesThroughClaudeCode } from "./keys.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
 import type {
 	CatalogDefaults,
@@ -55,6 +55,7 @@ import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
 import { fastModeSupported } from "../core/fast-mode.ts";
+import { claudeCodeFastMode } from "../core/contracts/claude-code.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
@@ -177,22 +178,36 @@ function keyedProviderIds(): Set<string> {
 
 /** Project one catalog model to the client DTO. */
 export function toModelDto(model: Model<Api>): ModelDto {
+	return projectModel(model, false);
+}
+
+/** An Anthropic model that Claude Code serves (no API key): CLI-billed, with
+ *  Claude Code's thinking levels, limits, and fast mode. */
+export function toRoutedModelDto(model: Model<Api>): ModelDto {
+	return projectModel(model, true);
+}
+
+function projectModel(model: Model<Api>, viaClaudeCode: boolean): ModelDto {
+	const cli = viaClaudeCode || model.provider === CLAUDE_CODE_PROVIDER;
+	// Thinking levels of the route that will run it (the CLI has no "off").
+	const served = (viaClaudeCode && piModels().getModel(CLAUDE_CODE_PROVIDER, model.id)) || model;
 	return {
 		id: model.id,
 		name: model.name,
 		provider: model.provider,
 		reasoning: model.reasoning,
 		input: [...model.input],
-		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+		supportedLevels: getSupportedThinkingLevels(served),
+		cost: cli || model.provider === CUSTOM_PROVIDER.id ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
 			cacheRead: model.cost.cacheRead,
 			cacheWrite: model.cost.cacheWrite,
 		},
-		contextWindow: model.provider === CLAUDE_CODE_PROVIDER ? null : model.contextWindow,
-		maxTokens: model.provider === CLAUDE_CODE_PROVIDER ? null : model.maxTokens,
-		fastMode: fastModeSupported(model.provider, model.id),
+		contextWindow: cli ? null : model.contextWindow,
+		maxTokens: cli ? null : model.maxTokens,
+		fastMode: viaClaudeCode ? claudeCodeFastMode(CLAUDE_CODE_PROVIDER, model.id) : fastModeSupported(model.provider, model.id),
+		...(viaClaudeCode ? { route: CLAUDE_CODE_PROVIDER } : {}),
 	};
 }
 
@@ -208,7 +223,7 @@ export function catalogContextLimits(): Map<string, number> {
 	const keyed = keyedProviderIds();
 	const index = new Map<string, number>();
 	for (const provider of piModels().getProviders()) {
-		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER) continue;
+		if (!keyed.has(provider.id) || provider.id === CLAUDE_CODE_PROVIDER || routesThroughClaudeCode(provider.id)) continue;
 		for (const model of piModels().getModels(provider.id)) {
 			index.set(`${provider.id}:${model.id}`, model.contextWindow);
 		}
@@ -223,11 +238,15 @@ export function catalogContextLimits(): Map<string, number> {
  *  pins (the settings UI's per-role default captions). */
 export function modelCatalog(): ModelCatalogResponse {
 	const keyed = keyedProviderIds();
+	// One entry per Claude model: Claude Code's same-id twins are a route, not
+	// a second list. Anthropic entries carry the route that serves them now.
 	const models = piModels()
 		.getProviders()
-		.filter((p) => keyed.has(p.id))
-		.flatMap((p) => piModels().getModels(p.id))
-		.map(toModelDto)
+		.filter((p) => keyed.has(p.id) && p.id !== CLAUDE_CODE_PROVIDER)
+		.flatMap((p) => routesThroughClaudeCode(p.id)
+			// Only models Claude Code has a same-id twin for (catalog overlays may add newer ones).
+			? piModels().getModels(p.id).filter((m) => piModels().getModel(CLAUDE_CODE_PROVIDER, m.id)).map(toRoutedModelDto)
+			: piModels().getModels(p.id).map(toModelDto))
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
 		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
 	return {

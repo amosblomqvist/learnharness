@@ -21,7 +21,7 @@ import { shortlistKey, useModelShortlist } from "@/components/model-shortlist";
 import { THINKING_LABEL } from "@/components/thinking-default";
 import { shortModelName } from "@/components/usage-format";
 import { MenuRowHint } from "@/components/menu-row-hint";
-import { EFFORT_HEADER, fastModeHint, modelFamilyHint } from "@/components/model-hints";
+import { EFFORT_HEADER, fastModeHint, modelFamilyHint, modelRouteDetail } from "@/components/model-hints";
 
 type Flyout = { kind: "effort" | "more"; align: MenuAlign };
 
@@ -161,7 +161,7 @@ export function ModelQuickMenu({
 						key={`${m.provider}/${m.id}`}
 						title={shortModelName(m.name, m.id)}
 						text={modelFamilyHint(m.id, m.name)}
-						detail={`${m.provider}:${m.id}`}
+						detail={modelRouteDetail(m)}
 						side={hintSide}
 					>
 					<button
@@ -212,7 +212,7 @@ export function ModelQuickMenu({
 			</button>
 			<div aria-hidden className="mx-1 my-1 border-t" />
 			<div className="px-2.5 pt-0.5 text-xs text-muted-foreground">Fast mode</div>
-			<MenuRowHint text={fastModeHint(effectiveProvider, effectiveId)} side={hintSide}>
+			<MenuRowHint text={fastModeHint(effectiveProvider, effectiveId, models?.find(isSelected)?.route)} side={hintSide}>
 				<button
 					type="button"
 					role="switch"

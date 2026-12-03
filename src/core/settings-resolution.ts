@@ -25,6 +25,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
+import { canonicalModelRef } from "./contracts/claude-code.ts";
 import type { SearchEngineId } from "./search.ts";
 import {
 	BACKGROUND_MODEL_ROLES,
@@ -128,8 +129,9 @@ export function resolveConversationSpec(
 	chat: ChatSettings | undefined,
 	strong: EffectiveSlot | null,
 ): EffectiveModelSpec | null {
-	const model = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
-	if (!model) return null;
+	const chosen = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
+	if (!chosen) return null;
+	const model = canonicalModelRef(chosen);
 	return {
 		provider: model.provider,
 		id: model.id,

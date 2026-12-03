@@ -100,7 +100,10 @@ export function StatsBar({
 	// scoped; unknown metadata always means usage-only, never a guessed maximum.
 	const { catalog } = useModelCatalog();
 	const limits = useMemo(() => (catalog ? catalogLimits(catalog) : undefined), [catalog]);
-	const limit = contextLimitForModel(selectedModel, limits, cliContextWindow);
+	// An Anthropic model served through Claude Code reports Claude Code's window.
+	const selectedEntry = catalog?.models.find((m) => `${m.provider}:${m.id}` === selectedModel);
+	const servedModel = selectedEntry?.route === CLAUDE_CODE_PROVIDER ? `${CLAUDE_CODE_PROVIDER}:${selectedEntry.id}` : selectedModel;
+	const limit = contextLimitForModel(servedModel, limits, cliContextWindow);
 	const contextLabel = formatContextMeasurement(contextTokens, limit);
 	// Both cache ratios count every recorded call, keep-warm pings included
 	// (as the console does; plan 3.11).
@@ -175,7 +178,7 @@ export function StatsBar({
 									{contextLabel}
 								</span>
 							</div>
-							{selectedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) && (
+							{servedModel?.startsWith(`${CLAUDE_CODE_PROVIDER}:`) && (
 								<p>Window reported by Claude Code; may be lower for auto-compaction.</p>
 							)}
 							<div className="flex justify-between gap-2">

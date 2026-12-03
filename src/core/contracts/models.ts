@@ -24,9 +24,12 @@ export interface ModelCatalogEntry {
 	/** Null for native CLI aliases whose effective limits are session-specific. */
 	contextWindow: number | null;
 	maxTokens: number | null;
-	/** Accepts the fast-mode toggle (core/fast-mode.ts): Anthropic API Opus 5.5 /
-	 *  Fable 5.2, or Claude Code's `opus`. Absent = no. */
+	/** Accepts the fast-mode toggle (core/fast-mode.ts) on the route that will
+	 *  serve it: Anthropic API Opus 5.5 / Fable 5.2, or Claude Code's Opus. Absent = no. */
 	fastMode?: boolean;
+	/** "claude-code": an Anthropic model served through Claude Code because no
+	 *  Anthropic API key is set. Absent = the provider's own route. */
+	route?: "claude-code";
 }
 
 /** Conversation default resolved from the strong slot, used for new sessions

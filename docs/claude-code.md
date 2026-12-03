@@ -10,7 +10,7 @@ This is also the only way LearnHarness uses a **Claude subscription** (Pro, Max,
 2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. Desktop launch environments may differ from terminals.
 3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation and sign-in status.
 4. Sign in with your Claude account: **Sign in with Claude** in the desktop app, or `claude auth login` in a terminal (see [Sign-in](#sign-in)).
-5. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
+5. Select a Claude model by name, e.g. **Claude Opus 5.5** (see [Claude models and routes](#claude-models-and-routes)).
 
 The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The version check runs only `--version`, not authentication or inference. Fresh model processes check again and refuse old/unverifiable versions. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
@@ -26,6 +26,18 @@ In the **desktop app**:
 - **Sign out** runs `claude auth logout` after a confirmation. It signs the CLI out on the whole machine, including Claude Code in your terminal. It cannot remove credentials that come from environment variables.
 
 In **web/dev mode** the buttons are absent and the sign-in endpoint refuses changes, because the CLI and the browser it opens belong to the server's machine, which other visitors may share. Run `claude auth login` or `claude auth logout` in a terminal there.
+
+## Claude models and routes
+
+Each Claude model appears **once** in the model menus, by name (e.g. **Claude Opus 5.5**), and is stored as the Anthropic model (`anthropic/claude-opus-5-5`). The route that serves it is chosen per request:
+
+- **Anthropic API key set:** the Anthropic API serves it, priced per token.
+- **No Anthropic API key, Claude Code enabled and installed:** Claude Code serves the same model (`--model claude-opus-5-5`) through your own Claude sign-in; menus say **CLI billing**.
+- Neither: the model is unavailable, as before.
+
+So deleting or adding the API key changes the route, never a session's, slot's, or shortlist's model. The route shows in the quick menu's hover hint. Claude Code offers the same exact models as the API route, from LearnHarness's bundled Anthropic catalog; a model your plan does not include fails with the CLI's own error. Fast mode through Claude Code follows the CLI's rule (Claude Opus 5.x and 4.8). A key that is set but refused (for example a disabled organization) does not switch routes.
+
+Selections saved by older builds under the CLI aliases (`claude-code/opus`, `sonnet`, `haiku`, `fable`) read as `anthropic/claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, and `claude-fable-5-2`.
 
 ## What goes through the CLI
 
@@ -73,6 +85,6 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 
 ## Maintainer entry points
 
-[`src/agent/claude-code/`](../src/agent/claude-code/) contains discovery/launch, stream adaptation, MCP admission, reuse, replay, and context-window probing; [`auth.ts`](../src/agent/claude-code/auth.ts) runs the `claude auth` status/login/logout commands. The engine is registered in [`models.ts`](../src/agent/models.ts); credential provenance is in [`auth-env.ts`](../src/core/auth-env.ts). Settings installation and sign-in status are exposed by [`server/claude-code.ts`](../src/server/claude-code.ts) (`/api/claude-code` and `/api/claude-code/auth`).
+[`src/agent/claude-code/`](../src/agent/claude-code/) contains discovery/launch, stream adaptation, MCP admission, reuse, replay, and context-window probing; [`auth.ts`](../src/agent/claude-code/auth.ts) runs the `claude auth` status/login/logout commands. The engine is registered in [`models.ts`](../src/agent/models.ts), whose injected router lets [`keys.ts`](../src/server/keys.ts) (`routesThroughClaudeCode`) send keyless Anthropic choices through it; credential provenance is in [`auth-env.ts`](../src/core/auth-env.ts). Settings installation and sign-in status are exposed by [`server/claude-code.ts`](../src/server/claude-code.ts) (`/api/claude-code` and `/api/claude-code/auth`).
 
 The `tests/claude-code-*.test.*` suites use synthetic CLI processes and MCP requests. They cover adapter contracts, not live account eligibility, provider approval, billing, or lesson quality.

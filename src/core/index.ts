@@ -73,7 +73,7 @@ export type { ChatGPTStatus, ChatGPTControlBridge } from "./contracts/chatgpt.ts
 export { NATIVE_SUBSCRIPTIONS } from "./contracts/subscriptions.ts";
 export type { NativeSubscriptionProviderId, NativeSubscriptionLogicalId, NativeSubscriptionStatus, NativeSubscriptionSnapshot, NativeSubscriptionScope, NativeSubscriptionControlBridge, SubscriptionInteraction, SubscriptionPrompt } from "./contracts/subscriptions.ts";
 export * from "./cost-summary.ts";
-export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, claudeCodeFastMode, type ClaudeCodeStatus, type ClaudeCodeAuthMethod, type ClaudeCodeAuthStatus, type ClaudeCodeAuthOperation } from "./contracts/claude-code.ts";
+export { CLAUDE_CODE_PROVIDER, CLAUDE_CODE_ROUTED_PROVIDER, CLAUDE_CODE_MINIMUM_VERSION, claudeCodeFastMode, canonicalModelRef, type ClaudeCodeStatus, type ClaudeCodeAuthMethod, type ClaudeCodeAuthStatus, type ClaudeCodeAuthOperation } from "./contracts/claude-code.ts";
 export { ANTHROPIC_FAST_MODE_MODELS, anthropicFastMode, fastModeSupported } from "./fast-mode.ts";
 export * from "./fuzzy.ts";
 // settings.ts + settings-resolution.ts (settings-storage wave, 2026-09-19):

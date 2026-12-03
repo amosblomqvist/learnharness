@@ -31,7 +31,7 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { CacheRetention } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_KEYS } from "./auth-keys.ts";
-import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
+import { CLAUDE_CODE_PROVIDER, canonicalModelRef } from "./contracts/claude-code.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
@@ -751,10 +751,10 @@ function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 		typeof (r.model as Record<string, unknown>).provider === "string" &&
 		typeof (r.model as Record<string, unknown>).id === "string"
 	) {
-		out.model = {
+		out.model = canonicalModelRef({
 			provider: (r.model as { provider: string }).provider,
 			id: (r.model as { id: string }).id,
-		};
+		});
 	}
 	if (typeof r.thinkingLevel === "string" && THINKING_LEVELS.includes(r.thinkingLevel as ThinkingLevel)) {
 		out.thinkingLevel = r.thinkingLevel as ThinkingLevel;
@@ -1042,8 +1042,9 @@ function sanitizeModelShortlist(raw: unknown): ModelShortlistSettings {
 	const models: { provider: string; id: string }[] = [];
 	for (const entry of list) {
 		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
-		const { provider, id } = entry as Record<string, unknown>;
-		if (typeof provider !== "string" || !provider || typeof id !== "string" || !id) continue;
+		const raw = entry as Record<string, unknown>;
+		if (typeof raw.provider !== "string" || !raw.provider || typeof raw.id !== "string" || !raw.id) continue;
+		const { provider, id } = canonicalModelRef({ provider: raw.provider, id: raw.id });
 		const key = JSON.stringify([provider, id]);
 		if (seen.has(key)) continue;
 		seen.add(key);
