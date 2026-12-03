@@ -1908,7 +1908,6 @@ export function Chat({
 											{m.parts.map((part, pi) => {
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
-												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
 												// The step boundary where teaching begins (round 8): when
 												// the teach flip happens in a LATER step, its PhaseDivider
 												// replaces this boundary's plain hairline.
@@ -1946,13 +1945,22 @@ export function Chat({
 															</div>
 														);
 													}
-													case "reasoning":
+													case "reasoning": {
+														if (m.parts[pi - 1]?.type === "reasoning") return null;
+														const texts = [part.text ?? ""];
+														let end = pi + 1;
+														while (m.parts[end]?.type === "reasoning") {
+															texts.push(m.parts[end]?.text ?? "");
+															end++;
+														}
+														const isStreaming = status === "streaming" && mi === messages.length - 1 && end === m.parts.length;
 														return (
-															<Reasoning key={pi} isStreaming={status === "streaming" && isLastPart} className="mb-2">
+															<Reasoning key={pi} isStreaming={isStreaming} className="mb-2">
 																<ReasoningTrigger />
-																<ReasoningContent>{part.text ?? ""}</ReasoningContent>
+																<ReasoningContent>{texts}</ReasoningContent>
 															</Reasoning>
 														);
+													}
 													case "step-start":
 														return <Fragment key={`step-${pi}`}>
 															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
