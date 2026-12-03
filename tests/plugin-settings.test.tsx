@@ -109,7 +109,8 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const dialog = '[data-testid="community-plugin-browser"]';
 		const search = `${dialog} input[type="search"]`;
 		const install = `${dialog} [aria-label="Install Synthetic"]`;
-		const gate = '[aria-label="Allow community plugins"]';
+		const gate = () => [...document.querySelectorAll("button")].find(button => /^(Exit|Turn on) restricted mode$/.test(button.textContent ?? ""))!;
+		const toggleMode = async () => { await act(async () => { gate().click(); }); };
 		const key = async (name: string, shiftKey = false) => {
 			const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
 			Object.assign(event, { key: name, shiftKey });
@@ -118,6 +119,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		(document.querySelector(browse) as HTMLElement).focus();
 		await click(browse);
 		assert.equal(document.activeElement, document.querySelector(search));
+		assert.equal(document.querySelector(search)?.getAttribute("aria-label"), "Search plugins");
+		assert.equal(document.querySelector(search)?.getAttribute("placeholder"), "Search plugins…");
+		assert.equal(document.querySelector(search)?.previousElementSibling?.getAttribute("aria-hidden"), "true");
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(install));
 		await key("Tab"); assert.equal(document.activeElement?.textContent, "Source");
 		await key("Tab", true); assert.equal(document.activeElement, document.querySelector(install));
@@ -128,11 +132,11 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await new Promise(resolve => setTimeout(resolve, 5));
 		assert.equal(document.activeElement, document.querySelector(browse));
 		assert.match(page()!.textContent!, /Installing Synthetic/);
-		await click(gate);
+		await toggleMode();
 		assert.equal(communityEnabled, false); assert.match(page()!.textContent!, /Installing Synthetic/);
 		await act(async () => { replyToInstall(Response.json({ error: "Community plugins are off." }, { status: 409 })); });
 		assert.match(page()!.textContent!, /Could not install Synthetic: Community plugins are off/);
-		await click(gate); await click(browse);
+		await toggleMode(); await click(browse);
 		assert.equal(catalogReads, 2);
 		communityEnabled = false;
 		await act(async () => { await owner.manager.reload(); });
