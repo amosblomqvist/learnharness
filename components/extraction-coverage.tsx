@@ -126,16 +126,21 @@ export async function requestExtract(chatId: string): Promise<RequestExtractResu
  * The info block at the bottom of the session context menu (owner-locked
  * redesign): what the extractor hasn't covered yet, plus the manual Extract
  * affordance — visually separated from Rename/Delete below (those stay the
- * two session-management actions). Fetched ON MENU OPEN (the block mounts
- * with the menu — on-demand, never eagerly), polled at 2s while a run is
- * in flight so the numbers settle live. No coverage (fetch failed, 404):
+ * two session-management actions). Fetched on menu open and on activity
+ * refresh while mounted, polled at 2s while a run is in flight. No coverage (fetch failed, 404):
  * the whole block renders nothing — no fake zeros.
  */
 export function CoverageMenuBlock({ chatId }: { chatId: string }) {
-	const refreshActivity = useActivity().refresh;
+	return <SessionCoverageMenu key={chatId} chatId={chatId} />;
+}
+
+function SessionCoverageMenu({ chatId }: { chatId: string }) {
+	const { feed, refresh: refreshActivity } = useActivity();
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
+	const lastCoverageRef = useRef<SessionCoverage | null>(null);
 	const [extracting, setExtracting] = useState(false); // optimistic until the server responds
 	const [actionError, setActionError] = useState<string | null>(null);
+	const [statusReadFailed, setStatusReadFailed] = useState(false);
 	const submittingRef = useRef(false);
 	const loadSeqRef = useRef(0);
 	const mountedRef = useRef(true);
@@ -144,34 +149,32 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
+			loadSeqRef.current++;
 		};
 	}, []);
 
 	const load = useCallback(async () => {
 		const seq = ++loadSeqRef.current;
 		const next = await fetchCoverage(chatId);
-		if (!mountedRef.current || seq !== loadSeqRef.current) return;
-		if (next === null) return;
-		// Always stand down optimistic extracting once no POST is in flight;
-		// if the server is running, coverage.running === true takes over cleanly,
-		// and a fast failure/abort exits "Running" and stops the 2s poll immediately.
-		if (!submittingRef.current) {
-			setExtracting(false);
-		}
-		if (next.running || next.lastError) {
+		if (!mountedRef.current || seq !== loadSeqRef.current) return undefined;
+		if (next === null) return null;
+		const prev = lastCoverageRef.current;
+		// Clear a previous click error only when the server reports new
+		// extraction activity or a changed outcome, not on a stale error read.
+		if (next.running || (prev && (prev.lastError !== next.lastError || prev.lastFoldedAt !== next.lastFoldedAt))) {
 			setActionError(null);
 		}
+		lastCoverageRef.current = next;
+		setStatusReadFailed(false);
 		setCoverage(next);
+		return next;
 	}, [chatId]);
 
-	// On MENU OPEN (the block mounts with the menu — on-demand, never
-	// eagerly): one read, then the 2s poll below takes over while running.
+	// On menu open and on the existing debounced activity refresh, including
+	// failures/completions too fast for a running row to appear in the feed.
 	useEffect(() => {
-		submittingRef.current = false;
-		setExtracting(false);
-		setActionError(null);
 		void load();
-	}, [load]);
+	}, [load, feed]);
 
 	// While a run is in flight the block polls at 2s (the old panel's
 	// open-only cadence, bounded to the running state) — the numbers
@@ -180,10 +183,10 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 	// and the events channel is per phase — that granularity gap is why
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
-		if (coverage?.running !== true && !extracting) return;
+		if (coverage?.running !== true) return;
 		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [load, coverage?.running, extracting]);
+	}, [load, coverage?.running]);
 
 	if (coverage === null) return null;
 
@@ -191,29 +194,29 @@ export function CoverageMenuBlock({ chatId }: { chatId: string }) {
 		if (submittingRef.current) return;
 		submittingRef.current = true;
 		setActionError(null);
+		setStatusReadFailed(false);
 		setExtracting(true);
-		let result: RequestExtractResult;
 		try {
-			result = await requestExtract(chatId);
+			const result = await requestExtract(chatId);
+			if (result.ok && result.running) refreshActivity();
+			if (!mountedRef.current) return;
+			// Reconcile against authoritative coverage, including fast failures.
+			// Apply the POST refusal AFTER the read so an older server error
+			// cannot replace the current action's more useful error.
+			const next = await load();
+			if (!mountedRef.current) return;
+			if (!result.ok) setActionError(result.error);
+			else if (next === null) setStatusReadFailed(true);
 		} finally {
 			submittingRef.current = false;
-		}
-		if (!mountedRef.current) return;
-		if (!result.ok) {
-			setActionError(result.error);
-		} else if (result.started) {
-			refreshActivity();
-		}
-		await load();
-		if (mountedRef.current) {
-			setExtracting(false);
+			if (mountedRef.current) setExtracting(false);
 		}
 	};
 	return (
 		<CoverageMenuBody
 			coverage={coverage}
 			extracting={extracting}
-			error={actionError}
+			error={actionError ?? (statusReadFailed ? "Could not refresh extraction status." : null)}
 			onExtract={() => void onExtract()}
 		/>
 	);
@@ -301,6 +304,10 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
  * threshold/kill-switch re-read live).
  */
 export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refreshKey?: number }) {
+	return <SessionCoverageRing key={chatId} chatId={chatId} refreshKey={refreshKey} />;
+}
+
+function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKey: number }) {
 	const [graph, setGraph] = useState<GraphRead | null>(null);
 	const [coverage, setCoverage] = useState<SessionCoverage | null>(null);
 	const [open, setOpen] = useState(false);
@@ -309,13 +316,23 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	const panelRef = useRef<HTMLDivElement>(null);
 	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), { layerRootRef: panelRef });
 
-	// The activity/refresh chain (the dispatch's seam): runs can fire from
-	// OTHER surfaces (the sidebar menu's Extract, the turn pipeline, another
-	// tab) — no turn-settle bump announces those to this page. The dock's
-	// feed knows; a run for THIS session appearing or settling in it
-	// re-reads coverage (same runs-empty-transition the graph view rides).
+	// The dock's debounced activity refresh also observes fast runs and
+	// preflight failures that never appear as a running row in a feed read.
 	const feed = useActivity().feed;
-	const runHere = feed.extractions.some((run) => run.chatId === chatId);
+	const loadSeqRef = useRef(0);
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			loadSeqRef.current++;
+		};
+	}, []);
+	const load = useCallback(async () => {
+		const seq = ++loadSeqRef.current;
+		const next = await fetchCoverage(chatId);
+		if (mountedRef.current && seq === loadSeqRef.current && next !== null) setCoverage(next);
+	}, [chatId]);
 
 	useSettingsSaved((section) => {
 		if (section === "graph") setNonce((n) => n + 1);
@@ -330,12 +347,8 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	}, [nonce]);
 
 	useEffect(() => {
-		let alive = true;
-		void fetchCoverage(chatId).then((c) => alive && setCoverage(c));
-		return () => {
-			alive = false;
-		};
-	}, [chatId, refreshKey, nonce, runHere]);
+		void load();
+	}, [load, refreshKey, nonce, feed]);
 
 	// While a run is in flight: poll at 2s so the ring DRAINS as folds land
 	// and settles at zero when the run completes (the "resets on
@@ -345,13 +358,9 @@ export function CoverageRing({ chatId, refreshKey = 0 }: { chatId: string; refre
 	// this bounded, run-scoped poll stays.
 	useEffect(() => {
 		if (coverage?.running !== true) return;
-		const timer = setInterval(() => {
-			void fetchCoverage(chatId).then((c) => {
-				if (c !== null) setCoverage(c);
-			});
-		}, 2000);
+		const timer = setInterval(() => void load(), 2000);
 		return () => clearInterval(timer);
-	}, [chatId, coverage?.running]);
+	}, [load, coverage?.running]);
 
 	// Vanishes entirely when the graph is off, or before the first honest
 	// read (no fake zeros — the doctrine).

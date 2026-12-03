@@ -3,12 +3,11 @@
  * (vision-extraction-coverage.md): run the pipeline over ONE session's
  * uncovered content, whatever its size — the user's answer to an aborted
  * run, a pipeline error, or a session that went dormant under the chunk
- * budget. The pipeline itself batches under the graph.extractionChunkTokens setting (extraction-UX redesign,
- * 2026-09-24) and
- * checkpoints coverage per merged batch, so this is the same run the
- * trigger fires, just user-initiated. 409 while a run is already in
- * flight (the dock is the source of truth for that); failures are logged
- * by the pipeline and leave coverage untouched — the button stays honest.
+ * budget. Admission checks readiness before acknowledging 202; 409 means
+ * already running, 200 means no work started, and readiness refusals return
+ * 503. Once admitted, the same pipeline used by the automatic trigger
+ * checkpoints coverage per successful batch; later failures are reflected
+ * in session coverage.
  */
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "@/src/core";
 import {
@@ -49,11 +48,11 @@ export async function POST(request: Request) {
 		if (started.status === "not_found") {
 			return Response.json({ error: "Unknown chat" }, { status: 404 });
 		}
-		if (started.status === "nothing_uncovered") {
+		if (started.status === "nothing_uncovered" || started.status === "cancelled") {
 			return Response.json({ started: false }, { status: 200 });
 		}
-		// Fire-and-forget after synchronous registration: the dock + coverage
-		// surfaces observe running=true immediately; catch avoids unhandled rejections.
+		// Fire-and-forget after admission. Coverage now reflects the running
+		// job, or its terminal state if it completed before this response.
 		void started.done.catch((err: unknown) => {
 			console.error(`[chat ${chatId}] manual extraction failed:`, err);
 		});

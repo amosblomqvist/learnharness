@@ -314,8 +314,17 @@ describe("requestExtract (manual extract HTTP contract)", () => {
 	});
 });
 
-describe("CoverageMenuBlock — fast failure leaves Running state cleanly", () => {
-	it("exits optimistic Running state and renders error when extraction fails before coverage poll sees running:true", async () => {
+describe("CoverageMenuBlock — settles the click even without a running observation", () => {
+	const failure = "Extraction failed. Check the server logs for details.";
+	const refusal = "No model configured — set up your models first";
+	const cases = [
+		{ name: "fast failure", post: () => Response.json({ started: true }, { status: 202 }), before: null, after: failure, error: failure },
+		{ name: "fresh refusal with an older server error", post: () => Response.json({ error: refusal }, { status: 503 }), before: failure, after: failure, error: refusal },
+		{ name: "nothing uncovered", post: () => Response.json({ started: false }, { status: 200 }), before: null, after: null, error: null },
+		{ name: "already finished after 409", post: () => Response.json({ error: "Already running" }, { status: 409 }), before: null, after: null, error: null },
+		{ name: "failed status read after admission", post: () => Response.json({ started: true }, { status: 202 }), before: null, after: null, error: "Could not refresh extraction status.", readFailed: true },
+	];
+	for (const scenario of cases) it(scenario.name, async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 		let coverageReads = 0;
 		const globals = {
@@ -330,16 +339,17 @@ describe("CoverageMenuBlock — fast failure leaves Running state cleanly", () =
 				const url = String(input);
 				if (url === "/api/chats/chat_fast_fail" && (!init?.method || init.method === "GET")) {
 					coverageReads++;
+					if (coverageReads >= 2 && scenario.readFailed) return new Response(null, { status: 503 });
 					return Response.json({
 						coverage: coverage({
 							running: false,
 							uncoveredTokens: 2048,
-							lastError: coverageReads >= 2 ? "Extraction failed. Check the server logs for details." : null,
+							lastError: coverageReads >= 2 ? scenario.after : scenario.before,
 						}),
 					});
 				}
 				if (url === "/api/graph/coverage/extract" && init?.method === "POST") {
-					return Response.json({ started: true }, { status: 202 });
+					return scenario.post();
 				}
 				throw new Error(`Unexpected fetch: ${url}`);
 			},
@@ -363,11 +373,10 @@ describe("CoverageMenuBlock — fast failure leaves Running state cleanly", () =
 				button.click();
 			});
 			const btnAfter = dom.document.querySelector('[data-testid="ctx-extract"]') as HTMLButtonElement;
-			assert.equal(btnAfter.textContent, "Extract", "fast failure must NOT remain stuck in Running");
+			assert.equal(btnAfter.textContent, "Extract", "completed POST must NOT remain stuck in Running");
 			assert.equal(btnAfter.disabled, false, "Extract button is re-enabled for retry");
 			const errEl = dom.document.querySelector('[data-testid="ctx-coverage-error"]');
-			assert.ok(errEl, "error message surfaces after fast failure");
-			assert.match(errEl.textContent ?? "", /Extraction failed/);
+			assert.equal(errEl?.textContent ?? null, scenario.error);
 		} finally {
 			await act(async () => {
 				root.unmount();

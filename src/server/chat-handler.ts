@@ -136,15 +136,15 @@ export const extraction = createExtractionPipeline({
 	...stores,
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
-	prepareStages: async () => {
-		const providers = new Set<string>();
-		for (const role of ["extractor", "auditor"] as const) {
-			const provider = resolveStageProvider(role);
-			if (provider && isSubscriptionProvider(provider)) providers.add(provider);
-		}
-		for (const provider of providers) {
-			await refreshConnectionCatalog(provider);
-		}
+	prepareStages: () => {
+		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
+		// Do not contact a catalog when one stage has no configured model.
+		if (providers.some((provider) => !provider)) return undefined;
+		const subscriptions = new Set(providers.filter((provider): provider is string => !!provider && isSubscriptionProvider(provider)));
+		if (subscriptions.size === 0) return undefined;
+		return (async () => {
+			for (const provider of subscriptions) await refreshConnectionCatalog(provider);
+		})();
 	},
 	// BYOK (owner, 2026-09-22): the extraction stages resolve the chain —
 	// role override → slot → NOTHING — read FRESH per stage call; an empty
@@ -904,11 +904,7 @@ export async function handleChatInput(
 					// Fresh per-turn read of the graph section's chunk budget
 					// (extraction-UX redesign, 2026-09-24): the trigger compares
 					// against it and the pipeline's batches share it.
-					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens, {
-						previousMessages: record.messages,
-						previousTree: record.tree,
-						isAborted,
-					});
+					triggerExtraction(stores, extraction, chatId, effective.graph.extractionChunkTokens);
 				}
 				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
 				// mid-turn was parked by the dismiss route (202); now that
