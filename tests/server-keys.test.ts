@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+import { externalCliEnv } from "../src/core/auth-env.ts";
 
 // THIS PROCESS'S ENV IS THE TEST SUBJECT — strip any inherited catalog vars
 // (a developer shell may export REAL keys; tests use throwaway values only,
@@ -26,10 +27,14 @@ for (const varName of [
 	"DEEPGRAM_API_KEY",
 	"TAVILY_API_KEY",
 	"BRAVE_API_KEY",
+	"EXA_API_KEY",
+	"FIRECRAWL_API_KEY",
+	"OLLAMA_API_KEY",
 	"GOOGLE_SEARCH_API_KEY",
 	"GOOGLE_CSE_ID",
 	"OPENAI_API_KEY",
 	"FUTURE_PLANS_TOKEN",
+	...Object.keys(process.env).filter((name) => name.startsWith("QWEN_TOKEN_PLAN_")),
 ]) {
 	delete process.env[varName];
 }
@@ -45,16 +50,21 @@ fs.writeFileSync(
 	JSON.stringify({
 		OPENROUTER_API_KEY: "sk-or-v1-filefilefile",
 		FUTURE_PLANS_TOKEN: "opaque-plans-token",
+		QWEN_TOKEN_PLAN_API_KEY: "scratch-region-global",
+		QWEN_TOKEN_PLAN_CN_API_KEY: "scratch-region-china",
 	}),
 );
 // Real env (set BEFORE the module's first import → boot snapshots it):
 process.env.OPENROUTER_API_KEY = "sk-or-v1-envvalue99";
 
 // Import AFTER env setup — module init runs the boot fill-gap + snapshot.
-const { deleteKey, initAuthEnv, keyStatuses, keyValue, resolveKeyStatuses, saveKey, isWritableAuthKey } = await import(
+const { deleteKey, initAuthEnv, keyStatuses, keyValue, resolveKeyStatuses, saveKey, isWritableAuthKey, providerKeyPresent } = await import(
 	"../src/server/keys.ts"
 );
 const { authStore } = await import("../src/store/auth.ts");
+const { catalogProviders } = await import("../src/server/model-catalog.ts");
+const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
+const { normalizeContext } = await import("@earendil-works/pi-ai");
 
 const ENV_OWNED = "sk-or-v1-envvalue99";
 
@@ -72,14 +82,63 @@ describe("boot fill-gap + precedence", () => {
 		assert.ok(row.shadowedByEnv, "file value differs from the env value");
 		assert.equal(row.masked, `…${ENV_OWNED.slice(-4)} (${ENV_OWNED.length} chars)`);
 		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-filefilefile", "file copy untouched");
+		assert.equal(externalCliEnv().OPENROUTER_API_KEY, ENV_OWNED, "external CLIs retain launch-env ownership");
+	});
+
+	it("external CLIs never receive the desktop API capability", () => {
+		const env = externalCliEnv({ ...process.env, PATH: "/usr/bin", LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: "d".repeat(64) });
+		assert.equal(env.LH_DESKTOP_API_SECRET, undefined);
+		assert.equal(env.LH_DESKTOP_SERVER, undefined);
+		assert.equal(env.PATH, "/usr/bin", "ordinary launch env is kept");
 	});
 
 	it("unknown file var: fill-gapped into env, surfaced as a generic row", () => {
 		assert.equal(process.env.FUTURE_PLANS_TOKEN, "opaque-plans-token", "reflected at boot");
+		assert.equal(externalCliEnv().FUTURE_PLANS_TOKEN, undefined, "external CLIs exclude unknown file-only injections too");
 		const row = keyStatuses().find((s) => s.id === "FUTURE_PLANS_TOKEN")!;
 		assert.equal(row.info, null, "no curated form");
 		assert.equal(row.source, "file");
 		assert.ok(row.present);
+	});
+
+	it("legacy Qwen regional keys still work and a plan key takes precedence on its own route", async () => {
+		const regions = [
+			{ regional: "QWEN_TOKEN_PLAN_API_KEY", specific: "QWEN_TOKEN_PLAN_TEAM_API_KEY", team: "qwen-token-plan", individual: "qwen-token-plan-individual", original: "scratch-region-global" },
+			{ regional: "QWEN_TOKEN_PLAN_CN_API_KEY", specific: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", team: "qwen-token-plan-cn", individual: "qwen-token-plan-individual-cn", original: "scratch-region-china" },
+		];
+		async function checkWire(provider: string, expected: string) {
+			const model = piModels().getModels(provider)[0]!;
+			const engine = piEngineForSpec({ provider, id: model.id });
+			const requests: Request[] = [];
+			await engine.streamFn(engine.model, normalizeContext({ messages: [{ role: "user", content: "offline", timestamp: 1 }] }), {
+				fetch: async (input, init) => {
+					requests.push(new Request(input, init));
+					return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
+				},
+			}).result();
+			assert.equal(requests.length, 1);
+			assert.equal(requests[0]!.url, `${model.baseUrl}/chat/completions`);
+			assert.equal(requests[0]!.headers.get("authorization"), `Bearer ${expected}`);
+		}
+		for (const { regional, specific, team, individual, original } of regions) {
+			assert.equal(process.env[regional], original, "legacy file values reflect at boot without migrating");
+			assert.equal(process.env[specific], undefined);
+			assert.equal(keyStatuses().find((row) => row.id === regional)?.source, "file");
+			for (const id of [team, individual]) {
+				assert.equal(providerKeyPresent(id), true);
+				assert.equal(catalogProviders().find((row) => row.id === id)?.keyPresent, true);
+				await checkWire(id, original);
+			}
+			try {
+				assert.ok(saveKey(regional, "scratch-region-edited").ok);
+				assert.ok(saveKey(specific, "scratch-team-specific").ok);
+				await checkWire(team, "scratch-team-specific");
+				await checkWire(individual, "scratch-region-edited");
+			} finally {
+				deleteKey(specific);
+				saveKey(regional, original);
+			}
+		}
 	});
 
 	it("absent curated keys: not present, source none", () => {
@@ -103,6 +162,7 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 		const r = saveKey("DEEPGRAM_API_KEY", value);
 		assert.ok(r.ok);
 		assert.equal(process.env.DEEPGRAM_API_KEY, value, "env updated immediately");
+		assert.equal(externalCliEnv().DEEPGRAM_API_KEY, undefined);
 		assert.equal(authStore.authVars().DEEPGRAM_API_KEY, value, "file updated");
 		assert.equal(r.status.source, "file", "the reflected copy is the store's — the file is its origin of truth");
 		assert.ok(!r.status.shadowedByEnv);
@@ -112,6 +172,7 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 		const r = saveKey("OPENROUTER_API_KEY", "sk-or-v1-newvalue12345");
 		assert.ok(r.ok);
 		assert.equal(process.env.OPENROUTER_API_KEY, ENV_OWNED, "real env untouched");
+		assert.equal(externalCliEnv().OPENROUTER_API_KEY, ENV_OWNED, "saving a shadowed key cannot remove real env ownership");
 		assert.equal(authStore.authVars().OPENROUTER_API_KEY, "sk-or-v1-newvalue12345", "file updated for later");
 		assert.ok(r.status.shadowedByEnv);
 	});

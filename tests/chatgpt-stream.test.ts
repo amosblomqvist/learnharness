@@ -2,9 +2,14 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { normalizeContext, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import * as fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { backgroundCaptureDir, backgroundCaptureStream, createBackgroundCapture } from "../src/agent/background-capture.ts";
 import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
 import { chatGPTHistory, chatGPTPayload } from "../src/agent/chatgpt-stream.ts";
+import { refreshConnectionCatalog } from "../src/server/model-catalog.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -16,6 +21,8 @@ let requests: { authorization: string | null; body: Record<string, any>; url: st
 let responseEvents: unknown[] = [];
 const ipc = (value: unknown) => (process.emit as (name: string, value: unknown) => boolean)("message", value);
 const model = piModels().getModel("openai", "gpt-5") as Model<"openai-responses">;
+const originalOffers = [{ id: model.id, name: "Scratch account model" }, { id: "unknown-capabilities", name: "Do not invent capabilities" }];
+let offers = originalOffers;
 const status = { available: true, pending: false, allowBackgroundUse: false, activeId: "scratch-account", accounts: [{ id: "scratch-account", email: "dummy@example.invalid", registration: "oaiapp_scratch", connected: true, planEnabled: true, background: false }], error: null };
 before(async () => {
 	process.env.LH_DESKTOP_SERVER = "1"; process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
@@ -25,7 +32,7 @@ before(async () => {
 	Object.defineProperty(process, "send", { configurable: true, value: (message: any, callback?: () => void) => {
 		queueMicrotask(() => {
 			ipc({ channel: "lh:chatgpt", id: message.id, op: message.op,
-				...(message.op === "lease" && leaseError ? { ok: false, error: leaseError, stamp: { epoch: 1, authorityRevision: 1, revision: 1 } } : { ok: true, value: message.op === "lease" ? { accessToken: "scratch-oauth-only", accountId: "scratch-account", epoch: 1, authorityRevision: 1, revision: 1 } : { epoch: 1, authorityRevision: 1, revision: 1, status, accountId: "scratch-account", models: [{ id: model.id, name: "Scratch account model" }, { id: "unknown-capabilities", name: "Do not invent capabilities" }] } }),
+				...(message.op === "lease" && leaseError ? { ok: false, error: leaseError, stamp: { epoch: 1, authorityRevision: 1, revision: 1 } } : { ok: true, value: message.op === "lease" ? { accessToken: "scratch-oauth-only", accountId: "scratch-account", epoch: 1, authorityRevision: 1, revision: 1 } : { epoch: 1, authorityRevision: 1, revision: 1, status, accountId: "scratch-account", models: offers } }),
 			});
 		});
 		callback?.(); return true;
@@ -120,6 +127,32 @@ test("OAuth failure and background denial NEVER use ambient OPENAI_API_KEY", asy
 	assert.equal(requests.length, 0);
 });
 
+test("account-offered GPT-6.2 models use the ChatGPT lease, not the configured API key", async () => {
+	const models = [{ id: "gpt-6.2-sol", name: "Sol" }, { id: "gpt-6.2-astra", name: "Astra" }];
+	offers = [...originalOffers, ...models];
+	try {
+		await refreshConnectionCatalog("chatgpt");
+		for (const { id } of models) {
+			requests = []; responseEvents = [complete()];
+			const engine = piEngineForSpec({ provider: "chatgpt", id });
+			const result = await engine.streamFn(engine.model, context()).result();
+			assert.equal(result.stopReason, "stop");
+			assert.equal(result.provider, "chatgpt");
+			assert.equal(requests.length, 1);
+			assert.equal(requests[0]!.url, "https://api.openai.com/v1/responses");
+			assert.equal(requests[0]!.authorization, "Bearer scratch-oauth-only");
+			const { body } = requests[0]!;
+			assert.equal(body.model, id);
+			assert.equal(body.store, false);
+			assert.ok(body.input.find((item: any) => item.role === "user")?.content.some((part: any) => part.type === "input_image"));
+			assert.ok(body.input.find((item: any) => item.type === "additional_tools")?.tools.some((tool: any) => tool.name === "scratch_tool"));
+		}
+	} finally {
+		offers = originalOffers;
+		await refreshChatGPTModels([model]);
+	}
+});
+
 test("consent revocation cancels only applicable background streams and preserves foreground", () => {
 	const foreground = chatGPTAbortController(false);
 	const background = chatGPTAbortController(true);
@@ -150,7 +183,7 @@ test("native identity/session/cache/fetch and awaited caller observers survive e
 	const events = []; for await (const event of stream) events.push(event);
 	assert.equal(delegated, 1); assert.equal(observed, 1); assert.equal(responses, 1);
 	assert.equal(headers.get("user-agent"), APP_IDENTITY.userAgent.custom);
-	assert.equal(headers.get("session_id"), "exact-native-chat-session");
+	assert.equal(headers.get("session-id"), "exact-native-chat-session");
 	assert.equal(headers.get("x-client-request-id"), "exact-native-chat-session");
 	assert.equal(headers.get("x-native-observer"), "retained"); assert.equal(headers.get("x-suppressed"), null);
 	assert.equal(payload.prompt_cache_key, "exact-native-chat-session"); assert.equal(payload.model, model.id); assert.equal(payload.metadata, undefined);
@@ -159,6 +192,50 @@ test("native identity/session/cache/fetch and awaited caller observers survive e
 	const failedEvents = []; for await (const event of failed) failedEvents.push(event);
 	assert.equal(failedEvents.filter((e) => e.type === "error").length, 1); assert.equal(failedEvents.filter((e) => e.type === "done").length, 0);
 	assert(!(await failed.result()).errorMessage?.includes("private observer detail"));
+});
+
+test("background capture matches final ChatGPT transport body without changing awaited callbacks or foreground", async (t) => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-chatgpt-capture-"));
+	const previousDir = backgroundCaptureDir.current, previousFlag = process.env.LH_BACKGROUND_CAPTURE;
+	backgroundCaptureDir.current = dir; process.env.LH_BACKGROUND_CAPTURE = "all";
+	t.after(() => {
+		backgroundCaptureDir.current = previousDir;
+		if (previousFlag === undefined) delete process.env.LH_BACKGROUND_CAPTURE; else process.env.LH_BACKGROUND_CAPTURE = previousFlag;
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+	const engine = piEngineForSpec({ provider: "chatgpt", id: model.id }, true);
+	const capture = createBackgroundCapture({ role: "auditor", runId: "chatgpt-final" })!;
+	const observed = backgroundCaptureStream(engine.streamFn, capture);
+	let callbackFinished = false, responseObserved = false, actualBody: unknown;
+	responseEvents = [complete()];
+	const result = await observed(engine.model, context(), {
+		onPayload: async (raw, native) => {
+			await Promise.resolve(); assert.equal(native.provider, "openai"); callbackFinished = true;
+			return { ...raw as object, model: "must-not-survive", metadata: { private: "must-not-survive" }, dangerous: true };
+		},
+		onResponse: async () => { await Promise.resolve(); responseObserved = true; },
+		fetch: async (input, init) => {
+			assert(callbackFinished);
+			const request = new Request(input, init);
+			assert.equal(request.headers.get("authorization"), "Bearer scratch-oauth-only");
+			actualBody = JSON.parse(await request.text());
+			return new Response(`data: ${JSON.stringify(complete())}\n\n`, { headers: { "content-type": "text/event-stream" } });
+		},
+	}).result();
+	capture.reply(result); capture.finish();
+	assert(responseObserved); assert.equal(result.stopReason, "stop");
+	const record = JSON.parse(fs.readFileSync(path.join(dir, "auditor-chatgpt-final.json"), "utf8"));
+	assert.deepEqual(record.request.payload, actualBody);
+	assert.equal(record.request.format, "provider");
+	assert.equal(record.request.model.provider, "chatgpt");
+	assert.equal(record.request.payload.input[0].role, "developer");
+	assert.equal(record.request.payload.tools[0].type, "namespace");
+	assert.equal(record.request.payload.metadata, undefined);
+	assert.equal(record.request.payload.dangerous, undefined);
+	assert(!JSON.stringify(record).includes("scratch-oauth-only"));
+	assert(!JSON.stringify(record).includes("must-not-survive"));
+	await engine.streamFn(engine.model, context()).result();
+	assert.equal(fs.readdirSync(dir).length, 1, "No async-local observer leaks into ordinary foreground/direct calls");
 });
 
 test("case-insensitive Authorization overrides including null are refused before native fetch", async () => {

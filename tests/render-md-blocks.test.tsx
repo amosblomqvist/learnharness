@@ -11,11 +11,16 @@ import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { MessageResponse } from "../components/ai-elements/message.tsx";
-import { ThinkingBlock, setAllUserThinkingOpen } from "@/components/thinking-block";
+import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+const renderToStaticMarkup = (node: React.ReactNode) => renderMarkup(<InteractionLayersProvider>{node}</InteractionLayersProvider>);
+import { parseHTML } from "linkedom";
+import { MessageResponse, ToolContentResponse } from "../components/ai-elements/message.tsx";
+import { ThinkingBlock } from "@/components/thinking-block";
 import { MermaidOverlay, SessionMermaidContext, chartSize } from "../components/session-overlay.tsx";
+import { renderMermaid, resolvedChartFont } from "../components/mermaid-render.ts";
 import { PlanPopup } from "../components/plan-block.tsx";
 import { MarkdownCode, codeSource } from "../components/md-blocks.tsx";
 
@@ -27,7 +32,19 @@ describe("md-blocks — code", () => {
 	it("inline code passes through with the house inline styling", () => {
 		const html = render("a `term` b");
 		assert.ok(html.includes('data-streamdown="inline-code"'), "inline code keeps the inline-code path");
-		assert.match(html, /bg-muted/);
+		assert.match(html, /a <code class="rounded px-1\.5 py-0\.5 font-mono text-sm text-\(--lh-ink-code\)"[^>]*>term<\/code> b/, "inline semantics, spacing and typography stay intact, in the theme's code ink");
+		assert.ok(!html.includes("bg-muted"), "inline code no longer uses the question-card surface");
+	});
+
+	it("inline and fenced code share only the existing block background and border", () => {
+		const css = readFileSync("app/globals.css", "utf8");
+		const surface = css.match(/\[data-streamdown="inline-code"\],\s*\[data-streamdown="code-block"\]\s*\{([^}]+)\}/)?.[1];
+		assert.ok(surface, "both code paths share one surface rule");
+		assert.deepEqual(surface.trim().split(/;\s*/).filter(Boolean), [
+			"border: 1px solid var(--border)",
+			"background: color-mix(in oklab, var(--background) 86%, black)",
+		], "share the existing block surface, not block layout, padding or radius");
+		assert.match(css, /\[data-streamdown="code-block"\]\s*\{\s*border-radius: 0\.75rem;\s*padding: 0\.375rem;\s*\}/, "block geometry stays block-only and unchanged");
 	});
 
 	it("code fences delegate to streamdown's CodeBlock with a hover copy corner", () => {
@@ -48,9 +65,10 @@ describe("md-blocks — code", () => {
 });
 
 describe("md-blocks — mermaid", () => {
-	it("renders as the bare app-owned block (skeleton in static render), never a code block, source never leaks", () => {
+	it("renders synchronously as an app-owned SVG block, never a code block, source never leaks", () => {
 		const html = render("```mermaid\ngraph TD\nA --> B\n```");
 		assert.ok(html.includes('data-testid="md-mermaid"'), "the app-owned mermaid block mounts");
+		assert.ok(html.includes("pele-flowchart"), "renders SVG synchronously via Pele");
 		assert.ok(
 			!html.includes('data-streamdown="code-block"'),
 			"mermaid fences must not render as code blocks",
@@ -59,9 +77,115 @@ describe("md-blocks — mermaid", () => {
 		// No chat page mounted → no overlay context → no expand button.
 		assert.ok(!html.includes('data-testid="md-mermaid-expand"'), "expand hidden without a session context");
 	});
+
+	it("typesets $$...$$ TeX labels, enforces trust:false/maxSize/idPrefix, caps holder in em, and cleans up DOM probe", () => {
+		const mathBox = (chart: string, font?: string, idPrefix?: string) => {
+			const result = renderMermaid(chart, font, idPrefix);
+			assert.equal(result.error, null);
+			const match = /<foreignObject class="pele-math"[^>]*\bwidth="([\d.]+)"[^>]*\bheight="([\d.]+)"/.exec(result.svg ?? "");
+			assert.ok(match, "expected pele-math foreignObject with width & height");
+			return { w: Number(match[1]), h: Number(match[2]), svg: result.svg! };
+		};
+
+		const ok = renderMermaid('flowchart LR\nA["$$\\frac{1}{2}$$"] --> B["$$\\vec{v}$$"]');
+		assert.equal(ok.error, null);
+		assert.ok(ok.svg?.includes('class="pele-math"'));
+		assert.match(ok.svg ?? "", /<mfrac[\s>]/);
+
+		// Inline block emits an `em` max-width cap in SSR so Reading sizes > 16px scale cleanly.
+		const blockHtml = render("```mermaid\ngraph TD\nA --> B\n```");
+		assert.match(blockHtml, /max-width:[\d.]+em/, "holder uses em max-width cap");
+
+		// Real Temml trust: false gates reject \includegraphics and \style (both pass under trust: true).
+		const blockedImg = renderMermaid('flowchart LR\nA["$$\\includegraphics{https://example.invalid/x.png}$$"]');
+		assert.equal(blockedImg.error, null);
+		assert.ok(!blockedImg.svg?.includes('class="pele-math"'));
+		assert.ok(!blockedImg.svg?.includes("<img"));
+		const blockedStyle = renderMermaid('flowchart LR\nA["$$\\style{color:red}{x}$$"]');
+		assert.equal(blockedStyle.error, null);
+		assert.ok(!blockedStyle.svg?.includes('class="pele-math"'));
+
+		// maxSize caps giant \rule dimensions so a single expression cannot shrink the whole diagram.
+		const cappedRule = mathBox('flowchart LR\nA["$$\\rule{9999em}{9999em}$$"]');
+		assert.ok(cappedRule.svg.includes("25em"), "Temml maxSize clamps huge \\rule width");
+
+		// Distinct idPrefix prevents accTitle ID collisions across charts.
+		const titled1 = renderMermaid("flowchart LR\naccTitle: One\nA --> B", undefined, "c1");
+		const titled2 = renderMermaid("flowchart LR\naccTitle: Two\nA --> B", undefined, "c2");
+		assert.ok(titled1.svg?.includes("c1-title") && titled2.svg?.includes("c2-title"));
+
+		const simpleH = mathBox('flowchart LR\nA["$$x$$"]').h;
+		const fracH = mathBox('flowchart LR\nA["$$\\frac{a}{b}$$"]').h;
+		const matrixH = mathBox('flowchart LR\nA["$$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$$"]').h;
+		assert.ok(fracH > simpleH, `fraction (${fracH}) should be taller than variable (${simpleH})`);
+		assert.ok(matrixH > fracH, `matrix (${matrixH}) should be taller than fraction (${fracH})`);
+
+		// Exercise the real post-mount DOM probe path (getComputedStyle + getBoundingClientRect)
+		// plus probe cleanup and throw-safe fallback to estimateMathSize.
+		const prevDoc = globalThis.document;
+		const prevGetCS = globalThis.getComputedStyle;
+		const { document: domDoc } = parseHTML('<!doctype html><html><body><div class="lh-prose" id="holder"></div></body></html>');
+		const holder = domDoc.getElementById("holder")!;
+		let shouldThrow = false;
+		const elemProto = Object.getPrototypeOf(Object.getPrototypeOf(holder)) as { getBoundingClientRect?: () => DOMRect };
+		const prevRect = elemProto.getBoundingClientRect;
+		elemProto.getBoundingClientRect = () => {
+			if (shouldThrow) throw new Error("layout unavailable");
+			return { width: 73.2, height: 29.4, top: 0, left: 0, bottom: 29.4, right: 73.2, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		};
+		try {
+			globalThis.document = domDoc as unknown as Document;
+			globalThis.getComputedStyle = ((el: Element) => ({ fontFamily: el === holder ? "Georgia, serif" : "monospace" })) as typeof getComputedStyle;
+			const font = resolvedChartFont(holder);
+			assert.equal(font, "Georgia, serif", "resolvedChartFont reads the passed holder, not another element");
+			const measured = mathBox('flowchart LR\nA["$$x^2$$"]', font);
+			assert.equal(measured.w, 76, "measured width (ceil 73.2 + 2px pad) reaches foreignObject");
+			assert.equal(measured.h, 32, "measured height (ceil 29.4 + 2px pad) reaches foreignObject");
+			assert.equal(domDoc.body.querySelector(".pele-math"), null, "DOM probe is removed after render");
+
+			shouldThrow = true;
+			const fallback = mathBox('flowchart LR\nA["$$x^2$$"]', font);
+			assert.ok(fallback.w > 0 && fallback.h > 0, "probe error falls back to estimateMathSize instead of failing chart");
+			assert.equal(domDoc.body.querySelector(".pele-math"), null, "DOM probe is removed even when measurement throws");
+		} finally {
+			elemProto.getBoundingClientRect = prevRect;
+			globalThis.document = prevDoc;
+			globalThis.getComputedStyle = prevGetCS;
+		}
+	});
 });
 
 describe("md-blocks — tables", () => {
+	it("sizes tables to fit the column or their minimum content, rather than always taking max-content width", () => {
+		const css = readFileSync("app/globals.css", "utf8");
+		const rule = css.match(/\[data-streamdown="table"\]\s*\{([^}]+)\}/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "");
+		assert.ok(rule);
+		assert.match(rule, /\bwidth:\s*fit-content\s*;/);
+		assert.doesNotMatch(rule, /\b(?:max-width|table-layout|word-break|overflow-wrap|max-height):/,
+			"no new caps, forced layout or word-breaking policy; non-fitting tables keep their scroller");
+		// Actual hugging/wrapping/scroll geometry needs the compiled-CSS browser
+		// check; static rendering alone cannot prove CSS table sizing.
+	});
+
+	it("keeps the real table, scroller and rich cell contents on both message and tool-content paths", () => {
+		const md = "| Topic | Details |\n| --- | --- |\n| `foo_bar` | **Bold** prose that can wrap. |\n| $x^2$ | [Guide](https://example.invalid/guide) |";
+		for (const html of [render(md), renderToStaticMarkup(<ToolContentResponse mode="static">{md}</ToolContentResponse>)]) {
+			const { document } = parseHTML(html);
+			const wrapper = document.querySelector('[data-testid="md-table"]')!;
+			const table = wrapper.querySelector('table[data-streamdown="table"]')!;
+			assert.equal(table.parentElement?.className, "overflow-x-auto");
+			assert.ok(table.classList.contains("w-full"), "the unlayered sizing rule, not a renderer rewrite, controls width");
+			assert.equal(table.querySelectorAll("tr").length, 3);
+			assert.equal(table.querySelectorAll("th").length, 2);
+			assert.equal(table.querySelectorAll("td").length, 4);
+			assert.equal(table.querySelector("code")?.textContent, "foo_bar");
+			assert.equal(table.querySelector("strong")?.textContent, "Bold");
+			assert.equal(table.querySelector(".katex[data-tex]")?.getAttribute("data-tex"), "x^2");
+			assert.ok(table.textContent.includes("Guide"), "link text survives the normal link-safety renderer");
+			assert.equal(wrapper.querySelectorAll('button[aria-label="Copy table"]').length, 1);
+		}
+	});
+
 	it("renders as a plain prose table with the copy corner — no wrapper box, no button rows", () => {
 		const html = render("| A | B |\n| --- | --- |\n| 1 | 2 |");
 		assert.ok(html.includes('data-testid="md-table"'), "the md-blocks table wrapper mounts");
@@ -113,34 +237,35 @@ describe("md-blocks — codeSource (pure)", () => {
 describe("session-scoped overlays (chrome-melt wave, 2026-09-19)", () => {
 	it("mermaid overlay mounts inside the session area — absolute (not fixed), 80% + blur, closeable", () => {
 		const html = renderToStaticMarkup(<MermaidOverlay chart="graph TD\nA --> B" onClose={() => {}} />);
-		assert.match(html, /class="absolute inset-0[^"]*z-40/, "absolute inset-0 z-40 — scoped, not fullscreen");
+		assert.match(html, /class="[^"]*absolute inset-0[^"]*z-40/, "absolute inset-0 — scoped, not fullscreen");
+		assert.match(html, /style="z-index:100"/, "native view participates in the shared ordered local paint stack");
+		assert.ok(html.includes("pointer-events-auto"), "the frame opts into hit testing inside the transparent stack");
 		assert.ok(html.includes("bg-background/80"), "80% background: the transcript ghosts through");
 		assert.ok(html.includes("backdrop-blur"), "blur surface");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "the close X is present");
-		assert.match(html, /role="dialog"/, "dialog semantics for Esc/aria");
+		assert.match(html, /role="region"/, "nonmodal content-area semantics");
+		assert.ok(!html.includes("aria-modal"), "does not claim viewport-modal isolation");
 	});
 
 	it("the plan popup is session-scoped the same way, and its chart is hidden until the first fit (no top-left flash)", () => {
 		const html = renderToStaticMarkup(<PlanPopup messages={[]} onClose={() => {}} />);
 		assert.match(html, /data-testid="plan-popup"/);
-		assert.match(html, /class="absolute inset-0[^"]*z-40/, "absolute inset-0 z-40 — scoped, not fullscreen");
+		assert.match(html, /role="region"/);
+		assert.ok(!html.includes("aria-modal"));
+		assert.match(html, /class="[^"]*absolute inset-0[^"]*z-40/, "absolute inset-0 — scoped, not fullscreen");
+		assert.match(html, /style="z-index:100"/, "plan views share the ordered local paint stack");
+		assert.ok(html.includes("pointer-events-auto"), "the frame remains interactive inside the transparent stack");
 		assert.ok(html.includes("bg-background/80"), "80% background");
 		assert.ok(html.includes("backdrop-blur"), "blur surface");
 		assert.ok(!html.includes("fixed inset-0"), "never fixed — the drag bar stays uncovered");
 	});
 
 	it("the diagram wrapper is hidden until the first fit applies (no top-left flash — owner report, 2026-09-19)", () => {
-		// Covered in render-plan-block.test.tsx, which has a real tree
-		// fixture (an empty-messages popup renders no diagram to gate) — and
-		// the same gate is asserted on the mermaid overlay's wrapper here:
-		// settled=false at static render → opacity 0.
-		const html = renderToStaticMarkup(<MermaidOverlay chart="graph TD\nA --> B" onClose={() => {}} />);
-		// The chart itself hasn't rendered at static render (async effect) —
-		// the opacity gate is pinned on the plan popup's diagram wrapper in
-		// render-plan-block.test.tsx, which has a real tree fixture (the two
-		// overlays share the settled-gating pattern).
+		const html = renderToStaticMarkup(<MermaidOverlay chart={"graph TD\nA --> B"} onClose={() => {}} />);
 		assert.ok(html.includes('data-testid="mermaid-overlay-close"'), "overlay shell renders");
+		assert.ok(html.includes("pele-flowchart"), "overlay renders Pele SVG synchronously");
+		assert.ok(html.includes("opacity:0"), "diagram wrapper stays hidden until fit applies");
 	});
 
 	it("chartSize reads the viewBox from a rendered svg (fallback for degenerate ones)", () => {
@@ -182,9 +307,10 @@ describe("md-blocks — key-idea callouts (GitHub alerts, owner round 2026-10-07
 		assert.ok(html.includes('data-alert-kind="important"'), "the kind is recorded");
 		assert.match(html, /ALL X is done through Y\./, "the prose survives");
 		assert.ok(!html.includes("[!IMPORTANT]"), "the marker line never leaks as text");
-		// The owner's minimal law: sharp corners (no rounded), white stroke,
-		// no background, no label, no icon — and the box hugs its text.
-		assert.match(html, /border-white/, "white stroke");
+		// The owner's minimal law: sharp corners (no rounded), white stroke
+		// (the strong line ink — white in dark), no background, no label, no
+		// icon — and the box hugs its text.
+		assert.match(html, /border-line-strong/, "strong-ink stroke");
 		assert.match(html, /w-fit/, "width: fit-content — the hug");
 		assert.ok(!html.includes("rounded"), "sharp corners — no rounding anywhere");
 		assert.ok(!html.includes("bg-card") && !html.includes("bg-background"), "transparent — no background");
@@ -242,9 +368,9 @@ describe("md-blocks — the restored plain blockquote (owner round, 2026-10-07)"
 	});
 });
 
-describe("ThinkingBlock — the document band + ⌘T sync (owner rounds, 2026-10-07)", () => {
+describe("ThinkingBlock — the document band (owner rounds, 2026-10-07)", () => {
 	it("the row is the document band — round four geometry (owner, 2026-10-07)", () => {
-		const html = renderToStaticMarkup(<ThinkingBlock text="banded" defaultOpen />);
+		const html = renderToStaticMarkup(<ThinkingBlock text="banded" />);
 		assert.ok(html.includes("bg-card"), "the card-color band");
 		assert.ok(html.includes("border-l-[calc(3ch-14px)]"), "narrow rail — 14px gap inside the 3ch inset");
 		assert.ok(html.includes("py-1") && html.includes("pl-[14px]"), "4px band padding");
@@ -258,17 +384,5 @@ describe("ThinkingBlock — the document band + ⌘T sync (owner rounds, 2026-10
 		const html = renderToStaticMarkup(<ThinkingBlock text="in card" inCard />);
 		assert.ok(!html.includes("bg-accent") && !html.includes("bg-card"), "transparent on the card");
 		assert.ok(html.includes("border-l-[calc(3ch-14px)]"), "rail only, same geometry");
-	});
-
-	it("⌘T sets every row — explicit sets stomp individual state, late mounts honor the last set", () => {
-		setAllUserThinkingOpen(false);
-		const collapsed = renderToStaticMarkup(<ThinkingBlock text="synced" defaultOpen />);
-		assert.match(collapsed, /aria-expanded="false"/);
-		assert.ok(!collapsed.includes(">synced<"), "the open default was stomped");
-		setAllUserThinkingOpen(true);
-		const reopened = renderToStaticMarkup(<ThinkingBlock text="synced" />);
-		assert.match(reopened, /aria-expanded="true"/);
-		// restore the null default for other tests in this file
-		setAllUserThinkingOpen(true);
 	});
 });

@@ -1,12 +1,14 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fitGraphView, fitZoomFor, zoomedGraphView, type Viewport } from "@/components/pan-zoom";
-import { renderMermaid } from "@/components/mermaid-render";
+import { renderMermaid, resolvedChartFont } from "@/components/mermaid-render";
 import { MermaidError } from "@/components/mermaid-error";
 import { Hint } from "@/components/ui/hint";
+import { SvgImage } from "@/components/artifacts/svg-image";
+import { InteractionLayerOwner, useInteractionLayer } from "./interaction-layers";
 
 /**
  * SESSION-SCOPED OVERLAYS (owner wave, 2026-09-19): the "fullscreen"
@@ -31,9 +33,16 @@ import { Hint } from "@/components/ui/hint";
  *  with the raw svg (+ its invert state). The chat page (which provides
  *  this context) opens the overlay. Null when no chat page is mounted
  *  (sidebar previews etc.) — the buttons simply don't render there. */
+export interface SessionImage {
+	src: string;
+	width: number;
+	height: number;
+}
+
 export const SessionMermaidContext = createContext<{
 	openMermaid: (chart: string) => void;
 	openFigure: (svg: string, inverted: boolean) => void;
+	openImage?: (image: SessionImage) => void;
 } | null>(null);
 
 export function useSessionMermaid() {
@@ -64,65 +73,79 @@ export function chartSize(svg: string): { w: number; h: number } {
 	return { w: 600, h: 400 };
 }
 
+/** Resolved reading font stack after mount plus a font-load epoch counter, so
+ *  Pele measures the chart's own container font and re-measures when webfonts
+ *  finish loading even if the CSS font-family string did not change. */
+export function useChartFont(targetRef?: RefObject<Element | null>): { fontFamily: string | undefined; fontEpoch: number } {
+	const [state, setState] = useState<{ fontFamily: string | undefined; fontEpoch: number }>({
+		fontFamily: undefined,
+		fontEpoch: 0,
+	});
+	useEffect(() => {
+		const refresh = (bumpEpoch = false) => {
+			const next = resolvedChartFont(targetRef?.current);
+			setState((prev) => {
+				const epoch = bumpEpoch ? prev.fontEpoch + 1 : prev.fontEpoch;
+				return prev.fontFamily === next && prev.fontEpoch === epoch ? prev : { fontFamily: next, fontEpoch: epoch };
+			});
+		};
+		refresh(false);
+		let cancelled = false;
+		const onFontsLoaded = () => {
+			if (!cancelled) refresh(true);
+		};
+		void document.fonts?.ready.then(onFontsLoaded);
+		document.fonts?.addEventListener?.("loadingdone", onFontsLoaded);
+		const observer = typeof MutationObserver !== "undefined" ? new MutationObserver(() => refresh(false)) : null;
+		observer?.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+		return () => {
+			cancelled = true;
+			document.fonts?.removeEventListener?.("loadingdone", onFontsLoaded);
+			observer?.disconnect();
+		};
+	}, [targetRef]);
+	return state;
+}
+
 /** The diagram focus: the chart at natural size inside a pan/zoom viewport
  *  (the plan popup's fit-floor semantics — fitGraphView/zoomedGraphView in
- *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart (mermaid
- *  ids are per-render), not the injected inline svg. FIGURE MODE
- *  (2026-10-07): pass a raw `svg` instead of a mermaid `chart` — the same
- *  shell then focuses a figure card's svg on a white stage, with the
- *  caller's invert state carried over (the filter rides the white stage,
- *  exactly like the in-card holder). */
+ *  pan-zoom.ts), Esc/X close. Renders its own copy of the chart synchronously
+ *  via pele (with a per-instance idPrefix to avoid SVG ID collisions), not the
+ *  injected inline svg. FIGURE MODE (2026-10-07): pass a raw `svg` instead of
+ *  a mermaid `chart` — the same shell then focuses a figure card's svg on a
+ *  white stage, with the caller's invert state carried over (the filter rides
+ *  the white stage, exactly like the in-card holder). */
 export function MermaidOverlay({
 	chart,
 	svg: rawSvg,
+	image,
 	inverted = false,
 	onClose,
 }: {
 	chart?: string;
 	svg?: string;
+	image?: SessionImage;
 	inverted?: boolean;
 	onClose: () => void;
 }) {
-	// ── chart render (own instance, own ids); figure mode uses the raw svg ──
-	const [svg, setSvg] = useState<string | null>(rawSvg ?? null);
-	const [error, setError] = useState<string | null>(null);
+	// ── chart render (synchronous via pele); figure mode uses the raw svg ──
+	const rootRef = useRef<HTMLDivElement>(null);
+	const chartId = useId();
 	const [attempt, setAttempt] = useState(0);
-	useEffect(() => {
-		if (rawSvg !== undefined) {
-			setSvg(rawSvg);
-			setError(null);
-			return;
-		}
-		if (chart === undefined) return;
-		let cancelled = false;
-		setSvg(null);
-		setError(null);
-		renderMermaid(chart)
-			.then((s) => {
-				if (!cancelled) setSvg(s);
-			})
-			.catch((e) => {
-				if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, [rawSvg, chart, attempt]);
+	const { fontFamily: chartFont, fontEpoch } = useChartFont(rootRef);
+	const diagram = useMemo(() => {
+		if (image || rawSvg !== undefined || chart === undefined) return null;
+		void attempt;
+		void fontEpoch;
+		return renderMermaid(chart, chartFont, `ov-${chartId}`);
+	}, [image, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
+	const svg = image ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
+	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
 
-	// Esc closes — claimed at the document level (THE ONE-ESC LAW, owner
-	// keyboard round 2026-10-06): one Esc, one action; the window chain
-	// (dictation → abort) never fires under a surfaced layer.
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				e.preventDefault();
-				e.stopPropagation();
-				onClose();
-			}
-		};
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	}, [onClose]);
+	const layer = useInteractionLayer({
+		kind: "view", enabled: true, rootRef,
+		onClose: () => { onClose(); return "closed"; },
+	});
 
 	// ── pan/zoom viewport (same wiring as the plan popup) ──
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -135,7 +158,9 @@ export function MermaidOverlay({
 		return () => ro.disconnect();
 	}, []);
 
-	const box = useMemo(() => (svg ? chartSize(svg) : { w: 0, h: 0 }), [svg]);
+	const box = useMemo(() => image ? { w: image.width, h: image.height } : svg ? chartSize(svg) : { w: 0, h: 0 }, [svg, image]);
+	const mediaName = image ? "Image" : "Diagram";
+	const fitLabel = image ? "Fit image to view" : "Fit diagram to view";
 	const fitZoom = useMemo(() => fitZoomFor(box, size), [box, size]);
 
 	const [view, setView] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
@@ -148,11 +173,11 @@ export function MermaidOverlay({
 		if (atFloor) userAdjustedRef.current = false;
 	}, [atFloor]);
 	useEffect(() => {
-		if (userAdjustedRef.current || !size.w || !size.h || !svg) return;
+		if (userAdjustedRef.current || !size.w || !size.h || (!svg && !image)) return;
 		setView(fitGraphView(box, size, fitZoom));
 		const raf = requestAnimationFrame(() => setSettled(true));
 		return () => cancelAnimationFrame(raf);
-	}, [fitZoom, size, box, svg]);
+	}, [fitZoom, size, box, svg, image]);
 
 	useEffect(() => {
 		const el = viewportRef.current;
@@ -209,19 +234,22 @@ export function MermaidOverlay({
 	};
 
 	return (
+		<InteractionLayerOwner.Provider value={layer.id}>
 		<div
+			ref={rootRef}
 			data-testid="mermaid-overlay"
 			// SESSION-SCOPED (not fixed): mounts absolute inside the chat
 			// page's session-area div — below the drag bar, right of the
 			// sidebar. 80% + blur: the transcript ghosts through (owner
 			// decision, 2026-09-19).
-			className="absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
-			role="dialog"
-			aria-modal="true"
-			aria-label="Diagram focus"
+			className="pointer-events-auto absolute inset-0 z-40 flex flex-col bg-background/80 p-4 backdrop-blur-sm"
+			// Ranked inside the session's bounded view stack, below app modals.
+			style={{ zIndex: 100 + layer.order }}
+			role="region"
+			aria-label={`${mediaName} focus`}
 		>
 			<div className="mb-2 flex items-center gap-2">
-				<span className="text-sm font-medium">Diagram</span>
+				<span className="text-sm font-medium">{mediaName}</span>
 				<span className="text-xs text-muted-foreground">from this lesson</span>
 				<Hint label="Close" binding="escape" side="left">
 <button
@@ -250,7 +278,7 @@ export function MermaidOverlay({
 					<div className="flex h-full items-center justify-center p-4">
 						<MermaidError chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
 					</div>
-				) : svg ? (
+				) : (svg || image) ? (
 					<>
 						<div
 							className="absolute top-0 left-0 origin-top-left"
@@ -269,22 +297,28 @@ export function MermaidOverlay({
 										: "transform 180ms ease-out, opacity 160ms ease-out",
 							}}
 						>
-							{/* data-lh-overlay-chart: globals.css pins the svg to the
-							    wrapper's width (kills mermaid's inline max-width cap)
-							    so the wrapper IS the natural-size box the fit math
-							    centers. FIGURE MODE: a white stage (the figure's
-							    backing law — models draw for a white page) with the
-							    caller's invert filter riding it, exactly like the
-							    in-card holder. */}
-							<div
-								data-lh-overlay-chart
-								className={cn(
-									"[&_svg]:h-auto [&_svg]:w-full",
-									rawSvg !== undefined && "bg-white",
-								)}
-								style={rawSvg !== undefined && inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
-								dangerouslySetInnerHTML={{ __html: svg }}
-							/>
+							{/* Figures share the card's image boundary and white backing.
+							    Mermaid keeps its inline renderer; globals.css removes
+							    its max-width cap so it fills the natural-size box. */}
+							{image ? (
+								// Reuse the figure viewport without re-encoding or inverting raster bytes.
+								// eslint-disable-next-line @next/next/no-img-element
+								<img src={image.src} alt="Submitted image" draggable={false} className="block h-auto w-full" />
+							) : rawSvg !== undefined ? (
+								<div
+									data-lh-overlay-chart
+									className="bg-white"
+									style={inverted ? { filter: "invert(1) hue-rotate(180deg)" } : undefined}
+								>
+									<SvgImage svg={svg ?? ""} className="block h-auto w-full" />
+								</div>
+							) : (
+								<div
+									data-lh-overlay-chart
+									className="[&_svg]:h-auto [&_svg]:w-full"
+									dangerouslySetInnerHTML={{ __html: svg ?? "" }}
+								/>
+							)}
 						</div>
 						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2">
 							<span className="text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
@@ -299,10 +333,10 @@ export function MermaidOverlay({
 									<MinusIcon className="size-3.5" />
 								</button>
 </Hint>
-								<Hint label="Fit diagram to view" side="bottom">
+								<Hint label={fitLabel} side="bottom">
 <button
 									type="button"
-									aria-label="Fit diagram to view"
+									aria-label={fitLabel}
 									onClick={fitView}
 									className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 								>
@@ -330,5 +364,6 @@ export function MermaidOverlay({
 				)}
 			</div>
 		</div>
+		</InteractionLayerOwner.Provider>
 	);
 }

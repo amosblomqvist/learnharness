@@ -48,6 +48,24 @@ export const AUTH_KEYS: readonly AuthKeyInfo[] = [
 		description: "Web-search engine for the researcher sub-agent — the alternative to Tavily. Setting the key activates it.",
 		docsUrl: "https://brave.com/search/api/",
 	},
+	{
+		id: "EXA_API_KEY",
+		label: "Exa",
+		description: "Web-search engine for the researcher. Search requests use your Exa account and its pricing.",
+		docsUrl: "https://dashboard.exa.ai/api-keys",
+	},
+	{
+		id: "FIRECRAWL_API_KEY",
+		label: "Firecrawl",
+		description: "Web-search engine for the researcher sub-agent — an alternative to Tavily and Brave. Setting the key activates it.",
+		docsUrl: "https://www.firecrawl.dev/app/api-keys",
+	},
+	{
+		id: "OLLAMA_API_KEY",
+		label: "Ollama",
+		description: "Hosted web search at ollama.com — requires an Ollama API key. Setting it activates search, not local models.",
+		docsUrl: "https://ollama.com/settings/keys",
+	},
 ] as const;
 
 const AUTH_KEY_IDS: ReadonlySet<string> = new Set(AUTH_KEYS.map((k) => k.id));
@@ -62,6 +80,8 @@ export function isKnownAuthKey(id: string): boolean {
 export interface AuthProviderInfo {
 	id: string;
 	envVar: string;
+	/** Older shared credential still accepted by Pi, but not offered for new entries. */
+	legacyEnvVar?: string;
 	label: string;
 }
 
@@ -81,8 +101,9 @@ export interface AuthProviderInfo {
  * account-scoped pair. Anthropic keeps ANTHROPIC_API_KEY only — its
  * AUTH_TOKEN/OAUTH_TOKEN alternates stay env-only. openai-codex exposes
  * no env-key (naturally absent). Providers sharing one env var (moonshotai
- * / moonshotai-cn, opencode / opencode-go, the qwen-token-plan pair,
- * xiaomi variants) each keep their own row — the UI groups as it wishes.
+ * / moonshotai-cn, opencode / opencode-go, xiaomi variants) each keep
+ * their own row. Qwen Token Plan uses plan-specific keys, with the old
+ * shared key for each region retained as a fallback.
  */
 export const AUTH_PROVIDER_KEYS: readonly AuthProviderInfo[] = [
 	{ id: "ant-ling", envVar: "ANT_LING_API_KEY", label: "Ant Ling" },
@@ -106,9 +127,10 @@ export const AUTH_PROVIDER_KEYS: readonly AuthProviderInfo[] = [
 	{ id: "opencode", envVar: "OPENCODE_API_KEY", label: "OpenCode Zen" },
 	{ id: "opencode-go", envVar: "OPENCODE_API_KEY", label: "OpenCode Go" },
 	{ id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" },
-	{ id: "qwen-token-plan", envVar: "QWEN_TOKEN_PLAN_API_KEY", label: "Qwen Token Plan" },
-	{ id: "qwen-token-plan-cn", envVar: "QWEN_TOKEN_PLAN_CN_API_KEY", label: "Qwen Token Plan CN" },
-	{ id: "qwen-token-plan-individual", envVar: "QWEN_TOKEN_PLAN_API_KEY", label: "Qwen Token Plan Individual" },
+	{ id: "qwen-token-plan", envVar: "QWEN_TOKEN_PLAN_TEAM_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_API_KEY", label: "Qwen Token Plan Team" },
+	{ id: "qwen-token-plan-cn", envVar: "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_CN_API_KEY", label: "Qwen Token Plan Team CN" },
+	{ id: "qwen-token-plan-individual", envVar: "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_API_KEY", label: "Qwen Token Plan Individual" },
+	{ id: "qwen-token-plan-individual-cn", envVar: "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", legacyEnvVar: "QWEN_TOKEN_PLAN_CN_API_KEY", label: "Qwen Token Plan Individual CN" },
 	{ id: "radius", envVar: "RADIUS_API_KEY", label: "Radius" },
 	{ id: "together", envVar: "TOGETHER_API_KEY", label: "Together" },
 	{ id: "typesafe", envVar: "TYPESAFE_API_KEY", label: "TypeSafe" },
@@ -122,10 +144,24 @@ export const AUTH_PROVIDER_KEYS: readonly AuthProviderInfo[] = [
 	{ id: "zai-coding-cn", envVar: "ZAI_CODING_CN_API_KEY", label: "Z.AI Coding CN" },
 ] as const;
 
+/**
+ * THE single custom endpoint's identity: a user-configured OpenAI-compatible
+ * server registered into pi-ai at runtime (server/custom-provider.ts). NOT part
+ * of AUTH_PROVIDER_KEYS (that table is test-pinned to pi-ai's built-ins and is
+ * env-var-keyed); this one is keyed by a user-supplied base URL, and its key
+ * rides this reserved env var (optional — keyless local servers allowed).
+ */
+export const CUSTOM_PROVIDER = {
+	id: "custom",
+	envVar: "CUSTOM_OPENAI_API_KEY",
+	label: "Custom endpoint",
+} as const;
+
 /** Every distinct env var a model-provider key rides in (the write side's
  *  writability check — see isProviderEnvVar below; also drives which
  *  PRESENT provider vars surface as status rows). */
-export const AUTH_PROVIDER_ENV_VARS: ReadonlySet<string> = new Set(AUTH_PROVIDER_KEYS.map((p) => p.envVar));
+export const AUTH_PROVIDER_ENV_VARS: ReadonlySet<string> = new Set(AUTH_PROVIDER_KEYS.flatMap(({ envVar, legacyEnvVar }) =>
+	legacyEnvVar ? [envVar, legacyEnvVar] : [envVar]));
 
 /** Is this env-var name the key of SOME pi-ai model provider? */
 export function isProviderEnvVar(envVar: string): boolean {
@@ -140,8 +176,8 @@ export type KeyShapeResult = { ok: true } | { ok: false; error: string };
  * a truncated or wrong-family key can never land in the store). Values are
  * TRIMMED first (paste hygiene); empty-after-trim always fails.
  *
- * CURATED keys carry family rules (Tavily's tvly-… prefix; Brave and
- * Deepgram publish no format — length floors + paste hygiene only).
+ * CURATED keys carry family rules (Tavily's tvly-… and Firecrawl's fc-…
+ * prefixes; Brave, Exa, Ollama and Deepgram use length floors + paste hygiene only).
  * MODEL-PROVIDER keys use genericProviderKeyGuard below instead (families
  * vary by provider — only paste hygiene applies; owner spec: min length
  * ~12, no whitespace). OPENROUTER_API_KEY moved to the generic guard with
@@ -161,6 +197,14 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 		case "BRAVE_API_KEY":
 			// No public format — a length floor + paste hygiene only.
 			return nonEmpty(20);
+		case "EXA_API_KEY":
+		case "OLLAMA_API_KEY":
+			// No documented key prefix: use the provider-key paste guard.
+			return nonEmpty(12);
+		case "FIRECRAWL_API_KEY":
+			return value.startsWith("fc-")
+				? nonEmpty(20)
+				: { ok: false, error: `${id} must start with "fc-" (Firecrawl's key format)` };
 		case "DEEPGRAM_API_KEY":
 			// No public format — the length floor only catches truncated pastes.
 			return nonEmpty(20);
@@ -194,7 +238,8 @@ export interface AuthKeyStatus {
 	info: AuthKeyInfo | null;
 	/** A key is present when EITHER the environment or the file has it. */
 	present: boolean;
-	/** The masked tail + character count, e.g. "…ab12 (64 chars)". */
+	/** Ordinary masked tail + count, e.g. "…ab12 (64 chars)"; custom keys
+	 * use full redaction, with no credential characters at any length. */
 	masked: string | null;
 	/** Where the live value comes from, given env-wins precedence. */
 	source: "env" | "file" | "none";

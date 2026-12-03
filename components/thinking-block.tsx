@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { useDisclosure } from "@/components/disclosure-store";
 import { cn } from "@/lib/utils";
+import type { ImageContent } from "@earendil-works/pi-ai";
+import { SubmittedImages } from "./submitted-images";
+import { PathText } from "@/components/file-path-chip";
 
 /** The unified user-thinking row (owner round, 2026-10-05): ONE visual
  *  language for every surface where the learner's own thinking renders —
@@ -30,66 +33,28 @@ import { cn } from "@/lib/utils";
  *  was distracting); band padding 4px; pr-4 so the expanded text wraps
  *  EARLY. In-card rows (on the card's own background) take NO band —
  *  the accent step read too light (owner verdict); rail only, identical
- *  heights (`inCard`). `defaultOpen` marks transcript rows, which
- *  arrive EXPANDED (clearly conveyed that the thinking was sent).
- *
- *  ⌘T (toggle-user-thinking) sets EVERY row to one state via the module
- *  store below — one source of truth, no provider tree: rows subscribe on
- *  mount; explicit sets (and only those) stomp individual toggles. */
-
-// ── The ⌘T store (module-scope, one per page load) ─────────────────────────
-// null = "rows run their own defaults" (the pre-toggle state); the first ⌘T
-// resolves from `true` (transcript rows default open) and then alternates.
-let allUserThinkingOpen: boolean | null = null;
-const userThinkingListeners = new Set<(open: boolean) => void>();
-
-export function currentUserThinkingOpen(): boolean {
-	return allUserThinkingOpen ?? true;
-}
-
-/** The row's starting state: an explicit ⌘T set wins over the row's own
- *  default (late mounts honor the last set — same path as the live sync,
- *  readable at render time so static SSR reflects the store too). */
-function resolveUserThinkingOpen(defaultOpen: boolean): boolean {
-	return allUserThinkingOpen ?? defaultOpen;
-}
-
-export function setAllUserThinkingOpen(open: boolean) {
-	allUserThinkingOpen = open;
-	for (const l of userThinkingListeners) l(open);
-}
-
-function subscribeUserThinking(fn: (open: boolean) => void): () => void {
-	userThinkingListeners.add(fn);
-	if (allUserThinkingOpen !== null) fn(allUserThinkingOpen); // late mounts honor the last set
-	return () => userThinkingListeners.delete(fn);
-}
+ *  heights (`inCard`). Every row, in a card or not, starts at the
+ *  Appearance "Your thinking" setting; ⌘T (toggle-user-thinking) sets
+ *  every row through the disclosure store. */
 
 export function ThinkingBlock({
 	label = "YOUR THINKING",
 	text,
+	images,
 	testId,
 	dataCommit,
-	defaultOpen = false,
 	inCard = false,
 }: {
 	label?: string;
 	text: string;
+	images?: readonly Readonly<ImageContent>[];
 	testId?: string;
 	/** The practice marker's register flag (commit vs nudge). */
 	dataCommit?: boolean;
-	/** Transcript rows arrive expanded (owner, 2026-10-07). */
-	defaultOpen?: boolean;
 	/** On the card's own background: no band (the accent read too light). */
 	inCard?: boolean;
 }) {
-	const [open, setOpen] = useState(() => resolveUserThinkingOpen(defaultOpen));
-	// ⌘T: an explicit global set overrides every row (once set, rows re-sync).
-	const syncedRef = useRef(false);
-	useEffect(
-		() => subscribeUserThinking((o) => { syncedRef.current = true; setOpen(o); }),
-		[],
-	);
+	const [open, setOpen] = useDisclosure("userThinking");
 	return (
 		/* The rail GROUPS and the rail IS THE MISSING CHARACTER (owner
 		   rounds, 2026-10-05): the heading sits INSIDE the rail, and the
@@ -127,7 +92,7 @@ export function ThinkingBlock({
 				<ChevronDownIcon className={cn("size-4 shrink-0 transition-transform", open ? "rotate-180" : "rotate-0")} />
 			</button>
 			{open && (
-				<span className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50">{text}</span>
+				<div>{text && <span className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50"><PathText text={text} /></span>}<SubmittedImages images={images} /></div>
 			)}
 		</div>
 	);
