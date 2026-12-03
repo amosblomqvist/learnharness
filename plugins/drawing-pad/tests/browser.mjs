@@ -1074,6 +1074,14 @@ try {
   await call("navigate", "grown-reference", "teaching", question);
   await run(() => { window.fixture.holdDecode = true; }); await page.click("#draw");
   await page.waitForFunction(() => window.fixture.pendingDecodes() > 0);
+  const optionRightGaps = await run(() => [...document.querySelectorAll(".drawing-pad-reference-option-label")].map(label => {
+    const body = label.parentElement, row = body.parentElement, style = getComputedStyle(row);
+    const contentRight = row.getBoundingClientRect().right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    return contentRight - body.getBoundingClientRect().right;
+  }));
+  assert.equal(optionRightGaps.length, question.question.options.length);
+  assert.ok(optionRightGaps.every(gap => Math.abs(gap) <= 1), `option bodies must fill the row, remaining gaps: ${optionRightGaps}`);
+  group("short option labels have room to reflow within the full option body");
   const serializedHeight = await run(() => {
     const reference = document.querySelector(".drawing-pad-reference"), height = reference.scrollHeight;
     reference.append(Object.assign(document.createElement("div"), { style: "height:120px" }));
