@@ -95,13 +95,12 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-5" data-testid="community-plugin-list-header">
-				{selected && <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button>}
 				<div className="relative min-w-0 flex-1">
 					<Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 					<input ref={searchRef} type="search" aria-label="Search plugins" placeholder="Search plugins…" spellCheck={false} value={query} onChange={event => setQuery(event.target.value)}
 						className="h-8 w-full rounded-lg border border-border bg-background pr-2 pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring" />
 				</div>
-				{!selected && <CloseBrowse onClose={onClose} />}
+				{selected ? <Button type="button" variant="ghost" size="icon-xs" aria-label="Back to catalog" title="Back to catalog" className="size-7 shrink-0 rounded-sm text-muted-foreground hover:text-foreground" onClick={back}><PanelRightClose aria-hidden="true" className="size-4" /></Button> : <CloseBrowse onClose={onClose} />}
 			</div>
 			<div ref={listRef} style={scrollPadding} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4" data-testid="community-plugin-list">
 				{problem && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{problem}</p><Button type="button" variant="outline" size="sm" onClick={() => { setProblem(null); setCatalog(null); retry(n => n + 1); }}>Refresh Browse</Button></div>}
@@ -124,7 +123,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 		</div>
 		{selected && <section id={detailId} aria-label={`Details for ${selected.listing.name}`} data-testid="community-plugin-details" className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-border md:border-t-0">
 			<div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-5" data-testid="community-plugin-detail-header">
-				<h3 className="min-w-0 truncate font-title text-xl tracking-tight" title={selected.listing.name}>{selected.listing.name}</h3>
+				<h3 className="min-w-0 truncate font-title text-2xl tracking-tight" title={selected.listing.name}>{selected.listing.name}</h3>
 				<CloseBrowse onClose={onClose} />
 			</div>
 			<div ref={detailScrollRef} style={scrollPadding} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-5" data-testid="community-plugin-detail-scroll">

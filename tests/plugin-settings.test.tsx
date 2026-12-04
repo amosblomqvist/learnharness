@@ -155,9 +155,10 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(card));
 		await click(card);
-		assert.ok(document.querySelector(`${listHeader} [aria-label="Back to catalog"]`));
+		assert.equal(document.querySelector(listHeader)?.lastElementChild?.getAttribute("aria-label"), "Back to catalog", "Back sits at the pane divider after Search");
 		assert.ok(document.querySelector(`${detailHeader} [aria-label="Close Browse"]`));
 		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");
+		assert.ok(document.querySelector(`${detailHeader} h3`)?.classList.contains("text-2xl"), "title matches Settings");
 		assert.equal(document.querySelector(`${detailScroll} [aria-label="Close Browse"]`), null, "close is outside the scrollable details");
 		assert.ok([...document.querySelectorAll(`${detailScroll} a`)].some(a => a.textContent === "Report security issue"));
 		assert.ok(document.querySelector(detail)?.textContent?.includes("v1.0.0"));
