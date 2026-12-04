@@ -92,14 +92,21 @@ def test_http_capability_and_error():
             worker.join()
 
 
-def test_export_refuses_dangling_credential_symlink(tmp_path, workspace):
-    target = tmp_path / "outside-auth.json"
+@pytest.mark.parametrize("spelling", ["direct", "dotdot", "linked-parent"])
+def test_export_refuses_dangling_credential_symlink(tmp_path, workspace, spelling):
+    target = tmp_path / "outside-credentials.json"
     try:
-        (workspace / "auth.json").symlink_to(target)
+        (workspace / "chatgpt-credentials.json").symlink_to(target)
+        (tmp_path / "workspace-link").symlink_to(workspace, target_is_directory=True)
     except OSError:
         pytest.skip("This host does not permit creating a test symlink.")
+    output = {
+        "direct": workspace / "chatgpt-credentials.json",
+        "dotdot": workspace / "missing/../chatgpt-credentials.json",
+        "linked-parent": tmp_path / "workspace-link/chatgpt-credentials.json",
+    }[spelling]
     with pytest.raises(ValueError, match="outside"):
-        save_markdown(workspace / "auth.json", b"# Session\n", workspace)
+        save_markdown(output, b"# Session\n", workspace)
     assert not target.exists()
 
 

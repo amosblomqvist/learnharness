@@ -14,11 +14,12 @@ def is_credential(path: Path, workspace: Path) -> bool:
 
 
 def save_markdown(output: Path, markdown: bytes, workspace: Path) -> dict:
-    requested = output.absolute()
+    # Resolve every part except the last: ".." and linked folders must not hide the name.
+    requested = output.absolute().parent.resolve() / output.name
     output = output.resolve()
     data = workspace / "data"
     protected_dirs = (data, data / "chats", data / "jobs", data / "graph")
-    # Check the requested path too: a dangling link resolves to its missing target.
+    # Check the requested name too: a dangling link resolves to its missing target.
     if (requested.is_relative_to(data)
             or any(output.is_relative_to(directory.resolve()) for directory in protected_dirs)
             or any(is_credential(path, workspace) for path in (requested, output))):
