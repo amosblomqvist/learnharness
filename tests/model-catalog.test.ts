@@ -373,7 +373,12 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 			const models = modelCatalog().models;
 			assert(!models.some((m) => m.provider === "claude-code"), "no second claude-code list");
 			const routed = models.filter((m) => m.route === "claude-code");
-			assert.ok(routed.every((m) => m.provider === "anthropic" && m.cost === null && m.contextWindow === null));
+			assert.ok(routed.every((m) => m.provider === "anthropic" && m.contextWindow === null));
+			// Routed models show the Anthropic API's rates for the same model.
+			for (const m of routed) {
+				const { input, output, cacheRead, cacheWrite } = piModels().getModel("anthropic", m.id)!.cost;
+				assert.deepEqual(m.cost, { input, output, cacheRead, cacheWrite });
+			}
 			assert.deepEqual(routed.map((m) => m.id).sort(), piModels().getModels("claude-code").map((m) => m.id).sort());
 			assert.ok(routed.some((m) => m.id === "claude-opus-5-5"));
 		});
