@@ -452,7 +452,11 @@ try {
   assert.ok(await ink() > committedInk, "the held stroke still commits");
   await button("Undo"); assert.equal(await ink(), committedInk, "neither blocked command removed the earlier stroke");
   await button("Clear"); assert.equal(await ink(), 0);
-  assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "clearing restores the normal disabled appearance");
+  assert.deepEqual(await editButtons(), [[false, "1"], [true, "0.4"]], "Clear disables itself; Undo stays available");
+  await button("Undo"); assert.equal(await ink(), committedInk, "Undo brings the cleared ink back");
+  assert.deepEqual(await editButtons(), available, "both commands are available again after undoing Clear");
+  await button("Undo"); assert.equal(await ink(), 0);
+  assert.deepEqual(await editButtons(), [[true, "0.4"], [true, "0.4"]], "an empty history restores the normal disabled appearance");
   group("Undo and Clear stay visually steady but disabled during a stroke");
 
   const firstPen = await page.createCDPSession();
@@ -544,8 +548,9 @@ try {
   assert.equal(await focused(), "Undo", "an Undo that leaves ink keeps keyboard focus on Undo");
   await clickTool("Undo"); assert.equal(await focused(), "Drawing sheet");
   await chord("h", true); assert.equal(await selectedTool(), "Hand"); await button("Pen");
-  await stroke(); await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
+  await stroke(); const beforeClear = await ink(); await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
   await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await button("Pen");
+  await page.focus(".drawing-pad-viewport"); await chord("z"); assert.equal(await ink(), beforeClear, "Mod+Z after Clear brings the ink back");
   group("Undo/Clear keep focus while enabled and hand it to the sheet once they disable themselves, so shortcuts keep working");
 
   await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 2 });
