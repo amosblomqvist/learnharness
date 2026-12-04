@@ -258,6 +258,16 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 			deleteKey("OPENROUTER_API_KEY");
 			assert.ok(!("OPENROUTER_API_KEY" in authStore.authVars()));
 		});
+
+		it("a key hand-added to auth.json after boot reaches the env the engine reads", () => {
+			const value = "sk-throwaway-handedit-0123456789"; // never a real secret
+			fs.writeFileSync(AUTH, JSON.stringify({ ...JSON.parse(fs.readFileSync(AUTH, "utf8")), OPENAI_API_KEY: value }));
+			assert.equal(process.env.OPENAI_API_KEY, undefined, "this process never saw the edit");
+			assert.equal(providerKeyPresent("openai"), true);
+			assert.equal(process.env.OPENAI_API_KEY, value, "the gate passes only with the key where pi-ai looks");
+			deleteKey("OPENAI_API_KEY");
+			assert.equal(process.env.OPENAI_API_KEY, undefined, "the reflected copy is ours to delete");
+		});
 	});
 });
 
