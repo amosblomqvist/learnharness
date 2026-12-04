@@ -30,8 +30,13 @@ const EFFORT_W = 256; // w-64
 const MORE_W = 352; // w-[22rem]
 const FLYOUT_GAP = 4;
 const HINT_W = 256; // MenuRowHint's max-w-64
+// bg-accent is the hover surface (--muted equals the menu's own --card
+// in every theme, so it shows nothing here): the same highlight as the
+// control that opens this menu. focus-visible, not focus: a row focused
+// by the pointer (rows take focus when they close a flyout) must not stay
+// lit beside the row actually under the cursor; arrow keys still light it.
 const ROW =
-	"flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-card-foreground transition-colors hover:bg-muted focus:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+	"flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-card-foreground transition-colors hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50";
 
 export function ModelQuickMenu({
 	anchorRef,
@@ -191,7 +196,7 @@ export function ModelQuickMenu({
 				onClick={() => toggleFlyout("effort")}
 				onMouseEnter={() => openFlyout("effort")}
 				onKeyDown={(e) => { if (e.key === "ArrowRight") { e.preventDefault(); openFlyout("effort"); } }}
-				className={`${ROW}${flyout?.kind === "effort" ? " bg-muted" : ""}`}
+				className={`${ROW}${flyout?.kind === "effort" ? " bg-accent" : ""}`}
 			>
 				<span>Effort</span>
 				<span className="shrink-0 text-muted-foreground">
@@ -206,7 +211,7 @@ export function ModelQuickMenu({
 				onClick={() => toggleFlyout("more")}
 				onMouseEnter={() => openFlyout("more")}
 				onKeyDown={(e) => { if (e.key === "ArrowRight") { e.preventDefault(); openFlyout("more"); } }}
-				className={`${ROW}${flyout?.kind === "more" ? " bg-muted" : ""}`}
+				className={`${ROW}${flyout?.kind === "more" ? " bg-accent" : ""}`}
 			>
 				<span>More models</span>
 			</button>
@@ -221,7 +226,7 @@ export function ModelQuickMenu({
 					aria-disabled={!fastModeAvailable}
 					onClick={() => { if (fastModeAvailable) onToggleFastMode(!fastMode); }}
 					onMouseEnter={(e) => { if (flyout) { setFlyout(null); e.currentTarget.focus(); } }}
-					className={`${ROW}${fastModeAvailable ? "" : " cursor-not-allowed opacity-50 hover:bg-transparent"}`}
+					className={`${ROW}${fastModeAvailable ? "" : " cursor-not-allowed opacity-50 hover:bg-transparent focus-visible:bg-transparent"}`}
 				>
 					<span>Enable fast mode</span>
 					<span
