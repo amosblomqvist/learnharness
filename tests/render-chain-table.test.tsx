@@ -436,8 +436,8 @@ describe("ChainTableBody — the floating selection bar (never shifts layout)", 
 			const html = render({ selectMode, selectedSources: new Set(["chat1"]), selection: new Set(["a"]) });
 			const bar = html.match(/<div[^>]*data-testid="chain-selection-bar"[^>]*>/)?.[0] ?? "";
 			const button = html.match(new RegExp(`<button[^>]*data-testid="${action}"[^>]*>`))?.[0] ?? "";
-			assert.match(bar, /rounded-full/); assert.match(button, /rounded-full/);
-			assert.match(bar, /py-2 pl-4 pr-2/, "keep text inset, match right inset to the vertical inset");
+			assert.match(bar, /lh-pill/); assert.match(button, /lh-pill/);
+			assert.match(bar, /\[--pill:2\.875rem\].* pr-2 /, "optical text inset, right inset matches the vertical inset");
 			assert.equal(bar.includes(" px-4 "), false);
 		}
 	});

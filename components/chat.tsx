@@ -1779,9 +1779,10 @@ export function Chat({
 								blurAfterPointerClick(e);
 								setPlanOpen(!planOpen);
 							}}
-							className={"lh-no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")}
+							data-icon="start"
+							className={"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium uppercase tracking-wide transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " + (planOpen ? "border-primary/60 bg-accent text-foreground shadow-xs" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")}
 						>
-							<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
+							<WaypointsIcon className="text-primary" aria-hidden />
 							Plan
 						</button>
 </Hint>

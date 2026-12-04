@@ -1307,7 +1307,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-local"
 							onClick={() => setSourceTab("local")}
 							className={cn(
-								"h-full rounded-full px-3 text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "local"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1322,7 +1322,7 @@ export function StudyHubCatalog({
 							data-testid="study-hub-source-store"
 							onClick={() => setSourceTab("store")}
 							className={cn(
-								"h-full rounded-full px-3 text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
+								"lh-pill [--bw:0px] [--pill:1.375rem] text-[11px] font-medium transition-all duration-150 ease-out active:scale-95 cursor-pointer flex items-center justify-center focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
 								sourceTab === "store"
 									? "bg-accent text-foreground font-semibold shadow-xs"
 									: "text-muted-foreground hover:text-foreground hover:bg-muted/30"
@@ -1795,21 +1795,22 @@ export function StudyHubCatalog({
 												setIsDiffOpen(false);
 											}}
 											aria-expanded={isTopicOpen}
+											data-icon="both"
 											className={cn(
-												"flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
+												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
 												selectedCategory !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
 													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
 											)}
 										>
-											<SlidersHorizontalIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+											<SlidersHorizontalIcon aria-hidden="true" className="text-muted-foreground" />
 											<span>Topic</span>
 											{selectedCategory === "all" ? (
 												<span className="text-xs opacity-60">({categories.length})</span>
 											) : (
 												<span className="font-semibold text-foreground truncate max-w-[120px]">{selectedCategory}</span>
 											)}
-											<ChevronDownIcon className={cn("size-3 opacity-60 transition-transform duration-150", isTopicOpen && "rotate-180")} />
+											<ChevronDownIcon className={cn("opacity-60 transition-transform duration-150", isTopicOpen && "rotate-180")} />
 										</button>
 
 										{selectedCategory !== "all" && (
@@ -1899,19 +1900,20 @@ export function StudyHubCatalog({
 												setIsTopicOpen(false);
 											}}
 											aria-expanded={isDiffOpen}
+											data-icon="both"
 											className={cn(
-												"flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
+												"lh-pill flex cursor-pointer items-center gap-1.5 font-ui text-xs transition-colors shadow-2xs backdrop-blur-xs select-none",
 												selectedDifficulty !== "all"
 													? "border border-border bg-card text-foreground hover:bg-accent"
 													: "border border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground"
 											)}
 										>
-											<GaugeIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+											<GaugeIcon aria-hidden="true" className="text-muted-foreground" />
 											<span>Difficulty</span>
 											{selectedDifficulty !== "all" && (
 												<span className="font-semibold text-foreground capitalize truncate max-w-[100px]">{selectedDifficulty}</span>
 											)}
-											<ChevronDownIcon className={cn("size-3 opacity-60 transition-transform duration-150", isDiffOpen && "rotate-180")} />
+											<ChevronDownIcon className={cn("opacity-60 transition-transform duration-150", isDiffOpen && "rotate-180")} />
 										</button>
 
 										{selectedDifficulty !== "all" && (
@@ -2166,8 +2168,9 @@ export function StudyHubCatalog({
 								}}
 								disabled={isLaunchDisabled}
 								data-testid="study-hub-readme-launch-button"
+								data-icon="end"
 								className={cn(
-									"pointer-events-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
 									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
 									/* NON MODIFICARE QUESTA ANIMAZIONE: transition-all è necessaria qui per la fluidità e sincronia della pillola fluttuante ad auto-scomparsa (traslazione, opacità, background, pointer-events). Restringere le transizioni ha già rotto l'animazione più volte in passato. */
 									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
@@ -2178,7 +2181,7 @@ export function StudyHubCatalog({
 								)}
 							>
 								<span>Launch Mode</span>
-								<ArrowRightIcon className="size-3.5 sm:size-4" />
+								<ArrowRightIcon />
 							</button>
 						</div>
 					</HostDialog>
@@ -2366,8 +2369,9 @@ export function StudyHubCatalog({
 								onClick={pillOnClick}
 								disabled={pillDisabled}
 								data-testid="study-hub-store-readme-action-button"
+								data-icon="end"
 								className={cn(
-									"pointer-events-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
+									"lh-pill pointer-events-auto inline-flex [--pill:2.5rem] items-center justify-center gap-2 text-xs sm:text-sm font-medium shadow-xl border border-foreground/10",
 									"bg-foreground text-background hover:bg-foreground/90 active:scale-[0.98]",
 									"transition-all duration-300 ease-out delay-[50ms] hover:delay-0 active:delay-0 active:duration-75 cursor-pointer select-none",
 									"disabled:opacity-50 disabled:pointer-events-none",
@@ -2377,7 +2381,7 @@ export function StudyHubCatalog({
 								)}
 							>
 								<span>{pillLabel}</span>
-								<ArrowRightIcon className="size-3.5 sm:size-4" />
+								<ArrowRightIcon />
 							</button>
 						</div>
 					</HostDialog>

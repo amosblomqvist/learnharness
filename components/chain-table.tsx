@@ -1000,7 +1000,7 @@ export function ChainTableBody({
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-4">
 					<div
 						data-testid="chain-selection-bar"
-						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
+						className="lh-pill pointer-events-auto flex [--pill:2.875rem] items-center gap-3 border bg-card pr-2 shadow-lg"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
 							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>
@@ -1010,7 +1010,7 @@ export function ChainTableBody({
 							type="button"
 							data-testid="chain-clear"
 							onClick={onClear}
-							className="rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+							className="lh-pill [--bw:0px] [--pill:1.5rem] text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						>
 							Clear
 						</button>
@@ -1020,7 +1020,7 @@ export function ChainTableBody({
 								data-testid="chain-practice-done"
 								onClick={onSelect}
 								aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
-								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
+								className="lh-pill flex [--bw:0px] items-center gap-1.5 bg-primary text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
 							>
 								Done
 							</button>
@@ -1034,11 +1034,12 @@ export function ChainTableBody({
 							<button
 								type="button"
 								data-testid="chain-delete"
+								data-icon="start"
 								onClick={onDelete}
 								aria-label="Delete selected sources and folders"
-								className="flex items-center gap-1.5 rounded-full border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+								className="lh-pill flex items-center gap-1.5 border border-destructive/50 bg-destructive/10 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
 							>
-								<Trash2Icon aria-hidden="true" className="size-3.5" />
+								<Trash2Icon aria-hidden="true" />
 								Delete
 							</button>
 							</>

@@ -10,7 +10,7 @@ export const AUTHORING_DOCS = [
 	"plugin-authoring.md", "plugin-architecture.md", "plugin-question-contract.md",
 	"plugin-problem-contract.md", "plugin-session-extension-contract.md", "plugin-tree-contract.md",
 	"plugin-view-context.md", "dialog-overlay-contract.md", "plugin-examples.md", "plugin-mode-contract.md",
-	"plugin-ui-ux-guide.md",
+	"plugin-ui-ux-guide.md", "pill-buttons.md",
 ];
 export const AUTHORING_EXAMPLES = ["hello-plugin", "managed-agent", "teaching-extension", "multi-mode", "study-mode-template"];
 export const AUTHORING_PROJECTS = ["flashcards", "coding-questions", "drawing-pad", "rich-code-blocks", "ui-showcase"];

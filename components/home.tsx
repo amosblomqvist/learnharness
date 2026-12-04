@@ -232,8 +232,8 @@ export function Home({
 									<NodePickerControl count={practiceProps.length} onOpen={() => setChainSelectOpen(true)} onClear={() => setPracticeProps([])} />
 								)}
 								{mode === "teach" && <SourceDocumentsPicker documents={documents} onFiles={applyDocuments} />}
-								<button type="button" data-testid="study-time-button" onClick={() => setStudyTimeOpen(true)} className="flex cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:bg-accent">
-									<Clock3Icon aria-hidden="true" className="size-3.5 text-muted-foreground" />Study time
+								<button type="button" data-testid="study-time-button" data-icon="start" onClick={() => setStudyTimeOpen(true)} className="lh-pill flex cursor-pointer items-center gap-1.5 border border-border bg-card font-ui text-xs text-foreground transition-colors hover:bg-accent">
+									<Clock3Icon aria-hidden="true" className="text-muted-foreground" />Study time
 								</button>
 							</div>
 						}
@@ -313,8 +313,8 @@ export function Home({
 							<div className="flex h-7 items-center rounded-full border border-border/80 bg-card/85 p-0.5 shadow-xs backdrop-blur" role="radiogroup" aria-label="Session type" data-testid="home-mode-switch">
 								{(["teach", "practice"] as const).map((m) => {
 									const selected = mode === m;
-									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("flex h-full items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "bg-accent text-foreground font-semibold shadow-xs" : "text-muted-foreground hover:text-foreground hover:bg-muted/30")}>
-										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
+									return <button key={m} type="button" role="radio" aria-checked={selected} data-testid={`home-mode-${m}`} data-icon={m === "practice" ? "start" : undefined} onClick={() => { setMode(m); if (m === "practice") applyDocuments([]); }} className={cn("lh-pill flex [--bw:0px] [--pill:1.375rem] items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,box-shadow,transform] duration-150 ease-out active:scale-95 cursor-pointer focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none", selected ? "bg-accent text-foreground font-semibold shadow-xs" : "text-muted-foreground hover:text-foreground hover:bg-muted/30")}>
+										{m === "practice" ? <DumbbellIcon aria-hidden="true" /> : null}<span>{m === "teach" ? "Teach" : "Practice"}</span>
 									</button>;
 								})}
 							</div>

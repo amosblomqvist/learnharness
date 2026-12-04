@@ -177,14 +177,15 @@ export function SourcesChip({
 						setError("");
 						if (!disabled) setOpen(!open);
 					}}
+					data-icon="start"
 					className={
-						"lh-no-drag flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " +
+						"lh-no-drag lh-pill flex shrink-0 cursor-pointer items-center gap-1.5 border text-xs font-medium uppercase tracking-wide transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none " +
 						(open
 							? "border-border/90 bg-accent text-foreground shadow-xs font-medium"
 							: "border-border/80 text-muted-foreground hover:border-border hover:text-foreground hover:bg-muted/30")
 					}
 				>
-					<BookOpenIcon className="size-3.5 text-muted-foreground/80" aria-hidden="true" />
+					<BookOpenIcon className="text-muted-foreground/80" aria-hidden="true" />
 					<span>
 						{label}
 						{totalCount > 0 ? ` · ${totalCount}` : ""}

@@ -1700,9 +1700,10 @@ export function GraphView({
 			{pipelineRuns.map((run) => (
 				<div
 					key={run.id}
-					className="flex items-center gap-2 rounded-full border bg-card/85 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur"
+					data-icon="start"
+					className="lh-pill flex items-center gap-2 border bg-card/85 text-xs text-muted-foreground shadow-lg backdrop-blur"
 				>
-					<Loader2Icon className="size-3.5 shrink-0 animate-spin" />
+					<Loader2Icon className="animate-spin" />
 					<span className="capitalize">{run.phase}</span>
 					<span className="max-w-48 truncate text-foreground">{run.title}</span>
 					<span className="tabular-nums">{Math.max(0, Math.round((Date.now() - run.startedAt) / 1000))}s</span>

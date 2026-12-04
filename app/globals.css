@@ -823,26 +823,15 @@ body {
 	will-change: width, margin, opacity;
 }
 
-.lh-segmented-pill {
-	display: flex; height: 1.75rem; align-items: center; border-radius: 9999px;
-	border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-	background-color: color-mix(in srgb, var(--card) 85%, transparent); padding: 0.125rem;
-	box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); backdrop-filter: blur(8px);
-}
-.lh-segmented-pill-item,
 .lh-segmented-item {
 	display: flex; height: 100%; align-items: center; justify-content: center;
 	font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: normal;
 	color: var(--muted-foreground); cursor: pointer;
 	transition: background-color 150ms, color 150ms, box-shadow 150ms, transform 100ms;
 }
-.lh-segmented-pill-item { border-radius: 9999px; padding: 0 0.5rem; }
 .lh-segmented-item { border-radius: var(--radius-sm, 4px); padding: 0 0.5rem; }
-.lh-segmented-pill-item:active,
 .lh-segmented-item:active { transform: scale(0.96); }
-.lh-segmented-pill-item:hover { color: var(--foreground); background-color: color-mix(in srgb, var(--muted) 40%, transparent); }
 .lh-segmented-item:hover { color: var(--foreground); background-color: color-mix(in srgb, var(--muted) 30%, transparent); }
-.lh-segmented-pill-item[aria-checked="true"], .lh-segmented-pill-item[aria-pressed="true"], .lh-segmented-pill-item[data-active="true"],
 .lh-segmented-item[aria-checked="true"], .lh-segmented-item[aria-pressed="true"], .lh-segmented-item[data-active="true"] {
 	background-color: var(--accent); color: var(--foreground); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
@@ -862,4 +851,26 @@ body {
 .lh-folder-inner { overflow: hidden; min-height: 0; }
 @media (prefers-reduced-motion: reduce) {
 	.lh-folder-collapse, .lh-folder-expand { transition: none; }
+}
+
+/* Text pills: optical, not geometric, padding. The text side gets --px plus
+   --edge, the room the round cap takes away; an icon side (data-icon) is
+   concentric with the cap. --edge is r*(1-pi/4)*r/pill with r = pill/2,
+   reduced so it never multiplies two lengths (invalid CSS in most engines).
+   Per element: set --pill (height); borderless pills set --bw to 0. */
+@layer components {
+	.lh-pill {
+		--pill: 1.75rem;
+		--r: calc(var(--pill) / 2);
+		--py: 0px;
+		--px: calc(var(--pill) / 3);
+		--edge: calc(var(--pill) * (1 - pi / 4) / 4);
+		--bw: 1px;
+		height: var(--pill);
+		border-radius: var(--r);
+		padding: var(--py) calc(var(--px) + var(--edge) - var(--bw));
+	}
+	.lh-pill > svg { width: 1lh; height: 1lh; flex-shrink: 0; }
+	.lh-pill:is([data-icon="start"], [data-icon="both"]) { padding-inline-start: calc((var(--pill) - 1lh) / 2 - var(--bw)); }
+	.lh-pill:is([data-icon="end"], [data-icon="both"]) { padding-inline-end: calc((var(--pill) - 1lh) / 2 - var(--bw)); }
 }

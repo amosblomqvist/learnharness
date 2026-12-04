@@ -61,18 +61,17 @@ describe("UX Audit: Action Controls & Toggle Semantics", () => {
 		assert.equal(openButton.getAttribute("aria-pressed"), "true");
 		assert.match(openButton.className, /border-border/);
 		assert.match(openButton.className, /bg-accent/);
-		assert.match(openButton.className, /h-7/);
-		assert.match(openButton.className, /rounded-full/);
+		assert.match(openButton.className, /lh-pill/);
+		assert.equal(openButton.getAttribute("data-icon"), "start");
 	});
 
-	it("SourcesChip renders standardized h-7 rounded-full capsule control", () => {
+	it("SourcesChip renders the standard optical pill", () => {
 		const doc = documentFor(<SourcesChip chatId="chat_test_1" />);
 		const button = doc.body.querySelector('[data-testid="sources-chip"]') as HTMLButtonElement;
 		assert.ok(button);
 		assert.equal(button.getAttribute("aria-haspopup"), "dialog");
-		assert.match(button.className, /h-7/);
-		assert.match(button.className, /rounded-full/);
-		assert.match(button.className, /px-2\.5/);
+		assert.match(button.className, /lh-pill/);
+		assert.equal(button.getAttribute("data-icon"), "start");
 	});
 });
 
@@ -225,7 +224,7 @@ describe("UX Audit: Minimal Selection, Destructive Actions & Mode Switch", () =>
 		const switchSlice = homeCode.slice(Math.max(0, switchIdx - 200), switchIdx + 800);
 		assert.ok(switchSlice.includes("rounded-full"), "home-mode-switch container uses rounded-full");
 		assert.ok(switchSlice.includes("h-7"), "home-mode-switch container uses h-7");
-		assert.ok(switchSlice.includes("rounded-full px-2.5"), "home-mode-switch items use rounded-full");
+		assert.ok(switchSlice.includes("lh-pill"), "home-mode-switch items are optical pills");
 	});
 
 	it("graph-view search node input has single border without nested input borders", async () => {
@@ -246,9 +245,9 @@ describe("UX Audit: Minimal Selection, Destructive Actions & Mode Switch", () =>
 		const studyCode = fs.readFileSync(path.resolve("components/study-time-overlay.tsx"), "utf-8");
 		assert.ok(studyCode.includes('data-testid="study-range-switch"'));
 		const rangeIdx = studyCode.indexOf('data-testid="study-range-switch"');
-		const rangeSlice = studyCode.slice(Math.max(0, rangeIdx - 50), rangeIdx + 700);
+		const rangeSlice = studyCode.slice(Math.max(0, rangeIdx - 200), rangeIdx + 700);
 		assert.ok(rangeSlice.includes("rounded-full"), "study-range container must be rounded-full");
-		assert.ok(rangeSlice.includes("rounded-full px-2.5"), "study-range items must be rounded-full");
+		assert.ok(rangeSlice.includes("lh-pill"), "study-range items must be optical pills");
 	});
 
 	it("sidebar session-kind-filter matches capsule pill styling of other selectors", async () => {
@@ -260,7 +259,7 @@ describe("UX Audit: Minimal Selection, Destructive Actions & Mode Switch", () =>
 		const filterSlice = sidebarCode.slice(Math.max(0, filterIdx - 200), filterIdx + 700);
 		assert.ok(filterSlice.includes("rounded-full"), "session-kind-filter container uses rounded-full");
 		assert.ok(filterSlice.includes("h-7"), "session-kind-filter container uses h-7");
-		assert.ok(filterSlice.includes("rounded-full px-1.5"), "session-kind-filter items use rounded-full");
+		assert.ok(filterSlice.includes("lh-pill"), "session-kind-filter items are optical pills");
 	});
 
 	it("folder tree uses CollapsibleFolderContent with accordion animation classes", async () => {
