@@ -1,7 +1,8 @@
 /** Compile-only public SDK contract checks; included by strict typecheck.
  * No host implementation imports and no runtime test or provider calls. */
 import type {
-  PluginBackendContext, PluginBadgeProps, PluginButtonColors, PluginButtonColorState, PluginButtonProps, PluginFrontendContext, PluginKnowledgePickerProps, PluginSettingsRow,
+  PluginBackendContext, PluginBadgeProps, PluginButtonColors, PluginButtonColorState, PluginButtonProps, PluginFrontendContext, PluginKnowledgePickerProps,
+  PluginPdfInfo, PluginPdfRenderOptions, PluginPdfRenderResult, PluginSettingsRow,
   PluginStandardComposerProps, PluginSurfaceProps, PluginSurfaceTarget, PluginTreeProps, PluginUi, PluginWidgetHandle, PluginWidgetOptions,
 } from "learnharness-plugin-api";
 import type { mountGallery } from "../src/gallery.ts";
@@ -40,22 +41,33 @@ export type PresetReadinessRemainsOptional = Assert<Equal<PluginStandardComposer
 export type TreeMountConsumesPublicProps = Assert<Equal<Parameters<PluginUi["mountTree"]>[1], PluginTreeProps>>;
 export type TreeUpdatesRemainControlled = Assert<Equal<Parameters<ReturnType<PluginUi["mountTree"]>["update"]>[0], Partial<PluginTreeProps>>>;
 
-export type DocumentsHaveOnlyTheApprovedHelper = Assert<Equal<keyof PluginFrontendContext["documents"], "toMarkdown">>;
+export type DocumentsHaveOnlyTheApprovedHelper = Assert<Equal<keyof PluginFrontendContext["documents"], "toMarkdown" | "pdfInfo" | "renderPdfPage">>;
 export type DocumentConversionHasExactAsyncShape = Assert<Equal<PluginFrontendContext["documents"]["toMarkdown"],
   (file: File, options?: { signal?: AbortSignal }) => Promise<{ name: string; markdown: string; notices: string[] }>>>;
+export type PdfInfoHasExactAsyncShape = Assert<Equal<PluginFrontendContext["documents"]["pdfInfo"],
+  (file: File | Blob, options?: { signal?: AbortSignal }) => Promise<PluginPdfInfo>>>;
+export type PdfRenderHasExactAsyncShape = Assert<Equal<PluginFrontendContext["documents"]["renderPdfPage"],
+  (file: File | Blob, options: PluginPdfRenderOptions) => Promise<PluginPdfRenderResult>>>;
 export type DocumentsAreFrontendOnly = Assert<Equal<"documents" extends keyof PluginBackendContext ? true : false, false>>;
 
-// File and optional caller cancellation only; no host implementation imports.
+// File/Blob and optional caller cancellation only; no host implementation imports.
 export function publicDocumentExamples(frontend: PluginFrontendContext, backend: PluginBackendContext, file: File, signal: AbortSignal): void {
+  const blob = new Blob(["text"]);
   void frontend.documents.toMarkdown(file);
   void frontend.documents.toMarkdown(file, {});
   void frontend.documents.toMarkdown(file, { signal });
+  void frontend.documents.pdfInfo(file);
+  void frontend.documents.pdfInfo(blob);
+  void frontend.documents.pdfInfo(blob, {});
+  void frontend.documents.pdfInfo(blob, { signal });
+  void frontend.documents.renderPdfPage(file, { page: 1 });
+  void frontend.documents.renderPdfPage(blob, { page: 1, scale: 1.5, signal });
   // @ts-expect-error The documents context member is readonly.
   frontend.documents = frontend.documents;
   // @ts-expect-error A disk path is not a browser File.
   void frontend.documents.toMarkdown("/tmp/document.txt");
   // @ts-expect-error A Blob lacks the required File identity.
-  void frontend.documents.toMarkdown(new Blob(["text"]));
+  void frontend.documents.toMarkdown(blob);
   // @ts-expect-error URLs are not uploaded Files.
   void frontend.documents.toMarkdown(new URL("https://example.invalid/document.txt"));
   // @ts-expect-error No path option or filesystem access.
@@ -66,6 +78,34 @@ export function publicDocumentExamples(frontend: PluginFrontendContext, backend:
   void frontend.documents.toMarkdown(file, { signal: "abort" });
   // @ts-expect-error Conversion has no model selection or inference options.
   void frontend.documents.toMarkdown(file, { model: { provider: "fixture", id: "fixture" } });
+  // @ts-expect-error A disk path is not a PDF File or Blob.
+  void frontend.documents.pdfInfo("/tmp/document.pdf");
+  // @ts-expect-error URLs are not PDF Files or Blobs.
+  void frontend.documents.pdfInfo(new URL("https://example.invalid/document.pdf"));
+  // @ts-expect-error No path option or filesystem access.
+  void frontend.documents.pdfInfo(blob, { path: "/tmp/document.pdf" });
+  // @ts-expect-error No URL-fetch option.
+  void frontend.documents.pdfInfo(blob, { url: "https://example.invalid/document.pdf" });
+  // @ts-expect-error Caller cancellation must be an AbortSignal.
+  void frontend.documents.pdfInfo(blob, { signal: "abort" });
+  // @ts-expect-error A disk path is not a PDF File or Blob.
+  void frontend.documents.renderPdfPage("/tmp/document.pdf", { page: 1 });
+  // @ts-expect-error URLs are not PDF Files or Blobs.
+  void frontend.documents.renderPdfPage(new URL("https://example.invalid/document.pdf"), { page: 1 });
+  // @ts-expect-error Rendering requires an explicit options object with a page number.
+  void frontend.documents.renderPdfPage(blob);
+  // @ts-expect-error Rendering requires a numeric page option.
+  void frontend.documents.renderPdfPage(blob, {});
+  // @ts-expect-error Page numbers must be numeric, not strings.
+  void frontend.documents.renderPdfPage(blob, { page: "1" });
+  // @ts-expect-error Render scale must be numeric, not a string.
+  void frontend.documents.renderPdfPage(blob, { page: 1, scale: "1.5" });
+  // @ts-expect-error Caller cancellation must be an AbortSignal.
+  void frontend.documents.renderPdfPage(blob, { page: 1, signal: "abort" });
+  // @ts-expect-error No path option or filesystem access.
+  void frontend.documents.renderPdfPage(blob, { page: 1, path: "/tmp/document.pdf" });
+  // @ts-expect-error No URL-fetch option.
+  void frontend.documents.renderPdfPage(blob, { page: 1, url: "https://example.invalid/document.pdf" });
   // @ts-expect-error Conversion is not exposed to plugin backends.
   void backend.documents;
 }
