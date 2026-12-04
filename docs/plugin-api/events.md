@@ -70,6 +70,9 @@ export interface ServerEvents {
     "question-assist-changed": {
         chatId: string;
     };
+    "question-attachments-changed": {
+        chatId: string;
+    };
     "memory-changed": Record<string, never>;
     "projects-changed": Record<string, never>;
     "plugins-changed": Record<string, never>;
@@ -105,6 +108,8 @@ export interface ServerEvents {
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
 - ["question-assist-changed"](#serverevents-question-assist-changed)
 - ["question-assist-changed".chatId](#serverevents-question-assist-changedchatid)
+- ["question-attachments-changed"](#serverevents-question-attachments-changed)
+- ["question-attachments-changed".chatId](#serverevents-question-attachments-changedchatid)
 - ["memory-changed"](#serverevents-memory-changed)
 - ["projects-changed"](#serverevents-projects-changed)
 - ["plugins-changed"](#serverevents-plugins-changed)
@@ -293,6 +298,23 @@ GET /api/chats/:id/question-assist.
 ```
 
 ### ServerEvents "question-assist-changed".chatId
+
+```ts
+chatId: string;
+```
+
+### ServerEvents "question-attachments-changed"
+
+A question's resolved attachments changed (snapshot saved, crop
+finished). Open views refetch GET /api/chats/:id/question-attachments.
+
+```ts
+"question-attachments-changed": {
+    chatId: string;
+};
+```
+
+### ServerEvents "question-attachments-changed".chatId
 
 ```ts
 chatId: string;

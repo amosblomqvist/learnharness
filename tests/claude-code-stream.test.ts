@@ -155,7 +155,8 @@ async function runScenario(
 ): Promise<ScenarioRun> {
 	const { runClaude, calls } = createFakeRun(t, scenario, extraEnv);
 
-	const model = CLAUDE_CODE_MODELS[0];
+	// Claude Code serves exact Anthropic models (no opus/sonnet/haiku/fable aliases).
+	const model = CLAUDE_CODE_MODELS.find((entry) => entry.id === "claude-opus-5-5");
 	assert.ok(model);
 
 	const context = normalizeContext({
@@ -343,7 +344,7 @@ test("text scenario streams start, text_start, text_delta…, text_end, done(sto
 	assert.deepEqual(done.message.content, [{ type: "text", text: "hello there" }]);
 	assert.equal(done.message.provider, "claude-code");
 	assert.equal(done.message.api, "claude-code-cli");
-	assert.equal(done.message.model, "opus");
+	assert.equal(done.message.model, "claude-opus-5-5");
 
 	await assertCleanedUp(getOnlyCall(calls));
 });
@@ -821,10 +822,10 @@ test("cwd is an empty temp dir; prompt and mcp config live in a separate private
 	assert.match(mcpConfig.mcpServers.learnharness?.url ?? "", /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
 });
 
-test("spawns with the model alias, effort, bridge tools, MCP timeout headroom and the caller's HOME", async (t) => {
+test("spawns with the exact model id, effort, bridge tools, MCP timeout headroom and the caller's HOME", async (t) => {
 	const { calls } = await runScenario(t, readFixtureLines("text.jsonl"), { reasoning: "xhigh" });
 	const call = getOnlyCall(calls);
-	assert.equal(getFlagValue(call.args, "--model"), "opus");
+	assert.equal(getFlagValue(call.args, "--model"), "claude-opus-5-5");
 	assert.equal(getFlagValue(call.args, "--effort"), "xhigh");
 	assert.equal(getFlagValue(call.args, "--allowedTools"), "mcp__learnharness__read,mcp__learnharness__get_weather");
 	assert.equal(call.env.MCP_TOOL_TIMEOUT, "1800000");
@@ -917,13 +918,13 @@ test("Fable selection reaches the fake CLI unchanged without desktop API authori
 	process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
 	process.env.LH_DESKTOP_SERVER = "1";
 	process.env.ANTHROPIC_AUTH_TOKEN = "synthetic-native-cli-token";
-	const model = CLAUDE_CODE_MODELS.find((entry) => entry.id === "fable");
+	const model = CLAUDE_CODE_MODELS.find((entry) => entry.id === "claude-fable-5-2");
 	assert.ok(model);
 	const { runClaude, calls } = createFakeRun(t, readFixtureLines("text.jsonl"));
 	const context = normalizeContext({ systemPrompt: "You are a tutor.", messages: [HI] });
 	const events = await collectEvents(createClaudeCodeStreamFunction(runClaude)(model, context, { reasoning: "low" }));
 	const call = getOnlyCall(calls);
-	assert.equal(getFlagValue(call.args, "--model"), "fable");
+	assert.equal(getFlagValue(call.args, "--model"), "claude-fable-5-2");
 	assert.equal(getFlagValue(call.args, "--effort"), "low");
 	assert.equal(call.env.LH_DESKTOP_API_SECRET, undefined);
 	assert.equal(call.env.LH_DESKTOP_SERVER, undefined);
@@ -932,7 +933,7 @@ test("Fable selection reaches the fake CLI unchanged without desktop API authori
 	assert.equal(process.env.LH_DESKTOP_SERVER, "1");
 	const done = events.find((event) => event.type === "done");
 	assert.ok(done && done.type === "done");
-	assert.equal(done.message.model, "fable");
+	assert.equal(done.message.model, "claude-fable-5-2");
 	assert.equal(done.message.stopReason, "stop");
 });
 

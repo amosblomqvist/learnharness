@@ -30,7 +30,11 @@ import { useAppearance } from "@/components/settings/appearance";
  * (GLOW_REACH) at the extent edges.
  */
 
-const MARGIN_PAD = GRAPH_PAD + 16;
+/** Extra margin past GRAPH_PAD. The sum is taken at render, never at module
+ *  load: plan-block reaches this module back through an import cycle
+ *  (plan-approval-card → dictation → settings → … → chat), so GRAPH_PAD can
+ *  still be uninitialized while this module evaluates. */
+const MARGIN_EXTRA = 16;
 
 /** True when the transcript holds a plan tree. Gates the marginalia's
  *  clickable flank (chat.tsx): PlanMarginalia renders null without a
@@ -63,7 +67,7 @@ export function PlanMarginalia({ messages }: { messages: readonly PopupMessage[]
 				statusOf={statusOf}
 				glowId={statuses?.current ?? null}
 				markerId={markerId}
-				pad={MARGIN_PAD}
+				pad={GRAPH_PAD + MARGIN_EXTRA}
 				textCap={appearance.proseFontSize}
 				fill
 			/>

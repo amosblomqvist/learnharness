@@ -32,7 +32,8 @@ const { sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { estimateContextTokens, compactionCutIndex } = await import("../src/core/compaction.ts");
 const { SIDE_CONTEXT_BUDGET_ERROR } = await import("../src/server/side-context-budget.ts");
 
-const model = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
+// Claude Code serves exact Anthropic model ids (the opus/sonnet aliases are gone).
+const model = { provider: "claude-code", api: "claude-code-cli", model: "claude-opus-5-5" };
 const at = "2026-11-10T15:55:00Z";
 const args = { type: "check", question: "Synthetic check?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Synthetic explanation" };
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -49,9 +50,11 @@ describe("session CLI window × raw side delivery", () => {
 	for (const scenario of ["initial", "internal", "first-steer", "internal-steer", "first-steer-overflow", "internal-steer-overflow", "retry-local", "retry-real-error", "fresh-missing", "internal-fresh-missing", "wrong-model", "reserve-overflow"] as const) {
 		it(scenario, async () => {
 			writeSettings({ claudeCode: { enabled: true }, compaction: { thresholdTokens: 45_000 }, graph: { enabled: false } });
-			assert.equal(catalogContextLimits().has("claude-code:opus"), false, "the CLI catalog placeholder must remain excluded");
+			assert.equal(catalogContextLimits().has("claude-code:claude-opus-5-5"), false, "the CLI catalog placeholder must remain excluded");
+			assert.equal(catalogContextLimits().has("anthropic:claude-opus-5-5"), false, "so must the Anthropic entry Claude Code serves");
 			const chat = chatStore.createChat("Synthetic CLI side budget");
-			chatStore.saveSettings(chat.id, { model: { provider: "claude-code", id: "opus" } });
+			// One identity per Claude model; with no Anthropic key, Claude Code serves it.
+			chatStore.saveSettings(chat.id, { model: { provider: "anthropic", id: "claude-opus-5-5" } });
 			const internal = scenario.startsWith("internal"), steered = scenario.includes("steer"), retry = scenario.startsWith("retry");
 			const overflow = scenario.endsWith("overflow");
 			const report = steered && overflow ? 80_000 : scenario === "reserve-overflow" ? 73_000 : 1_000_000;
@@ -60,7 +63,7 @@ describe("session CLI window × raw side delivery", () => {
 			const question: LhMessage = { ...fauxAssistantMessage([fauxToolCall("quiz", args, { id: "check" })], { stopReason: "toolUse" }),
 				...model, id: "question", cliContextWindow: report, usage: zero };
 			if (scenario === "fresh-missing") delete question.cliContextWindow;
-			if (scenario === "wrong-model") question.model = "sonnet";
+			if (scenario === "wrong-model") question.model = "claude-sonnet-5-5";
 			const original: LhMessage[] = [newUserMessage("Synthetic lesson"), explanation, question];
 			const raw = steered ? "X".repeat(8000) : "Small side question";
 			const threads: SideChatThread[] = [{ id: "side_explanation", anchor: { messageId: "explanation", partId: "explanation-t0", blockIndex: 0, blockText: "Synthetic explanation." },
@@ -78,7 +81,8 @@ describe("session CLI window × raw side delivery", () => {
 			let reads = 0; let agent: ReturnType<typeof createTeacherAgent>;
 			const response = await handleChatRequest(new Request("http://synthetic.test/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ chatId: chat.id, input: retry ? { type: "retry" } : { type: "answer", toolCallId: "check", answer: answer() } }) }), (opts) => {
-				assert.equal(opts.engine!.model.id, "opus");
+				assert.equal(opts.engine!.model.provider, "claude-code");
+				assert.equal(opts.engine!.model.id, "claude-opus-5-5");
 				agent = createTeacherAgent(undefined, { ...opts, tools: { offline_read: { name: "offline_read", label: "Synthetic read", description: "Synthetic tool", parameters: Type.Object({}), execute: async () => {
 					reads++; chatStore.updateSideChats(chat.id, () => threads); if (steered) agent.steer(learner);
 					return { content: [{ type: "text", text: "Completed tool work" }], details: {} };

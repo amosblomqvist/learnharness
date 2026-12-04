@@ -66,10 +66,10 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert.notEqual(toggle().parentElement, button().parentElement);
 	assert.equal(document.querySelector('[role="status"]')?.parentElement, button().parentElement);
 	assert.match(document.body.textContent ?? "", /no background process required/);
-	assert.match(document.body.textContent ?? "", /not authentication, model access, or quota/);
+	assert.match(document.body.textContent ?? "", /Checks installation and sign-in only—not model access or quota/);
 	assert.match(document.body.textContent ?? "", /Claude Code controls billing/);
 	assert.match(document.body.textContent ?? "", /Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated\./);
-	assert(document.querySelector("strong")?.textContent?.includes("Install and authenticate"));
+	assert(document.querySelector("strong")?.textContent?.includes("Install Claude Code, sign in with your Claude account"));
 	assert.equal(document.querySelector("a")?.getAttribute("href"), "https://code.claude.com/docs/en/setup");
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button()); assert.equal(label(), undefined);

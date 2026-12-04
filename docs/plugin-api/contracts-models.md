@@ -26,6 +26,7 @@ export interface CatalogDefaults {
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
+    fastMode?: boolean;
 }
 ```
 
@@ -35,6 +36,7 @@ export interface CatalogDefaults {
 - [model.provider](#catalogdefaults-modelprovider)
 - [model.id](#catalogdefaults-modelid)
 - [thinkingLevel](#catalogdefaults-thinkinglevel)
+- [fastMode](#catalogdefaults-fastmode)
 
 ### CatalogDefaults model
 
@@ -61,6 +63,12 @@ id: string;
 
 ```ts
 thinkingLevel?: ThinkingLevel;
+```
+
+### CatalogDefaults fastMode
+
+```ts
+fastMode?: boolean;
 ```
 
 ## CatalogProvider
@@ -130,6 +138,8 @@ export interface ModelCatalogEntry {
     } | null;
     contextWindow: number | null;
     maxTokens: number | null;
+    fastMode?: boolean;
+    route?: "claude-code";
 }
 ```
 
@@ -148,6 +158,8 @@ export interface ModelCatalogEntry {
 - [cost.cacheWrite](#modelcatalogentry-costcachewrite)
 - [contextWindow](#modelcatalogentry-contextwindow)
 - [maxTokens](#modelcatalogentry-maxtokens)
+- [fastMode](#modelcatalogentry-fastmode)
+- [route](#modelcatalogentry-route)
 
 ### ModelCatalogEntry id
 
@@ -236,6 +248,24 @@ contextWindow: number | null;
 
 ```ts
 maxTokens: number | null;
+```
+
+### ModelCatalogEntry fastMode
+
+Accepts the fast-mode toggle (core/fast-mode.ts) on the route that will
+serve it: Anthropic API Opus 5.5 / Fable 5.2, or Claude Code's Opus. Absent = no.
+
+```ts
+fastMode?: boolean;
+```
+
+### ModelCatalogEntry route
+
+"claude-code": an Anthropic model served through Claude Code because no
+Anthropic API key is set. Absent = the provider's own route.
+
+```ts
+route?: "claude-code";
 ```
 
 ## ModelCatalogResponse

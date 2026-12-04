@@ -149,7 +149,7 @@ describe("send_to_user mechanics", () => {
 		assert.ok(!result.isError);
 		assert.ok(!result.terminate);
 		assert.ok(!JSON.stringify(result).includes(message));
-		assert.deepEqual(result.content, [{ type: "text", text: "Message received for display." }]);
+		assert.deepEqual(result.content, [{ type: "text", text: "Delivered to the learner. Don't repeat, summarize, or translate it; when your turn is done, end it with no further text." }]);
 	});
 
 	it("only extracts the output tool's nonblank message, without modifying it", () => {
@@ -171,10 +171,11 @@ describe("send_to_user transcript projection", () => {
 		]), ack()];
 		const before = structuredClone(messages);
 		const view = projectView(messages);
-		assert.deepEqual(view[0]!.parts.map((p) => p.type), ["step-start", "reasoning", "text", "text", "tool-quiz", "text"]);
-		assert.deepEqual(prose(view), ["Before.", "**The lesson.** $x = 1$", "After."]);
-		assert.equal(view[0]!.parts.find((p) => p.type === "reasoning")!.text, "Private reasoning.");
-		assert.deepEqual(view[0]!.parts.filter((p) => p.type === "text").map((p) => p.id), ["a1-t0", "a1-t1", "a1-t2"]);
+		// "After." follows delivered prose before the learner spoke: a recap, folded into thinking.
+		assert.deepEqual(view[0]!.parts.map((p) => p.type), ["step-start", "reasoning", "reasoning", "text", "text", "tool-quiz"]);
+		assert.deepEqual(prose(view), ["Before.", "**The lesson.** $x = 1$"]);
+		assert.deepEqual(view[0]!.parts.filter((p) => p.type === "reasoning").map((p) => p.text), ["Private reasoning.", "After."]);
+		assert.deepEqual(view[0]!.parts.filter((p) => p.type === "text").map((p) => p.id), ["a1-t0", "a1-t1"]);
 		assert.deepEqual(messages, before, "projection never rewrites native content");
 		assert.deepEqual(projectView(JSON.parse(JSON.stringify(messages))), view, "reload is identical, without consulting a provider gate");
 	});

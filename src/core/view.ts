@@ -67,7 +67,7 @@ export interface LhViewPart extends Record<string, unknown> {
 	data?: unknown;
 	/** A reasoning part folded from ordinary text after a delivered
 	 *  send_to_user (recapTextBlocks): its row always starts collapsed,
-	 *  whatever the Agent thinking setting says (owner, 2026-12-02). */
+	 *  whatever the Agent thinking setting says. */
 	recap?: boolean;
 }
 
