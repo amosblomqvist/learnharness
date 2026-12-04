@@ -56,8 +56,9 @@ and survive app updates. Turning Restricted mode on fences live community execut
 before saving the choice and immediately notifies every connected window, even during
 other management requests. If saving fails, the process remains fenced and Settings
 reports that restart may resume the previously saved mode, with a retry to persist Off.
-Community teardown is per-package: unfinished activation/cleanup gates only that
+Community teardown is per-package: retiring activation/cleanup gates only that
 package's next activation or removal, not other packages or host management.
+An ordinary activation still in progress remains serialized by the lifecycle queue.
 
 Code/data locations are explicit:
 
@@ -102,8 +103,9 @@ with saved data but no build is not an installed plugin. Installing the same cat
 source again publishes a new `dist/` alongside retained data, never overwriting sibling
 files. If code from the removed build was admitted in the current process, restart
 before enabling a reinstallation. Manual or locally modified builds are not removed
-by the catalog. Installed exposes local uninstall eligibility without fetching the
-remote catalog, including if a listing is removed or the feed is unavailable.
+by the catalog. With Restricted mode off, Installed exposes local uninstall eligibility
+without fetching the remote catalog, including if a listing is removed or the feed is
+unavailable. Restricted mode hides Installed and Browse for this release.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
 transactions.
