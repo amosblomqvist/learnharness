@@ -21,8 +21,8 @@ import { colors, ui } from "../theme";
 
 export default function NewSessionScreen() {
   const [kind, setKind] = useState<ChatKind>("teach");
-  const { computer, status, request } = useConnection();
-  const draft = useDraft(`${computer?.deviceId ?? "unpaired"}.new.${kind}`);
+  const { scope, demo, status, request } = useConnection();
+  const draft = useDraft(`${scope}.new.${kind}`, !demo);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ id: string; kind: ChatKind } | null>(
@@ -58,6 +58,31 @@ export default function NewSessionScreen() {
       setSending(false);
     }
   };
+  if (demo)
+    return (
+      <SafeAreaView
+        style={ui.screen}
+        edges={["top", "bottom", "left", "right"]}
+      >
+        <Header title="Example sessions" />
+        <ConnectionBanner />
+        <View style={styles.content}>
+          <Text style={ui.title}>A few possibilities.</Text>
+          <Text style={[ui.prose, { color: colors.muted, marginVertical: 22 }]}>
+            These five prepared conversations let you try the real mobile
+            interface. Choose a lesson, quiz, practice problem or free-recall
+            question from Sessions. Leave demo mode when you want to start your
+            own conversation with your computer.
+          </Text>
+          <Button
+            testID="browse-examples-button"
+            onPress={() => router.replace("/")}
+          >
+            Browse examples
+          </Button>
+        </View>
+      </SafeAreaView>
+    );
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom", "left", "right"]}>
       <KeyboardAvoidingView

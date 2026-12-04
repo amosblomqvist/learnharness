@@ -12,6 +12,7 @@ import { Prose } from "./Prose";
 export function QuestionCard({
   question,
   scope,
+  persistentDraft = true,
   disabled,
   submitting,
   onAnswer,
@@ -19,6 +20,7 @@ export function QuestionCard({
 }: {
   question: PendingQuestion;
   scope: string;
+  persistentDraft?: boolean;
   disabled: boolean;
   submitting: boolean;
   onAnswer: (fields: AnswerFields) => Promise<boolean>;
@@ -32,6 +34,7 @@ export function QuestionCard({
   const [confidence, setConfidence] = useState(50);
   const answer = useDraft(
     `${scope}.question.${question.toolCallId}.${question.occurrence?.messageId ?? ""}`,
+    persistentDraft,
   );
   const changeAnswer = (text: string) => {
     answer.change(text);

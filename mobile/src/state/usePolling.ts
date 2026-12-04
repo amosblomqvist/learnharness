@@ -4,8 +4,8 @@ import { useFocusEffect } from "expo-router";
 import { useConnection } from "./Connection";
 
 export function usePolling<T extends object>(path: string) {
-  const { status, computer, request } = useConnection();
-  const key = `${computer?.deviceId ?? ""}:${path}`;
+  const { status, scope, request } = useConnection();
+  const key = `${scope}:${path}`;
   const [state, setState] = useState<{
     key: string;
     data: T | null;

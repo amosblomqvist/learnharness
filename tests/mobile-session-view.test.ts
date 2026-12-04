@@ -27,6 +27,30 @@ const practice = () => record([
 ], "practice");
 
 describe("mobile session projection and input authority", () => {
+	it("shows completed demo and visual fallbacks without code, private paths or machine-facing steer text", () => {
+		const markers: LhMessage[] = (["demo", "visual"] as const).map(kind => ({
+			id: kind, role: "custom", customType: "subagent-steer", display: true,
+			content: "PRIVATE_STEER_CONTEXT", timestamp: 1,
+			details: { kind, jobId: "job1", toolCallId: "tool1", result: kind === "demo"
+				? { title: "Spring motion", html: "<script>PRIVATE_CODE</script>", tested: true, notes: "PRIVATE_NOTES" }
+				: { svg: "<svg>PRIVATE_SVG</svg>", image: { path: "PRIVATE_PATH", snapshotId: "private" } } },
+		}));
+		const dto = projectMobileSession(record(markers));
+		assert.deepEqual(dto.messages, [
+			{ id: "demo", role: "assistant", parts: [{ type: "artifact", title: "Interactive demo · Spring motion" }] },
+			{ id: "visual", role: "assistant", parts: [{ type: "artifact", title: "Visual figure · view on your computer" }] },
+		]);
+		assert.ok(!JSON.stringify(dto).includes("PRIVATE_"));
+	});
+	it("does not present a failed or aborted visual activity as a completed artifact", () => {
+		for (const customType of ["subagent-steer", "subagent-abort"] as const) {
+			const saved = record([{ id: "failed", role: "custom", customType, display: true, content: "PRIVATE_FAILURE", timestamp: 1,
+				details: { kind: "demo", jobId: "j", toolCallId: "c", result: { title: "Failure", html: "", notes: "PRIVATE_PATH" } } }]);
+			const dto = projectMobileSession(saved);
+			assert.equal(dto.messages[0]?.parts[0]?.type, "notice");
+			assert.ok(!JSON.stringify(dto).includes("PRIVATE_"));
+		}
+	});
 	it("sends shuffled display options but no quiz answer key or reasoning", () => {
 		const saved = quiz();
 		const dto = projectMobileSession(saved);

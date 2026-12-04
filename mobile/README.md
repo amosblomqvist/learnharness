@@ -66,3 +66,23 @@ Never commit generated pairing links, device tokens, or simulator credentials.
 The repository's root license applies to this companion. The original Expo
 scaffold notice is retained separately in `LICENSE.expo-template`; the bundled
 Computer Modern font notice is in `assets/fonts/OFL.txt`.
+
+## Offline example sessions
+
+Open **Settings → Explore example sessions** to try five curated conversations using
+these same native screens: a lesson, a quiz with prepared right/wrong feedback,
+a practice problem with a worked reveal, free recall, and an interactive-artifact card.
+The persistent banner labels this as a scripted preview; no AI model is called.
+Free recall and practice compare with a prepared answer rather than pretend to grade
+arbitrary input. Open-ended chat and new live sessions are unavailable in this mode.
+
+Examples and their actions live only in memory. Their draft scope is separate and
+is not written to storage. Entering demo mode disconnects the transport but preserves
+the saved computer; leaving reconnects it. Requests from stale screens are invalidated,
+and example routes cannot be forwarded to the live computer. Reset examples in demo
+Settings to replay them. Restarting the app returns to the normal live connection.
+
+Generated interactive demos and visual artifacts still run on the **desktop**.
+The pendulum example is a labeled artifact card showing that current boundary, not
+a mobile WebGL implementation. Responsive web and mobile artifact rendering remain
+future work.

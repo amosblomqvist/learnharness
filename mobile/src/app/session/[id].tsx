@@ -25,12 +25,12 @@ import { RpcError } from "../../lib/transport";
 
 export default function SessionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { computer, request, status } = useConnection();
+  const { scope: connectionScope, demo, request, status } = useConnection();
   const path = `/api/mobile/chats/${encodeURIComponent(id)}`;
   const { data, error, refresh, refreshing } =
     usePolling<SessionSnapshot>(path);
-  const scope = `${computer?.deviceId ?? "unpaired"}.${id}`;
-  const draft = useDraft(scope);
+  const scope = `${connectionScope}.${id}`;
+  const draft = useDraft(scope, !demo);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [awaitingResponse, setAwaitingResponse] = useState(false);
@@ -139,6 +139,7 @@ export default function SessionScreen() {
                 <QuestionCard
                   key={`${data.pendingQuestion.toolCallId}.${data.pendingQuestion.occurrence?.messageId}`}
                   scope={scope}
+                  persistentDraft={!demo}
                   question={data.pendingQuestion}
                   disabled={disabled}
                   submitting={submitting}
@@ -168,8 +169,9 @@ export default function SessionScreen() {
                   <Text
                     style={[ui.prose, { color: colors.muted, fontSize: 16 }]}
                   >
-                    Share your reasoning or answer below. You can ask for a hint
-                    too.
+                    {demo
+                      ? "Add your reasoning to reveal the prepared example solution."
+                      : "Share your reasoning or answer below. You can ask for a hint too."}
                   </Text>
                   <Button
                     secondary
@@ -250,7 +252,9 @@ export default function SessionScreen() {
         {(actionError || error) && (
           <Notice error>{actionError || error}</Notice>
         )}
-        {!data?.pendingQuestion && !data?.unsupportedInteraction ? (
+        {!data?.pendingQuestion &&
+        !data?.unsupportedInteraction &&
+        (!demo || !!data?.pendingProblem) ? (
           <Composer
             value={draft.text}
             onChange={draft.change}

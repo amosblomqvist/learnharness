@@ -38,6 +38,19 @@ Desktop plugin editors, interactive artifacts, attachments and typeset math stay
 on the computer. Unsupported interactions are identified in the phone UI. Web and
 Android are future work, outside this iOS iteration.
 
+### Explore without a computer
+
+Settings → **Explore example sessions** opens five scripted, in-memory examples:
+a lesson, quiz, practice problem, free-recall question and desktop-artifact card.
+They reuse the native session UI and make no model calls. Reset them in Settings
+or use **Exit demo** to reconnect to the saved computer. Example requests and
+drafts are isolated from real sessions; the mode ends on a cold app launch.
+
+Generated desktop demos are single-file HTML/JavaScript, commonly Canvas 2D or
+SVG, displayed in a sandboxed iframe. They are not native mobile simulations.
+Mobile shows a title-only desktop fallback for delivered demos and SVG figures;
+generated code, machine-facing steer context and private paths are not sent.
+
 ## Boundary and protocol
 
 Electron main owns a separate, opt-in WebSocket listener. Next stays on loopback

@@ -115,7 +115,21 @@ export function projectMobileSession(record: ChatRecord, busy = false, error?: s
 		: null;
 	return {
 		id: record.id, title: record.title, kind: record.kind ?? "teach",
-		messages: projectView(record.messages).map(message => ({ id: message.id, role: message.role, parts: message.parts.flatMap(mobilePart) })).filter(message => message.parts.length > 0),
+		messages: projectView(record.messages).map(message => {
+			// Artifact deliveries carry machine-facing steer text alongside the payload.
+			// Expose a desktop fallback, never that text, generated code or file paths.
+			const meta = object(object(message.metadata).subagentResult);
+			if (meta.kind === "demo" || meta.kind === "visual") {
+				const artifact = message.parts.find(part => part.type === "data-subagent-artifact");
+				const result = object(object(artifact?.data).result);
+				const available = meta.kind === "demo" ? string(result.html) : string(result.svg);
+				const parts: MobilePart[] = available
+					? [{ type: "artifact", title: meta.kind === "demo" ? `Interactive demo · ${string(result.title)?.slice(0, 200) || "View on your computer"}` : "Visual figure · view on your computer" }]
+					: [{ type: "notice", text: "This visual activity did not finish. Open the session on your computer for details." }];
+				return { id: message.id, role: "assistant" as const, parts };
+			}
+			return { id: message.id, role: message.role, parts: message.parts.flatMap(mobilePart) };
+		}).filter(message => message.parts.length > 0),
 		pendingQuestion: question && !unsupportedInteraction ? { ...toClientQuestion(question.data), toolCallId: question.data.id, questionType: question.data.questionType, occurrence: question.occurrence } : null,
 		pendingProblem: active && occurrence && !active.pluginProblem && typeof problem.statement === "string" ? { toolCallId: active.toolCallId, statement: problem.statement, mode: string(problem.mode), occurrence } : null,
 		unsupportedInteraction, busy, error: error ?? null,

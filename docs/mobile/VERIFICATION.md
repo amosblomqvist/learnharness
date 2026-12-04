@@ -64,3 +64,22 @@ The initial scope is iOS only. Replies refresh on completed turns; desktop plugi
 editors, interactive artifacts, uploads and typeset math are not native mobile
 features in this iteration. Upstream review remains held for the owner's
 physical-device acceptance.
+
+## Scripted example mode follow-up (2026-12-04)
+
+Five in-memory sessions were added for native UI exploration. They are labeled
+scripted and make no model calls. Sixteen mobile tests passed, including seven
+new feedback/reset/source-isolation checks; mobile typecheck and lint passed.
+Eighteen targeted desktop contract tests, root typecheck/lint, the optimized
+standalone build and payload curation passed. The updated iOS Release build
+passed with zero errors.
+
+Native simulator acceptance verified selectable quiz feedback, practice
+reasoning and the prepared solution with the original statement retained, reset
+restoring the problem, and exit reconnecting the saved computer with the original
+four live sessions. The simulator was then returned to fresh example sessions.
+
+Separate local, hand-authored desktop sample artifacts (spring, probability,
+vector addition) were verified in sandboxed Chromium and the actual desktop
+renderer. These are preview materials, not generated AI conversations or shipped
+lesson presets. Native mobile still shows desktop-only artifact fallback cards.

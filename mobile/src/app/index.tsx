@@ -27,7 +27,7 @@ import { Button, IconButton, Notice } from "../components/Controls";
 import { ConnectionBanner } from "../components/ConnectionBanner";
 
 export default function SessionsScreen() {
-  const { computer, status } = useConnection();
+  const { computer, status, demo } = useConnection();
   const { data, error, refresh, refreshing } = usePolling<{
     chats: SessionSummary[];
   }>("/api/mobile/chats");
@@ -54,7 +54,7 @@ export default function SessionsScreen() {
         </Text>
         <IconButton
           icon={Plus}
-          label="New session"
+          label={demo ? "About example sessions" : "New session"}
           testID="new-session-button"
           active
           onPress={() => router.push("/new")}
@@ -120,7 +120,12 @@ export default function SessionsScreen() {
         ListHeaderComponent={
           sessions.length ? (
             <Text style={[ui.subtitle, { paddingTop: 22, paddingBottom: 8 }]}>
-              {sessions.length} {sessions.length === 1 ? "SESSION" : "SESSIONS"}
+              {sessions.length}{" "}
+              {demo
+                ? "EXAMPLE SESSIONS"
+                : sessions.length === 1
+                  ? "SESSION"
+                  : "SESSIONS"}
             </Text>
           ) : undefined
         }

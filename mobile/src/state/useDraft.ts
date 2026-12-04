@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { draftAfterSend } from "../lib/session-state";
 
-export function useDraft(scope: string) {
+export function useDraft(scope: string, persistent = true) {
   const key = `learnharness.draft.${scope}`;
   const [state, setState] = useState({ key: "", text: "", ready: false });
   const current = useRef("");
@@ -10,7 +10,7 @@ export function useDraft(scope: string) {
   useEffect(() => {
     let alive = true;
     current.current = "";
-    AsyncStorage.getItem(key)
+    (persistent ? AsyncStorage.getItem(key) : Promise.resolve(null))
       .then((value) => {
         if (alive) {
           current.current = value ?? "";
@@ -23,11 +23,12 @@ export function useDraft(scope: string) {
     return () => {
       alive = false;
     };
-  }, [key]);
+  }, [key, persistent]);
   const change = useCallback(
     (next: string) => {
       current.current = next;
       setState({ key, text: next, ready: true });
+      if (!persistent) return;
       writes.current = writes.current
         .catch(() => {})
         .then(() =>
@@ -35,7 +36,7 @@ export function useDraft(scope: string) {
         )
         .catch(() => {});
     },
-    [key],
+    [key, persistent],
   );
   const clearSent = useCallback(
     (sent: string) => change(draftAfterSend(current.current, sent)),

@@ -93,3 +93,9 @@ session to determine whether the action was accepted.
 Native image attachment/upload, rich plugin editors and interactive desktop
 artifacts are not included in this first companion. Their safe fallback is
 to continue the relevant item on the computer.
+
+Completed `demo` and `visual` steers project to assistant `artifact` cards with a
+display title only. Failed or aborted visual deliveries project to a generic
+notice. Their HTML/SVG, result notes, machine-facing steer text and image paths
+are excluded. The local example mode uses these same DTOs but never calls this
+API or persists example conversations to the paired desktop.

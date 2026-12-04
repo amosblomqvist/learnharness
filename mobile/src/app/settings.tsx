@@ -20,7 +20,18 @@ import { colors, fonts, ui } from "../theme";
 
 export default function SettingsScreen() {
   const params = useLocalSearchParams<{ code?: string }>();
-  const { computer, status, error, pair, reconnect, forget } = useConnection();
+  const {
+    computer,
+    status,
+    error,
+    pair,
+    reconnect,
+    forget,
+    demo,
+    enterDemo,
+    leaveDemo,
+    resetDemo,
+  } = useConnection();
   const [link, setLink] = useState(
     params.code ? `learnharness://pair?code=${params.code}` : "",
   );
@@ -71,6 +82,57 @@ export default function SettingsScreen() {
       setWorking(false);
     }
   };
+  if (demo)
+    return (
+      <SafeAreaView style={ui.screen} edges={["top", "left", "right"]}>
+        <Header title="Settings" />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={ui.subtitle}>DEMO MODE</Text>
+          <Text style={[ui.title, { marginTop: 16 }]}>
+            A little room to explore.
+          </Text>
+          <Text style={[ui.prose, styles.intro]}>
+            These are scripted example conversations stored only in this app’s
+            memory. Quiz feedback and worked solutions are prepared; no AI model
+            is running. Your computer’s sessions and saved pairing stay
+            separate.
+          </Text>
+          <View style={{ gap: 12 }}>
+            <Button
+              testID="reset-demo-button"
+              secondary
+              onPress={() => {
+                resetDemo();
+                router.replace("/");
+              }}
+            >
+              Reset example sessions
+            </Button>
+            <Button
+              testID="leave-demo-button"
+              onPress={() => {
+                leaveDemo();
+                router.replace("/");
+              }}
+            >
+              Leave demo mode
+            </Button>
+          </View>
+          <Text
+            style={[
+              ui.prose,
+              { color: colors.muted, marginTop: 24, fontSize: 16 },
+            ]}
+          >
+            {computer
+              ? "Your saved computer will reconnect when you leave."
+              : "Connect a computer after leaving to start a live session."}
+            {"\n\n"}Open generated demos on your computer; lessons and native
+            questions are available here.
+          </Text>
+        </ScrollView>
+      </SafeAreaView>
+    );
   return (
     <SafeAreaView style={ui.screen} edges={["top", "left", "right"]}>
       <Header title="Settings" />
@@ -78,6 +140,24 @@ export default function SettingsScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
       >
+        <View style={{ marginBottom: 34, gap: 12 }}>
+          <Text style={ui.subtitle}>TAKE A LOOK AROUND</Text>
+          <Text style={[ui.prose, { color: colors.muted, fontSize: 17 }]}>
+            Try five scripted conversations, quizzes and worked examples. No
+            computer or account needed.
+          </Text>
+          <Button
+            testID="enter-demo-button"
+            secondary
+            disabled={working}
+            onPress={() => {
+              enterDemo();
+              router.replace("/");
+            }}
+          >
+            Explore example sessions
+          </Button>
+        </View>
         <Text accessibilityRole="header" style={ui.title}>
           Your computer
         </Text>
