@@ -44,6 +44,7 @@ import {
 	extractionEnabled,
 	graphToolsEnabled,
 	resolveConversationSpec,
+	resolvedFormulaReferenceMode,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
@@ -725,6 +726,7 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
+		formulaReferenceMode: resolvedFormulaReferenceMode(effective, record.settings?.formulaMode),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher

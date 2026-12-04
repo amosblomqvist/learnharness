@@ -22,6 +22,7 @@ import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE }
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
+import type { FormulaReferenceMode } from "../core/settings.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
@@ -62,6 +63,30 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
 	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
+
+/** Build per-turn prompt instructions for showing reference formulas on quantitative questions. */
+export function formulaReferenceRule(mode: FormulaReferenceMode): string | undefined {
+	switch (mode) {
+		case "off":
+			return undefined;
+		case "sheet":
+			return [
+				"## Reference Formula Sheet on Quantitative Questions (`sheet` mode)",
+				"- Whenever posing a graded check (`quiz` / `explain`) or practice problem (`problem`) that involves calculation, quantitative reasoning, or formula manipulation, append a compact **Reference Formulas** section at the end of the question stem formatted in valid LaTeX (`$$...$$`).",
+				"- Include **2–4 relevant formulas from the current topic/chapter** (the formula(s) needed here alongside 1–2 plausible neighboring or confusable topic formulas) plus any required physical/mathematical constants.",
+				"- List formulas neutrally (for recall/formula-sheet parity): **never** indicate which formula solves this problem, **never** annotate applicability conditions that give away the choice, and **never** pre-rearrange a formula toward the unknown. This overrides any default no-formula convention while keeping discrimination intact.",
+				"- Do not force a formula block onto purely conceptual or qualitative questions where no formula applies.",
+			].join("\n");
+		case "exact":
+			return [
+				"## Open-Book Reference Formulas on Quantitative Questions (`exact` mode)",
+				"- For open-book / formula-supplied courses, whenever posing a graded check (`quiz` / `explain`) or practice problem (`problem`) that involves calculation, quantitative reasoning, or formula manipulation, append a compact **Reference Formulas** section at the end of the question stem formatted in valid LaTeX (`$$...$$`).",
+				"- Provide the **exact formula(s)** needed for this problem, brief **symbol definitions**, and necessary physical/mathematical constants.",
+				"- Never reveal solution steps, algebraic substitutions, or intermediate calculations—keep the learner focused on understanding assumptions, units, signs, physical meaning, and applying the formula.",
+				"- Do not force a formula block onto purely conceptual or qualitative questions where no formula applies.",
+			].join("\n");
+	}
+}
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
 // canonical place now — src/store/prompt-overrides.ts (listSourceSegments
@@ -148,6 +173,8 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Question formula-reference mode (absent / "off" = closed-book, no rule appended). */
+	formulaReferenceMode?: FormulaReferenceMode;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -214,7 +241,12 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const composedPrompt = opts.promptSwitches
 		? composeInstructions(kind, opts.promptSwitches)
 		: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const formulaRule = opts.formulaReferenceMode ? formulaReferenceRule(opts.formulaReferenceMode) : undefined;
+	const builtinPrompt = [
+		composedPrompt,
+		...(narrationGuard ? [SEND_TO_USER_DELIVERY_RULE] : []),
+		...(formulaRule ? [formulaRule] : []),
+	].join("\n\n---\n\n");
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
 	const builtinTools = [

@@ -43,6 +43,16 @@ import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from ".
  *  changes (a field renamed/meaning changed); pure additions never bump. */
 export const CURRENT_SETTINGS_VERSION = 1;
 
+/** How quantitative questions attach reference formulas (`off` = closed-book,
+ *  `sheet` = closed-book formula sheet, `exact` = open-book exact formulas). */
+export const FORMULA_REFERENCE_MODES = ["off", "sheet", "exact"] as const;
+export type FormulaReferenceMode = (typeof FORMULA_REFERENCE_MODES)[number];
+
+/** Runtime type guard for persisted/incoming formula-reference modes. */
+export function isFormulaReferenceMode(value: unknown): value is FormulaReferenceMode {
+	return typeof value === "string" && (FORMULA_REFERENCE_MODES as readonly string[]).includes(value);
+}
+
 /** The background-agent roles whose models the Agent settings expose.
  *  The conversation pair (prober/teacher) stays out — chat-controlled via
  *  the strong slot (one controller, the model picker). Tests pin the set. */
@@ -373,6 +383,10 @@ export interface AgentSettings {
 	 *  tool-toggles map. Absent = enabled (the toggle discipline); the
 	 *  effective gate composes graph.enabled AND this switch. */
 	graphTools?: { enabled?: boolean };
+	/** Quantitative reference formulas attached to generated questions:
+	 *  "off" = closed-book (default), "sheet" = 2-4 topic formulas without
+	 *  selection hints, "exact" = open-book exact formulas and symbol definitions. */
+	formulaReference?: { mode?: FormulaReferenceMode };
 	/** System-prompt override SWITCHES keyed by segment path (absent key =
 	 *  off). Switch-on requires the override file to exist (enforced by the
 	 *  route); the switch is explicit so users keep a file on disk but run
@@ -789,6 +803,11 @@ function sanitizeAgent(raw: Record<string, unknown>): AgentSettings {
 		const enabled = (raw.graphTools as Record<string, unknown>).enabled;
 		if (enabled === undefined) out.graphTools = {};
 		else if (typeof enabled === "boolean") out.graphTools = { enabled };
+	}
+	if (raw.formulaReference !== null && typeof raw.formulaReference === "object" && !Array.isArray(raw.formulaReference)) {
+		const mode = (raw.formulaReference as Record<string, unknown>).mode;
+		if (mode === undefined) out.formulaReference = {};
+		else if (isFormulaReferenceMode(mode)) out.formulaReference = { mode };
 	}
 	// Never drop a malformed access policy into the unrestricted default.
 	// The strict store reader separately reports its configuration error;
