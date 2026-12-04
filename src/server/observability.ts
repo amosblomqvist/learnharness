@@ -52,13 +52,15 @@ export interface ActivityPluginWorker extends PluginWorkerActivity {
 /** One extraction-pipeline JOB (title joined), oldest first. Per-chunk
  *  jobs (owner, 2026-09-28): a multi-chunk source owns SEVERAL rows — id
  *  is the unique job key (source id, or "src#i"), chatId stays the SOURCE
- *  id (abort + chat links are source-scoped), and the title carries the
+ *  id (abort is source-scoped), and the title carries the
  *  "· i/N" part suffix. The feed lists every project's runs; projectId says
  *  whose graph the run writes (the same notes path can run in two). */
 export interface ActivityExtraction {
 	id: string;
 	chatId: string;
 	projectId: string;
+	/** Present only when the source is an existing chat. */
+	sessionId?: string;
 	part?: { i: number; n: number };
 	title: string;
 	phase: ExtractionPhase;
@@ -101,6 +103,7 @@ export function activityFeed(projectId: string): {
 		id: `${run.projectId}/${run.part ? `${run.chatId}#${run.part.i}` : run.chatId}`,
 		chatId: run.chatId,
 		projectId: run.projectId,
+		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the chat store's title, or the bare id for notes

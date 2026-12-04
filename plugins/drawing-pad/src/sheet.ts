@@ -77,8 +77,11 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const undoHistory = () => { if (canUndo()) commitHistory(state.draft!.strokes.slice(0, -1)); };
   const togglePenEraser = () => { if (editable()) sheets.setTool(state, state.tool === "pen" ? "eraser" : "pen"); };
   const selectHand = () => { if (editable()) sheets.setTool(state, "hand"); };
-  const undo = toolButton("Undo", undoHistory, UNDO);
-  const clear = toolButton("Clear", () => { if (pointerId === undefined && state.draft) commitHistory([]); });
+  // Undo and Clear disable themselves once the sheet is empty, which drops their
+  // focus; move it to the sheet then so its shortcuts still work.
+  const refocus = (action: () => void) => () => { action(); if (!canUndo()) viewport.focus({ preventScroll: true }); };
+  const undo = toolButton("Undo", refocus(undoHistory), UNDO);
+  const clear = toolButton("Clear", refocus(() => { if (pointerId === undefined && state.draft) commitHistory([]); }));
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled">) => {
     const last = sent.get(handle);

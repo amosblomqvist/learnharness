@@ -328,15 +328,17 @@ export function keptIndexFor(messages: readonly LhMessage[], marker: LhMarkerMes
 /** A learner message's content as summary text. Content is a string, or —
  * when the learner attached images (nativeInlineImageContent) — a block
  * array: text blocks keep their readable citations, each image becomes an
- * "[image]" marker (never its base64). */
+ * "[image]" marker (never its base64). Empty text blocks add no line. */
 function learnerContentText(content: unknown): string {
 	if (typeof content === "string") return citationsToReadableText(content);
 	if (!Array.isArray(content)) return "";
 	const parts: string[] = [];
 	for (const block of content as Array<string | { type?: string; text?: unknown }>) {
-		if (typeof block === "string") parts.push(citationsToReadableText(block));
-		else if (block?.type === "text" && typeof block.text === "string") parts.push(citationsToReadableText(block.text));
-		else if (block?.type === "image") parts.push("[image]");
+		if (typeof block === "string") {
+			if (block) parts.push(citationsToReadableText(block));
+		} else if (block?.type === "text" && typeof block.text === "string") {
+			if (block.text) parts.push(citationsToReadableText(block.text));
+		} else if (block?.type === "image") parts.push("[image]");
 	}
 	return parts.join("\n");
 }

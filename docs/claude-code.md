@@ -7,7 +7,7 @@ This is also the only way LearnHarness uses a **Claude subscription** (Pro, Max,
 ## Set up
 
 1. [Install Claude Code](https://code.claude.com/docs/en/setup) on **the machine running the LearnHarness server**, under its OS user. No always-running CLI process is needed.
-2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. Desktop launch environments may differ from terminals.
+2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. For a global npm install, LearnHarness also looks for the `claude.exe` inside the package (`<npm prefix>\node_modules\@anthropic-ai\claude-code\bin`), which the `claude.cmd` shim launches. Desktop launch environments may differ from terminals.
 3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation and sign-in status.
 4. Sign in with your Claude account: **Sign in with Claude** in the desktop app, or `claude auth login` in a terminal (see [Sign-in](#sign-in)).
 5. Select a Claude model by name, e.g. **Claude Opus 5.5** (see [Claude models and routes](#claude-models-and-routes)).
@@ -79,6 +79,7 @@ Dollar costs are estimated at the **Anthropic API's rates for the same model**: 
 | Sign-in didn't finish | The browser callback failed or the CLI exited. Run `claude auth login` in a terminal, then **Check again**. |
 | Signed in but billed outside your plan | The warning names the method. Check `claude auth status` and the server's launch environment (for example `ANTHROPIC_API_KEY` or a third-party provider setting) outside LearnHarness. |
 | Meets minimum but requests fail | Check routing, model access, and quota externally. |
+| Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
 | Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
 | No context maximum | Missing budget metadata—not zero usage. |

@@ -76,6 +76,15 @@ function withPayload(test: (fixture: {
 	}
 }
 
+/** Mirror Turbopack's .next/node_modules/<name>-<hash> link to a traced server external. */
+function linkExternal(root: string, write: (relative: string, content?: string) => void, name: string, target: string) {
+	const traced = path.join(root, STANDALONE, "node_modules", target);
+	write(path.join(STANDALONE, "node_modules", target, "package.json"), "{}");
+	const link = path.join(root, STANDALONE, ".next", "node_modules", name);
+	fs.mkdirSync(path.dirname(link), { recursive: true });
+	fs.symlinkSync(process.platform === "win32" ? traced : path.relative(path.dirname(link), traced), link, "junction");
+}
+
 describe("desktop standalone payload", () => {
 	it("ships no-build examples that the fixed-dist host discovers without evaluating code", async () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-example-layout-"));
@@ -194,6 +203,45 @@ describe("desktop standalone payload", () => {
 			});
 		}
 	});
+
+	it("accepts external-module links to top-level packages", () => {
+		withPayload(({ root, write, run }) => {
+			linkExternal(root, write, "pdfjs-dist-29912611d2e8a9df", "pdfjs-dist");
+			linkExternal(root, write, path.join("@earendil-works", "pi-ai-5e96b54476ded9ea"), path.join("@earendil-works", "pi-ai"));
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+		});
+	});
+
+	it("turns an external-module link into a nested node_modules into a real copy with its neighbours, which Windows installers would otherwise break (#897)", () => {
+		withPayload(({ root, write, run }) => {
+			const nested = path.join("@streamdown", "code", "node_modules");
+			linkExternal(root, write, "shiki-6e88fe9ebf9cdd7c", path.join(nested, "shiki"));
+			write(path.join(STANDALONE, "node_modules", nested, "@shikijs", "core", "package.json"), "{}");
+			const result = run();
+			assert.equal(result.status, 0, String(result.stderr));
+			const alias = path.join(root, STANDALONE, ".next", "node_modules", "shiki-6e88fe9ebf9cdd7c");
+			assert.ok(!fs.lstatSync(alias).isSymbolicLink());
+			assert.ok(fs.existsSync(path.join(alias, "package.json")));
+			assert.ok(fs.existsSync(path.join(alias, "node_modules", "@shikijs", "core", "package.json")));
+		});
+	});
+
+	for (const [name, target] of [
+		["shiki-6e88fe9ebf9cdd7c", "shiki"],
+		[path.join("@earendil-works", "pi-ai-5e96b54476ded9ea"), path.join("@earendil-works", "pi-ai")],
+	] as const) {
+		it(`refuses an external-module link with a missing target (${name})`, () => {
+			withPayload(({ root, write, run }) => {
+				linkExternal(root, write, name, target);
+				fs.rmSync(path.join(root, STANDALONE, "node_modules", target), { recursive: true });
+				const result = run();
+				assert.equal(result.status, 1, String(result.stderr));
+				assert.match(String(result.stderr), /REFUSING: external module link .* has an unresolvable target/);
+				assert.ok(String(result.stderr).includes(path.join(".next", "node_modules", name)));
+			});
+		});
+	}
 
 	it("refuses user data accidentally placed inside a Core plugin", () => {
 		withPayload(({ write, run }) => {

@@ -107,13 +107,27 @@ for (const extra of ["plugins", "dist", path.join("node_modules", "electron")]) 
 // external module shiki-…"). An alias whose target sits in a nested
 // node_modules becomes a real copy carrying those neighbours in its own
 // node_modules/; aliases of top-level packages resolve fine and stay links.
+// (Upstream #899 hoists shiki to the top level and refuses nested targets;
+// here a nested target is still made to work, and only a link whose target
+// is gone is refused.)
 const aliasRoot = path.join(STANDALONE, ".next", "node_modules");
 const topModules = path.join(STANDALONE, "node_modules");
+/** Alias names under a directory, scoped ones as @scope/name. */
+const aliasNames = (directory, prefix = "") =>
+	fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+		if (entry.isSymbolicLink()) return [path.join(prefix, entry.name)];
+		return entry.isDirectory() && entry.name.startsWith("@") ? aliasNames(path.join(directory, entry.name), entry.name) : [];
+	});
 if (exists(aliasRoot)) {
-	for (const name of fs.readdirSync(aliasRoot)) {
+	for (const name of aliasNames(aliasRoot)) {
 		const alias = path.join(aliasRoot, name);
-		if (!fs.lstatSync(alias).isSymbolicLink()) continue;
-		const target = fs.realpathSync(alias);
+		let target;
+		try {
+			target = fs.realpathSync(alias);
+		} catch {
+			console.error(`[build-server] REFUSING: external module link ${path.relative(STANDALONE, alias)} has an unresolvable target.`);
+			process.exit(1);
+		}
 		// The node_modules dirs Node searches from the original location,
 		// nearest first, stopping before the top level (reachable anyway).
 		const neighbours = [];

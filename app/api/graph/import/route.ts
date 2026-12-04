@@ -136,8 +136,9 @@ export async function POST(request: Request) {
 					results.push({ filePath, requestIndex, outcome: "failed", ok: false, error: "The project no longer exists." });
 					continue;
 				}
-				sourceDirectoryFor(projectId).registerImport(filePath);
-				const stats = await extractionFor(projectId).importNotes({ filePath, text: notes.text });
+				// Placement is registered only once the import is admitted (not busy,
+				// stages ready), still before the pipeline's first await.
+				const stats = await extractionFor(projectId).importNotes({ filePath, text: notes.text }, () => sourceDirectoryFor(projectId).registerImport(filePath));
 				results.push({ filePath, requestIndex, outcome: "completed", ok: true, stats, ...(notes.notice ? { notice: notes.notice } : {}) });
 			} catch (err) {
 				if (err instanceof ModelsNotConfiguredError) {
